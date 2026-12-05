@@ -242,7 +242,7 @@ Each example is a program with its scenarios as tests. If an example reads badly
 The library is experimental, as long as it depends on Effect's unstable module `effect/sql`
 ([decision 0099](docs/decisions/archive/0099-a-library-on-unstable-modules-is-released-as-experimental.md)).
 An API that changes under it costs an update of the runtime, never of the pure core or of a program. It pins Effect
-4.1.3.
+4.1.7.
 
 - **What runs:** a program and its rehearsals, and the runtime on SQLite or PostgreSQL.
 - **What does not yet:** a published package, and the entities assigned to several machines. [`docs/roadmap.md`](docs/roadmap.md) lists the steps in order.

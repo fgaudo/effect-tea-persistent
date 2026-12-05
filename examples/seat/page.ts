@@ -3,14 +3,13 @@
  * The page's script: it runs the screen in the browser, on the hold the address names, with a client of the
  * boundary at the page's own origin.
  */
-import { type Frame, run } from '@fgaudo/effect-tea'
+import { start } from '@fgaudo/effect-tea'
 import * as Effect from 'effect/Effect'
 import { FetchHttpClient } from 'effect/http'
 import { HttpApiClient } from 'effect/http-api'
 import * as Layer from 'effect/Layer'
-import * as Stream from 'effect/Stream'
 import { api } from './api.ts'
-import { Client, type Message, type Model, screen } from './screen.ts'
+import { Client, screen } from './screen.ts'
 import { view } from './view.ts'
 
 const flags = {
@@ -23,15 +22,21 @@ const client = Layer.effect(Client, HttpApiClient.make(api, { baseUrl: location.
   Layer.provide(FetchHttpClient.layer),
 )
 
-// The screen draws one line, so each frame replaces it. A reading that changes nothing draws no frame.
-const draw = (frames: Stream.Stream<Frame<Model, Message>>) =>
-  Stream.runForEach(
-    frames,
-    ({ model, dispatch }) => Effect.sync(() => document.body.replaceChildren(view(model, dispatch))),
-  )
+const { app, run } = start(screen, { flags })
+
+// The screen draws one line, so each new state replaces it. A reading that changes nothing makes no new state, and
+// draws nothing. The screen has no field to type into, so it draws in the call that made the state, with no bridge.
+const draw = () => document.body.replaceChildren(view(app.model(), app.dispatch))
+app.subscribe(draw)
+// The first draw is called by nothing of the run, so what it throws is given to the run to die of.
+try {
+  draw()
+} catch (error) {
+  app.die(error)
+}
 
 Effect.runFork(
-  run(screen, draw, { flags }).pipe(
+  run.pipe(
     Effect.provide(client),
     // A defect ends the run, and the page says so in place of a screen that no longer answers.
     Effect.tapCause((cause) =>

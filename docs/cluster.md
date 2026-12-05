@@ -7,7 +7,10 @@ under `WithTransaction` once instead of up to four times. 4.1.2, pinned on 2026-
 shared backoff below, documents
 `defectRetryPolicy` and `disableFatalDefects`, and wakes a runner for a send a `WithTransaction` handler discards only
 after the commit. 4.1.3, pinned on 2026-11-10, adds the retention of completed requests described under the
-decisions below, and changes nothing else this study says. Read from its source in `node_modules/effect/src/cluster`
+decisions below, and changes nothing else this study says. 4.1.7, pinned on 2026-12-06, makes false nothing this study
+says. Its `saveReply` locks the request's row itself, and drops a reply whose request was deleted. A runner whose
+lock stays unhealthy unregisters, as said below. Its `clearReplies` takes an `expectedReplyId`, which resets a request
+only while its last reply is that one. Read from its source in `node_modules/effect/src/cluster`
 (and `HashRing.ts` beside it) and from `ai-docs/src/80_cluster`. It says what Cluster gives, what it leaves to the runtime, and which decisions
 it bears on. Nothing here is decided: each finding is decided in a note of its own, as the
 [roadmap](roadmap.md) says, and the list [at the end](#the-decisions-it-bears-on) links the notes taken. What holds of the runtime on Cluster is in
@@ -49,7 +52,8 @@ the entity leaves the runner, unless the handler stores it itself.
 - **A runner that lost its lock.** A refresh that does not return a shard releases that shard as a move does, its
   entities interrupted gracefully, though the lock is already gone. A refresh that fails marks the locks
   unhealthy: the runner force-interrupts the entities of every shard it held and serves none until storage
-  answers again.
+  answers again. Since 4.1.7, a runner whose refreshes fail for `shardLockExpiration` also unregisters, so that
+  the other runners take its shards, and registers again once a refresh succeeds.
 - **The check before a reply.** The final reply of a persisted request is saved only once a refresh of its
   shard's lock confirms it, at that moment (`isShardOwned`, `confirmShardLock`). If it does not, the reply is not
   saved, the request's claim is reset, and the shard's next owner handles it again. Under `WithTransaction` the
@@ -281,4 +285,4 @@ record both checks read ([decision 0174](decisions/archive/0174-on-cluster-a-run
   [#10058](https://github.com/Effect-TS/effect/issues/10058) asks for
   ([decision 0084](decisions/archive/0084-a-step-commits-only-where-the-commit-checks-the-shard.md)).
 - **[0019](decisions/archive/0019-unstable-effect-modules.md)** — everything read here is `@stability unstable` in
-  `effect` 4.1.0, 4.1.1, 4.1.2 and 4.1.3.
+  `effect` 4.1.0, 4.1.1, 4.1.2, 4.1.3 and 4.1.7.

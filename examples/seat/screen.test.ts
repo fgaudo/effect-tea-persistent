@@ -3,13 +3,13 @@
  * runs in memory between the two programs, with no browser, no server and no database to set up, and the test
  * decides when the screen reads, when its request is sent and when the hold's time runs out.
  */
-import { isRejected, subscriptionsOf } from '@fgaudo/effect-tea'
+import { reject } from '@fgaudo/effect-tea'
 import { applyAll, type Rehearsal as ScreenRehearsal, rehearse as rehearseScreen } from '@fgaudo/effect-tea/testing'
 import { expect, test } from 'bun:test'
+import * as Channel from 'effect/Channel'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
-import * as HashMap from 'effect/HashMap'
 import { HttpServer } from 'effect/http'
 import { HttpApiTest } from 'effect/http-api'
 import * as Layer from 'effect/Layer'
@@ -34,29 +34,30 @@ const seats: ReadonlyArray<State['seat']> = [
 ]
 
 test('a second tap while a confirmation is under way does nothing', () => {
-  const { state, commands } = applyAll(update)([{ _tag: 'ConfirmClicked' }], held)
+  const { state, commands } = applyAll(update, [{ _tag: 'ConfirmClicked' }], held)
   expect(commands).toEqual([{ _tag: 'Confirm', hold: 'seat-12', requestId: 'screen-1/0' }])
-  expect(isRejected(update({ _tag: 'ConfirmClicked' })(state))).toBe(true)
+  expect(update({ _tag: 'ConfirmClicked' })(state)).toBe(reject)
 })
 
 test('the model shows Confirm exactly where update accepts it', () => {
   for (const seat of seats) {
     const state = { ...held, seat }
-    const accepted = !isRejected(update({ _tag: 'ConfirmClicked' })(state))
+    const accepted = update({ _tag: 'ConfirmClicked' })(state) !== reject
     expect(screen.makeModel(state)._tag === 'Held').toBe(accepted)
   }
 })
 
 test('the screen reads the hold under its id, but while a confirmation is under way', () => {
   for (const seat of seats) {
-    const reads = HashMap.has(subscriptionsOf(screen)({ ...held, seat }), 'seat-12')
+    const reads = screen.subscriptions({ ...held, seat }).includes('seat-12')
     expect(reads).toBe(seat._tag !== 'Confirming')
   }
 })
 
 test('the same reading again is the very same state, and a second confirmation bears another request id', () => {
   expect(update({ _tag: 'SeatRead', seat: { status: 'Held' } })(held)).toEqual({ state: held })
-  const { commands } = applyAll(update)(
+  const { commands } = applyAll(
+    update,
     [{ _tag: 'ConfirmClicked' }, { _tag: 'ConfirmEnded' }, { _tag: 'SeatRead', seat: { status: 'Held' } }, {
       _tag: 'ConfirmClicked',
     }],
@@ -75,6 +76,15 @@ const shownOver = <A, E>(holds: Holds['Service'], scenario: (shown: Shown) => Ef
   }).pipe(
     Effect.provide(Layer.merge(Layer.provide(boundary, Layer.succeed(Holds, holds)), HttpServer.layerServices)),
     Effect.scoped,
+  )
+
+/**
+ * The screen reads the hold once. A rehearsal runs no subscription, so the test takes the first message of the
+ * subscription itself, over the boundary, and the screen hears it.
+ */
+const reads = (shown: Shown) =>
+  Channel.runHead(screen.listen('seat-12')).pipe(
+    Effect.flatMap((message) => shown.hear((key) => key === 'seat-12', Opt.getOrThrow(message))),
   )
 
 const confirm = (model: Model) => model._tag === 'Held' ? Opt.some(model.confirm) : Opt.none()
@@ -100,25 +110,25 @@ const together = (scenario: (entity: Rehearsal<TypesOf<typeof hold>>, shown: Sho
 
 test('a seat confirmed on its screen in time is shown confirmed', () =>
   together(Effect.fnUntraced(function*(entity, shown) {
-    yield* shown.hearNext('seat-12')
+    yield* reads(shown)
     yield* shown.send(confirm)
     expect((yield* shown.model)._tag).toBe('Confirming')
     yield* shown.runAll
     // The reply says the message applied, and the screen reads what the hold became.
     expect((yield* shown.model)._tag).toBe('Reading')
     expect(yield* entity.state).toEqual({ _tag: 'Confirmed' })
-    yield* shown.hearNext('seat-12')
+    yield* reads(shown)
     expect((yield* shown.model)._tag).toBe('Confirmed')
   })))
 
 test('a seat confirmed after its time ran out, on a screen that still shows it held, is shown released', () =>
   together(Effect.fnUntraced(function*(entity, shown) {
-    yield* shown.hearNext('seat-12')
+    yield* reads(shown)
     yield* entity.fire('expiry')
     // The screen has not read since, so its button is still there, and the hold rejects what it sends.
     yield* shown.send(confirm)
     yield* shown.runAll
-    yield* shown.hearNext('seat-12')
+    yield* reads(shown)
     expect((yield* shown.model)._tag).toBe('Released')
     expect(yield* entity.state).toEqual({ _tag: 'Released' })
   })))
@@ -127,7 +137,7 @@ test('a screen opened on no hold shows that it is missing', () =>
   Effect.runPromise(shownOver(
     Holds.of({ read: () => Effect.succeed(null), send: () => Effect.succeed({ _tag: 'NotFound' }) }),
     Effect.fnUntraced(function*(shown) {
-      yield* shown.hearNext('seat-12')
+      yield* reads(shown)
       expect((yield* shown.model)._tag).toBe('Missing')
     }),
   )))
@@ -149,7 +159,7 @@ test('a confirmation with no reply yet is sent again under the same request id, 
     shownOver(
       suspendedFor(2, requests),
       Effect.fnUntraced(function*(shown) {
-        yield* shown.hearNext('seat-12')
+        yield* reads(shown)
         yield* shown.send(confirm)
         const sending = yield* Effect.forkChild(shown.runAll)
         yield* TestClock.adjust('2 seconds')
@@ -167,7 +177,7 @@ test('a confirmation never answered is given up within the time the boundary kee
     shownOver(
       suspendedFor(Infinity, requests),
       Effect.fnUntraced(function*(shown) {
-        yield* shown.hearNext('seat-12')
+        yield* reads(shown)
         yield* shown.send(confirm)
         const sending = yield* Effect.forkChild(shown.runAll)
         yield* TestClock.adjust('30 seconds')

@@ -3,12 +3,11 @@
  * it shows it, and sends `Confirm`. The entity alone decides what a hold is: the screen never works out a
  * projection, and reads it again after every message it sent.
  */
-import { defect, type Program, reject, type Subscription, type Update } from '@fgaudo/effect-tea'
+import { defect, program, reject, type Subscription, type Update } from '@fgaudo/effect-tea'
 import * as Channel from 'effect/Channel'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Equal from 'effect/Equal'
-import * as HashMap from 'effect/HashMap'
 import { HttpClientError } from 'effect/http'
 import type { HttpApiClient } from 'effect/http-api'
 import * as Opt from 'effect/Option'
@@ -129,25 +128,26 @@ export type Model =
   | Readonly<{ _tag: 'Reading' | 'Missing' | 'Confirming' | 'Confirmed' | 'Released' }>
   | Readonly<{ _tag: 'Held'; confirm: Message }>
 
-export const screen: Program<{
+export const screen = program<{
   state: State
   model: Model
   message: Message
   command: Command
-  services: Client
   flags: Flags
-}> = {
+  /** The id of the hold the screen reads. */
+  key: string
+}>().make({
   init: ({ hold, session }) => ({ state: { hold, session, sent: 0, seat: { _tag: 'Reading' } } }),
   update,
   runCommand: confirm,
   // The hold's projection is a subscription under the hold's id. It stops while a confirmation is under way, and
   // starts anew once it ended, so a reading begun before the reply never reaches `update` after it.
-  subscriptions: (state) =>
-    state.seat._tag === 'Confirming' ? HashMap.empty() : HashMap.make([state.hold, readings(state.hold)]),
+  subscriptions: (state) => state.seat._tag === 'Confirming' ? [] : [state.hold],
+  listen: readings,
   makeModel: ({ seat }) =>
     seat._tag !== 'Shown'
       ? { _tag: seat._tag }
       : seat.status === 'Held'
       ? { _tag: 'Held', confirm: { _tag: 'ConfirmClicked' } }
       : { _tag: seat.status },
-}
+})

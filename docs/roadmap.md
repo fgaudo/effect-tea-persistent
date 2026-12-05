@@ -62,6 +62,10 @@ come first, since no feature is built while more than ten bugs are open.
    - The doc comment of `send` in `src/rehearse.ts`, and the sentence of `docs/design.md` on a send to an entity
      already suspended, say that its message waits for the resumption. The machine answers `Suspended` and queues
      nothing, as the section on suspension says, and a rehearsal of 2026-11-24 saw it. Both sentences change.
+   - The table "Where it departs from effect-tea" compares with effect-tea 0.7, and the repository pins 0.12 since
+     2026-12-06. The library now keeps a parent's children, declared by `child`, `childWhen` and `childById`, and
+     `external` is apart from `update`. The table is written again from the guide of the pinned version, in
+     `node_modules/@fgaudo/effect-tea/site/guide/`.
 
 10. **What a deploy may change of a program.** (Fable 5.2 · high) It depends on step 4. It is the rule of bugs 1 and
     96. A table lists each piece a program declares and each way a deploy changes it, against an entity stored
