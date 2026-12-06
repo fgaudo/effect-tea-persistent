@@ -13,7 +13,11 @@ import * as Match from 'effect/Match'
 import * as Schema from 'effect/Schema'
 import fc from 'fast-check'
 import {
+  Answer,
   checkProgram,
+  Creation,
+  Id,
+  RequestId,
   encode,
   Entities,
   InvariantDefect,
@@ -694,4 +698,50 @@ test('a name listed twice among the keys is refused where it is declared, with o
   // An assignment to `__proto__` would set the record's prototype, and leave the key undeclared.
   expect(Object.keys(declare(['__proto__'])().keys)).toEqual(['__proto__'])
   expect(declare(['__proto__', '__proto__'])).toThrow("a declaration lists the key '__proto__' twice")
+})
+
+test('an answer and a creation have schemas for a program\'s reasons, and a bare rejection crosses as null', () => {
+  const Reason = Schema.TaggedStruct('Late', { by: Schema.Number })
+  const answer = Answer(Reason)
+  const answers: ReadonlyArray<Answer<typeof Reason.Type>> = [
+    { _tag: 'Accepted' },
+    { _tag: 'Rejected', reason: { _tag: 'Late', by: 3 } },
+    { _tag: 'Rejected', reason: null },
+    { _tag: 'NotFound' },
+    { _tag: 'Suspended' },
+  ]
+  for (const each of answers) {
+    expect(Schema.decodeUnknownSync(answer)(Schema.encodeSync(answer)(each))).toEqual(each)
+  }
+  const creations: ReadonlyArray<Creation<typeof Reason.Type>> = [
+    { _tag: 'Created' },
+    { _tag: 'AlreadyExists' },
+    { _tag: 'Rejected', reason: { _tag: 'Late', by: 3 } },
+    { _tag: 'Rejected', reason: null },
+  ]
+  for (const each of creations) {
+    expect(Schema.decodeUnknownSync(Creation(Reason))(each)).toEqual(each)
+  }
+  // Without a schema of reasons, a reason is null alone.
+  expect(() => Schema.decodeUnknownSync(Answer())({ _tag: 'Rejected', reason: 'late' })).toThrow()
+  expect(Schema.decodeUnknownSync(Answer())({ _tag: 'Rejected', reason: null })).toEqual({
+    _tag: 'Rejected',
+    reason: null,
+  })
+  expect(() => Schema.decodeUnknownSync(Creation())({ _tag: 'Suspended' })).toThrow()
+})
+
+test('an id and a request id decode only what a handle takes from a caller', () => {
+  const isId = Schema.is(Id)
+  const isRequestId = Schema.is(RequestId)
+  const unheld = ['a\u0000b', '\uD800', 'x'.repeat(255)]
+  for (const text of unheld) {
+    expect(isId(text)).toBe(false)
+    expect(isRequestId(text)).toBe(false)
+  }
+  // Nothing pages by a request id, so it may be empty, and an id may not.
+  expect(isId('')).toBe(false)
+  expect(isRequestId('')).toBe(true)
+  expect(isId('seat-12')).toBe(true)
+  expect(isRequestId('screen-1/0')).toBe(true)
 })

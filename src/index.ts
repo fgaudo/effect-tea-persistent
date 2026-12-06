@@ -8,7 +8,6 @@
 export * from './index.program.ts'
 export { check, type Checked, type CheckedEntities, type CheckFailure } from './check.ts'
 export {
-  type Answer,
   type Handle,
   type Inspected,
   type Keep,

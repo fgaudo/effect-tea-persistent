@@ -13,16 +13,6 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-12. **What crosses a boundary has a schema.** (Opus 5.5 · medium) The library gives the types `Answer` and
-    `Creation`, and no schema of them, so `api.ts` of `examples/seat` writes the union of the four answers by
-    hand. The library gives no schema of an id or of a request id either. So the boundary takes any string, the
-    runtime refuses a text no database holds as the caller's defect, and a request for the hold `%00` is answered
-    `500`. The step gives, from `./program`, a schema of the answers for a program's reasons, and a schema of an id
-    and of a request id. It is done when the example writes none of them, and the `test.failing` of the example's
-    `http.test.ts` on that request is a `test`.
-    - Since step 8 a request is its request id, which the boundary makes unique among the callers of an entity. The
-      schema of a request id says so where a boundary reads it.
-
 13. **A rehearsal gives the handle of its program.** (Opus 5.5 · medium) It depends on step 7. A boundary is
     written on `Handle`, and a rehearsal gives none, since a member's `send` takes no id and no `keep`. So
     `screen.test.ts` of `examples/seat` writes `holdsOf`, the two calls of a handle over one rehearsed hold. The
@@ -45,9 +35,12 @@ come first, since no feature is built while more than ten bugs are open.
    A reader checks the guide by the skill `guide-reader`. It is done when `bun run links` and the build of the site
    pass, and no comment cites a note.
    - The design written again keeps its section What is left to you, where `AGENTS.md` sends a rule nothing checks.
-   - The browser of `examples/seat` imports no entry of the library. Its schemas are a module of the example that
-     imports `effect/Schema` alone, and both programs import that module. The README and `docs/design.md` still say
-     that a browser imports a program's module through `./program`. Step 12 gives the browser something to import.
+   - The browser of `examples/seat` imports `./program` through `api.ts` alone, for the schemas of an id, a request
+     id and an answer. The hold's schemas are a module of the example that imports `effect/Schema` alone, and both
+     programs import that module. The README and `docs/design.md` say that a browser imports a program's module
+     through `./program`, which the example does not do.
+   - Step 12 gave `Answer`, `Creation`, `Id` and `RequestId` from `./program`. The schemas of the answers take the
+     program's `rejection` schema, not the program, so that a browser imports none of the entity's code.
    - The three choices of the slice are in the README of `examples/seat`, and `docs/design.md` says none of them.
    - Step 8 wrote its five decisions into `docs/design.md`, each beside the question of the review it answers:
      the request, the first reply and `keep` under Messages, a defect on an inbound message under Defects, U+0000

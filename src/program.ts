@@ -1821,6 +1821,59 @@ export type Creation<Reason = never> =
   | Readonly<{ _tag: 'Rejected'; reason: Reason | null }>
 
 /**
+ * What a caller is answered for a message: the replies stored under its request id, `NotFound` for no entity, or
+ * `Suspended`, which says that the request has no reply yet.
+ */
+export type Answer<Reason = never> = Reply<Reason> | Readonly<{ _tag: 'Suspended' }>
+
+/** The reason of a rejection on the wire: the program's reason, or null for a bare `reject`. */
+const reasonOn = <Reason>(rejection: Schema.Codec<Reason, Json>) => Schema.NullOr(rejection)
+
+/**
+ * The schema of what creating an entity is answered, for a program's `rejection` schema, or for none where the
+ * program rejects with no reason. A boundary declares with it what its caller decodes, so that the caller and the
+ * runtime cannot drift apart.
+ */
+export const Creation = <Reason = never>(
+  rejection: Schema.Codec<Reason, Json> = Schema.Never as unknown as Schema.Codec<Reason, Json>,
+): Schema.Codec<Creation<Reason>, Json> =>
+  Schema.Union([
+    Schema.TaggedStruct('Created', {}),
+    Schema.TaggedStruct('AlreadyExists', {}),
+    Schema.TaggedStruct('Rejected', { reason: reasonOn(rejection) }),
+  ]) as unknown as Schema.Codec<Creation<Reason>, Json>
+
+/**
+ * The schema of what a message is answered, for a program's `rejection` schema, or for none where the program
+ * rejects with no reason. A boundary declares with it what its caller decodes, so that the caller and the runtime
+ * cannot drift apart.
+ */
+export const Answer = <Reason = never>(
+  rejection: Schema.Codec<Reason, Json> = Schema.Never as unknown as Schema.Codec<Reason, Json>,
+): Schema.Codec<Answer<Reason>, Json> =>
+  Schema.Union([
+    Schema.TaggedStruct('Accepted', {}),
+    Schema.TaggedStruct('Rejected', { reason: reasonOn(rejection) }),
+    Schema.TaggedStruct('NotFound', {}),
+    Schema.TaggedStruct('Suspended', {}),
+  ]) as unknown as Schema.Codec<Answer<Reason>, Json>
+
+/**
+ * The schema of an id a caller gives: text a database holds, and not empty. A boundary decodes a caller's id with it,
+ * so that an id a handle would refuse as the caller's defect is refused where it enters, as a bad request.
+ */
+export const Id: Schema.Codec<string> = Schema.String.check(Schema.makeFilter((id: string) => idFault(id)))
+
+/**
+ * The schema of a request id a caller gives: text a database holds, which may be empty. A request is its request id
+ * alone, so two callers of one entity that send under one request id are one request. A boundary that serves
+ * several callers makes a request id unique among them, as by putting the authenticated caller before it.
+ */
+export const RequestId: Schema.Codec<string> = Schema.String.check(
+  Schema.makeFilter((requestId: string) => requestIdFault(requestId)),
+)
+
+/**
  * The service through which an operation sends messages to other entities, as its own entity. The runtime
  * provides it to each run of an operation, filling in the request from that run: its entity, key and incarnation,
  * with the name the operation gives (decisions 0047, 0060).

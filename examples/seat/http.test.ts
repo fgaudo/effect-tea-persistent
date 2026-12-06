@@ -93,9 +93,8 @@ test('a screen opened on a hold nobody made shows that it is missing', () =>
     })
   ))
 
-// The runtime refuses such an id as its caller's defect, and the library gives a contract no schema of an id. So the
-// boundary takes it, and the server answers 500. Step 12 of the roadmap gives the schema.
-test.failing('a request for a hold whose id no database holds is refused as the caller’s', () =>
+// The runtime refuses such an id as its caller's defect, so the contract decodes it with the library's schema of an id.
+test('a request for a hold whose id no database holds is refused as the caller’s', () =>
   overHttp(Effect.fnUntraced(function*() {
     const response = yield* Effect.orDie(HttpClient.get('/holds/%00'))
     expect(response.status).toBe(400)

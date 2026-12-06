@@ -1082,6 +1082,9 @@ is written once. A launch on a client of any other dialect is the launcher's def
 - A request id may be empty, since nothing pages by it. A handle's `create` and `send`, and a rehearsal's `send`,
   refuse one that is no text a database holds as the caller's defect, since the storage keys a reply by the request
   that holds it ([decision 0204](decisions/0204-a-request-id-is-text-a-database-holds.md)).
+- The schemas `Id` and `RequestId` of `./program` decode what a handle takes as an id and as a request id. A boundary
+  decodes a caller's with them, so the rest is refused where it enters, as a bad request, and is no defect. The
+  library gives the schemas because a boundary would otherwise write the rules of this section again.
 - The tests of the storage run on both, PostgreSQL on PGlite, and the tests of the runtime whose steps write what the
   dialects write otherwise run on both too. The CI runs them on a server of PostgreSQL with a pool as well, with the
   tests only a server runs: two steps of one entity, two creations of one entity, a deadlock, the overlaps of a
@@ -1121,7 +1124,9 @@ a request leaves out a sender that is `null`, and `create` leaves out flags that
 ([decision 0245](decisions/archive/0245-a-reply-is-kept-as-long-as-send-says-and-the-runtime-sweeps.md)).
 
 The library gives no map of an answer to a status of a protocol, since the status is the boundary's choice, and a
-boundary may not speak HTTP. A boundary matches on the `_tag` of `Creation`, `Answer` and `Operated`, with one
+boundary may not speak HTTP. It gives the schemas of the answers, `Answer(rejection)` and `Creation(rejection)` of
+`./program`, for a program's `rejection` schema, so that a boundary's contract and its client decode what the runtime
+answers. Without a schema, a reason is null alone. A boundary matches on the `_tag` of `Creation`, `Answer` and `Operated`, with one
 entry for each tag that the compiler checks, so that a tag the library adds fails to compile in the boundary
 ([decision 0190](decisions/0190-a-boundary-maps-each-answer-to-its-protocol.md)).
 

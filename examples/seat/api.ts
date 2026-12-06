@@ -5,19 +5,8 @@
  */
 import { HttpApi, HttpApiEndpoint, HttpApiGroup } from 'effect/http-api'
 import * as Schema from 'effect/Schema'
+import { Answer, Id, RequestId } from '@fgaudo/effect-tea-persistent/program'
 import { Confirm, Seat } from './schemas.ts'
-
-/**
- * What a message is answered, as the runtime answers it. The library gives the type of an answer and no schema of
- * it, so the contract writes the schema. The boundary returns the runtime's answer as this schema's type, so an
- * answer the library adds fails to compile there. A hold gives no reason, so the reason of a rejection is null.
- */
-export const Answer = Schema.Union([
-  Schema.TaggedStruct('Accepted', {}),
-  Schema.TaggedStruct('Rejected', { reason: Schema.Null }),
-  Schema.TaggedStruct('NotFound', {}),
-  Schema.TaggedStruct('Suspended', {}),
-])
 
 /**
  * How long a caller may send a request again and be answered as the first time. The boundary keeps each reply that
@@ -28,11 +17,12 @@ export const keep = { millis: 60_000 } as const
 export const api = HttpApi.make('seat').add(
   HttpApiGroup.make('holds')
     // The hold's projection, or null where there is no such hold.
-    .add(HttpApiEndpoint.get('read', '/holds/:id', { params: { id: Schema.String }, success: Schema.NullOr(Seat) }))
+    .add(HttpApiEndpoint.get('read', '/holds/:id', { params: { id: Id }, success: Schema.NullOr(Seat) }))
     // An inbound message, under the request id its caller chose.
     .add(HttpApiEndpoint.post('send', '/holds/:id/messages', {
-      params: { id: Schema.String },
-      payload: Schema.Struct({ requestId: Schema.String, message: Confirm }),
-      success: Answer,
+      params: { id: Id },
+      payload: Schema.Struct({ requestId: RequestId, message: Confirm }),
+      // A hold rejects with no reason, so the reason of a rejection is null.
+      success: Answer(),
     })),
 )

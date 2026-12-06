@@ -502,6 +502,13 @@ request id unique among the callers of an entity. It draws a UUID that the clien
 the caller's identity before an id the caller chose. The ride's boundary puts the customer in the id of the ride,
 so the request id that a customer's app chose reaches no ride of another customer.
 
+A caller's id and request id are text a database holds, and an id is not empty. `create` and `send` refuse anything
+else as their caller's defect. So a boundary that decodes a request over a protocol decodes an id with the schema
+`Id` of `@fgaudo/effect-tea-persistent/program`, and a request id with `RequestId`, and refuses a bad one as a bad
+request. The same entry gives `Answer(rejection)` and `Creation(rejection)`, the schemas of what `send` and `create`
+are answered for the program's `rejection` schema. A program that rejects with no reason calls them with none, and
+its reason is null.
+
 The sender is given with each call, and `update` reads it in `meta.from`. The runtime never stores a sender, and
 the program's `sender` schema only types it.
 

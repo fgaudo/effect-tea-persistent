@@ -21,6 +21,7 @@ import * as Machine from './machine.ts'
 import {
   type Address,
   checkProgram,
+  type Answer,
   type Creation,
   encode,
   Entities,
@@ -53,12 +54,6 @@ import {
   type Suspended,
   transaction,
 } from './storage.ts'
-
-/**
- * What a caller is answered: the replies stored under its request id, `NotFound` for no entity, or `Suspended`,
- * which says that the request has no reply yet.
- */
-export type Answer<Reason> = Reply<Reason> | Readonly<{ _tag: 'Suspended' }>
 
 /**
  * An entity, as `Handle.inspect` gives it: what is stored of it, read through the migrations as a step reads it,

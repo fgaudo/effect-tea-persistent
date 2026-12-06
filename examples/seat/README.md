@@ -12,7 +12,8 @@ The example makes three choices, each the smallest that works:
   under the hold's id, which reads at once and then every second. The subscription stops while a message is under
   way and starts anew at its reply. So a reading begun before the reply is never shown after it.
 - **The boundary is one contract, made from the program's schemas.** [`api.ts`](api.ts) declares an `HttpApi` of
-  Effect with the hold's inbound message and its projection. The server implements the contract on the holds'
+  Effect with the hold's inbound message and its projection, and with the library's schemas of an id, a request id
+  and an answer. The server implements the contract on the holds'
   handle, and the screen derives its client from the same value.
 - **The code between the two lives in the application.** The library holds none of it. The contract, the boundary
   and the screen's command are files of the example.
