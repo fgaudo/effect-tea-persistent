@@ -91,17 +91,6 @@ export const keyRow = (key: Key): Readonly<{ key: string; parameter: string }> =
   parameter: key.parameter === undefined ? '' : JSON.stringify(key.parameter),
 })
 
-/**
- * The id of a caller's request, from the text the machine keys it by, or null for another's request: what the column
- * `request_id` of a reply holds (decision 0157).
- */
-export const callerOf = (request: string): string | null => {
-  const held = JSON.parse(request) as Readonly<Record<string, Json>> | null
-  return typeof held === 'object' && held !== null && held._tag === 'Caller' && typeof held.id === 'string'
-    ? held.id
-    : null
-}
-
 /** A key read from its columns, as `keyRow` writes them. */
 export const keyOfRow = (name: string, parameter: string): Key =>
   parameter === '' ? { name } : { name, parameter: JSON.parse(parameter) as Json }
@@ -115,11 +104,10 @@ const entityRow = {
   state: Schema.String,
   version: Version,
   creation: Schema.String,
-  flags: Schema.String,
   incarnations: Count,
 }
 /** The columns of a reply's row whatever its tag. */
-const replyRow = { request: Schema.String, carried: Schema.NullOr(Schema.String), version: Version }
+const replyRow = { version: Version }
 
 /**
  * The rows of each table as the runtime writes them, which a reading takes through their schema. A row that is
@@ -132,13 +120,12 @@ export const Rows = {
     Schema.Struct({ ...entityRow, suspended_on: Schema.Null, suspended_cause: Schema.Null, suspended_at: Schema.Null }),
     Schema.Struct({ ...entityRow, suspended_on: Schema.String, suspended_cause: Schema.String, suspended_at: Integer }),
   ])),
-  /** A suspended entity, with the tag of its mailbox's first message, if any (decision 0114). */
+  /** A suspended entity (decision 0114). */
   suspended: decoder(Schema.Struct({
     id: Schema.String,
     suspended_on: Schema.String,
     suspended_cause: Schema.String,
     suspended_at: Integer,
-    head: Schema.NullOr(Schema.Literals(['Inbound', 'Internal'])),
   })),
   /** An operation that waits for the resumption of the entity `id`: its run, and the name it sent under. */
   waiting: decoder(Schema.Struct({
@@ -159,29 +146,14 @@ export const Rows = {
     work: Schema.String,
     delivery: Schema.NullOr(Delivery),
   })),
-  /** An inbound message carries its request, an internal one the key and incarnation of the work that sent it. */
-  envelope: decoder(Schema.Union([
-    Schema.Struct({
-      tag: Schema.Literal('Inbound'),
-      version: Version,
-      message: Schema.String,
-      request: Schema.String,
-      keep: Schema.NullOr(Count),
-      key: Schema.Null,
-      parameter: Schema.Null,
-      incarnation: Schema.Null,
-    }),
-    Schema.Struct({
-      tag: Schema.Literal('Internal'),
-      version: Version,
-      message: Schema.String,
-      request: Schema.Null,
-      keep: Schema.Null,
-      key: Schema.String,
-      parameter: Schema.String,
-      incarnation: Count,
-    }),
-  ])),
+  /** A message of the mailbox, with the key and the incarnation of the work that sent it. */
+  envelope: decoder(Schema.Struct({
+    version: Version,
+    message: Schema.String,
+    key: Schema.String,
+    parameter: Schema.String,
+    incarnation: Count,
+  })),
   /** Only a rejection carries a reason, and null for a bare `reject` (decision 0010). */
   reply: decoder(Schema.Union([
     Schema.Struct({ ...replyRow, tag: Schema.Literal('Accepted'), reason: Schema.Null }),
@@ -200,8 +172,8 @@ export const Rows = {
   })),
   state: decoder(Schema.Struct({ id: Schema.String, state: Schema.String, version: Version })),
   id: decoder(Schema.Struct({ id: Schema.String })),
-  /** The primary key of a reply under its program, and of an answer: the receiver, the request, and the version or kind. */
-  replyKey: decoder(Schema.Struct({ id: Schema.String, request: Schema.String, version: Version })),
+  /** The primary key of a reply under its program, and of an answer: the receiver and the request, and an answer's kind. */
+  replyKey: decoder(Schema.Struct({ id: Schema.String, request: Schema.String })),
   answerKey: decoder(Schema.Struct({ id: Schema.String, request: Schema.String, kind: Schema.String })),
   /** An entity's id, and 1 where it is suspended: PostgreSQL gives a boolean where SQLite gives an integer. */
   listed: decoder(Schema.Struct({ id: Schema.String, suspended: Count })),

@@ -22,9 +22,9 @@ import {
   type Version,
   violations,
 } from './machine.test_histories.ts'
-import type { Json, Program, Request } from './program.ts'
+import { InvariantDefect, type Program, type Request } from './program.ts'
 
-const creation: Request<null> = { _tag: 'Caller', sender: null, id: 'creation' }
+const creation: Request = { _tag: 'Caller', id: 'creation' }
 
 const onMachine = (): Target => {
   let deployed: Program<T> = toy(first)
@@ -33,7 +33,6 @@ const onMachine = (): Target => {
   if (created._tag !== 'Created') throw new Error(`the toy was not created: ${created._tag}`)
   let machine = created.machine
   const replies = new Map<string, Machine.StoredReply<T['rejection']>>()
-  const carried = new Map<string, Json | null>()
   // Each run the machine started, with its key and incarnation, which an answer of the run is stepped under.
   const starts: Array<Readonly<{ run: Operation; key: Machine.Run<T>['key']; incarnation: number }>> = []
 
@@ -44,7 +43,6 @@ const onMachine = (): Target => {
       }
     }
     for (const row of written?.replies ?? []) {
-      carried.set(row.request, row.carried)
       replies.set(
         row.request,
         row.tag === 'Accepted' ? { _tag: 'Accepted' } : { _tag: 'Rejected', reason: row.reason as T['rejection'] | null },
@@ -70,7 +68,7 @@ const onMachine = (): Target => {
 
   const step = (event: Machine.Event<T>) => settle(Machine.step(deployed, machine, event))
 
-  /** A deploy is a restart by the new version, which a suspended entity stays suspended through (decision 0064). */
+  /** A deploy is a restart by the new version, which a suspended entity stays suspended through. */
   const deploy = (version: Version | null) => {
     if (version === null) return
     deployed = toy(version)
@@ -83,20 +81,22 @@ const onMachine = (): Target => {
   return {
     send: (requestId: string, message: Inbound) =>
       Effect.sync((): Answer => {
-        const request: Request<null> = { _tag: 'Caller', sender: null, id: requestId }
-        const key = Machine.requestKey(deployed, request)
+        const request: Request = { _tag: 'Caller', id: requestId }
+        const key = Machine.requestKey(request)
         const outputs = step({
           _tag: 'Receive',
           request,
+          from: { _tag: 'Caller', sender: null },
           message,
           reply: replies.get(key) ?? null,
-          carried: carried.get(key) ?? null,
           at: now,
         })
-        const waited = Machine.messageKey(deployed, request, message)
         for (const output of outputs) {
-          if (output._tag === 'Replied' && Machine.messageKey(deployed, output.request, output.message) === waited) {
-            return output.reply
+          if (output._tag === 'Replied' && Machine.requestKey(output.request) === key) return output.reply
+          // The caller is given the program's defect: the toy's is an invariant broken, with its reason.
+          if (output._tag === 'Failed' && Machine.requestKey(output.request) === key) {
+            if (!(output.cause instanceof InvariantDefect)) throw output.cause
+            return { _tag: 'Failed', reason: output.cause.reason }
           }
         }
         throw new Error(`${requestId} was not answered`)
@@ -147,11 +147,6 @@ const onMachine = (): Target => {
       Effect.sync(() => {
         deploy(version)
         step({ _tag: 'Resume' })
-      }),
-    discard: (version) =>
-      Effect.sync(() => {
-        deploy(version)
-        step({ _tag: 'Discard' })
       }),
     read: Effect.sync(() => deployed.project(machine.stored.state)),
     suspended: Effect.sync(() => machine.stored.suspension !== null),

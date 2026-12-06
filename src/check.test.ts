@@ -157,36 +157,20 @@ describe('the check of a program', () => {
       }])
     })))
 
-  test('a migration of the flags that dies on a stored row is a Load of its entity, as one of the state is', () =>
-    database(Effect.gen(function*() {
-      const at = yield* DateTime.now
-      yield* process({}, (runtime) =>
-        Effect.gen(function*() {
-          const { layer } = yield* hands()
-          const toy = yield* Effect.provide(runtime.deploy(program), layer)
-          yield* toy.create('t-1', { flags: { at }, requestId: 'c', sender: tester })
-          yield* runtime.settled
-        }))
-      const migrating: Program<T> = { ...program, migrations: [{ flags: () => defect('migration of the flags dies') }] }
-      expect((yield* check(migrating, { limit: all })).active.failed).toEqual([{
-        id: 't-1',
-        on: 'Load',
-        cause: expect.stringContaining('migration of the flags dies'),
-      }])
-    })))
-
   test('checks a suspended entity as a resume would activate it', () =>
     database(Effect.gen(function*() {
       const at = yield* DateTime.now
       yield* process({}, (runtime) =>
         Effect.gen(function*() {
-          const { layer } = yield* hands()
+          // The runner of 'a' dies, which suspends the entity on that operation.
+          const { layer } = yield* hands({ dies: 'a' })
           const toy = yield* Effect.provide(runtime.deploy(program), layer)
           yield* toy.create('t-1', { flags: { at }, requestId: 'c', sender: tester })
           yield* runtime.settled
-          yield* toy.send('t-1', { _tag: 'Break', nonce: 'b' }, { requestId: 'b', sender: tester, keep: 'forever' })
+          expect((yield* toy.suspended).map(({ id, on }) => ({ id, on })))
+            .toEqual([{ id: 't-1', on: { _tag: 'Operation', key: { name: 'a' }, incarnation: expect.any(Number) } }])
         }))
-      // The program deployed gets past the activation: the message it died on is not handled by the check.
+      // The program deployed gets past the activation: the operation it died in is not run by the check.
       expect(yield* check(program, { limit: all })).toEqual({
         active: { checked: 0, failing: 0, failed: [] },
         suspended: { checked: 1, failing: 0, failed: [] },

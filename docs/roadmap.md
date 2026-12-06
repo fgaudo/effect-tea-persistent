@@ -13,25 +13,15 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-8. **The questions for the contract.** (Fable 5.2 · high) It depends on steps 6 and 7. The review lists five rules
-   of the contract a simpler one may replace, and the slice shows which of them a browser meets. The agent takes
-   each or leaves it by the values of `AGENTS.md`, and each one taken changes the machine with its tests. It is
-   done when each of the five is taken or left, in a sentence of `docs/design.md`.
-   - A rehearsal answers as the runtime does, since step 5 of 2026-11-21. A defect on a caller's message fails the
-     rehearsal's `send` with `EntitySuspended`, and its `discard` is the operator's. Either goes with its rule.
-   - The slice of step 6, [`examples/seat`](../examples/seat), met two of the five. Its screen may be answered
-     `Suspended`, and nothing it reads says the hold is suspended, since `read` gives the last projection. So it
-     sends the request again for half a minute, and then shows the old projection with its button. A screen that
-     sends one message under each request id cannot cause `Reused`, and still has to handle the answer, so it dies
-     on it. The slice did not meet the sender, a `keep` of 0 or U+0000, since a hold takes no sender.
-
-12. **What crosses a boundary has a schema.** (Opus 5.5 · medium) It depends on step 8, which may change the
-    answers. The library gives the types `Answer` and `Creation`, and no schema of them, so `api.ts` of
-    `examples/seat` writes the union of the five answers by hand. The library gives no schema of an id or of a
-    request id either. So the boundary takes any string, the runtime refuses a text no database holds as the
-    caller's defect, and a request for the hold `%00` is answered `500`. The step gives, from `./program`, a schema
-    of the answers for a program's reasons, and a schema of an id and of a request id. It is done when the example
-    writes none of them, and the `test.failing` of the example's `http.test.ts` on that request is a `test`.
+12. **What crosses a boundary has a schema.** (Opus 5.5 · medium) The library gives the types `Answer` and
+    `Creation`, and no schema of them, so `api.ts` of `examples/seat` writes the union of the four answers by
+    hand. The library gives no schema of an id or of a request id either. So the boundary takes any string, the
+    runtime refuses a text no database holds as the caller's defect, and a request for the hold `%00` is answered
+    `500`. The step gives, from `./program`, a schema of the answers for a program's reasons, and a schema of an id
+    and of a request id. It is done when the example writes none of them, and the `test.failing` of the example's
+    `http.test.ts` on that request is a `test`.
+    - Since step 8 a request is its request id, which the boundary makes unique among the callers of an entity. The
+      schema of a request id says so where a boundary reads it.
 
 13. **A rehearsal gives the handle of its program.** (Opus 5.5 · medium) It depends on step 7. A boundary is
     written on `Handle`, and a rehearsal gives none, since a member's `send` takes no id and no `keep`. So
@@ -47,8 +37,8 @@ come first, since no feature is built while more than ten bugs are open.
     and what wakes the wait where another process stepped the entity. It is done when a test over HTTP sees the
     screen make no request while the projection stands, and `docs/design.md` says what a wait costs.
 
-9. **The documents, from what exists.** (Opus 5.5 · medium) It depends on step 8. `docs/design.md` is written
-   again, under 600 lines: the contract first, then how the runtime keeps it. The guide, the README, the glossary
+9. **The documents, from what exists.** (Opus 5.5 · medium) `docs/design.md` is written again, under 600 lines:
+   the contract first, then how the runtime keeps it. The guide, the README, the glossary
    and `CONTRIBUTING.md` lose what went. The README says the library is the server half of effect-tea, and compares
    it with DBOS Transact and XState's durable execution too. `docs/decisions/`, `docs/premises.md` and
    `docs/rejected.md` are deleted. `docs/cluster.md` stays, as the study the step on several machines begins from.
@@ -59,9 +49,10 @@ come first, since no feature is built while more than ten bugs are open.
      imports `effect/Schema` alone, and both programs import that module. The README and `docs/design.md` still say
      that a browser imports a program's module through `./program`. Step 12 gives the browser something to import.
    - The three choices of the slice are in the README of `examples/seat`, and `docs/design.md` says none of them.
-   - The doc comment of `send` in `src/rehearse.ts`, and the sentence of `docs/design.md` on a send to an entity
-     already suspended, say that its message waits for the resumption. The machine answers `Suspended` and queues
-     nothing, as the section on suspension says, and a rehearsal of 2026-11-24 saw it. Both sentences change.
+   - Step 8 wrote its five decisions into `docs/design.md`, each beside the question of the review it answers:
+     the request, the first reply and `keep` under Messages, a defect on an inbound message under Defects, U+0000
+     under The tables, and the kinds of a migration under Schemas that change. The design written again keeps each
+     rule with its reason, and no longer names the review.
    - The table "Where it departs from effect-tea" compares with effect-tea 0.7, and the repository pins 0.12 since
      2026-12-06. The library now keeps a parent's children, declared by `child`, `childWhen` and `childById`, and
      `external` is apart from `update`. The table is written again from the guide of the pinned version, in
@@ -72,7 +63,7 @@ come first, since no feature is built while more than ten bugs are open.
     or suspended, and against a browser that still holds the schemas of the version before. Each case has a test, or
     a sentence that says why it holds. It is done when the table is in `docs/design.md` and the two bugs are
     closed.
-    - A deploy activates only the entities with an operation or a message, so a deploy that makes a stored timer an
+    - A deploy activates only the entities with an operation, so a deploy that makes a stored timer an
       operation starts it late. `docs/open-questions.md` asks it under Programs. The runtime's target of the
       histories retries the creation after each deploy, so that the histories do not check it. A rehearsal's
       `restart` and `deploy` step every entity, in `restart` of `src/rehearse.ts`, until this step decides.
@@ -80,6 +71,8 @@ come first, since no feature is built while more than ten bugs are open.
       It is what a browser that holds the schemas of the version before meets today.
     - The JSON of a key's parameter holds at most 256 bytes, which `keyBy` of `src/machine.ts` checks, since an
       index of PostgreSQL bounds a key. A kind `parameter` of `Migration` meets the same bound.
+    - Since step 8 nothing stores an inbound message, the flags or a sender, and `Migration` has five kinds. A
+      deploy that changes one of those three schemas meets no stored row, and the table says so for each.
 
 11. **The release, experimental.** (Opus 5.5 · medium) It depends on steps 9, 10 and 15, and on ten open bugs at
     most. It decides what `exports` names, writes the metadata of `package.json`, and packs the package into a

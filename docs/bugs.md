@@ -11,7 +11,7 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 - The agent that fixes a bug chooses its fix by the values of [`AGENTS.md`](../AGENTS.md), and says the choice in a
   line of the commit.
 - A bug fixed leaves this file in the commit of its fix. A bug whose piece of the library goes leaves with it.
-- A bug found is added at the end, under the next number. The next number is 125.
+- A bug found is added at the end, under the next number. The next number is 126.
 
 ## The list
 
@@ -33,3 +33,10 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
   it was not run through the runtime. The fix is step 10 of the [roadmap](roadmap.md): a kind `parameter` of
   `Migration`, or a rule that a deploy keeps a parameter's encoding while work is under way under it, which `check`
   reports.
+- **125. The test of two runtimes on one file fails where the two processes step by fewer turns.** `two runtimes on
+  one file lose no step` of `src/runtime.processes.test.ts` expects the steps to pass from one process to the other
+  more than twice. The count depends on how the host schedules the two processes. On 2026-12-06 it was 2 in two runs
+  of four on a clean checkout, under Bun 1.4.5, and the test failed, though no step was lost. The test passes or
+  fails by the host, so no `test.failing` holds it. The fix makes the two processes overlap by construction, as a
+  first process that waits for the second one's first reply before each of its sends, or asserts the count of the
+  desk alone and leaves the turns to a spike.

@@ -27,10 +27,8 @@ export type Held<T extends Types> = ReturnType<typeof heldOf<T>>
 /** What the storage of `program` holds on the client `sql`, with its schemas read once. */
 export const heldOf = <T extends Types>(program: Program<T>, sql: SqlClient.SqlClient) => {
   const state = json(program.schemas.state)
-  const inbound = json(program.schemas.inbound)
   const internal = json(program.schemas.internal)
-  const flags = json(program.schemas.flags)
-  const request = json(Machine.requestCodec(program))
+  const request = json(Machine.RequestCodec)
   const work = json(workOf(program))
   const reason = json(reasonOf(program.schemas.rejection))
   const suspended = json(Suspended)
@@ -100,17 +98,6 @@ export const heldOf = <T extends Types>(program: Program<T>, sql: SqlClient.SqlC
       : { ...written, operation: up('operation', from)(written.operation ?? null) }
   }
 
-  /**
-   * A request: only a caller's sender is the program's, and is migrated, so that a retry after a deploy that
-   * migrates the sender finds its reply, under the request as this version keys it (decisions 0048, 0059).
-   */
-  const upRequest = (from: number) => (held: Json): Json => {
-    const written = fields(held)
-    return written === null || written._tag !== 'Caller'
-      ? held
-      : { ...written, sender: up('sender', from)(written.sender ?? null) }
-  }
-
   /** The reason a reply carries, null for a bare `reject`, which no migration reads. */
   const upReason = (from: number) => (held: Json): Json => held === null ? held : up('rejection', from)(held)
 
@@ -147,11 +134,10 @@ export const heldOf = <T extends Types>(program: Program<T>, sql: SqlClient.SqlC
     name,
     version,
     dialect,
-    codecs: { state, inbound, internal, request, reason, suspended, projection },
+    codecs: { state, internal, request, reason, suspended, projection },
     upsert,
     rows,
     up,
-    upRequest,
     upReason,
     readWork,
     snapshot,

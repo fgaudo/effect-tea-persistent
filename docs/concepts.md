@@ -47,17 +47,16 @@ current one, so a late answer of a first attempt never reaches the second. [Work
 | `create` | `Created`                                                       | the entity exists; a retry of the same request is answered `Created` again                |
 |          | `AlreadyExists`                                                 | another request created an entity with that id                                            |
 |          | `Rejected`, with a reason or `null`                             | `init` rejected the flags, and nothing is stored                                          |
-|          | `Reused`                                                        | the request id created the entity with other flags, and nothing changed                   |
 | `send`   | `Accepted`                                                      | the message is applied, once, whichever retry finds the stored reply                      |
 |          | `Rejected`, with a reason or `null`                             | `update` rejected the message, and the state did not change                               |
 |          | `NotFound`                                                      | no entity has that id, and nothing is created                                             |
 |          | `Suspended`                                                     | the entity is suspended, and the request has no reply yet: retry under the same request id |
-|          | `Reused`                                                        | the request id was used for another message, and nothing of this one is applied            |
 | `read`   | the projection, or `null`                                       | what the last step that changed the state wrote                                           |
 | `resume` | `Resumed`, `StillSuspended`, `NotSuspended` or `NotFound`       | what the operator's own resumption did                                                    |
-| `discard`| `Discarded`, `NotDiscarded`, `StillSuspended`, `NotSuspended` or `NotFound` | what the operator's own discard did                                           |
 
-A reply carries no data. A caller learns what a message did by reading the projection after it.
+A reply carries no data. A caller learns what a message did by reading the projection after it. A request under a
+request id that has a stored reply is given that reply, whatever it carries. A `create` or a `send` whose flags or
+message the program dies on dies with that **defect**, and stores nothing.
 [Messages](design.md#messages) and [Defects](design.md#defects) say the rules.
 
 ## Who calls what
@@ -68,7 +67,7 @@ people:
 - **A caller**, through the **boundary**: `create`, `send`, `read` and `query` ([Reading](design.md#reading)).
 - **A reader of the outbox**, which reads the table `effecttea_outbox` with its own SQL and calls nothing of the
   handle ([Publishing what happened](design.md#publishing-what-happened)).
-- **An operator**: `suspended`, `inspect`, `resume`, `discard`, `reindex` and `expire`
+- **An operator**: `suspended`, `inspect`, `resume`, `reindex` and `expire`
   ([the operator's calls](guide/operator.md)). An operator also calls `check`, a function of the main entry and no
   call of the handle, before a deploy.
 
@@ -81,8 +80,8 @@ A test calls none of them. It calls `rehearse`, which runs the program without a
 stateDiagram-v2
   [*] --> Stored: create
   Stored --> Stored: a step
-  Stored --> Suspended: a defect
-  Suspended --> Stored: resume or discard
+  Stored --> Suspended: a defect in its own work
+  Suspended --> Stored: resume
 ```
 
 - **Created.** `create` runs `init` on the flags. An entity whose flags `init` rejects is never stored.
@@ -90,10 +89,11 @@ stateDiagram-v2
   a timer's firing, is one **step**: one transaction that locks the entity, reads it, steps it, and stores the next
   state with its reply. Then the runtime starts the work of each new key, and ends the work of each key that left
   the state. A stored timer fires once its time comes, and nothing is replayed.
-- **Suspended.** A **defect** stopped the entity. Its state stays as it was before the message, and the message
-  stays first in its mailbox. Its timers are disarmed, and its operations under way run to their end. Every caller
-  is answered `Suspended` until an operator resumes it, once a fix is deployed, or discards the message. A suspended
-  entity stays suspended across a restart.
+- **Suspended.** A **defect** in the entity's own work stopped the entity: on an operation's completion or a
+  timer's firing, in an operation, or at its activation. Its state stays as it was before the message, and the
+  message stays first in its mailbox. Its timers are disarmed, and its operations under way run to their end. Every
+  caller is answered `Suspended` until an operator resumes it, once a fix is deployed. A suspended entity stays
+  suspended across a restart. A defect on a caller's message suspends nothing: it fails that request alone.
 
 [Execution](design.md#execution) says how a step runs, and
 [what survives a crash](design.md#what-survives-a-crash) says what holds at each point where the process may die.

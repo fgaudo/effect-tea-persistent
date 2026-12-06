@@ -111,9 +111,6 @@ const confirm = ({ hold, requestId }: Command) =>
       // `Suspended` says the request has no reply yet, so the same request is sent again, as a lost one is.
       answer._tag === 'Suspended'
         ? Effect.fail(answer)
-        // The screen sends one message under each request id, so no request of the screen is another one's.
-        : answer._tag === 'Reused'
-        ? Effect.die(new Error(`the request '${requestId}' was answered Reused`))
         : Effect.void
     ),
     Effect.retry({ schedule: Schedule.spaced(pause), times: tries, while: unanswered }),

@@ -121,25 +121,26 @@ describe('ride', () => {
 
   // The ride as one would write it at first: the end holds no email, so a ride that ends while its email is sent
   // drops an operation under way, which is a defect.
-  test('a ride whose end drops the email under way is a defect', async () => {
+  test('a ride whose end drops the email under way fails the end with the defect, and is not suspended', () => {
     const forgetful: typeof ride = {
       ...ride,
       work: (state) =>
         state._tag === 'Docking' || state._tag === 'Ended' ? ride.work({ ...state, email: 'Sent' }) : ride.work(state),
     }
-    const exit = await Effect.runPromiseExit(rehearse(
+    return Effect.runPromise(rehearse(
       forgetful,
       start,
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.answer('unlock', { _tag: 'Unlocked' })
-        yield* rehearsal.send({ _tag: 'EndRequested' }, { sender: ann })
+        const exit = yield* Effect.exit(rehearsal.send({ _tag: 'EndRequested' }, { sender: ann }))
+        // The defect fails the end's request alone: the ride stores nothing of the end, and rides on.
+        expect(Exit.isFailure(exit) ? Cause.squash(exit.cause) : null).toMatchObject({
+          reason: "the step dropped the operation under 'email' before its completion",
+        })
+        expect(yield* rehearsal.suspension).toBeNull()
+        expect(yield* rehearsal.state).toMatchObject({ _tag: 'Riding', email: 'Sending' })
       }),
     ))
-    // The defect suspends the ride, as in the runtime, and the send fails with the suspension.
-    expect(Exit.isFailure(exit) ? Cause.squash(exit.cause) : null).toMatchObject({
-      _tag: 'EntitySuspended',
-      reason: { reason: "the step dropped the operation under 'email' before its completion" },
-    })
   })
 
   test('an email under way when the process dies is not sent again', () =>

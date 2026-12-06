@@ -1,10 +1,12 @@
 /**
  * The feed on the runtime: a source that gives its readings again until each is acknowledged, and meters that store
- * each reading once. A reading is acknowledged only once its meter stored its answer (decision 0272).
+ * each reading once. A reading is acknowledged only once its meter stored its answer.
  */
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { expect, test } from 'bun:test'
+import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import * as Ref from 'effect/Ref'
 import * as Schedule from 'effect/Schedule'
 import type * as Scope from 'effect/Scope'
@@ -35,7 +37,7 @@ const log = (readings: ReadonlyArray<Reading>) =>
 const options: Options = { retry: Schedule.recurs(2), keep: { millis: 60_000 } }
 
 // The meter as one would write it at first: a meter's index never goes back, so a lower index is a defect. A meter
-// replaced counts again from 0, and suspends this version.
+// replaced counts again from 0, and this version dies on its first reading.
 const first: typeof meter = {
   ...meter,
   update: (message, meta) => (state) =>
@@ -82,22 +84,19 @@ test('a reading its meter dies on is not acknowledged, and the fix applies it on
     yield* Effect.scoped(Effect.gen(function*() {
       const runtime = yield* launch()
       const meters = yield* runtime.deploy(first)
-      // The meter is answered `Suspended` at each try: it stored nothing of the reading yet.
-      expect(yield* Effect.flip(run(meters, source, options))).toMatchObject({
-        _tag: 'Unanswered',
-        answer: 'Suspended',
-        reading: { offset: 2 },
-      })
+      // The defect fails the reading's request alone: the feed dies of it, and the meter is not suspended.
+      const exit = yield* Effect.exit(run(meters, source, options))
+      expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({ reason: 'a meter never goes back' })
       expect(yield* acknowledged).toBe(1)
-      expect((yield* meters.suspended).map(({ id }) => id)).toEqual(['m-1'])
+      expect(yield* meters.suspended).toEqual([])
+      expect(yield* meters.read('m-1')).toEqual({ last: 1, kwh: 25 })
     }))
 
-    // The fix is a deploy, by a new process on the same database. The resume applies the reading the meter died on,
-    // and the feed, given it again, is answered from the stored reply.
+    // The fix is a deploy, by a new process on the same database. The source gives the reading again, and the fixed
+    // meter applies it, since the first version stored nothing of it.
     yield* Effect.scoped(Effect.gen(function*() {
       const runtime = yield* launch()
       const meters = yield* runtime.deploy(meter)
-      expect(yield* meters.resume('m-1')).toEqual({ _tag: 'Resumed' })
       yield* run(meters, source, options)
       yield* runtime.settled
       expect(yield* acknowledged).toBe(3)
@@ -105,37 +104,16 @@ test('a reading its meter dies on is not acknowledged, and the fix applies it on
     }))
   })))
 
-// A discard stores no reply for a caller's message, so the feed's next try is a new request, and the meter dies on it
-// again. To get past the reading, the feed skips it, or a fix rejects it (decision 0272).
-test('a discard alone does not get the feed past a reading its meter dies on', () =>
-  database(Effect.gen(function*() {
-    const { source, acknowledged } = yield* log(replaced)
-    const runtime = yield* launch()
-    const meters = yield* runtime.deploy(first)
-    yield* Effect.flip(run(meters, source, options))
-    expect(yield* meters.discard('m-1')).toEqual({ _tag: 'Discarded' })
-    yield* runtime.settled
-    expect(yield* Effect.flip(run(meters, source, options))).toMatchObject({
-      _tag: 'Unanswered',
-      answer: 'Suspended',
-      reading: { offset: 2 },
-    })
-    expect(yield* acknowledged).toBe(1)
-  })))
-
-// The source gave another reading under an offset it gave before. The feed stops there, and an operator decides
-// which reading is right.
-test('a reading under an offset given before to another reading stops the feed, unacknowledged', () =>
+// The request id is derived from the offset, so the source's second reading under an offset is the first one's
+// request. The source must give one reading under an offset.
+test('a reading under an offset given before to another reading is answered the first reply, and acknowledged', () =>
   database(Effect.gen(function*() {
     const runtime = yield* launch()
     const meters = yield* runtime.deploy(meter)
     const before = yield* log([{ offset: 0, meter: 'm-1', index: 10 }])
     yield* run(meters, before.source, options)
     const after = yield* log([{ offset: 0, meter: 'm-1', index: 12 }])
-    expect(yield* Effect.flip(run(meters, after.source, options))).toMatchObject({
-      _tag: 'ReusedOffset',
-      reading: { offset: 0 },
-    })
-    expect(yield* after.acknowledged).toBe(-1)
+    yield* run(meters, after.source, options)
+    expect(yield* after.acknowledged).toBe(0)
     expect(yield* meters.read('m-1')).toEqual({ last: 0, kwh: 10 })
   })))

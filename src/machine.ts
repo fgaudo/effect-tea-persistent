@@ -16,7 +16,6 @@ import {
   fits,
   keyedBytes,
   readBack,
-  requestBytes,
   type IdempotencyKey,
   idempotencyKey,
   indexesOf,
@@ -30,11 +29,9 @@ import {
   KeyCodec,
   ordered,
   type Origin,
-  originOf,
   type Program,
   reasonOf,
   type Reply,
-  type Reused,
   type Request,
   type Runner,
   runnerOf,
@@ -315,17 +312,36 @@ const admitted = <T extends Types>(program: Program<T>, state: T['state']): Held
 }
 
 /**
- * A message waiting in the mailbox: from a caller, or from the entity's own work in one incarnation. A caller's
- * message may carry `keep`, how many milliseconds its reply is kept once it is answered. Without it the reply is
- * kept for ever (decision 0125).
+ * A message waiting in the mailbox: one of the entity's own work, in one incarnation. An inbound message is never
+ * queued. The event that receives it handles it, and a suspended entity answers it `Suspended`.
  */
-export type Envelope<T extends Types> =
-  | Readonly<{ _tag: 'Inbound'; request: Request<T['sender']>; message: T['inbound']; keep?: number }>
-  | Readonly<{ _tag: 'Internal'; key: Key; incarnation: number; message: T['internal'] }>
+export type Envelope<T extends Types> = Readonly<{
+  _tag: 'Internal'
+  key: Key
+  incarnation: number
+  message: T['internal']
+}>
+
+/**
+ * An inbound message as the event that receives it handles it: under its request, from whoever sent it. A caller's
+ * may carry `keep`, how many milliseconds its reply is kept once it is answered. Without it the reply is kept for
+ * ever, and another entity's is kept while the work that asked holds.
+ */
+type Arrived<T extends Types> = Readonly<{
+  _tag: 'Inbound'
+  request: Request
+  from: Origin<T['sender']>
+  message: T['inbound']
+  keep?: number
+}>
+
+/** The message a step handles: one that arrived, or the mailbox's first. */
+type Taken<T extends Types> = Arrived<T> | Envelope<T>
 
 /**
  * Why the entity is suspended: a defect while handling the mailbox's first message, in an operation, or in
- * activating the stored state with a new program (decision 0020).
+ * activating the stored state with a new program. A defect on an inbound message suspends nothing: it fails the
+ * request alone.
  */
 export type Suspension = Readonly<{
   cause: unknown
@@ -335,93 +351,37 @@ export type Suspension = Readonly<{
     | Readonly<{ _tag: 'Activation' }>
 }>
 
-/** The replies stored under request ids: never `NotFound`, which the runtime answers for no entity. */
+/** The replies stored under requests: never `NotFound`, which the runtime answers for no entity. */
 export type StoredReply<Reason> = Exclude<Reply<Reason>, Readonly<{ _tag: 'NotFound' }>>
 
 const Address = Schema.Struct({ name: Schema.String, id: Schema.String })
 
-const requests = new WeakMap<object, Schema.Codec<Request<unknown>, Json>>()
+/** How a request is stored: a tagged value, and nothing of it is the program's, so no migration reads it. */
+export const RequestCodec = Schema.Union([
+  Schema.TaggedStruct('Caller', { id: Schema.String }),
+  Schema.TaggedStruct('Operation', {
+    entity: Address,
+    key: KeyCodec,
+    incarnation: Schema.Int,
+    name: Schema.String,
+  }),
+  Schema.TaggedStruct('Self', { id: Schema.String }),
+]) as unknown as Schema.Codec<Request, Json>
 
-/**
- * How a request is stored: a tagged value, whose caller's sender is written by the program's schema, and nothing
- * else of it is the program's (decision 0059). Kept for each schema of the sender, which is never mutated.
- */
-export const requestCodec = <T extends Types>(program: Program<T>): Schema.Codec<Request<T['sender']>, Json> => {
-  const sender = program.schemas.sender
-  let codec = requests.get(sender)
-  if (codec === undefined) {
-    codec = Schema.Union([
-      Schema.TaggedStruct('Caller', { sender, id: Schema.String }),
-      Schema.TaggedStruct('Operation', {
-        entity: Address,
-        key: KeyCodec,
-        incarnation: Schema.Int,
-        name: Schema.String,
-      }),
-      Schema.TaggedStruct('Self', { id: Schema.String }),
-    ]) as unknown as Schema.Codec<Request<unknown>, Json>
-    requests.set(sender, codec)
-  }
-  return codec as Schema.Codec<Request<T['sender']>, Json>
-}
-
-const keyed = new WeakMap<object, WeakMap<object, string>>()
+const keyed = new WeakMap<Request, string>()
 
 /**
  * What a request is deduplicated by: its JSON as text, with the fields of each object in order. Two requests are
  * the same when they encode alike, whoever built them. The text is an index of the machine's, and nothing parses
- * it back. A request that does not encode, as a caller's sender its schema refuses, is a defect. The text may be
- * past `requestBytes`, which only `requestFault` checks, so that a request a migration of the sender lengthened is
- * still compared with others.
+ * it back. Each part of a request is bounded where it enters, so the text fits a key of the storage.
  */
-export const requestKey = <T extends Types>(program: Program<T>, request: Request<T['sender']>): string => {
-  const codec = requestCodec(program)
-  let held = keyed.get(codec)
-  if (held === undefined) {
-    held = new WeakMap()
-    keyed.set(codec, held)
-  }
-  const cached = held.get(request)
+export const requestKey = (request: Request): string => {
+  const cached = keyed.get(request)
   if (cached !== undefined) return cached
-  const text = canonical(encodeOnce(codec, request, 'request'))
-  held.set(request, text)
+  const text = canonical(encode(RequestCodec, request, 'request'))
+  keyed.set(request, text)
   return text
 }
-
-/**
- * Why the storage cannot key a row by the request, or `undefined` where it can. Only a caller's request can be one,
- * since each part of an operation's is bounded where it enters. A handle and a rehearsal refuse such a request as the
- * caller's defect, before it reaches the entity. A request a migration of the sender lengthened is the program's
- * defect, found where the entity handles its message.
- */
-export const requestFault = <T extends Types>(program: Program<T>, request: Request<T['sender']>): string | undefined =>
-  fits(requestKey(program, request), requestBytes)
-    ? undefined
-    : `the request encodes to more than ${requestBytes} bytes of UTF-8, the most a database keys a row by`
-
-/**
- * What a caller's request carried, as text: the message or the flags as the program's schema encodes them, with the
- * fields of each object in order, as a request's key is written. A retry is the same request only where it carries
- * the same text, so a value whose encoding keeps the order it was built in is the same only built alike
- * (decision 0269).
- */
-export const carriedText = (json: Json): string => canonical(json)
-
-/**
- * What a caller waits for the answer of: an operation's request alone, since what it carries is not compared, and a
- * caller's request with the text of what it carried, so that a request answered `Reused` and the one whose id it
- * reused are told apart. A JSON text holds no line feed, so the two parts never run into each other (decision 0269).
- */
-const answerKey = (request: Request<unknown>, key: string, carried: () => Json): string =>
-  request._tag === 'Caller' ? `${key}\n${carriedText(carried())}` : key
-
-/** What a caller of `send` waits for the answer of, given the message it carried (decision 0269). */
-export const messageKey = <T extends Types>(program: Program<T>, request: Request<T['sender']>, message: T['inbound']) =>
-  answerKey(request, requestKey(program, request), () => encodeOnce(program.schemas.inbound, message, 'inbound message'))
-
-/** What a caller of `create` waits for the answer of, given the flags it carried (decision 0269). */
-export const creationKey = <T extends Types>(program: Program<T>, request: Request<T['sender']>, flags: T['flags']) =>
-  answerKey(request, requestKey(program, request), () => encodeOnce(program.schemas.flags, flags, 'value of the flags'))
 
 /**
  * The run of the work under a key the state holds work under. A key whose work is gone has no row, since its
@@ -460,13 +420,8 @@ export type Stored<T extends Types> = Readonly<{
    */
   incarnations: number
   mailbox: ReadonlyArray<Envelope<T>>
-  /** The request that created the entity: its retries are answered `Created` (decision 0017). */
-  creation: Request<T['sender']>
-  /**
-   * The flags the entity was created with, as the program's version writes them: a caller's retry of the creation
-   * that carries other flags is answered `Reused` (decision 0269).
-   */
-  flags: Json
+  /** The request that created the entity: its retries are answered `Created`, whatever flags they carry. */
+  creation: Request
   suspension: Suspension | null
 }>
 
@@ -485,27 +440,23 @@ export type Machine<T extends Types> = Readonly<{
 
 export type Event<T extends Types> =
   /**
-   * An inbound message arrives, under its request, with the reply stored under that request, or null for none: a
-   * runtime reads it just before the step, where no other event of the entity is applied (decision 0065). A reply
-   * past its time is none (decision 0125). One that finds the mailbox empty is handled at `at` in the same event:
-   * one transaction (decision 0074). `keep` is how long a caller's reply is kept once it is answered. `carried` is
-   * the message the stored reply's request carried, as the program's version reads it, or null for none or for an
-   * operation's request (decision 0269).
+   * An inbound message arrives, under its request and from `from`, with the reply stored under that request, or null
+   * for none: a runtime reads it just before the step, where no other event of the entity is applied. A reply past
+   * its time is none. A request with a stored reply is answered by it, whatever message it carries. Any other is
+   * handled at `at` in the same event, one transaction, and is never queued. `keep` is how long a caller's reply is
+   * kept once it is answered.
    */
   | Readonly<{
     _tag: 'Receive'
-    request: Request<T['sender']>
+    request: Request
+    from: Origin<T['sender']>
     message: T['inbound']
     reply: StoredReply<T['rejection']> | null
-    carried: Json | null
     at: DateTime.Utc
     keep?: number
   }>
-  /**
-   * A request to create the entity, which exists. Its flags do not change the entity (decision 0012), and a caller's
-   * are compared with those the entity was created with (decision 0269).
-   */
-  | Readonly<{ _tag: 'Create'; request: Request<T['sender']>; flags: T['flags'] }>
+  /** A request to create the entity, which exists. Whatever flags it carries change nothing of the entity. */
+  | Readonly<{ _tag: 'Create'; request: Request }>
   /** An operation's effect ends with its message, recorded in the mailbox. */
   | Readonly<{ _tag: 'Complete'; key: Key; incarnation: number; message: T['internal'] }>
   /** A timer's time comes, and its message is recorded in the mailbox. */
@@ -521,8 +472,6 @@ export type Event<T extends Types> =
   | Readonly<{ _tag: 'Restart' }>
   /** An operator resumes a suspended entity. A fixed program is a deploy, before the resume (decision 0064). */
   | Readonly<{ _tag: 'Resume' }>
-  /** An operator discards the inbound message a suspended entity died on, and resumes it. */
-  | Readonly<{ _tag: 'Discard' }>
 
 /**
  * An event as it is offered, before what it reads of storage and of the clock is given to it: a `Receive` with no
@@ -530,24 +479,25 @@ export type Event<T extends Types> =
  */
 export type Offered<T extends Types> =
   | Exclude<Event<T>, Readonly<{ _tag: 'Receive' }>>
-  | Omit<Extract<Event<T>, Readonly<{ _tag: 'Receive' }>>, 'reply' | 'carried' | 'at'>
+  | Omit<Extract<Event<T>, Readonly<{ _tag: 'Receive' }>>, 'reply' | 'at'>
 
 export type Output<T extends Types> =
-  /**
-   * A message's request answered, with the message it carried: a caller waits for the reply of its own request and
-   * message, so that one answered `Reused` is never given another message's reply (decision 0269).
-   */
+  /** A message's request answered: by the reply its step stored, by the one stored before it, or `Suspended`. */
   | Readonly<{
     _tag: 'Replied'
-    request: Request<T['sender']>
-    message: T['inbound']
-    reply: StoredReply<T['rejection']> | Readonly<{ _tag: 'Suspended' }> | Reused
+    request: Request
+    reply: StoredReply<T['rejection']> | Readonly<{ _tag: 'Suspended' }>
   }>
+  /**
+   * A message's request failed: its message was a defect of the program. Nothing of it is stored, the entity runs
+   * on, and whoever sent the request is given the cause, as a creation's defect is given to its creator.
+   */
+  | Readonly<{ _tag: 'Failed'; request: Request; cause: unknown }>
   /**
    * A creation's request answered: apart from a message's, since a creation and a message share request ids
    * (decisions 0017, 0050).
    */
-  | Readonly<{ _tag: 'CreationReplied'; request: Request<T['sender']>; flags: T['flags']; reply: Creation | Reused }>
+  | Readonly<{ _tag: 'CreationReplied'; request: Request; reply: Creation }>
   /** A completion, a firing or an `unknown` written to the mailbox. */
   | Readonly<{ _tag: 'Recorded'; key: Key; incarnation: number }>
   /** An internal message `update` handled. */
@@ -577,10 +527,8 @@ export type KeyRow = Readonly<{
   due: number | null
 }>
 
-/** A message queued at the end of the mailbox, encoded, with an inbound message's request (decision 0059). */
-export type EnvelopeRow =
-  | Readonly<{ _tag: 'Inbound'; message: Json; request: Json; keep: number | null }>
-  | Readonly<{ _tag: 'Internal'; message: Json; key: Key; incarnation: number }>
+/** A message queued at the end of the mailbox, encoded, with the key and the incarnation of the work that sent it. */
+export type EnvelopeRow = Readonly<{ message: Json; key: Key; incarnation: number }>
 
 /** The work of another entity that sent a request: its reply is kept while that work holds (decision 0021). */
 export type Asker = Readonly<{ name: string; id: string; key: Key; incarnation: number }>
@@ -589,7 +537,7 @@ export type Asker = Readonly<{ name: string; id: string; key: Key; incarnation: 
 export type Wait = Readonly<{ asked: Asker; name: string }>
 
 /** A request one of another entity's operations sent. */
-export type OperationRequest = Extract<Request<unknown>, Readonly<{ _tag: 'Operation' }>>
+export type OperationRequest = Extract<Request, Readonly<{ _tag: 'Operation' }>>
 
 /** Which request an operation was given an answer to: a creation, or a message. */
 export type Answered = 'Create' | 'Message'
@@ -610,8 +558,6 @@ export type Unstored<Reason = unknown> =
  */
 export type ReplyRow = Readonly<{
   request: string
-  /** The message a caller's request carried, which a retry is compared with, or null for another's (decision 0269). */
-  carried: Json | null
   tag: StoredReply<unknown>['_tag']
   reason: Json | null
   asked: Asker | null
@@ -636,8 +582,8 @@ export type Publication = Readonly<{
 export type Written = Readonly<{
   /** Whether the entity is new: its row is inserted. */
   created: boolean
-  /** The state, with the request that created the entity and its flags, when the event changed the state. */
-  entity: Readonly<{ state: Json; creation: Json; flags: Json }> | null
+  /** The state, with the request that created the entity, when the event changed the state. */
+  entity: Readonly<{ state: Json; creation: Json }> | null
   /** Why the entity is suspended, its cause rendered, or null when it is not. */
   suspension: Readonly<{ on: Suspension['on']; cause: string }> | null
   /** The keys that changed, whole. */
@@ -676,7 +622,7 @@ export type Transition<T extends Types> = Readonly<{
  */
 type Moved<T extends Types> =
   & Omit<Transition<T>, 'written'>
-  & Readonly<{ handled?: Envelope<T>; answered?: StoredReply<T['rejection']>; at?: DateTime.Utc }>
+  & Readonly<{ handled?: Taken<T>; answered?: StoredReply<T['rejection']>; at?: DateTime.Utc }>
 
 /**
  * Whether the work under `key` in `incarnation` is stored, and not yet done. Once it is not, it never is again, and
@@ -802,9 +748,7 @@ export const isSame = <T extends Types>(
 ) => next !== undefined && encodeWork(program, key, previous).text === encodeWork(program, key, next).text
 
 const isQueued = <T extends Types>(stored: Stored<T>, key: Key, incarnation: number) =>
-  stored.mailbox.some((envelope) =>
-    envelope._tag === 'Internal' && keyText(envelope.key) === keyText(key) && envelope.incarnation === incarnation
-  )
+  stored.mailbox.some((envelope) => keyText(envelope.key) === keyText(key) && envelope.incarnation === incarnation)
 
 /** Starts the work under `key`, held in `stored` with how it is delivered. */
 const startWork = <T extends Types>(
@@ -912,10 +856,7 @@ export type Start<T extends Types> =
    * either (decision 0182).
    */
   | Readonly<{ _tag: 'Rejected'; reply: Readonly<{ _tag: 'Rejected'; reason: T['rejection'] | null }> }>
-  /**
-   * The flags or the request do not encode, or `init`, `work`, `project` or an index died on the first state:
-   * nothing is stored.
-   */
+  /** The flags do not encode, or `init`, `work`, `project` or an index died on the first state: nothing is stored. */
   | Readonly<{ _tag: 'Defect'; cause: unknown }>
 
 /**
@@ -927,16 +868,14 @@ export const start = <T extends Types>(
   id: string,
   flags: T['flags'],
   at: DateTime.Utc,
-  request: Request<T['sender']>,
+  request: Request,
 ): Start<T> => {
   let state: T['state']
   let work: Held<T>
-  let written: Json
   try {
     // `init` is given the flags its schema takes, and no others: flags that do not encode are a defect, and
-    // nothing is stored (decision 0049). The request is stored with the entity, and encodes too.
-    written = encodeOnce(program.schemas.flags, flags, 'value of the flags')
-    encodeOnce(requestCodec(program), request, 'request')
+    // nothing is stored (decision 0049).
+    encodeOnce(program.schemas.flags, flags, 'value of the flags')
     const first = byProgram(() => program.init(flags, at))
     if (isRejected(first)) {
       // The reason reaches the creator as a message's does, and on Cluster as text: one that does not encode is a
@@ -956,12 +895,11 @@ export const start = <T extends Types>(
     ...renew(program, { keys: {}, incarnations: 0 }, {}, work),
     mailbox: [],
     creation: request,
-    flags: written,
     suspension: null,
   }
   const created: Machine<T> = { stored, running: {} }
   const { machine, outputs } = activate(program, created, created, false)
-  const reply: Output<T> = { _tag: 'CreationReplied', request, flags, reply: { _tag: 'Created' } }
+  const reply: Output<T> = { _tag: 'CreationReplied', request, reply: { _tag: 'Created' } }
   // A new entity always writes its row.
   const writing = writes(program, null, machine.stored, null, null)
   if (writing === null) throw new Error(`the creation of '${program.name}' '${id}' writes nothing`)
@@ -969,9 +907,8 @@ export const start = <T extends Types>(
 }
 
 /**
- * Suspends the entity, and answers `Suspended` to every caller whose message waits in the mailbox: it has no reply
- * yet, and gets one by retrying once the entity is resumed (decision 0023). The timers leave what runs, and the
- * operations stay: each runs to its end, and its completion is recorded behind the message (decision 0113).
+ * Suspends the entity. The timers leave what runs, and the operations stay: each runs to its end, and its completion
+ * is recorded behind the message (decision 0113). No caller waits in the mailbox, which holds no inbound message.
  */
 const suspend = <T extends Types>(machine: Machine<T>, suspension: Suspension): Moved<T> => ({
   machine: {
@@ -979,54 +916,30 @@ const suspend = <T extends Types>(machine: Machine<T>, suspension: Suspension): 
     stored: { ...machine.stored, suspension },
     running: Records.filter(machine.running, (held) => held.kind === 'Operation'),
   },
-  outputs: [
-    { _tag: 'Suspended', cause: suspension.cause },
-    ...machine.stored.mailbox.flatMap((envelope): ReadonlyArray<Output<T>> =>
-      envelope._tag === 'Inbound'
-        ? [{ _tag: 'Replied', request: envelope.request, message: envelope.message, reply: { _tag: 'Suspended' } }]
-        : []
-    ),
-  ],
+  outputs: [{ _tag: 'Suspended', cause: suspension.cause }],
 })
 
+/**
+ * An inbound message arrives. A request with a stored reply is answered by it, whatever it carries, and a suspended
+ * entity gives the stored reply too. A suspended entity has no reply for any other request, and queues nothing: its
+ * sender asks again once the entity is resumed. Any other request is handled at once, ahead of what the mailbox
+ * holds, which a runtime handles to its end in each transaction.
+ */
 const receive = <T extends Types>(
   program: Program<T>,
   machine: Machine<T>,
   event: Extract<Event<T>, { _tag: 'Receive' }>,
 ): Moved<T> => {
-  const { stored } = machine
-  const { request, reply, message } = event
-  // A caller's request that carries another message than the request under its sender and id is answered `Reused`,
-  // and nothing of it is applied or stored. An operation's is a retry whatever it carries (decision 0269).
-  const reused: Moved<T> = { machine, outputs: [{ _tag: 'Replied', request, message, reply: { _tag: 'Reused' } }] }
-  const carries = () => carriedText(encodeOnce(program.schemas.inbound, message, 'inbound message'))
-  // A stored reply is read from storage: a suspended entity gives it too.
-  if (reply !== null) {
-    if (request._tag === 'Caller' && event.carried !== null && carriedText(event.carried) !== carries()) return reused
-    return { machine, outputs: [{ _tag: 'Replied', request, message, reply }] }
+  const { request, reply, message, from } = event
+  if (reply !== null) return { machine, outputs: [{ _tag: 'Replied', request, reply }] }
+  if (machine.stored.suspension !== null) {
+    return { machine, outputs: [{ _tag: 'Replied', request, reply: { _tag: 'Suspended' } }] }
   }
-  // A retry of a message still in the mailbox waits for its reply, and one that carries another message is
-  // answered at once, the entity suspended or not.
-  const key = requestKey(program, request)
-  const waiting = stored.mailbox.find((envelope) =>
-    envelope._tag === 'Inbound' && requestKey(program, envelope.request) === key
-  )
-  if (
-    waiting?._tag === 'Inbound' && request._tag === 'Caller' &&
-    carriedText(encodeOnce(program.schemas.inbound, waiting.message, 'inbound message')) !== carries()
-  ) return reused
-  // Queued or not, a message has no reply yet: its caller retries once the entity is resumed (decision 0023).
-  if (stored.suspension !== null) {
-    return { machine, outputs: [{ _tag: 'Replied', request, message, reply: { _tag: 'Suspended' } }] }
-  }
-  if (waiting !== undefined) return { machine, outputs: [] }
   // Only a caller's reply has a time: another entity's is kept while the work that asked holds (decision 0021).
-  const envelope: Envelope<T> = event.keep === undefined || request._tag !== 'Caller'
-    ? { _tag: 'Inbound', request, message: event.message }
-    : { _tag: 'Inbound', request, message: event.message, keep: event.keep }
-  const queued: Machine<T> = { ...machine, stored: { ...stored, mailbox: [...stored.mailbox, envelope] } }
-  // Nothing is ahead of it: it is handled as it arrives, and never written to the mailbox (decision 0074).
-  return stored.mailbox.length === 0 ? handle(program, queued, event.at) : { machine: queued, outputs: [] }
+  const arrived: Arrived<T> = event.keep === undefined || request._tag !== 'Caller'
+    ? { _tag: 'Inbound', request, from, message }
+    : { _tag: 'Inbound', request, from, message, keep: event.keep }
+  return take(program, machine, machine.stored.mailbox, arrived, event.at)
 }
 
 /**
@@ -1069,34 +982,47 @@ const record = <T extends Types>(
 
 /**
  * One step: the mailbox's first message, given to `update`. An internal message whose work is not under way in
- * its incarnation is dropped. The step is checked before it is stored, and a defect suspends the entity, with
- * the state and the mailbox as they were.
+ * its incarnation is dropped.
  */
 const handle = <T extends Types>(program: Program<T>, machine: Machine<T>, at: DateTime.Utc): Moved<T> => {
   const { stored } = machine
   const [head, ...rest] = stored.mailbox
   if (stored.suspension !== null || head === undefined) return { machine, outputs: [] }
-  try {
-    if (head._tag === 'Internal' && !holds(stored, head.key, head.incarnation)) {
-      return {
-        machine: { ...machine, stored: { ...stored, mailbox: rest } },
-        outputs: [{ _tag: 'Dropped', key: head.key, incarnation: head.incarnation }],
-      }
+  if (!holds(stored, head.key, head.incarnation)) {
+    return {
+      machine: { ...machine, stored: { ...stored, mailbox: rest } },
+      outputs: [{ _tag: 'Dropped', key: head.key, incarnation: head.incarnation }],
     }
-    // A migration of the sender may lengthen a caller's request after it entered, and its reply would be keyed by it.
-    const fault = head._tag === 'Inbound' ? requestFault(program, head.request) : undefined
-    if (fault !== undefined) broken(fault)
-    const from: Origin<T['sender']> = head._tag === 'Inbound' ? originOf(head.request) : { _tag: 'Self' }
-    const result = byProgram(() => program.update(head.message, { at, from })(stored.state))
+  }
+  return take(program, machine, rest, head, at)
+}
+
+/**
+ * Gives `taken` to `update`, and leaves the mailbox as `mailbox`. The step is checked before it is stored. A defect
+ * on an internal message suspends the entity, with the state and the mailbox as they were, since the work that sent
+ * the message is stored and would send it again. A defect on an inbound message fails its request alone: nothing is
+ * stored, the entity runs on, and whoever sent the request is given the cause.
+ */
+const take = <T extends Types>(
+  program: Program<T>,
+  machine: Machine<T>,
+  mailbox: ReadonlyArray<Envelope<T>>,
+  taken: Taken<T>,
+  at: DateTime.Utc,
+): Moved<T> => {
+  const { stored } = machine
+  try {
+    const from: Origin<T['sender']> = taken._tag === 'Inbound' ? taken.from : { _tag: 'Self' }
+    const result = byProgram(() => program.update(taken.message, { at, from })(stored.state))
     if (isRejected(result)) {
-      if (head._tag === 'Internal') {
-        return broken(`update rejected the message of the work under '${shownKey(head.key)}'`)
+      if (taken._tag === 'Internal') {
+        return broken(`update rejected the message of the work under '${shownKey(taken.key)}'`)
       }
       const reply = { _tag: 'Rejected', reason: replied(program.schemas.rejection, reasonOf(result)) } as const
       return {
-        machine: { ...machine, stored: { ...stored, mailbox: rest } },
-        outputs: [{ _tag: 'Replied', request: head.request, message: head.message, reply }],
-        handled: head,
+        machine,
+        outputs: [{ _tag: 'Replied', request: taken.request, reply }],
+        handled: taken,
         answered: reply,
         at,
       }
@@ -1106,12 +1032,12 @@ const handle = <T extends Types>(program: Program<T>, machine: Machine<T>, at: D
 
     // The work whose message is handled is done: its key counts as gone (decision 0008).
     const previous: Record<string, Keyed<T>> = { ...workOf(stored) }
-    if (head._tag === 'Internal') delete previous[keyText(head.key)]
+    if (taken._tag === 'Internal') delete previous[keyText(taken.key)]
 
     const { keys, incarnations } = renew(program, stored, previous, after)
     const running = { ...machine.running }
-    const outputs: Array<Output<T>> = head._tag === 'Internal'
-      ? [{ _tag: 'Delivered', key: head.key, incarnation: head.incarnation }]
+    const outputs: Array<Output<T>> = taken._tag === 'Internal'
+      ? [{ _tag: 'Delivered', key: taken.key, incarnation: taken.incarnation }]
       : []
     for (const [text, { key, work }] of Object.entries(previous)) {
       if (isSame(program, key, work, after[text]?.work)) continue
@@ -1138,19 +1064,21 @@ const handle = <T extends Types>(program: Program<T>, machine: Machine<T>, at: D
       running[text] = { kind: kindOf(work), incarnation }
       outputs.push(startWork({ ...stored, keys, incarnations }, key, incarnation, work))
     }
-    if (head._tag === 'Inbound') {
-      outputs.unshift({ _tag: 'Replied', request: head.request, message: head.message, reply: { _tag: 'Accepted' } })
+    if (taken._tag === 'Inbound') {
+      outputs.unshift({ _tag: 'Replied', request: taken.request, reply: { _tag: 'Accepted' } })
     }
     return {
-      machine: { ...machine, stored: { ...stored, state, keys, incarnations, mailbox: rest }, running },
+      machine: { ...machine, stored: { ...stored, state, keys, incarnations, mailbox }, running },
       outputs,
-      handled: head,
-      ...(head._tag === 'Inbound' ? { answered: { _tag: 'Accepted' } as const, at } : {}),
+      handled: taken,
+      ...(taken._tag === 'Inbound' ? { answered: { _tag: 'Accepted' } as const, at } : {}),
     }
   } catch (thrown) {
-    return suspend(machine, { cause: defectOf(thrown), on: { _tag: 'Message' } })
+    const cause = defectOf(thrown)
+    return taken._tag === 'Inbound'
+      ? { machine, outputs: [{ _tag: 'Failed', request: taken.request, cause }] }
+      : suspend(machine, { cause, on: { _tag: 'Message' } })
   }
-
 }
 
 /**
@@ -1161,31 +1089,6 @@ const handle = <T extends Types>(program: Program<T>, machine: Machine<T>, at: D
 const resume = <T extends Types>(program: Program<T>, machine: Machine<T>): Moved<T> => {
   if (machine.stored.suspension === null) return { machine, outputs: [] }
   return activate(program, machine, { ...machine, stored: { ...machine.stored, suspension: null } }, true)
-}
-
-/**
- * Drops the inbound message a suspended entity died on, and resumes it (decision 0014). A caller's message stores
- * no reply, and the caller's retry is a new message. A message an operation sent stores a rejection with no reason,
- * since the operation sends the same request again at the resumption, and would otherwise apply it again
- * (decision 0260). A discard that leaves the entity suspended keeps its message, and stores nothing. An internal
- * message is not discarded: the state before it still holds its work, so an operation would run again under
- * another idempotency key, and a timer whose time has passed would fire again at once. Only a program that handles
- * it gets the entity past it (decisions 0041, 0044).
- */
-const discard = <T extends Types>(program: Program<T>, machine: Machine<T>): Moved<T> => {
-  const { stored } = machine
-  const [head, ...rest] = stored.mailbox
-  if (stored.suspension?.on._tag !== 'Message' || head?._tag !== 'Inbound') return { machine, outputs: [] }
-  const moved = activate(program, machine, { ...machine, stored: { ...stored, mailbox: rest, suspension: null } }, true)
-  if (head.request._tag !== 'Operation' || moved.machine.stored.suspension !== null) return moved
-  const reply = { _tag: 'Rejected', reason: null } as const
-  return {
-    ...moved,
-    outputs: [{ _tag: 'Replied', request: head.request, message: head.message, reply }, ...moved.outputs],
-    // No time: a reply to an operation is kept while the work that asked holds, and goes with it (decision 0021).
-    handled: head,
-    answered: reply,
-  }
 }
 
 /**
@@ -1213,26 +1116,17 @@ export const render = (cause: unknown): string =>
  */
 export const programCause = (thrown: unknown): string => render(defectOf(thrown))
 
-const envelopeRow = <T extends Types>(program: Program<T>, envelope: Envelope<T>): EnvelopeRow =>
-  envelope._tag === 'Inbound'
-    ? {
-      _tag: 'Inbound',
-      message: encodeOnce(program.schemas.inbound, envelope.message, 'inbound message'),
-      request: encodeOnce(requestCodec(program), envelope.request, 'request'),
-      keep: envelope.keep ?? null,
-    }
-    : {
-      _tag: 'Internal',
-      message: encodeOnce(program.schemas.internal, envelope.message, 'internal message'),
-      key: envelope.key,
-      incarnation: envelope.incarnation,
-    }
+const envelopeRow = <T extends Types>(program: Program<T>, envelope: Envelope<T>): EnvelopeRow => ({
+  message: encodeOnce(program.schemas.internal, envelope.message, 'internal message'),
+  key: envelope.key,
+  incarnation: envelope.incarnation,
+})
 
 /**
  * The work of another entity that sent a request, read off the request: an operation's is its run's, with its
  * entity, key and incarnation (decisions 0021, 0059). Null for any other request.
  */
-const askerOf = <Sender>(request: Request<Sender>): Asker | null =>
+const askerOf = (request: Request): Asker | null =>
   request._tag === 'Operation'
     ? { name: request.entity.name, id: request.entity.id, key: request.key, incarnation: request.incarnation }
     : null
@@ -1247,7 +1141,7 @@ export const writes = <T extends Types>(
   program: Program<T>,
   before: Stored<T> | null,
   after: Stored<T>,
-  handled: Envelope<T> | null,
+  handled: Taken<T> | null,
   answered: StoredReply<T['rejection']> | null,
   at: DateTime.Utc | null = null,
   waits: ReadonlyArray<Wait> = [],
@@ -1271,18 +1165,17 @@ export const writes = <T extends Types>(
   const was = before?.mailbox ?? []
   const left = was.length > 0 && after.mailbox[0] !== was[0] ? 1 : 0
   const queued = after.mailbox.slice(was.length - left).map((envelope) => envelopeRow(program, envelope))
-  // The machine stores a reply only for the inbound message it handles.
-  const replies: ReadonlyArray<ReplyRow> = answered === null || handled?._tag !== 'Inbound' ? [] : [{
-    request: requestKey(program, handled.request),
-    carried: handled.request._tag === 'Caller'
-      ? encodeOnce(program.schemas.inbound, handled.message, 'inbound message')
-      : null,
+  // The machine stores a reply only for the inbound message it handles. A reply kept for no time is one no retry
+  // reads, since a reply is read before its time alone, so it is not written.
+  const stores = answered !== null && handled?._tag === 'Inbound' && handled.keep !== 0
+  const replies: ReadonlyArray<ReplyRow> = !stores ? [] : [{
+    request: requestKey(handled.request),
     tag: answered._tag,
     reason: answered._tag === 'Rejected' && answered.reason !== null
       ? encodeOnce(program.schemas.rejection, answered.reason, 'reason of the rejection')
       : null,
     asked: askerOf(handled.request),
-    // Counted from the step that answers, so a message that waited in the mailbox loses none of its time.
+    // Counted from the step that answers.
     until: handled.keep === undefined || at === null ? null : DateTime.toEpochMillis(at) + handled.keep,
   }]
   const ended: Array<Readonly<{ key: Key; incarnation: number }>> = []
@@ -1300,7 +1193,11 @@ export const writes = <T extends Types>(
     }
     published = {
       kind: handled === null ? 'Creation' : handled._tag,
-      message: handled === null ? null : envelopeRow(program, handled).message,
+      message: handled === null
+        ? null
+        : handled._tag === 'Inbound'
+        ? encodeOnce(program.schemas.inbound, handled.message, 'inbound message')
+        : envelopeRow(program, handled).message,
       projection: row.projection,
     }
   }
@@ -1315,8 +1212,7 @@ export const writes = <T extends Types>(
     entity: changed
       ? {
         state: encodeOnce(program.schemas.state, after.state, 'state'),
-        creation: encodeOnce(requestCodec(program), after.creation, 'request'),
-        flags: after.flags,
+        creation: encodeOnce(RequestCodec, after.creation, 'request'),
       }
       : null,
     suspension: after.suspension === null
@@ -1345,7 +1241,8 @@ export const step = <T extends Types>(program: Program<T>, machine: Machine<T>, 
   const waits = waitsOf(moved.outputs)
   return {
     ...moved,
-    written: moved.machine.stored === machine.stored && waits.length === 0
+    // A rejection leaves what is stored as it was, and still stores its reply.
+    written: moved.machine.stored === machine.stored && waits.length === 0 && answered === null
       ? null
       : writes(program, machine.stored, moved.machine.stored, handled, answered, at, waits),
   }
@@ -1367,19 +1264,13 @@ const move = <T extends Types>(program: Program<T>, machine: Machine<T>, event: 
     case 'Receive':
       return receive(program, machine, event)
     case 'Create': {
-      // Read from storage, as a stored reply: a suspended entity answers it too.
-      // A caller's retry that carries other flags than the creation is answered `Reused`. An operation's is a retry
-      // whatever it carries (decision 0269).
-      const { request, flags } = event
-      const { stored } = machine
-      const same = requestKey(program, request) === requestKey(program, stored.creation)
-      const reply: Creation | Reused = !same
-        ? { _tag: 'AlreadyExists' }
-        : request._tag === 'Caller' &&
-            carriedText(encodeOnce(program.schemas.flags, flags, 'value of the flags')) !== carriedText(stored.flags)
-        ? { _tag: 'Reused' }
-        : { _tag: 'Created' }
-      return { machine, outputs: [{ _tag: 'CreationReplied', request, flags, reply }] }
+      // Read from storage, as a stored reply: a suspended entity answers it too. The request that created the entity
+      // is answered `Created` again, whatever flags it carries now.
+      const { request } = event
+      const reply: Creation = requestKey(request) === requestKey(machine.stored.creation)
+        ? { _tag: 'Created' }
+        : { _tag: 'AlreadyExists' }
+      return { machine, outputs: [{ _tag: 'CreationReplied', request, reply }] }
     }
     case 'Complete':
       return record(program, machine, 'Operation', event.key, event.incarnation, () => event.message)
@@ -1403,7 +1294,5 @@ const move = <T extends Types>(program: Program<T>, machine: Machine<T>, event: 
     }
     case 'Resume':
       return resume(program, machine)
-    case 'Discard':
-      return discard(program, machine)
   }
 }

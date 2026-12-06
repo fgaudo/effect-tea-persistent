@@ -28,7 +28,6 @@ import {
   program as declare,
   reference,
   rejectWith,
-  requestBytes,
   type Runner,
   send,
   timer,
@@ -415,21 +414,6 @@ describe("a rehearsal's request ids", () => {
       }),
     )))
 
-  // A caller's request holds the sender, which the program's schema need not bound, so a request past the bound of
-  // the storage is the caller's defect.
-  test('fails a send whose request is past the bound of a request', () =>
-    Effect.runPromise(rehearse(
-      door,
-      opened,
-      Effect.fnUntraced(function*(rehearsal) {
-        const far = { _tag: 'Turnstile', id: 'n'.repeat(requestBytes) } as const
-        const exit = yield* Effect.exit(rehearsal.send(entered, { sender: far }))
-        const cause = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
-        expect(cause instanceof InvariantDefect && cause.reason)
-          .toBe(`the request encodes to more than ${requestBytes} bytes of UTF-8, the most a database keys a row by`)
-      }),
-    )))
-
   test('answers a retry with the rejection stored, once the state would accept the message', () =>
     Effect.runPromise(rehearse(
       door,
@@ -459,15 +443,31 @@ describe("a rehearsal's request ids", () => {
       }),
     )))
 
-  // A request id is its sender's (decision 0048).
-  test('applies the same request id of two senders as two requests', () =>
+  // The boundary makes a request id unique among the callers of an entity, so a request is its id alone, and the
+  // first reply answers whatever a later send under it carries.
+  test('answers a send under a used request id with the first reply, whatever message or sender it carries', () =>
     Effect.runPromise(rehearse(
       door,
       opened,
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.send({ _tag: 'Opened' }, { sender: north })
-        yield* rehearsal.send(entered, { sender: north, requestId: 'entry-1' })
-        yield* rehearsal.send(entered, { sender: south, requestId: 'entry-1' })
+        expect(yield* rehearsal.send(entered, { sender: north, requestId: 'entry-1' })).toEqual({ _tag: 'Accepted' })
+        expect(yield* rehearsal.send(entered, { sender: south, requestId: 'entry-1' })).toEqual({ _tag: 'Accepted' })
+        expect(yield* rehearsal.send({ _tag: 'Opened' }, { sender: north, requestId: 'entry-1' }))
+          .toEqual({ _tag: 'Accepted' })
+        expect(yield* rehearsal.projection).toEqual({ entries: 1 })
+      }),
+    )))
+
+  // A reply kept for no time could never be read, so a send without a request id stores none.
+  test('applies two sends of one message without a request id, each as a new request', () =>
+    Effect.runPromise(rehearse(
+      door,
+      opened,
+      Effect.fnUntraced(function*(rehearsal) {
+        yield* rehearsal.send({ _tag: 'Opened' }, { sender: north })
+        expect(yield* rehearsal.send(entered, { sender: north })).toEqual({ _tag: 'Accepted' })
+        expect(yield* rehearsal.send(entered, { sender: north })).toEqual({ _tag: 'Accepted' })
         expect(yield* rehearsal.projection).toEqual({ entries: 2 })
       }),
     )))
@@ -513,21 +513,73 @@ describe("a rehearsal's request ids", () => {
         expect(yield* member.projection).toEqual({ entries: 1 })
       }),
     )))
+})
 
-  // The request's key encodes the sender too, so the sender is checked before it, as the caller's (decision 0040).
-  test('fails a send whose sender does not encode as the caller\'s defect, with a request id or without', async () => {
-    for (const request of [undefined, { requestId: 'entry-1' }]) {
-      const exit = await Effect.runPromiseExit(rehearse(
-        door,
-        opened,
-        Effect.fnUntraced(function*(rehearsal) {
-          yield* rehearsal.send(entered, { sender: { _tag: 'Turnstile', id: 7 } as unknown as typeof north, ...request })
-        }),
-      ))
-      const cause = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
-      expect(cause instanceof InvariantDefect && cause.reason).toStartWith('the sender does not encode')
-    }
+// A meter counts pings, and rings a bell an hour after it starts. The poison is a message `update` dies on.
+describe("a defect on a caller's message", () => {
+  const poison = new Error('the poison')
+  const Rang = Schema.TaggedStruct('Rang', {})
+  const meter = declare({
+    state: Schema.Struct({ count: Schema.Int, rang: Schema.Boolean }),
+    flags: Schema.Null,
+    inbound: Schema.Union([Schema.TaggedStruct('Ping', {}), Schema.TaggedStruct('Poison', {})]),
+    internal: Rang,
+    operation: Schema.Never,
+    rejection: Schema.Never,
+    projection: Schema.Int,
+  })({
+    name: 'Meter',
+    keys: ['bell'],
+    init: () => ({ count: 0, rang: false }),
+    update: (message) => (state) => {
+      if (message._tag === 'Poison') throw poison
+      return message._tag === 'Ping' ? { ...state, count: state.count + 1 } : { ...state, rang: true }
+    },
+    work: (state) => state.rang ? {} : { bell: timer(DateTime.add(placedAt, { hours: 1 }), { _tag: 'Rang' } as const) },
+    operations: {},
+    project: (state) => state.count,
+    indexes: {},
   })
+  // A new version whose `update` dies on the bell: its firing suspends the entity.
+  const deaf: typeof meter = {
+    ...meter,
+    update: (message, meta) => (state) =>
+      message._tag === 'Rang' ? defect('the bell breaks') : meter.update(message, meta)(state),
+  }
+  const ping = { _tag: 'Ping' } as const
+
+  test('fails the send with the defect itself, suspends nothing and stores nothing, and the entity goes on', () =>
+    Effect.runPromise(rehearse(meter, { at: placedAt }, Effect.fnUntraced(function*(rehearsal) {
+      const bell = yield* rehearsal.pending('bell')
+      const exit = yield* Effect.exit(rehearsal.send({ _tag: 'Poison' }, { requestId: 'p' }))
+      expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBe(poison)
+      expect(yield* rehearsal.suspension).toBeNull()
+      expect(yield* rehearsal.state).toEqual({ count: 0, rang: false })
+      // No reply was stored under the request, so a retry under its id is applied.
+      expect(yield* rehearsal.send(ping, { requestId: 'p' })).toEqual(accepted)
+      expect(yield* rehearsal.send(ping)).toEqual(accepted)
+      expect(yield* rehearsal.fire(bell)).toBe('Delivered')
+      expect(yield* rehearsal.state).toEqual({ count: 2, rang: true })
+    }))))
+
+  test('fails a send to a suspended entity with EntitySuspended, and the resumption applies nothing of it', () =>
+    Effect.runPromise(rehearse(deaf, { at: placedAt }, Effect.fnUntraced(function*(rehearsal) {
+      const fired = yield* Effect.exit(rehearsal.advance('1 hour'))
+      expect(Exit.isFailure(fired) && Cause.squash(fired.cause)).toBeInstanceOf(EntitySuspended)
+      expect(yield* rehearsal.suspension).toMatchObject({ on: { _tag: 'Message' } })
+      const sent = yield* Effect.exit(rehearsal.send(ping))
+      expect(Exit.isFailure(sent) && Cause.squash(sent.cause)).toBeInstanceOf(EntitySuspended)
+      yield* rehearsal.deploy(meter)
+      expect(yield* rehearsal.resume).toEqual({ _tag: 'Resumed' })
+      expect(yield* rehearsal.suspension).toBeNull()
+      expect(yield* rehearsal.state).toEqual({ count: 0, rang: true })
+    }))))
+
+  test('leaves a rehearsal no discard, since no message of a caller waits', () =>
+    Effect.runPromise(rehearse(meter, { at: placedAt }, Effect.fnUntraced(function*(rehearsal) {
+      // @ts-expect-error a rehearsal has no `discard`
+      expect(rehearsal.discard).toBeUndefined()
+    }))))
 })
 
 describe('a world', () => {
@@ -1280,9 +1332,8 @@ describe('time that passes', () => {
   })
 })
 
-// A program that leaves its sender out keys every caller's request under one sender, `null`, so two callers that
-// choose one request id share it. A request carries its message, so a second message under the id is told
-// `Reused`, and the same message is a retry (decision 0269).
+// A program that leaves its sender out takes requests as any program does: a request is its request id, and a second
+// send under the id is answered the first reply, whatever message it carries.
 describe('a program with no sender', () => {
   const counter = declare({
     state: Schema.Struct({ total: Schema.Int }),
@@ -1302,10 +1353,10 @@ describe('a program with no sender', () => {
     project: (state) => state,
     indexes: {},
   })
-  test('answers Reused to another message under a request id a first message used, and applies it not', () =>
+  test('answers another message under a used request id with the first reply, and applies it not', () =>
     Effect.runPromise(rehearse(counter, { at: placedAt }, Effect.fnUntraced(function*(rehearsal) {
       expect(yield* rehearsal.send({ _tag: 'Add', n: 1 }, { requestId: 'r' })).toEqual({ _tag: 'Accepted' })
-      expect(yield* rehearsal.send({ _tag: 'Add', n: 5 }, { requestId: 'r' })).toEqual({ _tag: 'Reused' })
+      expect(yield* rehearsal.send({ _tag: 'Add', n: 5 }, { requestId: 'r' })).toEqual({ _tag: 'Accepted' })
       expect(yield* rehearsal.state).toEqual({ total: 1 })
     }))))
 
@@ -1664,8 +1715,8 @@ describe("the order of two entities' timers due at one time", () => {
     const breaking: Program<Order> = {
       ...order,
       update: (message, meta) => (state) =>
-        message._tag === 'CancelRequested' && state.order.totalInCents === 13
-          ? defect('the cancellation of the broken order')
+        message._tag === 'PaymentDeadlinePassed' && state.order.totalInCents === 13
+          ? defect('the deadline of the broken order')
           : order.update(message, meta)(state),
     }
     const broken = { order: { customer: 'ada', totalInCents: 13 } }
@@ -1683,22 +1734,24 @@ describe("the order of two entities' timers due at one time", () => {
         yield* sound.send({ _tag: 'ShipmentReported', tracking: 't-1' }, { sender: { _tag: 'Warehouse' } })
         const before = yield* sound.state
         read.push(before._tag === 'Shipped' ? before.email : before._tag)
-        read.push((yield* Effect.exit(created['broken']!.send({ _tag: 'CancelRequested' }, { sender: ada })))._tag)
+        read.push((yield* Effect.exit(world.advance({ minutes: 40 })))._tag)
+        read.push((yield* created['broken']!.suspension)?.on._tag)
         read.push((yield* Effect.exit(world.restart))._tag)
+        read.push((yield* created['broken']!.suspension)?.on._tag)
         const after = yield* sound.state
         read.push(after._tag === 'Shipped' ? after.email : after._tag)
       })))
       return { read, exit: exit._tag }
     }
     expect({ brokenFirst: await run(true), soundFirst: await run(false) }).toEqual({
-      brokenFirst: { read: ['Sending', 'Failure', 'Success', 'Unsure'], exit: 'Success' },
-      soundFirst: { read: ['Sending', 'Failure', 'Success', 'Unsure'], exit: 'Success' },
+      brokenFirst: { read: ['Sending', 'Failure', 'Message', 'Success', 'Message', 'Unsure'], exit: 'Success' },
+      soundFirst: { read: ['Sending', 'Failure', 'Message', 'Success', 'Message', 'Unsure'], exit: 'Success' },
     })
   })
 
-  // A run whose receiver's defect is caught leaves the sender's operation under way, as the runtime leaves an
-  // operation answered `Suspended` waiting for the receiver's resumption. The order of entities shows nowhere.
-  test('a run whose receiver defects, caught, leaves its operation under way', async () => {
+  // A receiver's defect on a message fails the request alone, and the sender's run dies of it: a runner that dies
+  // suspends its own entity, as in the runtime. The order of entities shows nowhere.
+  test('a run whose receiver defects on its message suspends the sender, and not the receiver', async () => {
     type Inventory = typeof inventory extends Program<infer T> ? T : never
     const breaking: Program<Inventory> = {
       ...inventory,
@@ -1711,11 +1764,37 @@ describe("the order of two entities' timers due at one time", () => {
     const exit = await Effect.runPromiseExit(rehearse.together(placedAt, Effect.fnUntraced(function*(world: World) {
       const seats = yield* world.create(breaking, 'concert-1', { capacity: 4 })
       const held = yield* world.create(booking, 'booking-1', { customer: 'ada', event: 'concert-1', seats: 2 })
-      read.push((yield* Effect.exit(held.run('hold')))._tag)
-      read.push((yield* held.state)._tag, (yield* held.underWay('hold')) !== null)
-      read.push((yield* Effect.exit(seats.state))._tag)
+      const ran = yield* Effect.exit(held.run('hold'))
+      const failed = Exit.isFailure(ran) ? Cause.squash(ran.cause) : null
+      read.push(failed instanceof EntitySuspended ? failed.entity : failed)
+      const reason = failed instanceof EntitySuspended ? failed.reason : null
+      read.push(reason instanceof InvariantDefect ? reason.reason : reason)
+      read.push((yield* held.suspension)?.on._tag, yield* seats.suspension, (yield* seats.state).held)
     })))
-    expect({ read, exit: exit._tag }).toEqual({ read: ['Failure', 'Holding', true, 'Success'], exit: 'Success' })
+    expect({ read, exit: exit._tag }).toEqual({
+      read: [{ name: 'Booking', id: 'booking-1' }, 'the hold of the broken inventory', 'Operation', null, {}],
+      exit: 'Success',
+    })
+  })
+
+  // A receiver suspended has no reply, so a run that sends to it fails with no step, and its operation stays under
+  // way, as the runtime leaves an operation answered `Suspended` waiting for the receiver's resumption.
+  test('a run whose receiver is suspended leaves its operation under way', async () => {
+    type Inventory = typeof inventory extends Program<infer T> ? T : never
+    // A new version that dies on every stored state, so the deploy suspends the inventory at its activation.
+    const unreadable: Program<Inventory> = { ...inventory, project: () => defect('the inventory cannot be read') }
+    const read: Array<unknown> = []
+    const exit = await Effect.runPromiseExit(rehearse.together(placedAt, Effect.fnUntraced(function*(world: World) {
+      const seats = yield* world.create(inventory, 'concert-1', { capacity: 4 })
+      const held = yield* world.create(booking, 'booking-1', { customer: 'ada', event: 'concert-1', seats: 2 })
+      read.push((yield* Effect.exit(world.deploy(unreadable)))._tag, (yield* seats.suspension)?.on._tag)
+      read.push((yield* Effect.exit(held.run('hold')))._tag)
+      read.push((yield* held.state)._tag, (yield* held.underWay('hold')) !== null, yield* held.suspension)
+    })))
+    expect({ read, exit: exit._tag }).toEqual({
+      read: ['Failure', 'Activation', 'Failure', 'Holding', true, null],
+      exit: 'Success',
+    })
   })
 })
 
@@ -1726,7 +1805,7 @@ describe('a failure a scenario catches', () => {
   const customer = { _tag: 'Customer', id: 'ada' } as const
   const ended = <A, E>(effect: Effect.Effect<A, E>) => Effect.map(Effect.exit(effect), (exit) => exit._tag)
 
-  test('of a mistake of the test suspends no entity, and one of update suspends its entity', async () => {
+  test('of a mistake of the test or of update on a caller\'s message suspends no entity, and one of a firing does', async () => {
     const seen: Record<string, unknown> = {}
     await Effect.runPromise(rehearse.together(placedAt, Effect.fnUntraced(function*(world: World) {
       const placed = yield* world.create(order, 'order-1', start.flags)
@@ -1744,17 +1823,27 @@ describe('a failure a scenario catches', () => {
         yield* ended(cancel),
       ]
       seen['an id the runtime refuses'] = [yield* ended(world.create(order, '', start.flags)), yield* ended(cancel)]
-      // The check, on an entity a defect of `update` suspends: the next message to it is not handled.
+      // A defect of `update` on a caller's message fails that request alone, and one on a timer's firing suspends
+      // the entity: the next message to it is not handled.
       const breaking: Program<TypesOf<typeof order>> = {
         ...order,
         name: 'Breaking',
         update: (message, meta) => (state) =>
-          message._tag === 'CancelRequested' ? defect('the cancellation breaks') : order.update(message, meta)(state),
+          message._tag === 'CancelRequested'
+            ? defect('the cancellation breaks')
+            : message._tag === 'PaymentDeadlinePassed'
+            ? defect('the deadline breaks')
+            : order.update(message, meta)(state),
       }
       const broken = yield* world.create(breaking, 'order-2', start.flags)
-      seen['a defect of update'] = [
+      seen['a defect of update on a caller\'s message'] = [
         yield* ended(broken.send({ _tag: 'CancelRequested' }, { sender: ada })),
         yield* ended(broken.send({ _tag: 'PayRequested', payment: 'card' }, { sender: ada })),
+      ]
+      const late = yield* world.create(breaking, 'order-3', start.flags)
+      seen['a defect of update on a firing'] = [
+        yield* ended(world.advance({ minutes: 40 })),
+        yield* ended(late.send({ _tag: 'PayRequested', payment: 'card' }, { sender: ada })),
       ]
     })))
     expect(seen).toEqual({
@@ -1762,7 +1851,8 @@ describe('a failure a scenario catches', () => {
       'an answer to a timer': ['Failure', 'Success'],
       'a creation of an entity that exists': ['Failure', 'Success'],
       'an id the runtime refuses': ['Failure', 'Success'],
-      'a defect of update': ['Failure', 'Failure'],
+      'a defect of update on a caller\'s message': ['Failure', 'Success'],
+      'a defect of update on a firing': ['Failure', 'Failure'],
     })
   })
 
@@ -1871,7 +1961,8 @@ describe('a retry after a deploy', () => {
           )),
         }),
       },
-      migrations: [{ sender: (json) => ({ id: `user:${String(fields(json)['id'])}` }) }],
+      // Nothing stores a sender, so no migration reads one.
+      migrations: [{}],
     }
     return Effect.runPromise(rehearse(wallet, { at: placedAt }, Effect.fnUntraced(function*(rehearsal) {
       expect(yield* rehearsal.send({ _tag: 'Spend', n: 3 }, { sender: ann, requestId: 'r' })).toEqual(accepted)
@@ -1882,7 +1973,7 @@ describe('a retry after a deploy', () => {
   })
 
   // Bug 107 of docs/bugs.md: the rehearsal compared the retry with the message as the version before encoded it.
-  test('is given the stored reply where the new version encodes the message otherwise, and not Reused', () => {
+  test('is given the stored reply where the new version encodes the message otherwise, and applied once', () => {
     const textual: typeof wallet = {
       ...wallet,
       schemas: {
@@ -1890,7 +1981,8 @@ describe('a retry after a deploy', () => {
         inbound: Schema.TaggedStruct('Spend', { n: Schema.NumberFromString }) as unknown as typeof wallet.schemas
           .inbound,
       },
-      migrations: [{ inbound: (json) => ({ ...fields(json), n: String(fields(json)['n']) }) }],
+      // Nothing stores an inbound message the library reads back, so no migration reads one.
+      migrations: [{}],
     }
     return Effect.runPromise(rehearse(wallet, { at: placedAt }, Effect.fnUntraced(function*(rehearsal) {
       expect(yield* rehearsal.send({ _tag: 'Spend', n: 3 }, { sender: ann, requestId: 'r' })).toEqual(accepted)

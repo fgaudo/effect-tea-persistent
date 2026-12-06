@@ -15,7 +15,7 @@
 import type * as Effect from 'effect/Effect'
 import type { SqlClient } from 'effect/sql'
 import type * as Machine from './machine.ts'
-import type { Json, Program, Request, Types } from './program.ts'
+import type { Program, Request, Types } from './program.ts'
 import { type Due, entitiesOf, type Examined, type Inspection, type Suspended } from './storage/entities.ts'
 import { heldOf } from './storage/held.ts'
 import { type Found, projectionsOf, type Query, type Reindexed } from './storage/projections.ts'
@@ -36,15 +36,13 @@ export interface Storage<T extends Types> {
   readonly load: (id: string) => Effect.Effect<Machine.Stored<T> | null>
   /**
    * The reply stored for the entity `id` under `request`, or null for none: what a `Receive` is given
-   * (decision 0065). A caller's reply past its time at `at`, in milliseconds, is none (decision 0125). `carried` is
-   * the message a caller's request carried, read through the migrations of `inbound` at the program's version, and
-   * null for another's (decision 0269).
+   * (decision 0065). A caller's reply past its time at `at`, in milliseconds, is none (decision 0125).
    */
   readonly reply: (
     id: string,
-    request: Request<T['sender']>,
+    request: Request,
     at: number,
-  ) => Effect.Effect<Readonly<{ reply: Machine.StoredReply<T['rejection']>; carried: Json | null }> | null>
+  ) => Effect.Effect<Machine.StoredReply<T['rejection']> | null>
   /**
    * The answer kept for the operation's request `request` to the entity `id`, as a creation or a message by `kind`,
    * or null for none: a creation `init` rejected, or `NotFound`. No entity stores these, so the storage keeps them
@@ -73,11 +71,10 @@ export interface Storage<T extends Types> {
    */
   readonly write: (id: string, written: Machine.Written, at: number) => Effect.Effect<void>
   /**
-   * The entities whose state holds an operation, or whose mailbox holds a message: what a process activates when
-   * it starts, without waiting for a caller. So an operation a crash interrupted runs again, and a message a
-   * crash left before its step is handled. A timer needs no activation of its own, since its time is stored and
-   * `due` gives it. A suspended entity handles nothing until an operator resumes it, and is left out (decisions 0006,
-   * 0029, 0071).
+   * The entities whose state holds an operation: what a process activates when it starts, without waiting for a
+   * caller. So an operation a crash interrupted runs again. A timer needs no activation of its own, since its time is
+   * stored and `due` gives it. A suspended entity handles nothing until an operator resumes it, and is left out. No
+   * other entity holds a message, since each transaction handles the mailbox to its end.
    */
   readonly interrupted: Effect.Effect<ReadonlyArray<string>>
   /**

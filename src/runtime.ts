@@ -31,13 +31,14 @@ import {
   isText,
   isTimer,
   type Key,
+  type Origin,
+  originOf,
   type Piece,
   type Program,
   type Receiver,
   type Reply,
   type Request,
   requestIdFault,
-  type Reused,
   runnerOf,
   type SenderOf,
   type Types,
@@ -57,7 +58,7 @@ import {
  * What a caller is answered: the replies stored under its request id, `NotFound` for no entity, or `Suspended`,
  * which says that the request has no reply yet.
  */
-export type Answer<Reason> = Reply<Reason> | Readonly<{ _tag: 'Suspended' }> | Reused
+export type Answer<Reason> = Reply<Reason> | Readonly<{ _tag: 'Suspended' }>
 
 /**
  * An entity, as `Handle.inspect` gives it: what is stored of it, read through the migrations as a step reads it,
@@ -67,13 +68,11 @@ export type Inspected<T extends Types> = Readonly<{
   id: string
   state: T['state']
   /**
-   * The messages queued for the entity, the next one first: an inbound one with the request it came with, an internal
-   * one with the run of the work that sent it.
+   * The messages queued for the entity, the next one first, each with the run of the work that sent it. Only a
+   * suspended entity holds any, since an inbound message is never queued: the message it died on, and the completions
+   * recorded behind it.
    */
-  mailbox: ReadonlyArray<
-    | Readonly<{ _tag: 'Inbound'; request: Request<T['sender']>; message: T['inbound'] }>
-    | Readonly<{ _tag: 'Internal'; key: Key; incarnation: number; message: T['internal'] }>
-  >
+  mailbox: ReadonlyArray<Readonly<{ _tag: 'Internal'; key: Key; incarnation: number; message: T['internal'] }>>
   /**
    * The work under way, the oldest first: each key the state holds work under, its incarnation, and the operation or
    * the timer.
@@ -83,15 +82,11 @@ export type Inspected<T extends Types> = Readonly<{
   suspension: Suspended | null
 }>
 
-/** What an operator's `resume` or `discard` did. */
+/** What an operator's `resume` did. */
 export type Operated =
   /** The entity was stepped again: the message it died on is handled next, by the program deployed. */
   | Readonly<{ _tag: 'Resumed' }>
-  /** The inbound message the entity died on was dropped, and the entity stepped again. */
-  | Readonly<{ _tag: 'Discarded' }>
-  /** The entity died on an internal message, in an operation or on its activation, and none is discarded. */
-  | Readonly<{ _tag: 'NotDiscarded' }>
-  /** The program deployed dies on the stored state too, with this cause. A discard then keeps its message. */
+  /** The program deployed dies on the stored state too, with this cause. */
   | Readonly<{ _tag: 'StillSuspended'; cause: string }>
   | Readonly<{ _tag: 'NotSuspended' }>
   | Readonly<{ _tag: 'NotFound' }>
@@ -132,30 +127,35 @@ const remembered = 10_000
 
 /**
  * What a caller does with one program's entities. An id that is empty or no text a database holds is the caller's
- * defect. So is a request id that is no text a database holds, a request whose sender and id encode past 1,536 bytes
- * of UTF-8, and a `keep` that is no non-negative integer of milliseconds. Nothing is read or stored for a call
- * refused.
+ * defect. So is a request id that is no text a database holds, and a `keep` that is no non-negative integer of
+ * milliseconds. Nothing is read or stored for a call refused.
+ *
+ * A request is its request id alone, among the requests to one entity. The boundary makes a request id unique among
+ * the callers of an entity, as a UUID is, or as an id a caller chose is once the boundary puts the caller's identity
+ * before it. The sender is given with the call and reaches `update` as `meta.from`, and nothing stores it.
  */
 export interface Handle<T extends Types> {
   /**
    * Creates the entity `id` with the request's `flags`, left out where the program's flags are `null`. A retry of the
-   * request that created it is answered `Created`. A request under the same sender and request id with other flags
-   * is answered `Reused`, and changes nothing. Flags the program's `init` rejects are answered `Rejected`, and nothing
-   * is stored, so a retry runs `init` again. A request id that is no text a database holds is the caller's defect. A
-   * call within a transaction of the runtime's client is the caller's defect too, since its step commits on a
-   * connection of its own.
+   * request that created it is answered `Created`, whatever flags it carries, and any other request `AlreadyExists`.
+   * Flags the program's `init` rejects are answered `Rejected`, and nothing is stored, so a retry runs `init` again.
+   * A defect of the program at the creation is given to the caller, and nothing is stored. A request id that is no
+   * text a database holds is the caller's defect. A call within a transaction of the runtime's client is the caller's
+   * defect too, since its step commits on a connection of its own.
    */
   readonly create: (
     id: string,
     request: Readonly<{ requestId: string } & FlagsOf<T> & SenderOf<T>>,
-  ) => Effect.Effect<Creation<T['rejection']> | Reused>
+  ) => Effect.Effect<Creation<T['rejection']>>
   /**
-   * Sends an inbound message, and gives its reply. A retry under the same request id gets the reply stored for it. A
-   * request under the same sender and request id that carries another message is answered `Reused`, and nothing of
-   * it is applied or stored. The boundary gives `keep`, the time its protocol retries for. The reply is kept for
-   * `keep.millis` from the step that answers, and a retry after that is a new request. `'forever'` keeps the reply
-   * for ever. A `keep.millis` that is no non-negative integer, or a request id that is no text a database holds, is
-   * the caller's defect. A call within a transaction of the runtime's client is the caller's defect, as for `create`.
+   * Sends an inbound message, and gives its reply. A request under a request id that has a stored reply is answered
+   * by that reply, whatever message it carries, and nothing of it is applied. The boundary gives `keep`, the time its
+   * protocol retries for, counted to the last retry's step. The reply is kept for `keep.millis` from the step that
+   * answers, and a request stepped after that is a new request, applied again. A `keep.millis` of 0 says the protocol
+   * sends no retry, and stores no reply. `'forever'` keeps the reply for ever. A defect of the program on the message
+   * is given to the caller: nothing of the message is stored, the entity runs on, and a retry after a fix is applied.
+   * A `keep.millis` that is no non-negative integer, or a request id that is no text a database holds, is the
+   * caller's defect. A call within a transaction of the runtime's client is the caller's defect, as for `create`.
    */
   readonly send: (
     id: string,
@@ -184,13 +184,11 @@ export interface Handle<T extends Types> {
   readonly suspended: Effect.Effect<ReadonlyArray<Suspended>>
   /**
    * What is stored of the entity `id`, read from one snapshot, or null when there is none. It steps nothing and
-   * activates nothing, so an operator reads it to decide between `resume` and `discard`.
+   * activates nothing, so an operator reads it before a `resume`.
    */
   readonly inspect: (id: string) => Effect.Effect<Inspected<T> | null>
   /** Resumes the suspended entity `id`, and says what the resumption did. */
   readonly resume: (id: string) => Effect.Effect<Operated>
-  /** Discards the inbound message the suspended entity `id` died on, and says what the discard did. */
-  readonly discard: (id: string) => Effect.Effect<Operated>
 }
 
 /** A runtime launched on one client. */
@@ -530,53 +528,51 @@ const answerOf = <T extends Types, A>(tx: Transaction<T>, pick: (output: Machine
   throw new Error('the transaction of a request gave no answer to it')
 }
 
-/** The text of a request as it enters, where one the storage cannot key a row by is the defect of whoever sent it. */
-const requestKeyOf = <T extends Types>(program: Program<T>, request: Request<T['sender']>): string => {
-  const fault = Machine.requestFault(program, request)
-  if (fault !== undefined) throw new InvariantDefect({ reason: fault })
-  return Machine.requestKey(program, request)
-}
-
+/**
+ * Sends `message` to the entity `id` under `request`, from `from`. A defect of the program on the message is given to
+ * whoever sent it, as a defect at a creation is, and stores nothing of the message.
+ */
 const send = <T extends Types>(
   p: Process,
   d: Deployment<T>,
   id: string,
   message: T['inbound'],
-  request: Request<T['sender']>,
+  request: Request,
+  from: Origin<T['sender']>,
   keep?: number,
 ): Effect.Effect<Answer<T['rejection']>> =>
   Effect.gen(function*() {
-    // A message or a sender that does not encode is its caller's defect, and reaches no entity.
-    const asked = yield* Effect.sync(() => {
-      encode(d.program.schemas.inbound, message, 'inbound message')
-      if (request._tag === 'Caller') encode(d.program.schemas.sender, request.sender, 'sender')
-      return requestKeyOf(d.program, request)
-    })
+    // A message that does not encode is its caller's defect, and reaches no entity.
+    yield* Effect.sync(() => encode(d.program.schemas.inbound, message, 'inbound message'))
     // An operation is given again the `NotFound` a run before it was given, so that a run after a crash acts alike.
     if (request._tag === 'Operation') {
       const kept = yield* d.storage.answer(id, 'Message', request)
       if (kept?._tag === 'NotFound') return kept
     }
-    return yield* inEntity(p, d, id, (tx): Effect.Effect<Answer<T['rejection']>> =>
+    const answered = yield* inEntity(p, d, id, (tx) =>
       Effect.gen(function*() {
         if (tx.machine === null) {
           const none = { _tag: 'NotFound' } as const
           if (request._tag === 'Operation') yield* d.storage.keepAnswer(id, 'Message', request, none)
           return none
         }
-        const found = yield* d.storage.reply(id, request, DateTime.toEpochMillis(tx.now))
+        const reply = yield* d.storage.reply(id, request, DateTime.toEpochMillis(tx.now))
         yield* tx.apply({
           _tag: 'Receive',
           request,
+          from,
           message,
-          reply: found?.reply ?? null,
-          carried: found?.carried ?? null,
+          reply,
           at: tx.now,
           ...(keep === undefined ? {} : { keep }),
         })
-        return answerOf(tx, (output) =>
-          output._tag === 'Replied' && Machine.requestKey(d.program, output.request) === asked ? output.reply : undefined)
+        return answerOf(
+          tx,
+          (output) => output._tag === 'Replied' ? output.reply : output._tag === 'Failed' ? output : undefined,
+        )
       }))
+    // The defect is given once the transaction has committed, since the transaction may have activated the entity.
+    return answered._tag === 'Failed' ? yield* Effect.die(answered.cause) : answered
   })
 
 const create = <T extends Types>(
@@ -584,19 +580,15 @@ const create = <T extends Types>(
   d: Deployment<T>,
   id: string,
   flags: T['flags'],
-  request: Request<T['sender']>,
-): Effect.Effect<Creation<T['rejection']> | Reused> =>
+  request: Request,
+): Effect.Effect<Creation<T['rejection']>> =>
   Effect.gen(function*() {
-    const asked = yield* Effect.sync(() => {
-      encode(d.program.schemas.flags, flags, 'value of the flags')
-      if (request._tag === 'Caller') encode(d.program.schemas.sender, request.sender, 'sender')
-      return requestKeyOf(d.program, request)
-    })
+    yield* Effect.sync(() => encode(d.program.schemas.flags, flags, 'value of the flags'))
     if (request._tag === 'Operation') {
       const kept = yield* d.storage.answer(id, 'Create', request)
       if (kept?._tag === 'Rejected') return kept
     }
-    return yield* inEntity(p, d, id, (tx): Effect.Effect<Creation<T['rejection']> | Reused> =>
+    return yield* inEntity(p, d, id, (tx): Effect.Effect<Creation<T['rejection']>> =>
       Effect.gen(function*() {
         if (tx.machine === null) {
           const started = Machine.start(d.program, id, flags, tx.now, request)
@@ -607,34 +599,31 @@ const create = <T extends Types>(
             return started.reply
           }
           yield* tx.created(started)
-        } else yield* tx.apply({ _tag: 'Create', request, flags })
-        return answerOf(tx, (output) =>
-          output._tag === 'CreationReplied' && Machine.requestKey(d.program, output.request) === asked
-            ? output.reply
-            : undefined)
+        } else yield* tx.apply({ _tag: 'Create', request })
+        return answerOf(tx, (output) => output._tag === 'CreationReplied' ? output.reply : undefined)
       }))
   })
 
-/** An operator's `Resume` or `Discard`, in one transaction, with what it did read off the entity around it. */
-const operate = <T extends Types>(p: Process, d: Deployment<T>, id: string, event: 'Resume' | 'Discard') =>
+/** An operator's resumption, in one transaction, with what it did read off the entity around it. */
+const resume = <T extends Types>(p: Process, d: Deployment<T>, id: string) =>
   inEntity(p, d, id, (tx): Effect.Effect<Operated> =>
     Effect.gen(function*() {
       const before = tx.machine
       if (before === null) return { _tag: 'NotFound' }
       if (before.stored.suspension === null) return { _tag: 'NotSuspended' }
-      const after = yield* tx.apply({ _tag: event })
-      if (after.stored.suspension === null) return { _tag: event === 'Resume' ? 'Resumed' : 'Discarded' }
-      if (after === before) return { _tag: 'NotDiscarded' }
-      return { _tag: 'StillSuspended', cause: Machine.render(after.stored.suspension.cause) }
+      const after = yield* tx.apply({ _tag: 'Resume' })
+      return after.stored.suspension === null
+        ? { _tag: 'Resumed' }
+        : { _tag: 'StillSuspended', cause: Machine.render(after.stored.suspension.cause) }
     }))
-
 
 /**
  * What one run of an operation sends with. Its request is the run's, with the name the operation gives, so a run
  * after a crash sends the same requests and is given the stored replies. A receiver that is suspended, or whose
  * program is not deployed yet, has no reply: the run sends again after `retry`, or sooner once an entity is resumed
  * or a program deployed in this process. A transaction that failed in the database has no reply either, and the run
- * sends again after `retry`. Only a defect of the sender's own then suspends it.
+ * sends again after `retry`. A receiver whose program dies on the message, or at the creation, gives its defect to
+ * the run. The run dies of it unless its runner handles it, and its entity then suspends, as on a defect of its own.
  */
 const entitiesOf = (p: Process, entity: Address, key: Key, incarnation: number, droppable: boolean) => {
   const used = new Set<string>()
@@ -678,26 +667,18 @@ const entitiesOf = (p: Process, entity: Address, key: Key, incarnation: number, 
             () => answered(program, attempt),
           ))
     })
-  const notReused = (program: string, id: string) =>
-    Effect.die(new InvariantDefect({ reason: `an operation's request to ${program} '${id}' was answered Reused` }))
   return Entities.of({
     send: <T extends Types>(program: Receiver<T>, id: string, message: T['inbound'], name: string) =>
       Effect.flatMap(requested('sent', program.name, id, name), (request) =>
         answered(program, (d: Deployment<T>) =>
-          Effect.flatMap(send(p, d, id, message, request), (reply): Effect.Effect<Reply<T['rejection']> | null> =>
-            reply._tag === 'Suspended'
-              ? Effect.succeed(null)
-              : reply._tag === 'Reused'
-              ? notReused(program.name, id)
-              : Effect.succeed(reply)))),
+          Effect.map(
+            send(p, d, id, message, request, { _tag: 'Entity', entity }),
+            (reply): Reply<T['rejection']> | null => reply._tag === 'Suspended' ? null : reply,
+          ))),
     create: <T extends Types>(program: Receiver<T>, id: string, name: string, ...[flags]: Flagged<T>) =>
       Effect.flatMap(requested('created', program.name, id, name), (request) =>
-        answered(program, (d: Deployment<T>) =>
-          Effect.flatMap(
-            create(p, d, id, flags === undefined ? null : flags, request),
-            (creation): Effect.Effect<Creation<T['rejection']> | null> =>
-              creation._tag === 'Reused' ? notReused(program.name, id) : Effect.succeed(creation),
-          ))),
+        answered(program, (d: Deployment<T>): Effect.Effect<Creation<T['rejection']> | null> =>
+          create(p, d, id, flags === undefined ? null : flags, request))),
   })
 }
 
@@ -779,9 +760,7 @@ const inspected = <T extends Types>(
 ): Inspected<T> => ({
   id,
   state: stored.state,
-  mailbox: stored.mailbox.map((envelope) =>
-    envelope._tag === 'Inbound' ? { _tag: 'Inbound', request: envelope.request, message: envelope.message } : envelope
-  ),
+  mailbox: stored.mailbox,
   work: Object.values(stored.keys)
     .map(({ key, incarnation, work }) => ({ key, incarnation, work }))
     .sort((one, other) => one.incarnation - other.incarnation),
@@ -899,12 +878,13 @@ export const drive = (sql: SqlClient.SqlClient, scope: Scope.Scope, driver: Driv
       d: Deployment<T>,
       id: string,
       message: T['inbound'],
-      request: Request<T['sender']>,
+      request: Request,
+      from: Origin<T['sender']>,
       keep?: number,
-    ) => send(p, d, id, message, request, keep),
-    create: <T extends Types>(d: Deployment<T>, id: string, flags: T['flags'], request: Request<T['sender']>) =>
+    ) => send(p, d, id, message, request, from, keep),
+    create: <T extends Types>(d: Deployment<T>, id: string, flags: T['flags'], request: Request) =>
       create(p, d, id, flags, request),
-    operate: <T extends Types>(d: Deployment<T>, id: string, event: 'Resume' | 'Discard') => operate(p, d, id, event),
+    resume: <T extends Types>(d: Deployment<T>, id: string) => resume(p, d, id),
     /** The process forgets the run, once its completion was stepped. */
     release: (entity: Address, key: Key, incarnation: number) => release(p, addressOf(entity), under(key, incarnation)),
     /** What the process runs of a stored entity, with no lock: the machine a step of it would start from. */
@@ -952,11 +932,7 @@ export const launch = (options: Options = {}): Effect.Effect<Runtime, never, Sql
         for (const id of yield* persisting(p, d.storage.interrupted)) {
           yield* persisting(p, inEntity(p, d, id, () => Effect.void))
         }
-        const caller = (request: Readonly<{ requestId: string; sender?: unknown }>): Request<T['sender']> => ({
-          _tag: 'Caller',
-          sender: request.sender === undefined ? null : request.sender,
-          id: request.requestId,
-        })
+        const caller = (request: Readonly<{ requestId: string }>): Request => ({ _tag: 'Caller', id: request.requestId })
         const handle: Handle<T> = {
           create: (id, request) =>
             checked(
@@ -969,8 +945,12 @@ export const launch = (options: Options = {}): Effect.Effect<Runtime, never, Sql
             checked(
               id,
               request.requestId,
-              Effect.flatMap(Effect.sync(() => keptFor(request.keep)), (keep) =>
-                send(p, d, id, message, caller(request), keep)),
+              Effect.flatMap(Effect.sync(() => keptFor(request.keep)), (keep) => {
+                const asked = caller(request)
+                // A sender left out is `null`, the sender of a program that takes none.
+                const sender: T['sender'] = request.sender === undefined ? null : request.sender
+                return send(p, d, id, message, asked, originOf(asked, sender), keep)
+              }),
               sql,
             ),
           read: (id) => checked(id, null, d.storage.projected(id)),
@@ -985,8 +965,7 @@ export const launch = (options: Options = {}): Effect.Effect<Runtime, never, Sql
               Effect.map(d.storage.inspect(id), (found) =>
                 found === null ? null : inspected(id, found.stored, found.suspension)),
             ),
-          resume: (id) => checked(id, null, operate(p, d, id, 'Resume'), sql),
-          discard: (id) => checked(id, null, operate(p, d, id, 'Discard'), sql),
+          resume: (id) => checked(id, null, resume(p, d, id), sql),
         }
         return handle
       })

@@ -49,9 +49,9 @@ export type Rented =
 
 /**
  * The id of a ride is derived from the request that creates it, so a retry of the request creates no second
- * ride: it is answered `Created` again, from the stored reply. A request id is its sender's, so the id holds the
- * customer too. It is their JSON, since a separator could be in either: `a/b` with `c` and `a` with `b/c` would
- * be one ride.
+ * ride: it is answered `Created` again, from the stored reply. The customer chose the request id, so the id holds
+ * the customer before it, and two customers who choose one request id rent two rides. It is their JSON, since a
+ * separator could be in either: `a/b` with `c` and `a` with `b/c` would be one ride.
  */
 export const rideOf = (request: Pick<RentRequested, 'customer' | 'requestId'>) =>
   JSON.stringify([request.customer, request.requestId])
@@ -63,7 +63,8 @@ export const rent = (rides: Handle<TypesOf<typeof ride>>) => (request: RentReque
     const customer = found.value
     const id = rideOf(request)
     // The ride needs the customer's email and the bike's rate, and a reply carries no data: both travel with the
-    // creation. The bike refuses the rate if it has changed since the customer was shown it.
+    // creation. The bike refuses the rate if it has changed since the customer was shown it. The ride's id holds the
+    // customer, so no other caller sends this ride a request under the request id the customer chose.
     yield* rides.create(id, {
       flags: {
         customer: request.customer,

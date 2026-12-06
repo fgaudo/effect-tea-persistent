@@ -26,8 +26,11 @@ export type Inbound =
   | Readonly<{ _tag: 'Start' | 'Stop'; key: Key; nonce: string }>
   | Readonly<{ _tag: 'Refuse' | 'Break'; nonce: string }>
 
+/** How a run ends: its work ends, starts again, or ends with an answer the first version of the toy dies on. */
+export type Then = 'End' | 'Again' | 'Break'
+
 export type Internal =
-  | Readonly<{ _tag: 'Done'; run: Run; then: 'End' | 'Again' }>
+  | Readonly<{ _tag: 'Done'; run: Run; then: Then }>
   | Readonly<{ _tag: 'Unknown'; run: Run }>
   | Readonly<{ _tag: 'Rang'; run: Run }>
 
@@ -59,7 +62,8 @@ export type T = {
 }
 
 /**
- * A version of the toy. A mended one applies `Break`, where the first one dies on it. `shift` grows by one with each
+ * A version of the toy. A mended one applies `Break`, and ends a run answered `Break`, where the first one dies on
+ * both. A caller's `Break` then fails its request alone, and a run's suspends the entity. `shift` grows by one with each
  * deploy, and changes the droppable run under `d`, so a run never comes back. In an odd shift `t` is an at-most-once
  * operation, so a deploy into one starts new work at the activation, and a deploy out of one drops an operation
  * under way.
@@ -106,7 +110,7 @@ const schemas: Program<T>['schemas'] = {
     Schema.TaggedStruct('Break', { nonce: Schema.String }),
   ]),
   internal: Schema.Union([
-    Schema.TaggedStruct('Done', { run: RunSchema, then: Schema.Literals(['End', 'Again']) }),
+    Schema.TaggedStruct('Done', { run: RunSchema, then: Schema.Literals(['End', 'Again', 'Break']) }),
     Schema.TaggedStruct('Unknown', { run: RunSchema }),
     Schema.TaggedStruct('Rang', { run: RunSchema }),
   ]),
@@ -174,6 +178,7 @@ export const toy = (version: Version, runner: Runner = answered): Program<T> => 
         const current = state.want.includes(key) ? runOf(version, state, key) : null
         const seen = [...state.seen, { tag: message._tag, run: message.run, current }]
         if (current === null) return { ...state, seen }
+        if (message._tag === 'Done' && message.then === 'Break' && !version.mended) return defect('broken')
         const gen = bump(state.gen, key)
         if (message._tag === 'Rang') return { ...state, seen, gen, due: DateTime.toEpochMillis(at) + period }
         if (message._tag === 'Done' && message.then === 'Again') return { ...state, seen, gen }
@@ -201,43 +206,44 @@ export const toy = (version: Version, runner: Runner = answered): Program<T> => 
 /** A deploy a history asks for, of the next shift, mended or not, or null for none. */
 type Deploy = Readonly<{ mended: boolean }> | null
 
+/** A caller's message as a history sends it, before its nonce is drawn. */
+type Sent = Readonly<{ _tag: 'Start' | 'Stop'; key: Key }> | Readonly<{ _tag: 'Refuse' | 'Break' }>
+
 export type Act =
-  | Readonly<{ _tag: 'Send'; message: Readonly<{ _tag: 'Start' | 'Stop'; key: Key }> | Readonly<{ _tag: 'Refuse' | 'Break' }> }>
+  | Readonly<{ _tag: 'Send'; message: Sent }>
   /** Sends again an earlier send's message, under its request id. */
   | Readonly<{ _tag: 'Retry'; pick: number }>
-  | Readonly<{ _tag: 'Complete'; pick: number; then: 'End' | 'Again' }>
+  /** Sends a new message under an earlier send's request id. */
+  | Readonly<{ _tag: 'Reuse'; pick: number; message: Sent }>
+  | Readonly<{ _tag: 'Complete'; pick: number; then: Then }>
   | Readonly<{ _tag: 'Die'; pick: number }>
   /** Answers a run the target started, which may have ended or been replaced since. */
   | Readonly<{ _tag: 'Late'; pick: number }>
   | Readonly<{ _tag: 'Advance'; millis: number }>
   | Readonly<{ _tag: 'Restart'; deploy: Deploy }>
   | Readonly<{ _tag: 'Resume'; deploy: Deploy }>
-  | Readonly<{ _tag: 'Discard'; deploy: Deploy }>
 
 const key = fc.constantFrom(...keys)
 const pick = fc.nat()
 const deploy: fc.Arbitrary<Deploy> = fc.option(fc.record({ mended: fc.boolean() }), { nil: null })
 
+const sent: fc.Arbitrary<Sent> = fc.oneof(
+  { weight: 3, arbitrary: fc.record({ _tag: fc.constant('Start' as const), key }) },
+  { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Stop' as const), key }) },
+  { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Refuse' as const) }) },
+  { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Break' as const) }) },
+)
+
 export const act: fc.Arbitrary<Act> = fc.oneof(
-  {
-    weight: 6,
-    arbitrary: fc.record({
-      _tag: fc.constant('Send' as const),
-      message: fc.oneof(
-        { weight: 3, arbitrary: fc.record({ _tag: fc.constant('Start' as const), key }) },
-        { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Stop' as const), key }) },
-        { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Refuse' as const) }) },
-        { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Break' as const) }) },
-      ),
-    }),
-  },
+  { weight: 6, arbitrary: fc.record({ _tag: fc.constant('Send' as const), message: sent }) },
   { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Retry' as const), pick }) },
+  { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Reuse' as const), pick, message: sent }) },
   {
     weight: 3,
     arbitrary: fc.record({
       _tag: fc.constant('Complete' as const),
       pick,
-      then: fc.constantFrom('End' as const, 'End' as const, 'Again' as const),
+      then: fc.constantFrom<Then>('End', 'End', 'Again', 'Break'),
     }),
   },
   { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Die' as const), pick }) },
@@ -245,17 +251,19 @@ export const act: fc.Arbitrary<Act> = fc.oneof(
   { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Advance' as const), millis: fc.integer({ min: 0, max: 25 }) }) },
   { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Restart' as const), deploy }) },
   { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Resume' as const), deploy }) },
-  { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Discard' as const), deploy }) },
 )
 
 export const history = fc.array(act, { maxLength: 40 })
 
-/** What a caller is answered: a reply, or no reply yet while the entity is suspended. */
+/**
+ * What a caller is answered: a reply, no reply yet while the entity is suspended, or `Failed` when the version
+ * deployed dies on the message, with the reason of the defect the caller is given.
+ */
 export type Answer =
   | Readonly<{ _tag: 'Accepted' }>
   | Readonly<{ _tag: 'Rejected'; reason: unknown }>
   | Readonly<{ _tag: 'Suspended' }>
-  | Readonly<{ _tag: 'Reused' }>
+  | Readonly<{ _tag: 'Failed'; reason: string }>
 
 /**
  * An entity of the toy a history is played on, created by the first version. A deploy is given the version whole,
@@ -269,7 +277,7 @@ export interface Target {
   /** Every run of an operation the target started, in order, and a run started again once more. */
   readonly started: Effect.Effect<ReadonlyArray<Operation>>
   /** Ends `run` with its answer. A run no longer under way is a late answer. */
-  readonly complete: (run: Operation, then: 'End' | 'Again') => Effect.Effect<void>
+  readonly complete: (run: Operation, then: Then) => Effect.Effect<void>
   /** `run` dies with a defect. */
   readonly die: (run: Operation) => Effect.Effect<void>
   /** Time passes by `millis`, and each timer due fires at its time. */
@@ -278,8 +286,6 @@ export interface Target {
   readonly restart: (version: Version | null) => Effect.Effect<void>
   /** An operator resumes the entity, after a deploy of `version` when one is given. */
   readonly resume: (version: Version | null) => Effect.Effect<void>
-  /** An operator discards the message the entity died on, after a deploy of `version` when one is given. */
-  readonly discard: (version: Version | null) => Effect.Effect<void>
   /** The projection, which is the state whole. */
   readonly read: Effect.Effect<State>
   /** Whether the entity is suspended, as an operator reads it. */
@@ -287,11 +293,13 @@ export interface Target {
 }
 
 /**
- * What a history showed: each send with its answer, the runs started, and at the end the state, the runs under way,
- * whether the entity is suspended, and the version deployed last.
+ * What a history showed: each send with its answer, each send answered `Failed` with the state around it and whether
+ * the entity was suspended after it, the runs started, and at the end the state, the runs under way, whether the
+ * entity is suspended, and the version deployed last.
  */
 export type Played = Readonly<{
   sent: ReadonlyArray<Readonly<{ requestId: string; nonce: string; answer: Answer }>>
+  failed: ReadonlyArray<Readonly<{ requestId: string; before: State; after: State; suspended: boolean }>>
   started: ReadonlyArray<Operation>
   state: State
   running: ReadonlyArray<Operation>
@@ -302,7 +310,18 @@ export type Played = Readonly<{
 export const play = (acts: ReadonlyArray<Act>, target: Target): Effect.Effect<Played> =>
   Effect.gen(function*() {
     const sent: Array<Readonly<{ requestId: string; message: Inbound; answer: Answer }>> = []
+    const failed: Array<Played['failed'][number]> = []
     let requests = 0
+    /** Sends `message` under `requestId`, and reads the state around a send answered `Failed`. */
+    const send = (requestId: string, message: Inbound) =>
+      Effect.gen(function*() {
+        const before = yield* target.read
+        const answer = yield* target.send(requestId, message)
+        sent.push({ requestId, message, answer })
+        if (answer._tag === 'Failed') {
+          failed.push({ requestId, before, after: yield* target.read, suspended: yield* target.suspended })
+        }
+      })
     let version = first
     const deployed = (deploy: Deploy): Version | null => {
       if (deploy === null) return null
@@ -314,15 +333,17 @@ export const play = (acts: ReadonlyArray<Act>, target: Target): Effect.Effect<Pl
       switch (act._tag) {
         case 'Send': {
           const at = requests++
-          const message = { ...act.message, nonce: `n${at}` } as Inbound
-          const requestId = `r${at}`
-          sent.push({ requestId, message, answer: yield* target.send(requestId, message) })
+          yield* send(`r${at}`, { ...act.message, nonce: `n${at}` } as Inbound)
           break
         }
         case 'Retry': {
           const earlier = chosen(sent, act.pick)
-          if (earlier === undefined) break
-          sent.push({ ...earlier, answer: yield* target.send(earlier.requestId, earlier.message) })
+          if (earlier !== undefined) yield* send(earlier.requestId, earlier.message)
+          break
+        }
+        case 'Reuse': {
+          const earlier = chosen(sent, act.pick)
+          if (earlier !== undefined) yield* send(earlier.requestId, { ...act.message, nonce: `n${requests++}` } as Inbound)
           break
         }
         case 'Complete': {
@@ -349,13 +370,11 @@ export const play = (acts: ReadonlyArray<Act>, target: Target): Effect.Effect<Pl
         case 'Resume':
           yield* target.resume(deployed(act.deploy))
           break
-        case 'Discard':
-          yield* target.discard(deployed(act.deploy))
-          break
       }
     }
     return {
       sent: sent.map(({ requestId, message, answer }) => ({ requestId, nonce: message.nonce, answer })),
+      failed,
       started: yield* target.started,
       state: yield* target.read,
       running: yield* target.running,
@@ -365,27 +384,43 @@ export const play = (acts: ReadonlyArray<Act>, target: Target): Effect.Effect<Pl
   })
 
 /** The promises a played history broke, each as a sentence, or none. */
-export const violations = ({ sent, started, state, running, suspended, version }: Played): ReadonlyArray<string> => {
+export const violations = (
+  { sent, failed, started, state, running, suspended, version }: Played,
+): ReadonlyArray<string> => {
   const broken: Array<string> = []
 
-  // A message under a request id is applied at most once, a message accepted is applied, and a retry is given the
-  // reply the first answer gave. `Suspended` is no reply yet.
-  const replied = new Map<string, Answer>()
+  // A request is its request id. The first reply a send under it is given answers every later send under it, whatever
+  // message that send carries. Only the message of that first reply is applied, once, and it is applied if it was
+  // accepted. `Suspended` is no reply yet, and `Failed` is none either, since nothing of its message is stored.
+  const replied = new Map<string, Readonly<{ answer: Answer; nonce: string }>>()
+  const requestOf = new Map<string, string>()
   for (const { requestId, nonce, answer } of sent) {
-    if (answer._tag === 'Suspended') continue
+    requestOf.set(nonce, requestId)
+    if (answer._tag === 'Suspended' || answer._tag === 'Failed') continue
     const first = replied.get(requestId)
-    if (first === undefined) replied.set(requestId, answer)
-    else if (JSON.stringify(first) !== JSON.stringify(answer)) {
-      broken.push(`${requestId} was answered ${JSON.stringify(first)}, then ${JSON.stringify(answer)}`)
-    }
-    if (answer._tag === 'Accepted' && !state.applied.includes(nonce)) {
-      broken.push(`${requestId} was accepted, and its message ${nonce} was never applied`)
+    if (first === undefined) {
+      replied.set(requestId, { answer, nonce })
+      if (answer._tag === 'Accepted' && !state.applied.includes(nonce)) {
+        broken.push(`${requestId} was accepted, and its message ${nonce} was never applied`)
+      }
+    } else if (JSON.stringify(first.answer) !== JSON.stringify(answer)) {
+      broken.push(`${requestId} was answered ${JSON.stringify(first.answer)}, then ${JSON.stringify(answer)}`)
     }
   }
   const applied = new Set<string>()
   for (const nonce of state.applied) {
     if (applied.has(nonce)) broken.push(`the message ${nonce} was applied twice`)
     applied.add(nonce)
+    const requestId = requestOf.get(nonce)
+    if (requestId !== undefined && replied.get(requestId)?.nonce !== nonce) {
+      broken.push(`the message ${nonce} was applied, and is not the message of the first reply to ${requestId}`)
+    }
+  }
+
+  // A message the version deployed dies on fails its request alone: it changes nothing, and the entity runs on.
+  for (const { requestId, before, after, suspended: stopped } of failed) {
+    if (JSON.stringify(before) !== JSON.stringify(after)) broken.push(`${requestId} failed, and changed the state`)
+    if (stopped) broken.push(`${requestId} failed, and the entity is suspended`)
   }
 
   // An at-most-once run is started at most once, and is given `unknown` only where it started.

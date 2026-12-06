@@ -17,7 +17,6 @@ export const Answer = Schema.Union([
   Schema.TaggedStruct('Rejected', { reason: Schema.Null }),
   Schema.TaggedStruct('NotFound', {}),
   Schema.TaggedStruct('Suspended', {}),
-  Schema.TaggedStruct('Reused', {}),
 ])
 
 /**

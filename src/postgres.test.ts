@@ -80,20 +80,20 @@ const written = (rows: Partial<Machine.Written>): Machine.Written => ({
   ...rows,
 })
 
-const creation = { _tag: 'Caller', sender: null, id: 'creation' } as const
+const creation = { _tag: 'Caller', id: 'creation' } as const
 
 /** The first rows of an entity of rank `rank`, as a creation writes them. */
 const created = (rank: Scalar = 1): Machine.Written =>
   written({
     created: true,
-    entity: { state: { last: 'start' }, creation, flags: null },
+    entity: { state: { last: 'start' }, creation },
     shown: { projection: JSON.stringify(rank), indexes: { rank } },
   })
 
 /** A step that handled `message`, which changed the projection, so that it is written in the outbox. */
 const handled = (message: string): Machine.Written =>
   written({
-    entity: { state: { last: message }, creation, flags: null },
+    entity: { state: { last: message }, creation },
     shown: { projection: '1', indexes: { rank: 1 } },
     published: { kind: 'Inbound', message, projection: '1' },
   })
@@ -536,8 +536,7 @@ describe('a reply to work that ends while its receiver stores it (decisions 0021
           return kept === 'a reply'
             ? store.write('r', written({
               replies: [{
-                request: Machine.requestKey(receiver, asked),
-                carried: null,
+                request: Machine.requestKey(asked),
                 tag: 'Accepted',
                 reason: null,
                 asked: { name: 'Asker', id: 'a', key: { name: 'ask' }, incarnation: 1 },

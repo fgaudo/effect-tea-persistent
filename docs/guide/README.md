@@ -206,7 +206,10 @@ Docked: () =>
     : defect('a bike was docked while nothing was docking it'),
 ```
 
-A defect **suspends** the entity until an operator resumes it. It says the program is wrong, not the caller.
+A defect on an internal message **suspends** the entity until an operator resumes it, after a fix. A defect on an
+inbound message fails that request alone. Nothing of the message is stored, the caller's `send` dies with the
+defect, and the entity handles its next message as usual. Either way, a defect says the program is wrong, not the
+caller.
 
 `update` matches the message with `Match`, and writes its return type once, so that each case's object keeps its
 literal `_tag`:
@@ -348,8 +351,9 @@ carries it as a field, here `email`, and `work` returns the same operation under
 arrives. Only `StartEmailed` or `StartEmailUnsure` moves `email` past `Sending`.
 
 The first version of a program usually forgets this. A ride whose `Ended` holds no email passes every rehearsal
-that answers the email before the end. In production it suspends the first time a customer ends a ride before the
-mail server has answered. The rehearsal `a ride whose end drops the email under way is a defect` of
+that answers the email before the end. In production the customer's end dies the first time a customer ends a ride
+before the mail server has answered, and the ride cannot end until a fix is deployed. The rehearsal
+`a ride whose end drops the email under way fails the end with the defect, and is not suspended` of
 [`scenarios.test.ts`](../../examples/rental/scenarios.test.ts) shows the defect.
 
 A timer is the exception: it has done nothing yet, so a state may drop it at any time.
@@ -461,7 +465,8 @@ export const rent = (rides: Handle<TypesOf<typeof ride>>) => (request: RentReque
     const customer = found.value
     const id = rideOf(request)
     // The ride needs the customer's email and the bike's rate, and a reply carries no data: both travel with the
-    // creation. The bike refuses the rate if it has changed since the customer was shown it.
+    // creation. The bike refuses the rate if it has changed since the customer was shown it. The ride's id holds the
+    // customer, so no other caller sends this ride a request under the request id the customer chose.
     yield* rides.create(id, {
       flags: {
         customer: request.customer,
@@ -490,12 +495,20 @@ const customerOf = Effect.fnUntraced(function*(id: string) {
 })
 ```
 
-Every `create` and `send` carries a **request id**, chosen by the caller, here the customer's app. A retry under the
-same request id is given the stored reply, and the message is applied once. A retry carries the same message, or
-the same flags: a request under the same sender and request id that carries another one is answered `Reused`, and
-nothing of it is applied. A boundary answers `Reused` as a refusal of what its client sent, as `422` over HTTP. A
-program whose sender is `null` shares one space of request ids among all its callers, so its boundary gives each
-request an id no other caller uses, as a UUID that the client keeps for its retries.
+Every `create` and `send` carries a **request id**. **A request is its request id.** A retry under the same request
+id is given the stored reply, and the message is applied once. The first reply answers a request under a used id,
+whatever message or flags the request carries, and nothing of that request is applied. So the boundary makes a
+request id unique among the callers of an entity. It draws a UUID that the client keeps for its retries, or it puts
+the caller's identity before an id the caller chose. The ride's boundary puts the customer in the id of the ride,
+so the request id that a customer's app chose reaches no ride of another customer.
+
+The sender is given with each call, and `update` reads it in `meta.from`. The runtime never stores a sender, and
+the program's `sender` schema only types it.
+
+A `send` gives a `keep` too, the time the boundary's protocol retries for, counted to the last retry's step. The
+reply is kept for that time from the step that answers. A request stepped after it is a new request, and is applied
+again. A protocol that sends no retry gives `{ millis: 0 }`, and no reply is stored. `keep: 'forever'` keeps the
+reply for ever.
 
 The ride's id is derived from the request id:
 
@@ -507,9 +520,9 @@ export const rideOf = (request: Pick<RentRequested, 'customer' | 'requestId'>) =
 **The id of an entity a caller creates is derived from the caller's request id.** The customer's app sends its rent
 again when it never received the answer. A boundary that drew a fresh id, such as a UUID, at each try would create a
 second ride on the retry, and that ride would find the bike in use. With the id derived from the request, the retry
-is answered `Created` again from the stored reply, and creates nothing. A request id is its sender's, so the id
-holds the customer too, as JSON, since a separator could appear in either part. An operation that creates an entity
-follows the same rule: the id comes from the operation's own data, never from a random draw. The test
+is answered `Created` again from the stored reply, and creates nothing. The customer chose the request id, so the
+ride's id holds the customer before it, as JSON, since a separator could appear in either part. An operation that
+creates an entity follows the same rule: the id comes from the operation's own data, never from a random draw. The test
 `a ride id drawn anew at each try creates a second ride, which the bike refuses` of
 [`runtime.test.ts`](../../examples/rental/runtime.test.ts) shows what goes wrong otherwise.
 
@@ -548,7 +561,7 @@ is none; `underWay('email')` gives null instead. `state` and `projection` are ef
 rejection calls `init` itself, `ride.init(flags, at)`, or creates the entity on the runtime.
 
 A rehearsal's `send` gives each message a new request id, unless the test names one. A second send under the same
-sender and request id is a retry, answered from the stored reply and not applied again:
+request id is a retry, answered from the stored reply and not applied again:
 
 ```ts
 yield* rehearsal.answer('unlock', { _tag: 'Unlocked' })
@@ -581,8 +594,9 @@ const rides = yield* Effect.provide(runtime.deploy(ride), mailer)
 
 `launch` creates the runtime's tables on the `SqlClient` it is given. `deploy` gives a **handle** to one program's
 entities, with `create`, `send`, `read` and the queries. A program's runners ask for services, the mailer here, and
-the deploy is where they are provided. `create` answers a `Creation`, `Created`, `AlreadyExists` or `Rejected`, or
-`Reused` for a request id used with other flags, and `read` gives the projection, or null for no such entity.
+the deploy is where they are provided. `create` answers a `Creation`, `Created`, `AlreadyExists` or `Rejected`, and
+`read` gives the projection, or null for no such entity. A retry of the request that created an entity is answered
+`Created`, whatever flags it carries.
 
 The runtime reads time from Effect's `Clock`. A test of a timer days away provides `TestClock.layer()` of
 `effect/testing/TestClock` beside the database, and moves the time with `TestClock.adjust({ days: 21 })`. A
@@ -614,6 +628,7 @@ expect(first._tag === 'Rented' ? yield* rides.read(first.ride) : null).toMatchOb
 7. **A reply carries no data.** A value one entity needs of another travels with the request, and the receiver
    refuses a value that changed since.
 8. **The id of an entity a caller creates is derived from the caller's request id**, never drawn anew at each try.
+   The boundary makes a request id unique among the callers of an entity.
 9. **A delivery is chosen by what a second run would do**: an idempotency key for a service that takes one, at
    least once for a request to another entity, at most once for what must not happen twice, with the state saying
    when it is not known.
@@ -621,4 +636,4 @@ expect(first._tag === 'Rented' ? yield* rides.read(first.ride) : null).toMatchOb
 The pages of this guide by topic are read when a program needs them. [Children](children.md) holds items inside
 an entity, each with a life of its own. [The outbox](outbox.md) tells other systems what an entity did.
 [Schemas that change](schemas.md) changes a program whose entities are stored. [The operator's calls](operator.md)
-handle an entity a defect suspended, and keep the database small.
+handle an entity suspended on its own work, and keep the database small.

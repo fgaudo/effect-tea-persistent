@@ -12,7 +12,6 @@ import fc from 'fast-check'
 import * as Machine from './machine.ts'
 import {
   defect,
-  encode,
   type IdempotencyKey,
   idempotencyKey,
   InvariantDefect,
@@ -22,12 +21,12 @@ import {
   keyedBytes,
   noWork,
   operation,
-  ordered,
+  type Origin,
+  originOf,
   type Program,
   program as declare,
   reject,
   type Request,
-  requestBytes,
   rejectWith,
   runnerOf,
   timer,
@@ -177,8 +176,8 @@ const retimed: Program<T> = {
   },
 }
 
-// A version fixed so that its `update` handles the completion it broke on: what an operator brings for a
-// completion, which is not discarded (decision 0041).
+// A version fixed so that its `update` handles the completion it broke on: what an operator deploys before resuming
+// an entity suspended on a completion.
 const mend = (version: Program<T>): Program<T> => ({
   ...version,
   update: (message, meta) =>
@@ -193,9 +192,13 @@ type Version = 'same' | keyof typeof versions
 const versionOf = (version: Version) => (version === 'same' ? undefined : versions[version])
 
 type Command =
-  /** A caller's message, under its next request id: `ann` and `bob` choose the same ones. */
+  /** A caller's message, under a new request id: the boundary makes each one unique among the callers. */
   | Readonly<{ _tag: 'Send'; kind: Inbound['_tag']; key: Key; on: boolean; sender: T['sender'] }>
-  | Readonly<{ _tag: 'Retry'; pick: number }>
+  /**
+   * A request sent again: as it was, or under its request id with another message from the other sender, which is
+   * the same request.
+   */
+  | Readonly<{ _tag: 'Retry'; pick: number; reused: boolean }>
   /** Creates the entity again, with the request that created it or another. */
   | Readonly<{ _tag: 'Create'; again: boolean }>
   | Readonly<{ _tag: 'Complete'; pick: number; then: 'End' | 'Again' | 'Break' }>
@@ -207,7 +210,6 @@ type Command =
   | Readonly<{ _tag: 'Die'; pick: number }>
   | Readonly<{ _tag: 'Restart'; version: Version }>
   | Readonly<{ _tag: 'Resume'; version: Version }>
-  | Readonly<{ _tag: 'Discard' }>
 
 const key = fc.constantFrom(...keys)
 const version = fc.constantFrom<Version>('same', 'same', 'same', 'first', 'retuned', 'redelivered', 'retimed')
@@ -231,7 +233,7 @@ const command: fc.Arbitrary<Command> = fc.oneof(
       sender: fc.constantFrom<T['sender']>('ann', 'bob'),
     }),
   },
-  { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Retry' as const), pick }) },
+  { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Retry' as const), pick, reused: fc.boolean() }) },
   { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Create' as const), again: fc.boolean() }) },
   {
     weight: 3,
@@ -256,7 +258,6 @@ const command: fc.Arbitrary<Command> = fc.oneof(
   { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Die' as const), pick }) },
   { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Restart' as const), version }) },
   { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Resume' as const), version }) },
-  { weight: 1, arbitrary: fc.constant({ _tag: 'Discard' as const }) },
 )
 
 type Toy = Machine.Machine<T>
@@ -279,22 +280,29 @@ const at = DateTime.makeUnsafe(1_000)
 
 type Receive = Extract<Machine.Offered<T>, { _tag: 'Receive' }>
 
-const creation = { _tag: 'Caller', sender: 'ann', id: 'creation' } as const
+const creation = { _tag: 'Caller', id: 'creation' } as const
 
 const receive = (
   requests: Array<Receive>,
   message: (nonce: string) => Inbound,
   sender: T['sender'] = 'ann',
 ): Receive => {
-  const mine = requests.filter(({ request }) => request._tag === 'Caller' && request.sender === sender)
   const event: Receive = {
     _tag: 'Receive',
-    request: { _tag: 'Caller', sender, id: `r${mine.length}` },
+    request: { _tag: 'Caller', id: `r${requests.length}` },
+    from: { _tag: 'Caller', sender },
     message: message(`n${requests.length}`),
   }
   requests.push(event)
   return event
 }
+
+/** A request sent again under its request id, by the other sender, with another message. */
+const reuse = (sent: Receive, nonce: string): Receive => ({
+  ...sent,
+  from: { _tag: 'Caller', sender: sent.from._tag === 'Caller' && sent.from.sender === 'ann' ? 'bob' : 'ann' },
+  message: sent.message._tag === 'Refuse' ? { _tag: 'Retune', nonce } : { _tag: 'Refuse', nonce },
+})
 
 /** An event, and the version deployed to step it and what follows, if it brings one (decision 0064). */
 type Stepped = Readonly<{ event: Machine.Offered<T>; deploy?: Program<T> }>
@@ -331,14 +339,16 @@ const toEvent = (
         command.kind === 'Want'
           ? { _tag: 'Want', key: command.key, on: command.on, nonce }
           : { _tag: command.kind, nonce }, command.sender)
-    case 'Retry':
-      return requests.length === 0 ? null : requests[command.pick % requests.length] ?? null
+    case 'Retry': {
+      const sent = requests[command.pick % Math.max(requests.length, 1)]
+      if (sent === undefined || !command.reused) return sent ?? null
+      // Kept with the others, so that every message sent carries its own nonce.
+      const reused = reuse(sent, `n${requests.length}`)
+      requests.push(reused)
+      return reused
+    }
     case 'Create':
-      return {
-        _tag: 'Create',
-        request: command.again ? creation : { _tag: 'Caller', sender: 'ann', id: `c${requests.length}` },
-        flags: null,
-      }
+      return { _tag: 'Create', request: command.again ? creation : { _tag: 'Caller', id: `c${requests.length}` } }
     case 'Complete': {
       const operations = runningOf(machine, 'Operation')
       const chosen = operations[command.pick % Math.max(operations.length, 1)]
@@ -390,24 +400,12 @@ type Traced = Readonly<{
  */
 type Replies<Reason> = Map<string, Machine.StoredReply<Reason>>
 
-/** What each stored reply's request carried, by the replies it is stored beside, as a storage keeps it (decision 0269). */
-const carriedBy = new WeakMap<Replies<unknown>, Map<string, Json | null>>()
-const carriedOf = (replies: Replies<unknown>) => {
-  let held = carriedBy.get(replies)
-  if (held === undefined) {
-    held = new Map()
-    carriedBy.set(replies, held)
-  }
-  return held
-}
-
 const store = <Reason>(
   replies: Replies<Reason>,
   written: Machine.Written | null,
   reason: (json: unknown) => Reason,
 ) => {
   for (const row of written?.replies ?? []) {
-    carriedOf(replies as Replies<unknown>).set(row.request, row.carried)
     replies.set(
       row.request,
       row.tag === 'Accepted'
@@ -417,27 +415,44 @@ const store = <Reason>(
   }
 }
 
+/**
+ * A message offered with or without who sent it. Without it, the sender is the one a request of a program whose
+ * sender is `null` reads, as `originOf` builds it.
+ */
+type Sent<U extends Types> =
+  | Machine.Offered<U>
+  | Omit<Extract<Machine.Offered<U>, Readonly<{ _tag: 'Receive' }>>, 'from'>
+
 /** An offered event, given the reply stored under its request when it is a message. */
 const given = <U extends Types>(
-  program: Program<U>,
   replies: Replies<U['rejection']>,
-  offered: Machine.Offered<U>,
+  offered: Sent<U>,
 ): Machine.Event<U> =>
   offered._tag === 'Receive'
     ? {
+      from: originOf(offered.request, null as U['sender']),
       ...offered,
-      reply: replies.get(Machine.requestKey(program, offered.request)) ?? null,
-      carried: carriedOf(replies as Replies<unknown>).get(Machine.requestKey(program, offered.request)) ?? null,
+      reply: replies.get(Machine.requestKey(offered.request)) ?? null,
       at,
     }
     : offered
 
-/** The message an event handles: a step's, or a message's that finds the mailbox empty (decision 0074). */
-const handledBy = (event: Machine.Event<T>, before: Toy): Machine.Envelope<T> | undefined => {
+/**
+ * The message an event handles: a step's, or a message's, which its own event handles unless it is answered by a
+ * stored reply, the entity is suspended, or it fails.
+ */
+const handledBy = (
+  event: Machine.Event<T>,
+  before: Toy,
+  outputs: ReadonlyArray<Machine.Output<T>>,
+): Readonly<{ kind: 'Inbound' | 'Internal'; message: Json }> | undefined => {
   if (before.stored.suspension !== null) return undefined
-  if (event._tag === 'Handle') return before.stored.mailbox[0]
-  return event._tag === 'Receive' && event.reply === null && before.stored.mailbox.length === 0
-    ? { _tag: 'Inbound', request: event.request, message: event.message }
+  if (event._tag === 'Handle') {
+    const head = before.stored.mailbox[0]
+    return head === undefined ? undefined : { kind: 'Internal', message: head.message }
+  }
+  return event._tag === 'Receive' && event.reply === null && !outputs.some((output) => output._tag === 'Failed')
+    ? { kind: 'Inbound', message: event.message }
     : undefined
 }
 
@@ -469,7 +484,7 @@ const run = (commands: ReadonlyArray<Command>, freeze = false) => {
   const apply = (offered: Machine.Offered<T>, deploy?: Program<T>) => {
     const was = deployed
     deployed = deploy === undefined ? deployed : as(deploy)
-    const event = given(deployed, replies, freeze ? frozen(offered) : offered)
+    const event = given<T>(replies, freeze ? frozen(offered) : offered)
     const { machine: after, outputs, written } = Machine.step(deployed, machine, event)
     trace.push({ event, program: deployed, deployed: deployed !== was, before: machine, after, outputs, written })
     store(replies, written, Schema.decodeUnknownSync(deployed.schemas.rejection))
@@ -478,9 +493,8 @@ const run = (commands: ReadonlyArray<Command>, freeze = false) => {
   for (const command of commands) {
     for (const { event, deploy } of toEvents(machine, command, requests)) apply(event, deploy)
   }
-  // Then everything ends: bugs are discarded, operations complete, timers fire, and the mailbox is handled. A
-  // suspended entity is discarded or resumed, by each version in turn, until one keeps what runs and handles what
-  // it died on.
+  // Then everything ends: operations complete, timers fire, and the mailbox is handled. A suspended entity is
+  // resumed by each version in turn, mended, until one keeps what runs and handles what it died on.
   const fixes = [program, retuned, redelivered, retimed] as const
   let tried = 0
   for (let turn = 0; turn < 200; turn++) {
@@ -488,16 +502,9 @@ const run = (commands: ReadonlyArray<Command>, freeze = false) => {
     const operation = runningOf(machine, 'Operation')[0]
     const firing = runningOf(machine, 'Timer')[0]
     if (stored.suspension !== null) {
-      // A discard drops an inbound message with a program that keeps what runs: on its failure, or for an internal
-      // message, which is not discarded (decisions 0041, 0044), the next version is brought.
-      const discarding = stored.suspension.on._tag === 'Message' && stored.mailbox[0]?._tag === 'Inbound' &&
-        trace.at(-1)?.event._tag !== 'Discard'
-      if (discarding) apply({ _tag: 'Discard' })
-      else {
-        // A fix is a deploy, which the suspended entity stays suspended through, and then a resumption.
-        apply({ _tag: 'Restart' }, mend(fixes[tried++ % fixes.length] ?? program))
-        apply({ _tag: 'Resume' })
-      }
+      // A fix is a deploy, which the suspended entity stays suspended through, and then a resumption.
+      apply({ _tag: 'Restart' }, mend(fixes[tried++ % fixes.length] ?? program))
+      apply({ _tag: 'Resume' })
     } else if (stored.mailbox.length > 0) apply({ _tag: 'Handle', at })
     else if (operation !== undefined) {
       const [key, { incarnation }] = operation
@@ -557,7 +564,7 @@ describe('the machine', () => {
           if (output._tag !== 'Replied' && output._tag !== 'CreationReplied') continue
           if (output.reply._tag === 'Suspended') continue
           // A creation and a message are requests apart, whose ids may be the same (decision 0050).
-          const request = `${output._tag} ${Machine.requestKey(program, output.request)}`
+          const request = `${output._tag} ${Machine.requestKey(output.request)}`
           const first = replies.get(request)
           if (first === undefined) replies.set(request, output.reply)
           else expect<unknown>(output.reply).toEqual(first)
@@ -566,17 +573,53 @@ describe('the machine', () => {
       expect(new Set(machine.stored.state.applied).size).toBe(machine.stored.state.applied.length)
     }))
 
-  // `ann` and `bob` choose the same request ids: each one's message is applied, and answered its own reply.
-  test("a caller's request is its own: a message accepted is applied, whoever else used its request id", () =>
-    property(({ trace, machine, requests }) => {
-      for (const { outputs } of trace) {
-        for (const output of outputs) {
-          if (output._tag !== 'Replied' || output.reply._tag !== 'Accepted') continue
-          const key = Machine.requestKey(program, output.request)
-          const request = requests.find((sent) => Machine.requestKey(program, sent.request) === key)
-          if (request === undefined) continue
-          expect(machine.stored.state.applied).toContain(request.message.nonce)
-        }
+  test('a message its own event accepts is applied', () =>
+    property(({ trace, machine }) => {
+      for (const { event, outputs } of trace) {
+        if (event._tag !== 'Receive' || event.reply !== null) continue
+        if (!outputs.some((output) => output._tag === 'Replied' && output.reply._tag === 'Accepted')) continue
+        expect(machine.stored.state.applied).toContain(event.message.nonce)
+      }
+    }))
+
+  // A sender that sends under a request id another used gets the first one's reply: the boundary makes the ids
+  // unique, and the machine keys a request by its id alone.
+  test('a request with a stored reply is answered by it, whatever message it carries, and changes nothing', () =>
+    property(({ trace }) => {
+      for (const { event, before, after, outputs, written } of trace) {
+        if (event._tag !== 'Receive' || event.reply === null) continue
+        expect(outputs).toEqual([{ _tag: 'Replied', request: event.request, reply: event.reply }])
+        expect(after).toBe(before)
+        expect(written).toBeNull()
+      }
+    }))
+
+  test('every message is answered in its own event: by a reply, Suspended, or its failure', () =>
+    property(({ trace }) => {
+      for (const { event, outputs } of trace) {
+        if (event._tag !== 'Receive') continue
+        const answers = outputs.filter((output) => output._tag === 'Replied' || output._tag === 'Failed')
+        expect(answers).toEqual([expect.objectContaining({ request: event.request })])
+      }
+    }))
+
+  test('an inbound message is never queued: its event leaves the mailbox as it was', () =>
+    property(({ trace }) => {
+      for (const { event, before, after } of trace) {
+        if (event._tag === 'Receive') expect(after.stored.mailbox).toEqual(before.stored.mailbox)
+      }
+    }))
+
+  // The request fails alone: the timers stay armed and the operations run, and the next message is handled.
+  test('a defect on an inbound message fails its request alone, and changes and writes nothing', () =>
+    property(({ trace }) => {
+      for (const { event, before, after, outputs, written } of trace) {
+        const failed = outputs.filter((output) => output._tag === 'Failed')
+        if (failed.length === 0) continue
+        expect(event._tag).toBe('Receive')
+        expect(outputs).toEqual(failed)
+        expect(after).toBe(before)
+        expect(written).toBeNull()
       }
     }))
 
@@ -776,12 +819,9 @@ describe('the machine', () => {
     property(({ trace }) => {
       for (const { event, before, after, outputs } of trace) {
         if (!outputs.some((output) => output._tag === 'Suspended')) continue
-        // A message that suspends the entity as it arrives stays, as one queued before would (decision 0074).
-        const received: ReadonlyArray<Machine.Envelope<T>> = event._tag === 'Receive'
-          ? [{ _tag: 'Inbound', request: event.request, message: event.message }]
-          : []
-        expect({ ...after.stored, suspension: null })
-          .toEqual({ ...before.stored, mailbox: [...before.stored.mailbox, ...received], suspension: null })
+        // Only an internal message, an operation or an activation suspends the entity.
+        expect(event._tag).not.toBe('Receive')
+        expect({ ...after.stored, suspension: null }).toEqual({ ...before.stored, suspension: null })
         // The timers leave what runs. The operations stay, but the one that died, and none survives a restart
         // (decision 0113).
         const died = event._tag === 'Die' || event._tag === 'Complete' ? Machine.keyText(event.key) : null
@@ -795,7 +835,7 @@ describe('the machine', () => {
   test('a suspended entity handles nothing, and its operations run to their end', () =>
     property(({ trace }) => {
       for (const { event, before, after, outputs } of trace) {
-        if (before.stored.suspension === null || event._tag === 'Resume' || event._tag === 'Discard') continue
+        if (before.stored.suspension === null || event._tag === 'Resume') continue
         const { mailbox, ...stored } = after.stored
         const { mailbox: previous, ...was } = before.stored
         expect(stored).toEqual(was)
@@ -816,38 +856,11 @@ describe('the machine', () => {
       }
     }))
 
-  // So no caller waits on a suspended entity: whether its message is queued or not, it retries (decision 0023).
-  test('when the entity suspends, every caller waiting in its mailbox is answered Suspended', () =>
-    property(({ trace }) => {
-      for (const { after, outputs } of trace) {
-        if (!outputs.some((output) => output._tag === 'Suspended')) continue
-        for (const envelope of after.stored.mailbox) {
-          if (envelope._tag !== 'Inbound') continue
-          expect(outputs).toContainEqual(expect.objectContaining({ _tag: 'Replied', request: envelope.request, reply: { _tag: 'Suspended' } }))
-        }
-      }
-    }))
-
-  // A request answered `Suspended` while the entity is suspended was never in the mailbox: its caller retries.
-  test('once the work ends, every request that reached the mailbox is answered, and nothing is left', () =>
-    property(({ machine, trace, replies }) => {
-      const waited = new Set<string>()
-      const discarded = new Set<string>()
-      for (const { event, before, after } of trace) {
-        for (const envelope of after.stored.mailbox) {
-          if (envelope._tag === 'Inbound') waited.add(Machine.requestKey(program, envelope.request))
-        }
-        const head = before.stored.mailbox[0]
-        if (event._tag === 'Discard' && head?._tag === 'Inbound') {
-          discarded.add(Machine.requestKey(program, head.request))
-        }
-      }
+  test('once the work ends, nothing is left: no suspension, no message waiting, nothing running', () =>
+    property(({ machine }) => {
       expect(machine.stored.suspension).toBeNull()
       expect(machine.stored.mailbox).toEqual([])
       expect(machine.running).toEqual({})
-      for (const request of waited) {
-        if (!discarded.has(request)) expect(replies.get(request)).toBeDefined()
-      }
     }))
 
   // The properties would hold for sequences that did nothing: the sequences reach every output.
@@ -877,6 +890,7 @@ describe('the machine', () => {
       'Dropped on Complete',
       'Dropped on Fire',
       'Dropped on Handle',
+      'Failed',
       'Recorded',
       'Replied Accepted',
       'Replied Rejected',
@@ -890,7 +904,7 @@ describe('the machine', () => {
 })
 
 /** A caller's request, under the request id `id`. */
-const by = (id: string) => ({ _tag: 'Caller', sender: null, id }) as const
+const by = (id: string) => ({ _tag: 'Caller', id }) as const
 
 // The state is the last message, held in an object as every state is (decision 0031), and the work each state
 // holds is given: enough to break each check of a step.
@@ -982,9 +996,11 @@ const checked = (...args: Parameters<typeof tiny>): Entity => {
  * `Restart` stepped by another program, and a fix a deploy before a resumption (decision 0064). A message is given
  * the reply the entity's steps stored under its request.
  */
-const stepped = (entity: Entity, offered: Machine.Offered<Tiny>, deploy: Program<Tiny> = entity.program) => {
-  const transition = Machine.step(deploy, entity, given(deploy, entity.replies, offered))
-  if (transition.machine === entity && deploy === entity.program) return { ...transition, machine: entity }
+const stepped = (entity: Entity, offered: Sent<Tiny>, deploy: Program<Tiny> = entity.program) => {
+  const transition = Machine.step(deploy, entity, given<Tiny>(entity.replies, offered))
+  if (transition.machine === entity && transition.written === null && deploy === entity.program) {
+    return { ...transition, machine: entity }
+  }
   const replies = new Map(entity.replies)
   store(replies, transition.written, Schema.decodeUnknownSync(deploy.schemas.rejection))
   const machine: Entity = { ...transition.machine, program: deploy, replies }
@@ -995,12 +1011,9 @@ const stepped = (entity: Entity, offered: Machine.Offered<Tiny>, deploy: Program
 const resumedBy = (entity: Entity, fixed: Program<Tiny>) =>
   stepped(stepped(entity, { _tag: 'Restart' }, fixed).machine, { _tag: 'Resume' })
 
-/** Records a message, and handles it. */
-const handled = (machine: Entity, event: Machine.Offered<Tiny>) =>
-  // A message that finds the mailbox empty is handled as it arrives (decision 0074).
-  event._tag === 'Receive' && machine.stored.mailbox.length === 0
-    ? stepped(machine, event)
-    : stepped(stepped(machine, event).machine, { _tag: 'Handle', at })
+/** Handles a message: an inbound one as it arrives, and an internal one recorded, then stepped. */
+const handled = (machine: Entity, event: Sent<Tiny>) =>
+  event._tag === 'Receive' ? stepped(machine, event) : stepped(stepped(machine, event).machine, { _tag: 'Handle', at })
 
 /** An entity of a tiny program whose operations are droppable (decision 0128). */
 const droppable = (...args: Parameters<typeof tiny>): Entity => {
@@ -1011,9 +1024,27 @@ const droppable = (...args: Parameters<typeof tiny>): Entity => {
   return { ...created.machine, program, replies: new Map() }
 }
 
-const reasonOfSuspension = (transition: Machine.Transition<Tiny>) => {
-  const cause = transition.machine.stored.suspension?.cause
-  return cause instanceof InvariantDefect ? cause.reason : cause === undefined ? null : String(cause)
+const reasonOfCause = (cause: unknown) =>
+  cause instanceof InvariantDefect ? cause.reason : cause === undefined ? null : String(cause)
+
+const reasonOfSuspension = (transition: Machine.Transition<Tiny>) =>
+  reasonOfCause(transition.machine.stored.suspension?.cause)
+
+/** The cause of the defect a message failed on, as the output `Failed` gives it, or undefined for none. */
+const causeOfFailure = (transition: Machine.Transition<Tiny>) => {
+  const failed = transition.outputs.find((output) => output._tag === 'Failed')
+  return failed?._tag === 'Failed' ? failed.cause : undefined
+}
+
+/**
+ * The reason a message failed on, from a step that changed nothing, wrote nothing and suspended nothing: a defect
+ * on an inbound message fails its request alone.
+ */
+const reasonOfFailure = (before: Entity, transition: Machine.Transition<Tiny>) => {
+  expect(transition.machine).toBe(before)
+  expect(transition.written).toBeNull()
+  expect(transition.outputs).toHaveLength(1)
+  return reasonOfCause(causeOfFailure(transition))
 }
 
 describe('the checks of a step', () => {
@@ -1021,7 +1052,7 @@ describe('the checks of a step', () => {
 
   test('a step that drops an operation before its completion is a defect', () => {
     const machine = checked((message) => message, (state) => (state === 'start' ? { charge: 'operation' } : {}))
-    expect(reasonOfSuspension(handled(machine, inbound))).toBe(
+    expect(reasonOfFailure(machine, handled(machine, inbound))).toBe(
       "the step dropped the operation under 'charge' before its completion",
     )
   })
@@ -1096,7 +1127,7 @@ describe('the checks of a step', () => {
       (message) => message,
       (state) => (state === 'start' ? { charge: 'operation' } : { charge: 'larger operation' }),
     )
-    expect(reasonOfSuspension(handled(machine, inbound))).toBe(
+    expect(reasonOfFailure(machine, handled(machine, inbound))).toBe(
       "the step changed the operation under 'charge' before its completion",
     )
   })
@@ -1157,7 +1188,7 @@ describe('the checks of a step', () => {
     expect(reasonOfSuspension(transition)).toBe("update rejected the message of the work under 'charge'")
   })
 
-  test('a state that work, project or an index dies on is a defect, and is not stored', () => {
+  test('a state that work, project or an index dies on is a defect, and fails the request it was the step of', () => {
     const broken = new Error('broken')
     for (
       const machine of [
@@ -1177,13 +1208,8 @@ describe('the checks of a step', () => {
       ]
     ) {
       const transition = handled(machine, inbound)
-      expect(transition.machine.stored.suspension?.cause).toBe(broken)
-      expect(transition.machine.stored.state).toEqual({ last: 'start' })
-      expect(transition.outputs).toContainEqual(expect.objectContaining({
-        _tag: 'Replied',
-        request: by('r'),
-        reply: { _tag: 'Suspended' },
-      }))
+      expect(reasonOfFailure(machine, transition)).toBe('Error: broken')
+      expect(transition.outputs).toEqual([{ _tag: 'Failed', request: by('r'), cause: broken }])
     }
   })
   test('a deploy whose program dies on the stored state suspends the entity on the activation, as it was', () => {
@@ -1241,33 +1267,36 @@ describe('what the program throws', () => {
   test('what update throws is its defect, with what it threw as the cause', () => {
     const broken = new TypeError('a bug of the program')
     const machine = checked((message) => {
-      if (message === 'go') throw broken
+      if (message === 'go' || message === 'rang') throw broken
       return message
-    }, () => ({}))
-    expect(handled(machine, inbound).machine.stored.suspension).toEqual({ cause: broken, on: { _tag: 'Message' } })
+    }, (state) => (state === 'start' ? { deadline: 'timer' } : {}))
+    expect(causeOfFailure(handled(machine, inbound))).toBe(broken)
+    const fired = handled(machine, { _tag: 'Fire', key: { name: 'deadline' }, incarnation: 1 })
+    expect(fired.machine.stored.suspension).toEqual({ cause: broken, on: { _tag: 'Message' } })
   })
 
   // PostgreSQL holds U+0000 in no text, and no database gives a lone surrogate back as written (decision 0205).
   test('the cause a suspension writes is text a database holds, with each character none holds escaped', () => {
     const machine = checked((message) => {
-      if (message === 'go') throw new TypeError('a\u0000b\ud800c😀')
+      if (message === 'rang') throw new TypeError('a\u0000b\ud800c😀')
       return message
-    }, () => ({}))
-    expect(handled(machine, inbound).written?.suspension?.cause).toBe('TypeError: a\\u0000b\\ud800c😀')
+    }, (state) => (state === 'start' ? { deadline: 'timer' } : {}))
+    expect(handled(machine, { _tag: 'Fire', key: { name: 'deadline' }, incarnation: 1 }).written?.suspension?.cause)
+      .toBe('TypeError: a\\u0000b\\ud800c😀')
     expect(Machine.render('\udc00')).toBe('\\udc00')
   })
 
   test('what a cast lets through as work that is none is a defect', () => {
     const base = checked((message) => message, () => ({}))
     const machine = { ...base, program: { ...base.program, work: () => ({ charge: 5 as never }) } }
-    expect(reasonOfSuspension(handled(machine, inbound))).toBe("the state holds what is no work under 'charge'")
+    expect(reasonOfFailure(machine, handled(machine, inbound))).toBe("the state holds what is no work under 'charge'")
   })
 
   test('what a cast lets through as a record of work that is none is a defect', () => {
     const base = checked((message) => message, () => ({}))
     for (const work of [null, 'charge', new Map([['charge', 5]])]) {
       const machine = { ...base, program: { ...base.program, work: () => work as never } }
-      expect(reasonOfSuspension(handled(machine, inbound))).toBe('work gave no record')
+      expect(reasonOfFailure(machine, handled(machine, inbound))).toBe('work gave no record')
     }
   })
 
@@ -1277,7 +1306,7 @@ describe('what the program throws', () => {
     for (const at of [null, {}, 5]) {
       const work = () => ({ deadline: timer(at as never, 'rang') })
       const machine = { ...base, program: { ...base.program, work } }
-      expect(reasonOfSuspension(handled(machine, inbound))).toBe("the timer under 'deadline' is due at no time")
+      expect(reasonOfFailure(machine, handled(machine, inbound))).toBe("the timer under 'deadline' is due at no time")
     }
   })
 
@@ -1287,7 +1316,7 @@ describe('what the program throws', () => {
     const at = DateTime.addDuration(epoch, Duration.micros(500n))
     const work = () => ({ deadline: timer(at, 'rang') })
     const machine = { ...base, program: { ...base.program, work } }
-    expect(reasonOfSuspension(handled(machine, inbound))).toBe(
+    expect(reasonOfFailure(machine, handled(machine, inbound))).toBe(
       `the timer under 'deadline' is due at ${DateTime.toEpochMillis(at)}, which is no whole millisecond`,
     )
     expect(DateTime.toEpochMillis(at) % 1).toBe(0.5)
@@ -1399,10 +1428,7 @@ describe('what a runtime writes', () => {
         ],
       ] as const
     ) {
-      const transition = handled(machine, inbound)
-      expect(reasonOfSuspension(transition)).toStartWith(reason)
-      expect(transition.machine.stored.state).toEqual({ last: 'start' })
-      expect(transition.outputs.filter((output) => output._tag === 'Started')).toEqual([])
+      expect(reasonOfFailure(machine, handled(machine, inbound))).toStartWith(reason)
     }
   })
 
@@ -1443,20 +1469,20 @@ describe('what a runtime writes', () => {
       ...base.program,
       schemas: { ...base.program.schemas, state: Schema.Struct({ last }) },
     }
-    const transition = handled({ ...base, program }, inbound)
-    expect(reasonOfSuspension(transition)).toStartWith('the state does not encode')
-    expect(transition.machine.stored.state).toEqual({ last: 'start' })
-    expect(transition.outputs).toContainEqual(expect.objectContaining({ _tag: 'Replied', request: by('r'), reply: { _tag: 'Suspended' } }))
+    const machine = { ...base, program }
+    const transition = handled(machine, inbound)
+    expect(reasonOfFailure(machine, transition)).toStartWith('the state does not encode')
+    expect(transition.outputs).toEqual([expect.objectContaining({ _tag: 'Failed', request: by('r') })])
   })
 
   test('a reason of a rejection its schema does not encode is a defect, and no rejection is stored', () => {
     const base = checked((message) => message, () => ({}))
     // The toy's schema of the reasons is `Schema.Never`: any reason is one it refuses.
     const program: Program<Tiny> = { ...base.program, update: () => () => rejectWith('a reason' as never) }
-    const transition = handled({ ...base, program }, inbound)
-    expect(reasonOfSuspension(transition)).toStartWith('the reason of the rejection does not encode')
-    expect(transition.machine.stored.state).toEqual({ last: 'start' })
-    expect(transition.outputs).toContainEqual(expect.objectContaining({ _tag: 'Replied', request: by('r'), reply: { _tag: 'Suspended' } }))
+    const machine = { ...base, program }
+    const transition = handled(machine, inbound)
+    expect(reasonOfFailure(machine, transition)).toStartWith('the reason of the rejection does not encode')
+    expect(transition.outputs).toEqual([expect.objectContaining({ _tag: 'Failed', request: by('r') })])
   })
 
   test('an operation whose message does not encode suspends the entity on the operation', () => {
@@ -1500,17 +1526,19 @@ describe('what a runtime writes', () => {
 
 // A suspension stops the handling of messages and the timers, and the operations run to their end (decision 0113).
 describe('what a suspension stops', () => {
-  const bugs = (message: string) => (message === 'bug' ? defect('bug') : message)
   const working = (state: string): TinyWork =>
     state === 'start'
-      ? { charge: 'operation', mail: 'operation', deadline: 'later timer' }
+      ? { charge: 'operation', mail: 'operation', deadline: 'later timer', work: 'operation' }
       : state === 'charged'
-      ? { mail: 'operation', deadline: 'later timer' }
+      ? { mail: 'operation', deadline: 'later timer', work: 'operation' }
       : {}
-  const suspended = () => handled(checked(bugs, working), { _tag: 'Receive', request: by('r'), message: 'bug' })
+  // The operation under `work` dies: the entity suspends on it, and the program needs no fix to resume.
+  const suspended = () =>
+    stepped(checked((message) => message, working), { _tag: 'Die', key: { name: 'work' }, incarnation: 4, cause: 'died' })
 
   test('an operation under way when the entity suspends runs to its end, and is kept at the resumption', () => {
     const died = suspended()
+    expect(died.machine.stored.suspension?.on).toEqual({ _tag: 'Operation', key: { name: 'work' }, incarnation: 4 })
     // The timer leaves what runs, and the operations stay.
     expect(died.machine.running).toEqual({
       [Machine.keyText({ name: 'charge' })]: { kind: 'Operation', incarnation: 1 },
@@ -1518,15 +1546,15 @@ describe('what a suspension stops', () => {
     })
     const completed = stepped(died.machine, { _tag: 'Complete', key: { name: 'charge' }, incarnation: 1, message: 'charged' })
     expect(completed.outputs).toEqual([{ _tag: 'Recorded', key: { name: 'charge' }, incarnation: 1 }])
-    expect(completed.machine.stored.mailbox.map((envelope) => envelope._tag)).toEqual(['Inbound', 'Internal'])
+    expect(completed.machine.stored.mailbox.map((envelope) => envelope.message)).toEqual(['charged'])
     expect(completed.machine.stored.suspension).toEqual(died.machine.stored.suspension)
     // Nothing is handled meanwhile.
     expect(stepped(completed.machine, { _tag: 'Handle', at }).machine).toBe(completed.machine)
-    // The discard drops the message. The completion waits in the mailbox and `mail` still runs: neither is started
-    // again, and the timer is armed again.
-    const resumed = stepped(completed.machine, { _tag: 'Discard' })
+    // The completion waits in the mailbox and `mail` still runs: neither is started again. The operation that died
+    // starts again, and the timer is armed again.
+    const resumed = stepped(completed.machine, { _tag: 'Resume' })
     expect(resumed.machine.stored.suspension).toBeNull()
-    expect(resumed.outputs.filter((output) => output._tag === 'Started')).toEqual([])
+    expect(resumed.outputs.flatMap((output) => (output._tag === 'Started' ? [output.key.name] : []))).toEqual(['work'])
     expect(resumed.outputs).toContainEqual(expect.objectContaining({ _tag: 'Armed', key: { name: 'deadline' }, incarnation: 3 }))
     expect(resumed.machine.running[Machine.keyText({ name: 'mail' })]).toEqual({ kind: 'Operation', incarnation: 2 })
     const after = stepped(resumed.machine, { _tag: 'Handle', at })
@@ -1541,9 +1569,9 @@ describe('what a suspension stops', () => {
     expect(again.written).toBeNull()
     expect(again.machine.stored).toEqual(died.machine.stored)
     expect(again.machine.running).toEqual({ [Machine.keyText({ name: 'mail' })]: { kind: 'Operation', incarnation: 2 } })
-    const resumed = stepped(again.machine, { _tag: 'Discard' })
+    const resumed = stepped(again.machine, { _tag: 'Resume' })
     const started = resumed.outputs.flatMap((output) => (output._tag === 'Started' ? [output.key.name] : []))
-    expect(started).toEqual(['charge'])
+    expect(started.sort()).toEqual(['charge', 'work'])
   })
 
   test('a restart keeps no operation of a suspended entity running, and the resumption starts them again', () => {
@@ -1551,23 +1579,25 @@ describe('what a suspension stops', () => {
     const restarted = stepped(died.machine, { _tag: 'Restart' })
     expect(restarted.machine.running).toEqual({})
     expect(restarted.machine.stored).toEqual(died.machine.stored)
-    const resumed = stepped(restarted.machine, { _tag: 'Discard' })
+    const resumed = stepped(restarted.machine, { _tag: 'Resume' })
     const started = resumed.outputs.flatMap((output) => (output._tag === 'Started' ? [output.key.name] : []))
-    expect(started.sort()).toEqual(['charge', 'mail'])
+    expect(started.sort()).toEqual(['charge', 'mail', 'work'])
   })
 })
 
-describe('discarding', () => {
+// A defect on an internal message suspends the entity: the work that sent the message is stored, and would send it
+// again, so only a fix gets the entity past it.
+describe('a fix', () => {
   const breaksOnDone = (message: string) => (message === 'done' ? defect('broken') : message)
   const charging = (state: string): TinyWork => (state === 'start' ? { charge: 'operation' } : {})
 
-  test('a completion the entity died on is not discarded: the operation acted, and would act again', () => {
+  test('a completion update dies on suspends the entity on the message, which the same program dies on again', () => {
     const machine = checked(breaksOnDone, charging)
     const died = handled(machine, { _tag: 'Complete', key: { name: 'charge' }, incarnation: 1, message: 'done' })
     expect(died.machine.stored.suspension?.on).toEqual({ _tag: 'Message' })
-    const discarded = stepped(died.machine, { _tag: 'Discard' })
-    expect(discarded.outputs).toEqual([])
-    expect(discarded.machine).toBe(died.machine)
+    expect(died.machine.stored.mailbox.map((envelope) => envelope.message)).toEqual(['done'])
+    const again = stepped(stepped(died.machine, { _tag: 'Resume' }).machine, { _tag: 'Handle', at })
+    expect(again.machine.stored.suspension?.on).toEqual({ _tag: 'Message' })
   })
 
   test('a fixed program gets the entity past the completion it died on', () => {
@@ -1581,76 +1611,17 @@ describe('discarding', () => {
     expect(after.outputs).toContainEqual({ _tag: 'Delivered', key: { name: 'charge' }, incarnation: 1 })
   })
 
-  // The state before the firing holds the timer at its time, which has passed: armed again, it would fire at once.
-  test("a timer's firing the entity died on is not discarded: the timer would fire again at once", () => {
-    const machine = checked(
-      (message) => (message === 'rang' ? defect('broken') : message),
-      (state) => (state === 'start' ? { deadline: 'timer' } : {}),
-    )
-    const died = handled(machine, { _tag: 'Fire', key: { name: 'deadline' }, incarnation: 1 })
-    expect(died.machine.stored.suspension?.on).toEqual({ _tag: 'Message' })
-    const discarded = stepped(died.machine, { _tag: 'Discard' })
-    expect(discarded.outputs).toEqual([])
-    expect(discarded.machine).toBe(died.machine)
-  })
-
   test('a fixed program gets the entity past the firing it died on', () => {
     const deadline = (state: string): TinyWork => (state === 'start' ? { deadline: 'timer' } : {})
     const machine = checked((message) => (message === 'rang' ? defect('broken') : message), deadline)
     const died = handled(machine, { _tag: 'Fire', key: { name: 'deadline' }, incarnation: 1 })
+    expect(died.machine.stored.suspension?.on).toEqual({ _tag: 'Message' })
     const resumed = resumedBy(died.machine, tiny((message) => message, deadline))
     expect(resumed.machine.stored.suspension).toBeNull()
     expect(resumed.outputs.filter((output) => output._tag === 'Armed')).toEqual([])
     const after = stepped(resumed.machine, { _tag: 'Handle', at })
     expect(after.machine.stored.state).toEqual({ last: 'rang' })
     expect(after.outputs).toContainEqual({ _tag: 'Delivered', key: { name: 'deadline' }, incarnation: 1 })
-  })
-
-  test('an inbound message the entity died on is discarded, with no reply stored', () => {
-    const machine = checked((message) => (message === 'go' ? defect('broken') : message), () => ({}))
-    const died = handled(machine, { _tag: 'Receive', request: by('r'), message: 'go' })
-    const discarded = stepped(died.machine, { _tag: 'Discard' })
-    expect(discarded.machine.stored.suspension).toBeNull()
-    expect(discarded.machine.stored.mailbox).toEqual([])
-    expect(discarded.machine.replies).toEqual(new Map())
-    // With no reply stored, the caller's retry is a new message, and the entity dies on it again: a boundary that
-    // sends again until it is answered gets past it only by skipping it (decision 0272).
-    const again = handled(discarded.machine, { _tag: 'Receive', request: by('r'), message: 'go' })
-    expect(again.machine.stored.suspension).not.toBeNull()
-  })
-
-  // The operation sends the same request again at the resumption, which a discard that stored nothing would let it
-  // apply again (decision 0260).
-  test('a message an operation sent is discarded with a rejection stored, which its next send is answered', () => {
-    const machine = checked((message) => (message === 'go' ? defect('broken') : message), () => ({}))
-    const request = ran('Booking', 'go')
-    const died = handled(machine, { _tag: 'Receive', request, message: 'go' })
-    const discarded = stepped(died.machine, { _tag: 'Discard' })
-    const rejected = { _tag: 'Rejected', reason: null } as const
-    expect(discarded.outputs).toContainEqual(expect.objectContaining({ _tag: 'Replied', request, reply: rejected }))
-    expect(discarded.written?.replies).toEqual([
-      expect.objectContaining({ tag: 'Rejected', reason: null, asked: expect.objectContaining({ name: 'Booking' }) }),
-    ])
-    expect(discarded.machine.stored.suspension).toBeNull()
-    const again = stepped(discarded.machine, { _tag: 'Receive', request, message: 'go' })
-    expect(again.outputs).toEqual([expect.objectContaining({ _tag: 'Replied', request, reply: rejected })])
-    expect(again.machine.stored.mailbox).toEqual([])
-    expect(again.machine.stored.suspension).toBeNull()
-  })
-
-  test('a discard that leaves the entity suspended keeps the message an operation sent, and stores no reply', () => {
-    const machine = checked((message) => (message === 'go' ? defect('broken') : message), () => ({}))
-    const request = ran('Booking', 'go')
-    const died = handled(machine, { _tag: 'Receive', request, message: 'go' })
-    const failing = tiny((message) => message, (state) => (state === 'start' ? defect('broken again') : {}))
-    const deployed = stepped(died.machine, { _tag: 'Restart' }, failing)
-    const discarded = stepped(deployed.machine, { _tag: 'Discard' })
-    expect(discarded.machine.stored.suspension).not.toBeNull()
-    expect(discarded.machine.stored.mailbox).toEqual(deployed.machine.stored.mailbox)
-    // The suspension answers the request `Suspended`, as every suspension does, and stores no reply for it.
-    expect(discarded.outputs.filter((output) => output._tag === 'Replied' && output.reply._tag !== 'Suspended'))
-      .toEqual([])
-    expect(discarded.machine.replies).toEqual(new Map())
   })
 })
 
@@ -1659,17 +1630,14 @@ describe('the keys a program declares', () => {
 
   test('a state that holds work under a key the program does not declare is a defect', () => {
     const machine = checked((message) => message, (state) => (state === 'start' ? {} : { charg: 'operation' }))
-    const transition = handled(machine, inbound)
-    expect(reasonOfSuspension(transition)).toBe(
+    expect(reasonOfFailure(machine, handled(machine, inbound))).toBe(
       "the state holds work under 'charg', which the program does not declare",
     )
-    expect(transition.machine.stored.state).toEqual({ last: 'start' })
-    expect(transition.outputs.filter((output) => output._tag === 'Started')).toEqual([])
   })
 
   test('a key it does not declare is a defect even where it holds no work', () => {
     const machine = checked((message) => message, (state) => (state === 'start' ? {} : { charg: undefined } as never))
-    expect(reasonOfSuspension(handled(machine, inbound))).toBe(
+    expect(reasonOfFailure(machine, handled(machine, inbound))).toBe(
       "the state holds work under 'charg', which the program does not declare",
     )
   })
@@ -1745,9 +1713,13 @@ describe("the choice of an entity's next timer", () => {
   })
 
   test('is no timer of a suspended entity', () => {
-    const entity = checked((message) => (message === 'break' ? defect('broken') : message), () => ({ reminder: 'timer' }))
+    const entity = checked(
+      (message) => (message === 'rang' ? defect('broken') : message),
+      () => ({ reminder: 'timer', deadline: 'later timer' }),
+    )
     expect(next(entity, epoch)).toBe('reminder')
-    const suspended = handled(entity, { _tag: 'Receive', request: by('break'), message: 'break' }).machine
+    const { incarnation } = Machine.nextTimer(entity, epoch)!
+    const suspended = handled(entity, { _tag: 'Fire', key: { name: 'reminder' }, incarnation }).machine
     expect(suspended.stored.suspension).not.toBeNull()
     expect(next(suspended, at)).toBeUndefined()
   })
@@ -1765,10 +1737,8 @@ describe('the runners a program gives', () => {
 
   test('a state that holds an operation the program has no runner for is a defect, and starts nothing', () => {
     const machine = checked((message) => message, (state) => (state === 'start' ? {} : { charge: 'operation' }))
-    const transition = handled({ ...machine, program: unrun(machine.program) }, inbound)
-    expect(reasonOfSuspension(transition)).toBe(missing)
-    expect(transition.machine.stored.state).toEqual({ last: 'start' })
-    expect(transition.outputs.filter((output) => output._tag === 'Started')).toEqual([])
+    const unrunning = { ...machine, program: unrun(machine.program) }
+    expect(reasonOfFailure(unrunning, handled(unrunning, inbound))).toBe(missing)
   })
 
   test('a first state that holds one stores nothing', () => {
@@ -1802,12 +1772,14 @@ describe('the runners a program gives', () => {
 
 describe('a suspended entity', () => {
   const accepted = { _tag: 'Accepted' } as const
-  // Accepts `ok`, and dies on `bug`.
+  const reminder = { name: 'reminder' }
+  // Accepts any message, and dies on its timer's firing.
+  const dying = () => checked((message) => (message === 'rang' ? defect('bug') : message), () => ({ reminder: 'timer' }))
   const suspended = () => {
-    const machine = checked((message) => (message === 'bug' ? defect('bug') : message), () => ({}))
-    const answered = handled(machine, { _tag: 'Receive', request: by('first'), message: 'ok' })
-    return handled(answered.machine, { _tag: 'Receive', request: by('second'), message: 'bug' }).machine
+    const answered = handled(dying(), { _tag: 'Receive', request: by('first'), message: 'ok' })
+    return handled(answered.machine, { _tag: 'Fire', key: reminder, incarnation: 1 }).machine
   }
+  const fix = (machine: Entity) => ({ ...machine.program, update: (message: string) => () => ({ last: message }) })
 
   test('gives the replies it stored, and answers anything else Suspended', () => {
     const machine = suspended()
@@ -1815,48 +1787,26 @@ describe('a suspended entity', () => {
       .toEqual([expect.objectContaining({ _tag: 'Replied', request: by('first'), reply: { _tag: 'Accepted' } })])
     expect(stepped(machine, { _tag: 'Receive', request: by('third'), message: 'ok' }).outputs)
       .toEqual([expect.objectContaining({ _tag: 'Replied', request: by('third'), reply: { _tag: 'Suspended' } })])
-    expect(stepped(machine, { _tag: 'Create', request: by('creation'), flags: null }).outputs)
+    expect(stepped(machine, { _tag: 'Create', request: by('creation') }).outputs)
       .toEqual([expect.objectContaining({ _tag: 'CreationReplied', request: by('creation'), reply: { _tag: 'Created' } })])
   })
 
-  test('answers Suspended every caller waiting, and gives each its reply on a retry once resumed', () => {
-    const machine = checked(
-      (message) => (message === 'bug' ? defect('bug') : message),
-      (state) => (state === 'start' ? { charge: 'operation' } : {}),
-    )
-    const receive = (requestId: string, message: string) =>
-      ({ _tag: 'Receive', request: by(requestId), message }) as const
-    // The operation's completion is ahead of them, so both wait in the mailbox (decision 0074).
-    const completed = stepped(machine, { _tag: 'Complete', key: { name: 'charge' }, incarnation: 1, message: 'done' })
-    const queued = stepped(stepped(completed.machine, receive('second', 'bug')).machine, receive('third', 'ok'))
-    const died = stepped(stepped(queued.machine, { _tag: 'Handle', at }).machine, { _tag: 'Handle', at })
-    for (const requestId of ['second', 'third']) {
-      expect(died.outputs).toContainEqual(expect.objectContaining({ _tag: 'Replied', request: by(requestId), reply: { _tag: 'Suspended' } }))
-    }
-    const resumed = resumedBy(died.machine, { ...machine.program, update: (message) => () => ({ last: message }) })
-    // A retry while its message is queued waits for the reply, which handling it gives.
-    expect(stepped(resumed.machine, receive('third', 'ok')).outputs).toEqual([])
-    const first = stepped(resumed.machine, { _tag: 'Handle', at })
-    const second = stepped(first.machine, { _tag: 'Handle', at })
-    expect(second.outputs).toContainEqual(expect.objectContaining({ _tag: 'Replied', request: by('third'), reply: accepted }))
-    expect(stepped(second.machine, receive('third', 'ok')).outputs)
-      .toEqual([expect.objectContaining({ _tag: 'Replied', request: by('third'), reply: accepted })])
-  })
-
-  test('an operation that dies answers Suspended every caller waiting', () => {
-    const machine = checked((message) => message, () => ({ charge: 'operation', work: 'operation' }))
-    // A completion is ahead of the message, which waits behind it (decision 0074).
-    const completed = stepped(machine, { _tag: 'Complete', key: { name: 'work' }, incarnation: 2, message: 'done' })
-    const queued = stepped(completed.machine, { _tag: 'Receive', request: by('r'), message: 'go' })
-    const died = stepped(queued.machine, { _tag: 'Die', key: { name: 'charge' }, incarnation: 1, cause: 'died' })
-    expect(died.outputs).toContainEqual(expect.objectContaining({ _tag: 'Replied', request: by('r'), reply: { _tag: 'Suspended' } }))
+  test('stores nothing of a message it answers Suspended, which is a new request once it is resumed', () => {
+    const machine = suspended()
+    const refused = stepped(machine, { _tag: 'Receive', request: by('third'), message: 'later' })
+    expect(refused.machine).toBe(machine)
+    expect(refused.written).toBeNull()
+    expect(refused.machine.stored.mailbox).toBe(machine.stored.mailbox)
+    const resumed = resumedBy(refused.machine, fix(machine))
+    const again = stepped(resumed.machine, { _tag: 'Receive', request: by('third'), message: 'later' })
+    expect(again.outputs).toContainEqual(expect.objectContaining({ _tag: 'Replied', request: by('third'), reply: accepted }))
+    expect(again.machine.stored.state).toEqual({ last: 'later' })
   })
 
   // The program is not the machine's: a fix is deployed, and the resumption is stepped by it (decision 0064).
   test('stays as it was through the deploy of a fix, and is resumed by the program deployed', () => {
     const machine = suspended()
-    const fixed = { ...machine.program, update: (message: string) => () => ({ last: message }) }
-    const deployed = stepped(machine, { _tag: 'Restart' }, fixed)
+    const deployed = stepped(machine, { _tag: 'Restart' }, fix(machine))
     expect(deployed.machine.stored).toBe(machine.stored)
     expect(deployed.outputs).toEqual([])
     expect(deployed.written).toBeNull()
@@ -1864,19 +1814,15 @@ describe('a suspended entity', () => {
     const again = stepped(stepped(machine, { _tag: 'Resume' }).machine, { _tag: 'Handle', at })
     expect(again.machine.stored.suspension?.on).toEqual({ _tag: 'Message' })
     const resumed = stepped(deployed.machine, { _tag: 'Resume' })
-    expect(stepped(resumed.machine, { _tag: 'Handle', at }).machine.stored.state).toEqual({ last: 'bug' })
+    expect(stepped(resumed.machine, { _tag: 'Handle', at }).machine.stored.state).toEqual({ last: 'rang' })
   })
 
   test('resumed with a fixed program, handles the message it died on', () => {
     const machine = suspended()
-    const resumed = resumedBy(machine, { ...machine.program, update: (message) => () => ({ last: message }) })
+    const resumed = resumedBy(machine, fix(machine))
     const transition = stepped(resumed.machine, { _tag: 'Handle', at })
-    expect(transition.machine.stored.state).toEqual({ last: 'bug' })
-    expect(transition.outputs).toContainEqual(expect.objectContaining({
-      _tag: 'Replied',
-      request: by('second'),
-      reply: { _tag: 'Accepted' },
-    }))
+    expect(transition.machine.stored.state).toEqual({ last: 'rang' })
+    expect(transition.outputs).toContainEqual({ _tag: 'Delivered', key: reminder, incarnation: 1 })
   })
 
   test('stays suspended when the fixed program dies on its state', () => {
@@ -2081,115 +2027,56 @@ const ran = (program: string, name: string, incarnation = 1) =>
 describe('the operations a suspended entity answers', () => {
   const dying = () =>
     checked((message) => {
-      if (message === 'go') throw new Error('broken')
+      if (message === 'rang') throw new Error('broken')
       return message
-    }, () => ({}))
+    }, (state) => (state === 'start' ? { deadline: 'timer' } : {}))
   const asker = { name: 'Booking', id: 'b1', key: { name: 'hold' }, incarnation: 1 }
 
   test('an operation answered Suspended is written as a wait, a caller is not, and the resumption wakes them', () => {
-    const suspended = handled(dying(), { _tag: 'Receive', request: by('r'), message: 'go' })
+    const suspended = handled(dying(), { _tag: 'Fire', key: { name: 'deadline' }, incarnation: 1 })
     expect(suspended.machine.stored.suspension).not.toBeNull()
     expect(suspended.written?.waits).toEqual([])
     const operation = stepped(suspended.machine, { _tag: 'Receive', request: ran('Booking', 'want'), message: 'x' })
     expect(operation.outputs).toEqual([expect.objectContaining({ _tag: 'Replied', request: ran('Booking', 'want'), reply: { _tag: 'Suspended' } })])
     expect(operation.machine.stored).toBe(suspended.machine.stored)
-    expect(operation.written).toMatchObject({ waits: [{ asked: asker, name: 'want' }], woken: false })
+    expect(operation.written).toMatchObject({ waits: [{ asked: asker, name: 'want' }], woken: false, handled: 0, queued: [] })
     const caller = stepped(suspended.machine, { _tag: 'Receive', request: by('s'), message: 'x' })
     expect(caller.written).toBeNull()
     const resumed = resumedBy(operation.machine, operation.machine.program)
     expect(resumed.machine.stored.suspension).toBeNull()
     expect(resumed.written).toMatchObject({ woken: true, waits: [] })
   })
-
-  test('an operation whose message waits in the mailbox when the entity suspends is written as a wait', () => {
-    // A completion recorded first keeps the mailbox busy, so that both messages queue behind it.
-    const machine = checked((message) => {
-      if (message === 'go') throw new Error('broken')
-      return message
-    }, (state) => (state === 'start' ? { charge: 'operation' } : {}))
-    const recorded = stepped(machine, { _tag: 'Complete', key: { name: 'charge' }, incarnation: 1, message: 'done' })
-    const go = stepped(recorded.machine, { _tag: 'Receive', request: by('g'), message: 'go' })
-    const queued = stepped(go.machine, { _tag: 'Receive', request: ran('Booking', 'want'), message: 'x' })
-    expect(queued.machine.stored.mailbox).toHaveLength(3)
-    const died = stepped(stepped(queued.machine, { _tag: 'Handle', at }).machine, { _tag: 'Handle', at })
-    expect(died.machine.stored.suspension).not.toBeNull()
-    expect(died.written?.waits).toEqual([{ asked: asker, name: 'want' }])
-  })
 })
 
 describe('who a request belongs to', () => {
-  // An answer kept for an operation is found by its request's text after a deploy of either program, so the text
-  // holds nothing a version writes (decision 0253).
-  test("an operation's request is one text whatever the receiver's schema of its sender", () => {
-    const base = tiny((message) => message, () => ({}))
-    const other = {
-      ...base,
-      schemas: { ...base.schemas, sender: Schema.Record(Schema.String, Schema.String) },
-    } as unknown as Program<Tiny>
-    const asked = {
-      _tag: 'Operation',
-      entity: { name: 'Booking', id: 'b1' },
-      key: { name: 'hold' },
-      incarnation: 3,
-      name: 'seats',
-    } as const as Request<null>
-    expect(Machine.requestKey(other, asked)).toBe(Machine.requestKey(base, asked))
+  // The boundary makes a request id unique among the callers of an entity, and the sender is stored nowhere.
+  test("a caller's request is keyed by its request id alone, and holds no sender", () => {
+    expect(Machine.requestKey(by('r'))).toBe('{"_tag":"Caller","id":"r"}')
+    expect(Machine.requestKey({ _tag: 'Caller', id: 'r' })).toBe(Machine.requestKey(by('r')))
+    // A sender a cast puts on a request is not part of it.
+    expect(Machine.requestKey({ _tag: 'Caller', id: 'r', sender: 'ann' } as unknown as Request))
+      .toBe(Machine.requestKey(by('r')))
   })
 
-  // Each part of an operation's request is bounded where it enters, by its JSON, so the request always fits in the
-  // bound of a request, however JSON writes its texts.
+  // Each part of an operation's request is bounded where it enters, by its JSON, so the request always fits a key of
+  // the table of replies, beside the entity's name and id. An entry of an index of PostgreSQL holds 2,704 bytes.
   test("an operation's request whose every part is at its bound is one the storage keys a row by", () => {
     const text = `${'\u0001'.repeat(42)}ab`
     expect(JSON.stringify(text)).toHaveLength(keyedBytes)
     expect(isText(text)).toBe(true)
     expect(isText(`${text}c`)).toBe(false)
-    const asked = {
+    const asked: Request = {
       _tag: 'Operation',
       entity: { name: text, id: text },
       key: { name: text, parameter: text },
       incarnation: Number.MAX_SAFE_INTEGER,
       name: text,
-    } as const as Request<null>
-    expect(Machine.requestFault(tiny((message) => message, () => ({})), asked)).toBeUndefined()
+    }
+    const bytes = new TextEncoder().encode(Machine.requestKey(asked)).length
+    expect(bytes + 2 * keyedBytes).toBeLessThanOrEqual(2_704)
   })
 
-  /** An entity whose mailbox holds a caller's request that a migration of the sender lengthened past its bound. */
-  const lengthened = () => {
-    const base = tiny((message) => message, () => ({}))
-    const named = { ...base, schemas: { ...base.schemas, sender: Schema.String } } as unknown as Program<Tiny>
-    const created = Machine.start(named, 'tiny', null, epoch, { _tag: 'Caller', sender: 'ann', id: 'c' } as never)
-    if (created._tag !== 'Created') throw new Error(created._tag)
-    // The storage gives the request as the migration of the sender reads it.
-    const long = { _tag: 'Caller', sender: 'n'.repeat(requestBytes), id: 'r' } as unknown as Request<null>
-    const stored = { ...created.machine.stored, mailbox: [{ _tag: 'Inbound', request: long, message: 'go' }] as const }
-    const entity: Entity = { ...created.machine, stored, program: named, replies: new Map() }
-    return entity
-  }
-
-  // A migration of the sender may lengthen a caller's request that waits in the mailbox past the bound of a request,
-  // and the storage could key no reply by it.
-  test("a caller's request a migration lengthened past its bound suspends the entity where it is handled", () => {
-    const entity = lengthened()
-    const transition = stepped(entity, { _tag: 'Handle', at })
-    expect(reasonOfSuspension(transition))
-      .toBe(`the request encodes to more than ${requestBytes} bytes of UTF-8, the most a database keys a row by`)
-    expect(transition.machine.stored.mailbox).toEqual(entity.stored.mailbox)
-  })
-
-  // A request received behind the lengthened one is only compared with it, as a retry is, and nothing keys a row by
-  // the lengthened request in that step.
-  test("a caller's request received behind one a migration lengthened is queued, and suspends nothing", () => {
-    const entity = lengthened()
-    const other = { _tag: 'Caller', sender: 'bob', id: 's' } as unknown as Request<null>
-    const received = stepped(entity, { _tag: 'Receive', request: other, message: 'next' })
-    expect(received.machine.stored.suspension).toBeNull()
-    expect(received.machine.stored.mailbox).toEqual([
-      ...entity.stored.mailbox,
-      { _tag: 'Inbound', request: other, message: 'next' },
-    ])
-  })
-
-  test('the same request id from different senders is different requests, each answered its own reply', () => {
+  test("a caller's request and an operation's under the same id are different requests, each answered its own reply", () => {
     const machine = checked((message) => (message === 'no' ? reject : message), () => ({}))
     const first = handled(machine, { _tag: 'Receive', request: by('k'), message: 'no' })
     const second = handled(first.machine, { _tag: 'Receive', request: ran('Booking', 'k'), message: 'yes' })
@@ -2223,63 +2110,69 @@ describe('who a request belongs to', () => {
     expect(again.outputs.map((output) => output._tag === 'Replied' && output.reply)).toEqual([{ _tag: 'Accepted' }])
   })
 
-  // A sender whose schema is a record is written with its fields in the order they were set: the text a request is
-  // keyed by orders them, so a caller is one caller however it builds its sender (decisions 0048, 0059).
-  test("a caller's retry gets the stored reply, whatever the order of its sender's fields", () => {
-    const base = tiny((message) => message, () => ({}))
-    const program = {
+  // Two callers that send under one request id are one request: the second is answered the first one's reply.
+  test('a request with a stored reply is answered by it, whatever message and sender it carries, and update is not called', () => {
+    const updated: Array<string> = []
+    const base = checked((message) => message, () => ({}))
+    const machine: Entity = {
       ...base,
-      schemas: { ...base.schemas, sender: Schema.Record(Schema.String, Schema.String) },
-    } as unknown as Program<Tiny>
-    const caller = (sender: Readonly<Record<string, string>>, id: string) =>
-      ({ _tag: 'Caller', sender, id }) as unknown as Request<null>
-    const created = Machine.start(program, 'tiny', null, epoch, caller({ team: 'ops' }, 'creation'))
-    if (created._tag !== 'Created') throw created._tag === 'Defect' ? created.cause : created.reply
-    const machine: Entity = { ...created.machine, program, replies: new Map() }
-    const first = handled(machine, {
-      _tag: 'Receive',
-      request: caller({ team: 'ops', user: 'ann' }, 'r'),
-      message: 'one',
-    })
-    const again = stepped(first.machine, {
-      _tag: 'Receive',
-      request: caller({ user: 'ann', team: 'ops' }, 'r'),
-      message: 'one',
-    })
-    expect(again.machine).toBe(first.machine)
-    expect(again.outputs.map((output) => output._tag === 'Replied' && output.reply)).toEqual([{ _tag: 'Accepted' }])
+      program: {
+        ...base.program,
+        update: (message) => () => {
+          updated.push(message)
+          return message === 'no' ? reject : { last: message }
+        },
+      },
+    }
+    const rejected = { _tag: 'Rejected', reason: null } as const
+    for (const [message, reply] of [['one', { _tag: 'Accepted' } as const], ['no', rejected]] as const) {
+      const first = handled(machine, { _tag: 'Receive', request: by(message), message })
+      updated.length = 0
+      const other = stepped(first.machine, {
+        _tag: 'Receive',
+        request: by(message),
+        from: { _tag: 'Caller', sender: 'bob' as never },
+        message: 'two',
+      })
+      expect(other.outputs).toEqual([{ _tag: 'Replied', request: by(message), reply }])
+      expect(other.machine).toBe(first.machine)
+      expect(other.written).toBeNull()
+      expect(updated).toEqual([])
+    }
   })
 
   // The machine holds no reply: what answers a retry is what storage read for it (decision 0065).
   test('a message is answered the reply it is given, and handled when it is given none', () => {
     const machine = checked((message) => message, () => ({}))
     const accepted = { _tag: 'Accepted' } as const
+    const from = { _tag: 'Caller', sender: null } as const
     const given = Machine.step(machine.program, machine, {
       _tag: 'Receive',
       request: by('r'),
+      from,
       message: 'go',
       reply: accepted,
-      carried: null,
       at,
     })
     expect(given.machine).toBe(machine)
-    expect(given.outputs).toEqual([expect.objectContaining({ _tag: 'Replied', request: by('r'), reply: accepted })])
+    expect(given.outputs).toEqual([{ _tag: 'Replied', request: by('r'), reply: accepted }])
     expect(given.written).toBeNull()
     const none = Machine.step(machine.program, machine, {
       _tag: 'Receive',
       request: by('r'),
+      from,
       message: 'go',
       reply: null,
-      carried: null,
       at,
     })
-    expect(none.outputs).toEqual([expect.objectContaining({ _tag: 'Replied', request: by('r'), reply: accepted })])
+    expect(none.outputs).toEqual([{ _tag: 'Replied', request: by('r'), reply: accepted }])
     expect(none.machine.stored.mailbox).toEqual([])
     expect(none.written?.queued).toEqual([])
     expect(Object.keys(none.machine.stored)).not.toContain('replies')
   })
 
-  test('update reads who sent a request off it', () => {
+  // The machine does not read who sent a message off its request: the event says, as the runtime was told.
+  test("update is given the event's from as meta.from", () => {
     const seen: Array<unknown> = []
     const base = checked((message) => message, () => ({}))
     const machine = {
@@ -2292,9 +2185,13 @@ describe('who a request belongs to', () => {
         },
       },
     }
-    handled(machine, { _tag: 'Receive', request: ran('Booking', 'hold'), message: 'go' })
-    handled(machine, { _tag: 'Receive', request: by('r'), message: 'go' })
-    expect(seen).toEqual([{ _tag: 'Entity', entity: { name: 'Booking', id: 'b1' } }, { _tag: 'Caller', sender: null }])
+    const froms: ReadonlyArray<Origin<null>> = [
+      { _tag: 'Entity', entity: { name: 'Waitlist', id: 'w1' } },
+      { _tag: 'Caller', sender: 'ann' as never },
+      { _tag: 'Self' },
+    ]
+    for (const from of froms) handled(machine, { _tag: 'Receive', request: ran('Booking', 'hold'), from, message: 'go' })
+    expect(seen).toEqual([...froms])
   })
 
   // So its reply goes once that work no longer holds, which only the storage sees of another entity (decision 0021).
@@ -2324,6 +2221,90 @@ describe('who a request belongs to', () => {
   })
 })
 
+// A defect on an inbound message fails its request alone: nothing of it is stored, the entity is not suspended, its
+// timers stay armed and its operations run, and whoever sent it is given the cause.
+describe('a defect on an inbound message', () => {
+  const thrown = new TypeError('thrown')
+  const working = (state: string): TinyWork => (state === 'bad work' ? defect('bad work') : { charge: 'operation', deadline: 'later timer' })
+  const entity = () =>
+    checked(
+      (message) => {
+        if (message === 'throw') throw thrown
+        return message === 'defect' ? defect('returned') : message
+      },
+      working,
+      (state) => (state === 'bad project' ? defect('bad project') : state),
+    )
+
+  test('gives Failed with the request and the cause, changes nothing, writes nothing and suspends nothing', () => {
+    for (const [message, reason] of [
+      ['throw', 'TypeError: thrown'],
+      ['defect', 'returned'],
+      ['bad work', 'bad work'],
+      ['bad project', 'bad project'],
+    ] as const) {
+      const machine = entity()
+      const failed = stepped(machine, { _tag: 'Receive', request: by(message), message })
+      expect(reasonOfFailure(machine, failed)).toBe(reason)
+      expect(failed.outputs).toEqual([{ _tag: 'Failed', request: by(message), cause: causeOfFailure(failed) }])
+      expect(failed.machine.stored.suspension).toBeNull()
+      // The timer stays armed, and the operation runs on.
+      expect(failed.machine.running).toEqual({
+        [Machine.keyText({ name: 'charge' })]: { kind: 'Operation', incarnation: 1 },
+        [Machine.keyText({ name: 'deadline' })]: { kind: 'Timer', incarnation: 2 },
+      })
+      expect(Machine.nextTimer(failed.machine, at)?.key).toEqual({ name: 'deadline' })
+    }
+  })
+
+  test('stores no reply, so a retry is handled again, and the next message is handled as usual', () => {
+    const machine = entity()
+    const failed = stepped(machine, { _tag: 'Receive', request: by('r'), message: 'throw' })
+    expect(failed.machine.replies).toEqual(new Map())
+    expect(causeOfFailure(stepped(failed.machine, { _tag: 'Receive', request: by('r'), message: 'throw' }))).toBe(thrown)
+    const next = stepped(failed.machine, { _tag: 'Receive', request: by('s'), message: 'ok' })
+    expect(next.outputs).toEqual([{ _tag: 'Replied', request: by('s'), reply: { _tag: 'Accepted' } }])
+    expect(next.machine.stored.state).toEqual({ last: 'ok' })
+    const completed = handled(next.machine, { _tag: 'Complete', key: { name: 'charge' }, incarnation: 1, message: 'done' })
+    expect(completed.machine.stored.suspension).toBeNull()
+    expect(completed.outputs).toContainEqual({ _tag: 'Delivered', key: { name: 'charge' }, incarnation: 1 })
+  })
+
+  test('fails the operation of another entity that sent it, which no wait is stored for', () => {
+    const machine = entity()
+    const failed = stepped(machine, { _tag: 'Receive', request: ran('Booking', 'hold'), message: 'defect' })
+    expect(reasonOfFailure(machine, failed)).toBe('returned')
+    expect(failed.outputs).toEqual([expect.objectContaining({ _tag: 'Failed', request: ran('Booking', 'hold') })])
+  })
+})
+
+// An inbound message is never queued: the mailbox holds internal messages alone.
+describe('an inbound message', () => {
+  test('is handled in its own event, ahead of what the mailbox holds', () => {
+    const machine = checked((message) => message, (state) => (state === 'start' ? { charge: 'operation' } : {}))
+    const completed = stepped(machine, { _tag: 'Complete', key: { name: 'charge' }, incarnation: 1, message: 'done' })
+    expect(completed.machine.stored.mailbox).toHaveLength(1)
+    const received = stepped(completed.machine, { _tag: 'Receive', request: by('r'), message: 'start' })
+    expect(received.outputs).toEqual([{ _tag: 'Replied', request: by('r'), reply: { _tag: 'Accepted' } }])
+    expect(received.machine.stored.mailbox).toBe(completed.machine.stored.mailbox)
+    expect(received.written).toMatchObject({ handled: 0, queued: [] })
+  })
+
+  test('is answered Suspended by a suspended entity, which leaves its mailbox as it was', () => {
+    const machine = checked(
+      (message) => (message === 'rang' ? defect('broken') : message),
+      (state) => (state === 'start' ? { deadline: 'timer' } : {}),
+    )
+    const died = handled(machine, { _tag: 'Fire', key: { name: 'deadline' }, incarnation: 1 }).machine
+    expect(died.stored.mailbox).toHaveLength(1)
+    for (const request of [by('r'), ran('Booking', 'want')]) {
+      const received = stepped(died, { _tag: 'Receive', request, message: 'go' })
+      expect(received.outputs).toEqual([{ _tag: 'Replied', request, reply: { _tag: 'Suspended' } }])
+      expect(received.machine.stored).toBe(died.stored)
+    }
+  })
+})
+
 describe('how long a reply is kept (decision 0125)', () => {
   test("a caller's reply is kept for its keep from the step that answers it, and for ever without one", () => {
     const machine = checked((message) => message, () => ({}))
@@ -2339,38 +2320,54 @@ describe('how long a reply is kept (decision 0125)', () => {
     expect(operation.written?.replies.map((reply) => reply.until)).toEqual([null])
   })
 
-  test('a message that waits in the mailbox keeps its keep there, and its time counts from the step', () => {
-    const machine = checked(
-      (message) => message,
-      (state) => (state === 'start' ? { charge: 'operation' } : {}),
-    )
-    // The operation's completion is ahead of it, so the message waits in the mailbox (decision 0074).
-    const completed = stepped(machine, { _tag: 'Complete', key: { name: 'charge' }, incarnation: 1, message: 'done' })
-    const queued = stepped(completed.machine, { _tag: 'Receive', request: by('r'), message: 'go', keep: 500 })
-    expect(queued.written?.queued).toEqual([expect.objectContaining({ _tag: 'Inbound', keep: 500 })])
-    const later = DateTime.makeUnsafe(9_000)
-    const first = stepped(queued.machine, { _tag: 'Handle', at: later })
-    const second = stepped(first.machine, { _tag: 'Handle', at: later })
-    expect(second.written?.replies.map((reply) => reply.until)).toEqual([9_500])
+  // A retry reads a stored reply, so a rejection that changes nothing still writes its reply.
+  test('a rejection stores its reply, though it leaves the state as it was', () => {
+    const machine = checked(() => reject, () => ({}))
+    const rejected = handled(machine, { _tag: 'Receive', request: by('r'), message: 'go' })
+    expect(rejected.machine.stored).toBe(machine.stored)
+    expect(rejected.written?.replies).toEqual([
+      { request: Machine.requestKey(by('r')), tag: 'Rejected', reason: null, asked: null, until: null },
+    ])
+    expect(rejected.written?.entity).toBeNull()
+    expect(stepped(rejected.machine, { _tag: 'Receive', request: by('r'), message: 'go' }).outputs)
+      .toEqual([{ _tag: 'Replied', request: by('r'), reply: { _tag: 'Rejected', reason: null } }])
+  })
+
+  // A reply is read before its time alone, so one kept for no time is one no retry reads.
+  test('a keep of 0 stores no reply: an acceptance writes no reply row, and a rejection that changes nothing writes nothing', () => {
+    const accepting = checked((message) => message, () => ({}))
+    const accepted = handled(accepting, { _tag: 'Receive', request: by('r'), message: 'go', keep: 0 })
+    expect(accepted.outputs).toEqual([{ _tag: 'Replied', request: by('r'), reply: { _tag: 'Accepted' } }])
+    expect(accepted.written?.entity).not.toBeNull()
+    expect(accepted.written?.replies).toEqual([])
+    const rejecting = checked(() => reject, () => ({}))
+    const rejected = handled(rejecting, { _tag: 'Receive', request: by('r'), message: 'go', keep: 0 })
+    expect(rejected.outputs).toEqual([{ _tag: 'Replied', request: by('r'), reply: { _tag: 'Rejected', reason: null } }])
+    expect(rejected.written).toBeNull()
   })
 })
 
 describe('creation', () => {
-  test('answers the request that created the entity Created, and stores nothing for the others', () => {
+  test('answers the request that created the entity Created, any other AlreadyExists, and stores nothing', () => {
     const machine = checked((message) => message, () => ({}))
-    const create = (request: Request<null>) => stepped(machine, { _tag: 'Create', request, flags: null })
-    expect(create(by('creation')).outputs)
-      .toEqual([expect.objectContaining({ _tag: 'CreationReplied', request: by('creation'), reply: { _tag: 'Created' } })])
-    // The same request id from another sender is another request.
-    expect(create(ran('Booking', 'creation')).outputs)
-      .toEqual([expect.objectContaining({ _tag: 'CreationReplied', request: ran('Booking', 'creation'), reply: { _tag: 'AlreadyExists' } })])
-    expect(create(by('other')).machine).toBe(machine)
+    const create = (request: Request) => stepped(machine, { _tag: 'Create', request })
+    for (const [request, reply] of [
+      [by('creation'), { _tag: 'Created' }],
+      // The same request id from an operation is another request.
+      [ran('Booking', 'creation'), { _tag: 'AlreadyExists' }],
+      [by('other'), { _tag: 'AlreadyExists' }],
+    ] as const) {
+      const created = create(request)
+      expect(created.outputs).toEqual([{ _tag: 'CreationReplied', request, reply }])
+      expect(created.machine).toBe(machine)
+      expect(created.written).toBeNull()
+    }
   })
 
   // A runtime waits for each apart: a reply to the one must not reach a caller of the other (decision 0050).
   test('a creation is answered apart from a message under the same request id', () => {
     const machine = checked((message) => message, () => ({}))
-    expect(stepped(machine, { _tag: 'Create', request: by('creation'), flags: null }).outputs)
+    expect(stepped(machine, { _tag: 'Create', request: by('creation') }).outputs)
       .toEqual([expect.objectContaining({ _tag: 'CreationReplied', request: by('creation'), reply: { _tag: 'Created' } })])
     const sent = handled(machine, { _tag: 'Receive', request: by('creation'), message: 'go' })
     expect(sent.outputs.filter((output) => output._tag === 'Replied' || output._tag === 'CreationReplied'))
@@ -2452,12 +2449,11 @@ describe('what an event writes', () => {
   // A storage gives back what a step wrote, and the machine holds none of it (decision 0065).
   test('a step writes the reply it answers the message it handles, and no other event writes one', () =>
     property(({ trace }) => {
-      for (const { event, program, before, outputs, written } of trace.slice(1)) {
+      for (const { event, before, outputs, written } of trace.slice(1)) {
         const stored = outputs.flatMap((output) =>
-          output._tag === 'Replied' && output.reply._tag !== 'Suspended' && output.reply._tag !== 'Reused' &&
-            handledBy(event, before) !== undefined
+          output._tag === 'Replied' && output.reply._tag !== 'Suspended' && handledBy(event, before, outputs) !== undefined
             ? [{
-              request: Machine.requestKey(program, output.request),
+              request: Machine.requestKey(output.request),
               tag: output.reply._tag,
               reason: output.reply._tag === 'Rejected' ? output.reply.reason : null,
             }]
@@ -2486,15 +2482,15 @@ describe('what an event writes', () => {
         message: null,
         projection: keys.length,
       })
-      for (const { event, program, before, after, written } of events) {
-        const head = handledBy(event, before)
+      for (const { event, program, before, after, outputs, written } of events) {
+        const head = handledBy(event, before, outputs)
         const { project } = program
         const shows = head !== undefined && before.stored.state !== after.stored.state &&
           project(before.stored.state) !== project(after.stored.state)
         expect(written?.published ?? null).toEqual(
           shows
             ? {
-              kind: head._tag,
+              kind: head.kind,
               message: head.message,
               projection: project(after.stored.state),
             }
@@ -2562,7 +2558,7 @@ describe('keys with a parameter', () => {
   let requests = 0
   /** A message from a caller, handled as it arrives. */
   const send = (message: string): Machine.Event<L> =>
-    ({ _tag: 'Receive', request: by(`r-${++requests}`), message, reply: null, carried: null, at })
+    ({ _tag: 'Receive', request: by(`r-${++requests}`), from: { _tag: 'Caller', sender: null }, message, reply: null, at })
   /** The events, stepped in order, from the creation of the entity. */
   const run = (events: ReadonlyArray<Machine.Event<L>>) => {
     const created = Machine.start(lines, 'l', null, epoch, by('creation'))
@@ -2742,56 +2738,8 @@ test('a key is one text for one parameter, whatever the order of its fields, and
   )
 })
 
-// A premise of decision 0269, proposed: a caller's retry is told from a reused request id by the text of what it
-// carries, so one value must encode to one text, as a request's key does. The text is the encoding with the fields of
-// each object in order, as `Machine.requestKey` writes a request.
-describe('what a request carries encodes to one text (decision 0269)', () => {
-  const carried = <A>(codec: Schema.Codec<A, Json>, value: A) => JSON.stringify(ordered(encode(codec, value, 'message')))
-
-  test('a message built with its fields in another order, or through a transformation from another input, is one text', () => {
-    const message = Schema.Struct({
-      n: Schema.NumberFromString,
-      at: Schema.DateTimeUtcFromString,
-      note: Schema.optionalKey(Schema.String),
-      counts: Schema.Record(Schema.String, Schema.Int),
-    })
-    const texts = new Set([
-      carried(message, { n: 1.5, at: DateTime.makeUnsafe(0), counts: { a: 1, b: 2 } }),
-      carried(message, { counts: { b: 2, a: 1 }, at: DateTime.makeUnsafe('1970-01-01T00:00:00Z'), n: 1.5 }),
-    ])
-    expect(texts.size).toBe(1)
-    expect(carried(message, { n: 1.5, at: epoch, counts: {}, note: 'x' }))
-      .not.toBe(carried(message, { n: 1.5, at: epoch, counts: {} }))
-    expect(carried(Schema.Number, -0)).toBe(carried(Schema.Number, 0))
-  })
-
-  test('flags are compared as a message is', () => {
-    const flags = Schema.Struct({ capacity: Schema.Int, owner: Schema.String })
-    expect(carried(flags, { owner: 'ann', capacity: 2 })).toBe(carried(flags, { capacity: 2, owner: 'ann' }))
-  })
-
-  test('an optional field given as undefined is no text at all, but the defect it already is at the door', () => {
-    const message = Schema.Struct({ n: Schema.Int, note: Schema.optionalKey(Schema.String) })
-    expect(() => carried(message, { n: 1, note: undefined } as never)).toThrow(InvariantDefect)
-  })
-
-  // The case the premise leaves out: a value whose encoding keeps the order it was built in. A retry decoded from the
-  // same request is built in the same order, so it is one text; one equal value built in another order is another.
-  test('a set encodes in the order it was built, so a retry decoded from the same request is one text', () => {
-    const message = Schema.toCodecJson(Schema.Struct({ seats: Schema.ReadonlySet(Schema.Int) })) as unknown as Schema.Codec<
-      Readonly<{ seats: ReadonlySet<number> }>,
-      Json
-    >
-    const decode = Schema.decodeUnknownSync(message)
-    const wire = { seats: [3, 1, 2] }
-    expect(carried(message, decode(wire))).toBe(carried(message, decode(wire)))
-    expect(carried(message, { seats: new Set([1, 2, 3]) })).not.toBe(carried(message, { seats: new Set([3, 1, 2]) }))
-  })
-})
-
-// A premise of decision 0269, proposed: an operation's request is found by its run and name, and what it carries is
-// not compared, so a run after a crash that builds another message is given the first message's reply, and the
-// receiver holds the first message alone, whether the first was handled or still waits in the mailbox.
+// An operation's request is found by its run and name, and what it carries is not compared. A run after a crash that
+// builds another message is given the first message's reply, and the first message alone is applied.
 describe("a run after a crash that sends another message under an operation's request", () => {
   const accepted = { _tag: 'Accepted' } as const
   test('is given the reply stored for the first message, which alone was applied', () => {
@@ -2799,111 +2747,5 @@ describe("a run after a crash that sends another message under an operation's re
     const again = stepped(first.machine, { _tag: 'Receive', request: ran('Booking', 'hold'), message: 'two' })
     expect(again.outputs).toContainEqual(expect.objectContaining({ _tag: 'Replied', request: ran('Booking', 'hold'), reply: accepted }))
     expect(again.machine.stored.state).toEqual({ last: 'one' })
-  })
-
-  test('waits for the reply of the first message still in the mailbox, which alone is applied', () => {
-    const machine = checked((message) => message, () => ({}))
-    const queued: Entity = {
-      ...machine,
-      stored: { ...machine.stored, mailbox: [{ _tag: 'Inbound', request: ran('Booking', 'hold'), message: 'one' }] },
-    }
-    const again = stepped(queued, { _tag: 'Receive', request: ran('Booking', 'hold'), message: 'two' })
-    expect(again.outputs).toEqual([])
-    const done = stepped(again.machine, { _tag: 'Handle', at })
-    expect(done.outputs).toContainEqual(expect.objectContaining({ _tag: 'Replied', request: ran('Booking', 'hold'), reply: accepted }))
-    expect(done.machine.stored.state).toEqual({ last: 'one' })
-    expect(done.machine.stored.mailbox).toEqual([])
-  })
-})
-
-// A caller's request is its sender, its request id and what it carries: a request under a caller's sender and id
-// that carries another message or other flags is answered `Reused`, and nothing of it is applied, queued or stored.
-// An operation's request is a retry whatever it carries (decision 0269).
-describe("what a caller's request carries (decision 0269)", () => {
-  const reused = { _tag: 'Reused' } as const
-  const accepted = { _tag: 'Accepted' } as const
-
-  test('another message under a stored request is answered Reused, and the same message the stored reply', () => {
-    const first = handled(checked((message) => message, () => ({})), { _tag: 'Receive', request: by('r'), message: 'one' })
-    const other = stepped(first.machine, { _tag: 'Receive', request: by('r'), message: 'two' })
-    expect(other.outputs).toEqual([{ _tag: 'Replied', request: by('r'), message: 'two', reply: reused }])
-    expect(other.machine).toBe(first.machine)
-    expect(other.written).toBeNull()
-    const same = stepped(first.machine, { _tag: 'Receive', request: by('r'), message: 'one' })
-    expect(same.outputs).toEqual([{ _tag: 'Replied', request: by('r'), message: 'one', reply: accepted }])
-  })
-
-  test('another message under a request still in the mailbox is answered Reused, and the same message waits', () => {
-    const machine = checked((message) => message, () => ({}))
-    const queued: Entity = {
-      ...machine,
-      stored: { ...machine.stored, mailbox: [{ _tag: 'Inbound', request: by('r'), message: 'one' }] },
-    }
-    const other = stepped(queued, { _tag: 'Receive', request: by('r'), message: 'two' })
-    expect(other.outputs).toEqual([{ _tag: 'Replied', request: by('r'), message: 'two', reply: reused }])
-    expect(other.machine.stored.mailbox).toEqual(queued.stored.mailbox)
-    expect(stepped(queued, { _tag: 'Receive', request: by('r'), message: 'one' }).outputs).toEqual([])
-    const done = stepped(queued, { _tag: 'Handle', at })
-    expect(done.outputs).toContainEqual({ _tag: 'Replied', request: by('r'), message: 'one', reply: accepted })
-    expect(done.machine.stored.state).toEqual({ last: 'one' })
-  })
-
-  test('another message under a request queued in a suspended entity is answered Reused, and the same one Suspended', () => {
-    const machine = checked((message) => message, () => ({}))
-    const suspended: Entity = {
-      ...machine,
-      stored: {
-        ...machine.stored,
-        mailbox: [{ _tag: 'Inbound', request: by('r'), message: 'one' }],
-        suspension: { cause: 'broken', on: { _tag: 'Message' } },
-      },
-    }
-    expect(stepped(suspended, { _tag: 'Receive', request: by('r'), message: 'two' }).outputs)
-      .toEqual([{ _tag: 'Replied', request: by('r'), message: 'two', reply: reused }])
-    expect(stepped(suspended, { _tag: 'Receive', request: by('r'), message: 'one' }).outputs)
-      .toEqual([{ _tag: 'Replied', request: by('r'), message: 'one', reply: { _tag: 'Suspended' } }])
-  })
-
-  test('the reply stores the message a caller carried, and none for an operation', () => {
-    const machine = checked((message) => message, () => ({}))
-    expect(handled(machine, { _tag: 'Receive', request: by('r'), message: 'one' }).written?.replies.map((row) => row.carried))
-      .toEqual(['one'])
-    expect(
-      handled(machine, { _tag: 'Receive', request: ran('Booking', 'hold'), message: 'one' }).written?.replies
-        .map((row) => row.carried),
-    ).toEqual([null])
-  })
-
-  test("a retry of a caller's creation with other flags is answered Reused, and an operation's Created", () => {
-    const base = tiny((message) => message, () => ({}))
-    const program = { ...base, schemas: { ...base.schemas, flags: Schema.Int } } as unknown as Program<Tiny>
-    const created = Machine.start(program, 'tiny', 1 as never, epoch, by('creation'))
-    if (created._tag !== 'Created') throw new Error('not created')
-    expect(created.machine.stored.flags).toBe(1)
-    expect(created.written.entity?.flags).toBe(1)
-    const machine: Entity = { ...created.machine, program, replies: new Map() }
-    const replies = (request: Request<null>, flags: number) =>
-      stepped(machine, { _tag: 'Create', request, flags: flags as never }).outputs.map((output) =>
-        output._tag === 'CreationReplied' && output.reply
-      )
-    expect(replies(by('creation'), 2)).toEqual([reused])
-    expect(replies(by('creation'), 1)).toEqual([{ _tag: 'Created' }])
-    expect(replies(by('another'), 2)).toEqual([{ _tag: 'AlreadyExists' }])
-    const operated = Machine.start(program, 'tiny', 1 as never, epoch, ran('Booking', 'creation'))
-    if (operated._tag !== 'Created') throw new Error('not created')
-    const made: Entity = { ...operated.machine, program, replies: new Map() }
-    expect(
-      stepped(made, { _tag: 'Create', request: ran('Booking', 'creation'), flags: 2 as never }).outputs.map((output) =>
-        output._tag === 'CreationReplied' && output.reply
-      ),
-    ).toEqual([{ _tag: 'Created' }])
-  })
-
-  test('a caller waits for the answer of its request with what it carried, an operation for its request alone', () => {
-    const program = tiny((message) => message, () => ({}))
-    expect(Machine.messageKey(program, by('r'), 'one')).not.toBe(Machine.messageKey(program, by('r'), 'two'))
-    expect(Machine.messageKey(program, by('r'), 'one')).toBe(Machine.messageKey(program, by('r'), 'one'))
-    expect(Machine.messageKey(program, ran('Booking', 'hold'), 'one'))
-      .toBe(Machine.messageKey(program, ran('Booking', 'hold'), 'two'))
   })
 })

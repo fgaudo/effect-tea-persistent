@@ -46,7 +46,7 @@ export type ProjectionViolation<T extends Types> = Readonly<{ _tag: 'Rejected' |
  * the projection allows to its sender must be accepted, and one it does not allow must be rejected. Candidates of a
  * kind `allows` leaves out are skipped. A retry is answered from the stored reply, so nothing here checks that a message acts once.
  * `allows` is given the projection as a caller reads it, decoded from its JSON, where `-0` is `0`. A projection that
- * does not encode throws the defect the runtime suspends the entity on, since no caller reads it. `update` is given
+ * does not encode throws the defect the runtime fails the step on, since no caller could read it. `update` is given
  * `state` and each candidate as the test gives them (decision 0276).
  * Returns every violation, so that a test can assert there are none, for generated states.
  */

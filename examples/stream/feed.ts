@@ -1,8 +1,14 @@
 /**
  * The feed's boundary: what the application runs to read a stream of meter readings into the meters. The source is
  * a log of offsets, as a partition of Kafka is, which gives again every reading after the last one acknowledged. A
- * reading is acknowledged only once the meter stored its answer, `Accepted` or `Rejected`: any other answer stored
- * nothing of the reading, and an acknowledgement would lose it (decision 0272).
+ * reading is acknowledged only once the meter stored its answer, `Accepted` or `Rejected`. Any other answer stored
+ * nothing of the reading, and an acknowledgement would lose it.
+ *
+ * The source gives one reading under an offset. A reading under an offset given before to another reading is the
+ * same request as the first one, so the meter answers it the first reading's reply, and the feed acknowledges it.
+ *
+ * A reading its meter's program dies on makes `send` die with that defect. The feed lets the defect through, and
+ * stops there without acknowledging the reading. The source gives the reading again once a fix is deployed.
  */
 import * as Data from 'effect/Data'
 import * as Effect from 'effect/Effect'
@@ -20,18 +26,12 @@ export interface Source {
   readonly acknowledge: (reading: Reading) => Effect.Effect<void>
 }
 
-/** A reading whose meter stored nothing of it yet, since the meter is suspended. */
+/** A reading whose meter stored nothing of it yet, since the meter is suspended on its own work. */
 export class Unanswered extends Data.TaggedError('Unanswered')<{ reading: Reading; answer: 'Suspended' }> {}
-
-/**
- * A reading answered `Reused`: its request id was given before to another message. The source gave another reading
- * under an offset, or a deploy changed how a reading is written. Only an operator tells them apart.
- */
-export class ReusedOffset extends Data.TaggedError('ReusedOffset')<{ reading: Reading }> {}
 
 export type Options = Readonly<{
   /** How a reading whose meter stored nothing of it is sent again. */
-  retry: Schedule.Schedule<unknown, Unanswered | ReusedOffset>
+  retry: Schedule.Schedule<unknown, Unanswered>
   /** How long a reply is kept. The meter rejects a reading sent again after it, so the keep only spares a step. */
   keep: Readonly<{ millis: number }>
 }>
@@ -39,8 +39,8 @@ export type Options = Readonly<{
 const feed = { _tag: 'Feed' } as const
 
 /**
- * Sends a reading to its meter until the meter stores its answer. It ends once the reading may be acknowledged, and
- * fails without acknowledging otherwise.
+ * Sends a reading to its meter until the meter stores its answer. It ends once the reading may be acknowledged. It
+ * fails when the meter stays suspended, and dies with the defect of a reading the meter's program dies on.
  */
 export const deliver = (meters: Handle<TypesOf<typeof meter>>, options: Options) => (reading: Reading) => {
   const message = { _tag: 'Read', offset: reading.offset, index: reading.index } as const
@@ -60,19 +60,17 @@ export const deliver = (meters: Handle<TypesOf<typeof meter>>, options: Options)
         return
       case 'Suspended':
         return yield* new Unanswered({ reading, answer: answer._tag })
-      case 'Reused':
-        return yield* new ReusedOffset({ reading })
       case 'NotFound':
         return yield* Effect.die(`the meter ${reading.meter} was created and is not found`)
     }
   })
-  return Effect.retry(attempt, { schedule: options.retry, while: (error) => error._tag === 'Unanswered' })
+  return Effect.retry(attempt, { schedule: options.retry })
 }
 
 /**
  * Feeds the meters with the readings the source gives, one at a time and in order, so that a meter is given its
- * readings in the order of their offsets. A reading whose meter stays suspended stops the feed there, and the
- * readings after it wait for it, those of other meters too.
+ * readings in the order of their offsets. A reading whose meter stays suspended, or whose meter's program dies on
+ * it, stops the feed there. The readings after it wait for it, those of other meters too.
  */
 export const run = (meters: Handle<TypesOf<typeof meter>>, source: Source, options: Options) =>
   Effect.flatMap(source.unacknowledged, (readings) =>

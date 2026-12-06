@@ -22,7 +22,6 @@ import {
   checkProgram,
   type Creation,
   Entities,
-  encode,
   type Flagged,
   type FlagsOf,
   type IdempotencyKey,
@@ -31,12 +30,12 @@ import {
   isProgram,
   isTimer,
   type Key,
+  originOf,
   type Piece,
   type Program,
   type Receiver,
   type Request,
   requestIdFault,
-  type Reused,
   runnerOf,
   type SenderOf,
   type Types,
@@ -52,8 +51,9 @@ export const rejected: Readonly<{ _tag: 'Rejected' }> = { _tag: 'Rejected' }
 
 /**
  * The defect of an act that suspended an entity, or of a send to an entity that is suspended: the entity, and the
- * cause of its suspension. The entity stays suspended, as the runtime leaves it, and `resume` and `discard` act on it
- * as an operator does. The cause of an entity suspended before the act is the text an operator reads.
+ * cause of its suspension. The entity stays suspended, as the runtime leaves it, and `resume` acts on it as an
+ * operator does. The cause of an entity suspended before the act is the text an operator reads. A send whose message
+ * is a defect of the program suspends nothing, and fails with that defect, as `Handle.send` does.
  */
 export class EntitySuspended extends Error {
   readonly _tag = 'EntitySuspended'
@@ -102,14 +102,12 @@ interface Acts<T extends Types> {
   /**
    * Delivers an inbound message from a caller, as `Handle.send` does. Given a request id, it is a request the test
    * names, whose reply is kept for the whole rehearsal, as one sent with `keep: 'forever'`: a second send under the
-   * same sender and request id is given that reply, and one that carries another message is answered `Reused`.
-   * Without a request id, each send is a new request, whose reply no later send finds. A send to the entity while it
-   * is suspended fails with `EntitySuspended`, and its message waits in the mailbox for the resumption.
+   * same request id is given that reply, whatever message it carries. Without a request id, each send is a new
+   * request, which stores no reply. A message that is a defect of the program fails the send with that defect: the
+   * entity is not suspended, and nothing of the message is stored. A send to the entity while it is suspended fails
+   * with `EntitySuspended`, and nothing of its message is stored either.
    */
-  readonly send: (
-    message: T['inbound'],
-    ...request: SentBy<T>
-  ) => Effect.Effect<Machine.StoredReply<T['rejection']> | Reused>
+  readonly send: (message: T['inbound'], ...request: SentBy<T>) => Effect.Effect<Machine.StoredReply<T['rejection']>>
   /**
    * Delivers an inbound message from another entity's operation, as a new run of it. The entity need not exist: the
    * test answers for it. Under the address of an entity of the world, the run is none of that entity's own.
@@ -147,8 +145,6 @@ interface Acts<T extends Types> {
   readonly suspension: Effect.Effect<Suspended | null>
   /** An operator resumes the entity, as `Handle.resume` does, and is told what the resumption did. */
   readonly resume: Effect.Effect<Operated>
-  /** An operator discards the message the entity died on, as `Handle.discard` does. */
-  readonly discard: Effect.Effect<Operated>
 }
 
 /** A rehearsal of one entity, as `rehearse` gives it to the scenario: what the test does to the entity, and reads of it. */
@@ -358,7 +354,7 @@ const makeWorld = (sql: SqlClient.SqlClient, scope: Scope.Scope, at: DateTime.Ut
     deployments.clear()
     for (const program of programs.values()) deployments.set(program.name, yield* process.deploy(program))
     // A new process steps each entity at its first transaction, which starts again the runs a crash stopped. The
-    // runtime steps only those with an operation or a message, which step 10 of the roadmap decides.
+    // runtime steps only those with an operation, which step 10 of the roadmap decides.
     for (const d of deployments.values()) {
       for (const id of yield* idsOf(d)) yield* process.step(d, id, () => Effect.void)
     }
@@ -585,18 +581,17 @@ const makeWorld = (sql: SqlClient.SqlClient, scope: Scope.Scope, at: DateTime.Ut
      * An operator's act. The entity was suspended, so a step that leaves it suspended fails no act: `StillSuspended`
      * says so, with the cause.
      */
-    const operated = (event: 'Resume' | 'Discard') =>
-      Effect.tap(Effect.suspend(() => process.operate(d(), id, event)), () =>
-        Effect.sync(() => {
-          const others = fallen.filter(({ entity }) => entity.name !== address.name || entity.id !== id)
-          fallen.splice(0, fallen.length, ...others)
-        }))
+    const resumed = Effect.tap(Effect.suspend(() => process.resume(d(), id)), () =>
+      Effect.sync(() => {
+        const others = fallen.filter(({ entity }) => entity.name !== address.name || entity.id !== id)
+        fallen.splice(0, fallen.length, ...others)
+      }))
 
     /** Delivers `message` under `request`, and gives its reply. A suspended entity has none, and fails the act. */
-    const receive = (message: T['inbound'], request: Request<T['sender']>, keep?: number) =>
-      Effect.flatMap(process.send(d(), id, message, request, keep), (answer) => {
-        if (answer._tag === 'Accepted' || answer._tag === 'Rejected' || answer._tag === 'Reused') {
-          return Effect.succeed<Machine.StoredReply<T['rejection']> | Reused>(answer)
+    const receive = (message: T['inbound'], request: Request, sender: T['sender'], keep?: number) =>
+      Effect.flatMap(process.send(d(), id, message, request, originOf(request, sender), keep), (answer) => {
+        if (answer._tag === 'Accepted' || answer._tag === 'Rejected') {
+          return Effect.succeed<Machine.StoredReply<T['rejection']>>(answer)
         }
         if (answer._tag === 'NotFound') return Effect.die(`${address.name} '${id}' is not stored`)
         // A step that suspended the entity fails the act with its live cause, and one suspended before with its text.
@@ -611,33 +606,25 @@ const makeWorld = (sql: SqlClient.SqlClient, scope: Scope.Scope, at: DateTime.Ut
       send: (message, ...[given]: SentBy<T>) =>
         act(Effect.suspend(() => {
           const sender: T['sender'] = given?.sender === undefined ? null : given.sender
-          // A sender that does not encode is the caller's defect, so it is checked before an id is drawn.
-          encode(program().schemas.sender, sender, 'sender')
           if (given?.requestId !== undefined) {
             const fault = requestIdFault(given.requestId)
             if (fault !== undefined) return invariant(fault)
             named.add(given.requestId)
-            return receive(message, { _tag: 'Caller', sender, id: given.requestId })
+            return receive(message, { _tag: 'Caller', id: given.requestId }, sender)
           }
-          // A drawn id is never one the test named, and its reply is kept for no time, so no later send finds it.
+          // A drawn id is never one the test named, and its reply is kept for no time, so none is stored.
           let drawn: string
           do drawn = `request-${++requests}`
           while (named.has(drawn))
-          return receive(message, { _tag: 'Caller', sender, id: drawn }, 0)
+          return receive(message, { _tag: 'Caller', id: drawn }, sender, 0)
         })),
       sendFrom: (message, from) =>
-        act(Effect.flatMap(
-          Effect.suspend(() =>
-            receive(message, {
-              _tag: 'Operation',
-              entity: from,
-              key: { name: 'rehearsal' },
-              incarnation: --forged,
-              name: 'request',
-            })
-          ),
-          (reply) =>
-            reply._tag === 'Reused' ? Effect.die("an operation's request was answered Reused") : Effect.succeed(reply),
+        act(Effect.suspend(() =>
+          receive(
+            message,
+            { _tag: 'Operation', entity: from, key: { name: 'rehearsal' }, incarnation: --forged, name: 'request' },
+            null,
+          )
         )),
       pending: (name, ...parameter) => act(pending(name, parameter[0])),
       underWay: (name, ...parameter) => act(underWay(name, parameter[0])),
@@ -652,8 +639,7 @@ const makeWorld = (sql: SqlClient.SqlClient, scope: Scope.Scope, at: DateTime.Ut
         Effect.flatMap(act(given(args)), ([found, [options]]) =>
           run(found, options as Readonly<{ crash: true }> | undefined))) as Member<T>['run'],
       suspension: act(Effect.map(Effect.suspend(() => d().storage.inspect(id)), (found) => found?.suspension ?? null)),
-      resume: act(operated('Resume')),
-      discard: act(operated('Discard')),
+      resume: act(resumed),
     }
   }
 
@@ -673,7 +659,7 @@ const makeWorld = (sql: SqlClient.SqlClient, scope: Scope.Scope, at: DateTime.Ut
           return yield* Effect.die(`${program.name} '${id}' exists in the world already`)
         }
         // No one retries the test's creation, so it is the entity's own request: no sender is needed.
-        const created: Creation<unknown> | Reused = yield* process.create(d, id, flags === undefined ? null : flags, {
+        const created: Creation<unknown> = yield* process.create(d, id, flags === undefined ? null : flags, {
           _tag: 'Self',
           id: 'creation',
         })

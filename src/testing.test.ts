@@ -176,7 +176,7 @@ describe('projectionViolations reads the projection as a caller does (decision 0
     ])
   })
 
-  // The runtime suspends an entity whose projection does not encode, so no caller reads it, and the check throws.
+  // The runtime fails a step whose projection does not encode, so no caller reads it, and the check throws.
   test('throws the defect of a projection that does not encode', () => {
     const check = projectionViolations(signed(() => ({ x: Number.NaN })), { Act: () => true })
     expect(() => check({ x: -0 }, [{ message: { _tag: 'Act' }, sender: null }], at)).toThrow(

@@ -143,21 +143,12 @@ export const readBack = <A>(codec: Schema.Codec<A, Json>, value: A, what: string
 export type Migration = Readonly<{
   /** Reads a stored state. */
   state?: (json: Json) => Json
-  /** Reads an inbound message waiting in the mailbox. */
-  inbound?: (json: Json) => Json
-  /** Reads an internal message waiting in the mailbox. */
+  /** Reads an internal message waiting in the mailbox of a suspended entity. */
   internal?: (json: Json) => Json
   /** Reads an operation stored as work under way. */
   operation?: (json: Json) => Json
   /** Reads the reason of a stored reply. */
   rejection?: (json: Json) => Json
-  /**
-   * Reads the flags stored with the request that created an entity, which a retry of the creation is compared with
-   * (decision 0269).
-   */
-  flags?: (json: Json) => Json
-  /** Reads the sender of a stored reply or of a message waiting. */
-  sender?: (json: Json) => Json
   /** Reads a stored projection, in the read model. */
   projection?: (json: Json) => Json
 }>
@@ -196,21 +187,21 @@ export type Origin<Sender> =
   | Readonly<{ _tag: 'Entity'; entity: Address }>
 
 /**
- * A request, as it is stored and deduplicated: who asked, and what names the request among the ones it makes
- * (decision 0059). A caller's is its sender's, as the program's schema writes it, under the request id it chose
- * (decision 0048). Another entity's is a run of one of its operations, its entity, key and incarnation, under the
- * name the operation gave the request (decisions 0015, 0047). The entity's own is the rehearsal's creation, which
- * no one retries.
+ * A request, as it is stored and deduplicated: what names it among the requests to one entity. A caller's is the
+ * request id its boundary gave, which the boundary makes unique among the callers of the entity. It holds no sender:
+ * the sender is given with the call and reaches `update`, and nothing stores it. Another entity's is a run of one of
+ * its operations, its entity, key and incarnation, under the name the operation gave the request. The entity's own
+ * is the rehearsal's creation, which no one retries.
  */
-export type Request<Sender> =
-  | Readonly<{ _tag: 'Caller'; sender: Sender; id: string }>
+export type Request =
+  | Readonly<{ _tag: 'Caller'; id: string }>
   | Readonly<{ _tag: 'Operation'; entity: Address; key: Key; incarnation: number; name: string }>
   | Readonly<{ _tag: 'Self'; id: string }>
 
-/** Who sent a request, as `update` reads it in `meta.from`. */
-export const originOf = <Sender>(request: Request<Sender>): Origin<Sender> =>
+/** Who sent a request, as `update` reads it in `meta.from`. `sender` is read for a caller's request alone. */
+export const originOf = <Sender>(request: Request, sender: Sender): Origin<Sender> =>
   request._tag === 'Caller'
-    ? { _tag: 'Caller', sender: request.sender }
+    ? { _tag: 'Caller', sender }
     : request._tag === 'Operation'
     ? { _tag: 'Entity', entity: request.entity }
     : { _tag: 'Self' }
@@ -224,8 +215,8 @@ export type Meta<Sender> = Readonly<{
 }>
 
 /**
- * What an inbound message is answered. `Accepted` and `Rejected` are stored under the sender and its request id,
- * and a retry gets them again.
+ * What an inbound message is answered. `Accepted` and `Rejected` are stored under the request, and a retry gets them
+ * again.
  * `NotFound` is the runtime's, and is not: a caller's retry once the entity exists is applied. An operation's is kept
  * for its work, so a run after a crash is given it again (decision 0253). A caller outside may also get `Suspended`,
  * not stored either; `send` never does, since it waits.
@@ -235,13 +226,6 @@ export type Reply<Reason> =
   /** `reason` is null for a bare `reject`. */
   | Readonly<{ _tag: 'Rejected'; reason: Reason | null }>
   | Readonly<{ _tag: 'NotFound' }>
-
-/**
- * What a caller's request is answered when another request under its sender and request id carried another message
- * or other flags: nothing of it is applied or stored, and the first request's reply is kept (decision 0269). Only a
- * caller is given it: an operation's request is found by its run and name, and what it carries is not compared.
- */
-export type Reused = Readonly<{ _tag: 'Reused' }>
 
 /**
  * The type of `update`: given a message and its meta, a function from the state to the next state or to a rejection.
@@ -510,7 +494,7 @@ export type Types = Readonly<{
 }>
 
 /**
- * The sender of a caller's request, as the program's schema writes it. A program whose sender is `null` takes none,
+ * The sender of a caller's request, as the program's schema types it. A program whose sender is `null` takes none,
  * and a request may leave it out (decision 0245).
  */
 export type SenderOf<T extends Types> = [T['sender']] extends [null] ? Readonly<{ sender?: null }>
@@ -548,10 +532,10 @@ export type Runners<T extends Types> = {
 }
 
 /**
- * How everything that leaves the process is written (decisions 0025, 0027). That is the flags and messages that
- * arrive; the state and the operations it holds, stored with each step; the reasons of rejections, stored with
- * the replies; the sender of a message waiting in the mailbox; and the projection, which callers read. Each of
- * them encodes to what JSON holds (decision 0030).
+ * How everything that leaves the process is written. That is the flags and messages that arrive; the state and the
+ * operations it holds, stored with each step; the reasons of rejections, stored with the replies; and the
+ * projection, which callers read. Each of them encodes to what JSON holds. The schema of the sender only types it:
+ * a sender is given with a call and read by `update`, and nothing stores it.
  */
 export type Schemas<State, Flags, Inbound, Internal, Operation, Rejection, Sender, Projection> = Readonly<{
   state: Schema.Codec<State, Json>
@@ -694,17 +678,10 @@ export const migrationOf = <T extends Types>(
  * sends under, a string an index holds, and a key's parameter. A text is measured by its JSON, since a request holds
  * it as JSON, which writes a control character as six bytes. An entry of an index of PostgreSQL holds 2,704 bytes,
  * where SQLite holds any text. The widest key of the storage, of `effecttea_waiting`, holds seven such texts and an
- * integer, so 1,800 bytes at most.
+ * integer, so 1,800 bytes at most. A request holds four such texts, a parameter, an integer and less than 120 bytes
+ * besides, so every request fits a key of `effecttea_replies`.
  */
 export const keyedBytes = 256
-
-/**
- * The most bytes of UTF-8 the text of a request holds. An operation's request holds four texts, a parameter, an
- * integer and less than 120 bytes besides, so it always fits, and only a caller's sender can pass the bound. The
- * widest key that holds a request, of `effecttea_replies`, holds two texts, a request and an integer, so 2,056 bytes
- * at most.
- */
-export const requestBytes = 1536
 
 const utf8 = new TextEncoder()
 
@@ -742,9 +719,9 @@ export const idFault = (id: unknown): string | undefined =>
 
 /**
  * Why a string a caller gave as a request id is no request id, or `undefined` when it is one. A request id is text a
- * database holds, since the storage writes it as it is in the column `request_id` of `effecttea_replies`, and reads the
- * reply by it. The empty string is a request id, since nothing pages by it. The types do not hold a cast or a call
- * from JavaScript, so a value that is no string is refused too (decisions 0053, 0204).
+ * database holds, since the storage keys a reply by the request that holds it. The empty string is a request id,
+ * since nothing pages by it. The types do not hold a cast or a call from JavaScript, so a value that is no string is
+ * refused too.
  */
 export const requestIdFault = (requestId: unknown): string | undefined =>
   typeof requestId !== 'string' || !isText(requestId)
@@ -1832,7 +1809,7 @@ export const part = <
 
 
 /**
- * What creating an entity is answered. Only `Created` is stored, under its sender and the request id.
+ * What creating an entity is answered. Only `Created` is stored, as the request that created the entity.
  * `Rejected` is the program's `init`'s, and is not stored: the entity does not exist, and a caller's retry runs `init`
  * again, as a message's `NotFound` is not stored (decision 0182). An operation's is kept for its work, so a run after
  * a crash is given it again (decision 0253).

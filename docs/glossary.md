@@ -8,7 +8,8 @@ so.
   transaction of a launch, and again once the process forgets it, since the process remembers the last 10,000 it
   activated. A restart and a deploy each end in one.
 - **Boundary.** The code that calls a deployment's `create`, `send` and `read` for a caller: it authenticates the
-  caller, and writes the sender. The runtime trusts the sender the boundary gives, and `read` takes none.
+  caller, gives the sender, and makes each request id unique among the callers of an entity. The runtime trusts the
+  sender the boundary gives, and `read` takes none.
 - **Check.** `check(program, { limit })` reads every stored entity of a program, before its deploy, as an
   activation of the new program would, and gives the entities it would not run, with the cause of each. It launches
   nothing and writes nothing.
@@ -18,8 +19,9 @@ so.
 - **Crash.** The process dies at a point of the crash table. A transaction that fails rolls back, and stores
   nothing of its event.
 - **Defect.** What the program does that it should not: a function or a schema of its that throws, or a rule of the
-  design it breaks. A defect suspends the entity. A bug of the runtime's rolls back its transaction instead, and
-  suspends nothing.
+  design it breaks. A defect on an inbound message fails its request alone, and is given to whoever sent the
+  message. A defect in the entity's own work suspends the entity. A bug of the runtime's rolls back its transaction
+  instead, and suspends nothing.
 - **Delivery.** What a crash does to an operation, and what an idempotent one is given, declared by its runner:
   *idempotent*, run again with the same idempotency key, readable or as its digest; *at least once*, run again; *at
   most once*, not run again, its `unknown` message delivered instead; *droppable*, acting on nothing, run again, and
@@ -33,13 +35,13 @@ so.
 - **Entity.** One long-lived thing with an id, an order or a booking, with one state, one mailbox and one message
   handled at a time.
 - **Event.** What moves the machine: a message arriving, an operation completing or dying, a timer firing, a step, the
-  process dying, an operator resuming or discarding. What a child tells its parent is a raised event, not an event.
+  process dying, an operator resuming. What a child tells its parent is a raised event, not an event.
 - **External message.** What a parent sends a child through `children.<child>.update`, of a type the child's schema
   `external` gives. It is no inbound message: no caller can send it, and a child takes it in every state.
 - **Flags.** What an entity is created with, which `init` reads and nothing else keeps. A program's `init` may
   reject them, and the entity is then not created.
 - **Handle.** What `deploy` gives: `create`, `send`, `read` and `query` for callers, `reindex` and `expire`, and
-  `suspended`, `inspect`, `resume` and `discard` for an operator.
+  `suspended`, `inspect` and `resume` for an operator.
 - **Idempotency key.** The entity's program and id, the operation's key and its incarnation, given to an idempotent
   operation, which passes it to the service it calls. A restarted operation gets the same one. Its *digest*, 43
   characters whatever the id's length, is given instead to a runner declared with `operation.digest`.
@@ -55,12 +57,14 @@ so.
   and the one writer on SQLite. The process holds no lock of an entity of its own.
 - **Machine.** The runtime's semantics as a pure state machine, in [`src/machine.ts`](../src/machine.ts): from an event
   to the next machine and the rows it writes. `rehearse` runs it, and the runtime interprets it.
-- **Mailbox.** The entity's stored queue of messages, in order. A message is received and handled in the
-  transaction that records it, unless the entity is suspended.
+- **Mailbox.** The entity's stored queue of internal messages, in order. A message is received and handled in the
+  transaction that records it, so only a suspended entity holds any: the message it died on, and the completions
+  recorded behind it. An inbound message is never queued.
 - **Message.** *Inbound*, from a caller, with a request id, answered `Accepted`, `Rejected`, `Suspended` or
   `NotFound`; or *internal*, from the entity's own work, a completion or a firing, carrying an incarnation.
 - **Migration.** A record of pure functions from the JSON a version wrote to the JSON the next one reads, by kind of
-  stored value. A program carries every migration it ever had, in order.
+  stored value: `state`, `operation`, `internal`, `rejection` and `projection`. A program carries every migration it
+  ever had, in order.
 - **Migration case.** A JSON value a version wrote of one kind, and the JSON value the next version reads of it,
   recorded by a test when the migration is written. `migrationViolations` checks a program against its cases.
 - **Name.** What the runtime stores a program's entities under, and what other entities address them by. A process
@@ -100,15 +104,16 @@ so.
   the `keep` its boundary gave `send`, from the step that answers, or for ever where the `keep` is `'forever'`. Another entity's is kept
   while the work that asked is stored. Another entity's `NotFound`, and its creation that `init` rejected, are kept
   the same way, though no entity stores them.
-- **Request.** What identifies an inbound message: a caller's sender and request id with the message it carries, or
-  the run of an operation and the name it gave `send`. A request is applied once, whichever retry finds it while its
-  reply is kept. A caller's request under a used sender and request id that carries another message, or other flags
-  for a creation, is answered `Reused`, and changes nothing.
+- **Request.** What identifies an inbound message among the requests to one entity: a caller's request id, or the
+  run of an operation and the name it gave `send`. A request is applied once, whichever retry finds it while its
+  reply is kept. A request under a request id that has a stored reply is given that reply, whatever it carries, and
+  changes nothing.
 - **Runner.** Of an operation: the function in `operations` that runs its kind.
 - **Sweep.** What the runtime runs for each program at the interval `launch`'s `sweep` gives: `expire` alone, in
   batches.
-- **Sender.** Who sent an inbound message, as the program's schema writes it, read in `update` as `meta.from`. Request
-  ids are their sender's. A caller's sender is the identity the boundary authenticated.
+- **Sender.** Who sent an inbound message, as the program's schema types it, read in `update` as `meta.from`. A
+  caller's sender is the identity the boundary authenticated, given with each call. Nothing stores it, and it is no
+  part of a request.
 - **Settled.** The runtime's wait until no operation runs in the process and no stored timer is due, which the
   tests use.
 - **Spike.** A test in [`spikes/`](../spikes) that shows what a dependency does at the pinned version.
@@ -117,9 +122,10 @@ so.
   entity, with the message, its reply, the work that changed, the row a query reads, and the row of the outbox
   where the program is deployed with it. An entity's count of steps after a write is the `step` of its row of the
   outbox.
-- **Suspended.** An entity after a defect: its state stays, the message stays unhandled, its timers are disarmed, and
-  nothing is handled until an operator resumes it or discards the message. Its operations run to their end, and
-  their completions wait behind the message. A caller meanwhile is answered `Suspended`, which is no reply.
+- **Suspended.** An entity after a defect in its own work: on an internal message, in an operation, or at its
+  activation. Its state stays, the message stays unhandled, its timers are disarmed, and nothing is handled until an
+  operator resumes it. Its operations run to their end, and their completions wait behind the message. A caller
+  meanwhile is answered `Suspended`, which is no reply, and nothing of the caller's message is stored.
 - **Text a database holds.** A string whose JSON holds at most 256 bytes of UTF-8, with no U+0000, which PostgreSQL
   holds in no text, and no lone surrogate, which no database gives back as written. The bound is what an entry of an
   index of PostgreSQL holds. An id, a request id, a name, the name an operation sends under and a string an index

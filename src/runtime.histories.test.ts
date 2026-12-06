@@ -25,10 +25,12 @@ import {
   type Runner,
   type T,
   type Target,
+  type Then,
   toy,
   type Version,
   violations,
 } from './machine.test_histories.ts'
+import { InvariantDefect } from './program.ts'
 import { type Dialect, storage } from './storage.ts'
 import { type Handle, launch } from './runtime.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
@@ -39,12 +41,12 @@ const all = Bun.env['SCHEDULES'] === 'all'
 
 const onRuntime = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient
-  const answers = new Map<string, Deferred.Deferred<'End' | 'Again' | 'Die'>>()
+  const answers = new Map<string, Deferred.Deferred<Then | 'Die'>>()
   const answerOf = (run: Operation) => {
     const text = JSON.stringify(run)
     const found = answers.get(text)
     if (found !== undefined) return found
-    const made = Deferred.makeUnsafe<'End' | 'Again' | 'Die'>()
+    const made = Deferred.makeUnsafe<Then | 'Die'>()
     answers.set(text, made)
     return made
   }
@@ -104,13 +106,20 @@ const onRuntime = Effect.gen(function*() {
   yield* launched().create(id, { requestId: 'creation' })
   yield* quiet
 
-  const answered = (run: Operation, answer: 'End' | 'Again' | 'Die') =>
+  const answered = (run: Operation, answer: Then | 'Die') =>
     Effect.andThen(Deferred.succeed(answerOf(run), answer), quiet)
 
   const target: Target = {
     send: (requestId: string, message: Inbound) =>
       Effect.gen(function*() {
-        const answer = yield* launched().send(id, message, { requestId, keep: 'forever' })
+        // `send` dies with the program's defect on the message: the toy's is an invariant broken, with its reason.
+        const answer = yield* Effect.catchDefect(
+          launched().send(id, message, { requestId, keep: 'forever' }),
+          (defect) =>
+            defect instanceof InvariantDefect
+              ? Effect.succeed({ _tag: 'Failed', reason: defect.reason } as const)
+              : Effect.die(defect),
+        )
         yield* quiet
         if (answer._tag === 'NotFound') {
           return yield* Effect.die(new Error(`${requestId} was answered ${answer._tag}`))
@@ -127,12 +136,6 @@ const onRuntime = Effect.gen(function*() {
       Effect.gen(function*() {
         yield* deployed(next)
         yield* launched().resume(id)
-        yield* quiet
-      }),
-    discard: (next) =>
-      Effect.gen(function*() {
-        yield* deployed(next)
-        yield* launched().discard(id)
         yield* quiet
       }),
     read: Effect.flatMap(Effect.suspend(() => launched().read(id)), (state) =>

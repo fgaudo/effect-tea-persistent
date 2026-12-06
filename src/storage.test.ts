@@ -20,7 +20,7 @@ import {
   noWork,
   operation,
   type Program,
-  requestBytes,
+  type Request,
   type Scalar,
 } from './program.ts'
 import {
@@ -101,13 +101,13 @@ const written = (rows: Partial<Machine.Written>): Machine.Written => ({
 const created = (rows: Partial<Machine.Written> = {}): Machine.Written =>
   written({
     created: true,
-    entity: { state: { last: 'start' }, creation, flags: null },
+    entity: { state: { last: 'start' }, creation },
     shown: { projection: 'start', indexes: {} },
     ...rows,
   })
 
 /** A caller's request that created the entity, as the machine encodes it. */
-const creation = { _tag: 'Caller', sender: null, id: 'creation' } as const
+const creation = { _tag: 'Caller', id: 'creation' } as const
 /** A limit no reading of these tests reaches: a reading says how many rows it takes (decision 0141). */
 const all = 1_000
 
@@ -115,23 +115,18 @@ const all = 1_000
 const asked = (name: string, incarnation: number) =>
   ({ _tag: 'Operation', entity: { name: 'Asker', id: 'a' }, key: { name: 'ask' }, incarnation, name }) as const
 
-const sent = (name: string, incarnation: number) => Machine.requestKey(receiver, asked(name, incarnation))
+const sent = (name: string, incarnation: number) => Machine.requestKey(asked(name, incarnation))
 
 const reply = (name: string, incarnation: number): Machine.ReplyRow => ({
   request: sent(name, incarnation),
-  carried: null,
   tag: 'Accepted',
   reason: null,
   asked: { name: 'Asker', id: 'a', key: { name: 'ask' }, incarnation },
   until: null,
 })
 
-const inbound = (message: string): Machine.EnvelopeRow => ({
-  _tag: 'Inbound',
-  message,
-  request: { _tag: 'Caller', sender: null, id: message },
-  keep: null,
-})
+/** A completion of the work under the key 'ask' in its first incarnation, queued in the mailbox. */
+const internal = (message: string): Machine.EnvelopeRow => ({ message, key: { name: 'ask' }, incarnation: 1 })
 
 /**
  * Runs `body` on a database of each of `dialects` whose tables are created, one after the other. A failure names the
@@ -162,8 +157,8 @@ test('a reply asked by work that no longer holds goes as it is stored, and one w
       )
       const store = storage(receiver, sql)
       yield* store.write('r', created({ replies: [reply('held', 1), reply('ended', 2)] }), 0)
-      expect((yield* store.reply('r', asked('held', 1), 0))?.reply ?? null).toEqual({ _tag: 'Accepted' })
-      expect((yield* store.reply('r', asked('ended', 2), 0))?.reply ?? null).toBeNull()
+      expect(yield* store.reply('r', asked('held', 1), 0)).toEqual({ _tag: 'Accepted' })
+      expect(yield* store.reply('r', asked('ended', 2), 0)).toBeNull()
     })))
 
 // An answer no entity stores is kept by the rule of a reply: it goes as it is kept where the work that asked has
@@ -209,7 +204,7 @@ test('expire deletes the replies and the answers kept for work that has ended, a
       yield* store.write('s', created({ replies: [reply('again', 2)] }), 0)
       yield* store.keepAnswer('s', 'Message', asked('again', 2), { _tag: 'NotFound' })
       expect(yield* store.expire(0)).toBe(300 + 1 + 2)
-      expect((yield* store.reply('s', asked('again', 2), 0))?.reply ?? null).toEqual({ _tag: 'Accepted' })
+      expect(yield* store.reply('s', asked('again', 2), 0)).toEqual({ _tag: 'Accepted' })
       expect(yield* store.answer('s', 'Message', asked('again', 2))).toEqual({ _tag: 'NotFound' })
       // The work ends: its key is gone, and so is what it was given.
       yield* sql`DELETE FROM effecttea_entity_keys WHERE name = 'Asker' AND id = 'a'`
@@ -234,7 +229,7 @@ test('a key is stored as its name and its parameter, apart from a key of the sam
       const store = storage(asker, sql)
       yield* store.write('a', created({
         keys: [row(plain, 1), row(empty, 2), row(nothing, 3), row(record, 4)],
-        queued: [{ _tag: 'Internal', message: 'done', key: empty, incarnation: 2 }],
+        queued: [{ message: 'done', key: empty, incarnation: 2 }],
         incarnations: 4,
         suspension,
       }), 0)
@@ -252,8 +247,7 @@ test('a key is stored as its name and its parameter, apart from a key of the sam
       const asking = (key: Machine.KeyRow['key'], incarnation: number) =>
         ({ _tag: 'Operation', entity: { name: 'Asker', id: 'a' }, key, incarnation, name: 'n' }) as const
       const kept = (key: Machine.KeyRow['key'], incarnation: number): Machine.ReplyRow => ({
-        request: Machine.requestKey(receiver, asking(key, incarnation)),
-        carried: null,
+        request: Machine.requestKey(asking(key, incarnation)),
         tag: 'Accepted',
         reason: null,
         asked: { name: 'Asker', id: 'a', key, incarnation },
@@ -261,9 +255,9 @@ test('a key is stored as its name and its parameter, apart from a key of the sam
       })
       yield* receiving.write('r', created({ replies: [kept(plain, 1), kept(empty, 2), kept(record, 4)] }), 0)
       yield* store.write('a', written({ gone: [empty], incarnations: 4, ended: [{ key: empty, incarnation: 2 }] }), 0)
-      expect((yield* receiving.reply('r', asking(plain, 1), 0))?.reply ?? null).toEqual({ _tag: 'Accepted' })
-      expect((yield* receiving.reply('r', asking(empty, 2), 0))?.reply ?? null).toBeNull()
-      expect((yield* receiving.reply('r', asking(record, 4), 0))?.reply ?? null).toEqual({ _tag: 'Accepted' })
+      expect(yield* receiving.reply('r', asking(plain, 1), 0)).toEqual({ _tag: 'Accepted' })
+      expect(yield* receiving.reply('r', asking(empty, 2), 0)).toBeNull()
+      expect(yield* receiving.reply('r', asking(record, 4), 0)).toEqual({ _tag: 'Accepted' })
       const after = yield* store.load('a')
       expect(Object.values(after?.keys ?? {}).map(({ key }) => key)).toEqual([plain, nothing, record])
     })))
@@ -295,14 +289,14 @@ test('the work that ended takes the replies to its requests with it, and no othe
       yield* store.write('s', created({ replies: [reply('other', 1)] }), 0)
       // Work of another incarnation asked nothing that is stored.
       yield* storage(asker, sql).write('a', written({ ended: [{ key: { name: 'ask' }, incarnation: 2 }] }), 0)
-      expect((yield* store.reply('r', asked('first', 1), 0))?.reply ?? null).toEqual({ _tag: 'Accepted' })
+      expect(yield* store.reply('r', asked('first', 1), 0)).toEqual({ _tag: 'Accepted' })
       yield* storage(asker, sql).write(
         'a',
         written({ gone: [{ name: 'ask' }], incarnations: 1, ended: [{ key: { name: 'ask' }, incarnation: 1 }] }),
         0,
       )
-      expect((yield* store.reply('r', asked('first', 1), 0))?.reply ?? null).toBeNull()
-      expect((yield* store.reply('s', asked('other', 1), 0))?.reply ?? null).toBeNull()
+      expect(yield* store.reply('r', asked('first', 1), 0)).toBeNull()
+      expect(yield* store.reply('s', asked('other', 1), 0)).toBeNull()
       // A key whose work is gone has no row, and the entity keeps the last incarnation it drew (decision 0132).
       const loaded = yield* storage(asker, sql).load('a')
       expect(loaded?.keys).toEqual({})
@@ -313,28 +307,163 @@ test('a reply is read by its request alone, and a caller is given its own', () =
   database((sql) =>
     Effect.gen(function*() {
       const store = storage(receiver, sql)
-      const caller = (id: string) => ({ _tag: 'Caller', sender: null, id }) as const
+      const caller = (id: string) => ({ _tag: 'Caller', id }) as const
       const accepted = (id: string): Machine.ReplyRow => ({
-        request: Machine.requestKey(receiver, caller(id)),
-        carried: null,
+        request: Machine.requestKey(caller(id)),
         tag: 'Accepted',
         reason: null,
         asked: null,
         until: null,
       })
       yield* store.write('r', created({ replies: [accepted('one')] }), 0)
-      expect((yield* store.reply('r', caller('one'), 0))?.reply ?? null).toEqual({ _tag: 'Accepted' })
-      expect((yield* store.reply('r', caller('two'), 0))?.reply ?? null).toBeNull()
-      expect((yield* store.reply('s', caller('one'), 0))?.reply ?? null).toBeNull()
+      expect(yield* store.reply('r', caller('one'), 0)).toEqual({ _tag: 'Accepted' })
+      expect(yield* store.reply('r', caller('two'), 0)).toBeNull()
+      expect(yield* store.reply('s', caller('one'), 0)).toBeNull()
       // An operation's request named as the caller's request id is another request.
-      expect((yield* store.reply('r', asked('one', 1), 0))?.reply ?? null).toBeNull()
+      expect(yield* store.reply('r', asked('one', 1), 0)).toBeNull()
     })))
 
+/** The columns of `table`, in their order, on either dialect. */
+const columnsOf = (sql: SqlClient.SqlClient, table: string) =>
+  dialectOf(sql) === 'sqlite'
+    ? sql<{ name: string }>`SELECT name FROM pragma_table_info(${table}) ORDER BY cid`
+    : sql<{ name: string }>`
+      SELECT column_name AS name FROM information_schema.columns
+      WHERE table_schema = current_schema() AND table_name = ${table} ORDER BY ordinal_position
+    `
+
+/** A receiver whose rejection carries a reason, at the version its `migrations` give it. */
+type Rejecting = Omit<T, 'rejection'> & { rejection: string }
+const rejecting = (migrations: ReadonlyArray<Migration>): Program<Rejecting> => ({
+  ...(receiver as unknown as Program<Rejecting>),
+  schemas: { ...receiver.schemas, rejection: Schema.String },
+  migrations,
+})
+
+/** A caller's reply under the request id `id`, kept for ever. */
+const answered = (id: string, reply: Machine.StoredReply<string>): Machine.ReplyRow => ({
+  request: Machine.requestKey({ _tag: 'Caller', id }),
+  tag: reply._tag,
+  reason: reply._tag === 'Rejected' ? reply.reason : null,
+  asked: null,
+  until: null,
+})
+
+// A request holds nothing of the program's, so its text is the same in every version, and a reply is found by it
+// across a deploy. Only the reason is the program's, and is read through the migrations of `rejection`.
+test('a reply a version wrote is found by its request’s text by the next version, its reason migrated', () =>
+  database((sql) =>
+    Effect.gen(function*() {
+      const first = storage(rejecting([]), sql)
+      yield* first.write('r', created({
+        replies: [
+          answered('why', { _tag: 'Rejected', reason: 'why' }),
+          answered('bare', { _tag: 'Rejected', reason: null }),
+          answered('ok', { _tag: 'Accepted' }),
+        ],
+      }), 0)
+      const next = storage(rejecting([{ rejection: (json) => `${String(json)} (migrated)` }]), sql)
+      expect(yield* next.reply('r', { _tag: 'Caller', id: 'why' }, 0)).toEqual({ _tag: 'Rejected', reason: 'why (migrated)' })
+      expect(yield* next.reply('r', { _tag: 'Caller', id: 'bare' }, 0)).toEqual({ _tag: 'Rejected', reason: null })
+      expect(yield* next.reply('r', { _tag: 'Caller', id: 'ok' }, 0)).toEqual({ _tag: 'Accepted' })
+      expect(yield* first.reply('r', { _tag: 'Caller', id: 'why' }, 0)).toEqual({ _tag: 'Rejected', reason: 'why' })
+    })))
+
+// The key of a reply is `(name, id, request)`: two versions never hold a row each under one request.
+test('a reply stored again under its request replaces the row, whatever version wrote the first', () =>
+  database((sql) =>
+    Effect.gen(function*() {
+      yield* storage(rejecting([]), sql).write('r', created({ replies: [answered('r', { _tag: 'Accepted' })] }), 0)
+      const next = storage(rejecting([{}]), sql)
+      yield* next.write('r', written({ replies: [answered('r', { _tag: 'Rejected', reason: 'again' })] }), 0)
+      const rows = yield* sql<{ tag: string; version: number }>`
+        SELECT tag, version FROM effecttea_replies WHERE name = 'Receiver' AND id = 'r'
+      `
+      expect(rows.map(({ tag, version }) => [tag, Number(version)])).toEqual([['Rejected', 2]])
+      expect(yield* next.reply('r', { _tag: 'Caller', id: 'r' }, 0)).toEqual({ _tag: 'Rejected', reason: 'again' })
+    }).pipe(Effect.orDie)))
+
+// An inbound message is never queued: the mailbox holds the completions and the firings of the entity's own work.
+test('the mailbox holds internal messages alone, each read back with its key, parameter and incarnation', () =>
+  database((sql) =>
+    Effect.gen(function*() {
+      const store = storage(receiver, sql)
+      const queued = [
+        { message: 'one', key: { name: 'ask', parameter: { a: [1, null] } }, incarnation: 3 },
+        { message: 'two', key: { name: 'ask' }, incarnation: 4 },
+        { message: 'three', key: { name: 'ask', parameter: '' }, incarnation: 5 },
+      ] satisfies ReadonlyArray<Machine.EnvelopeRow>
+      yield* store.write('r', created({ queued }), 0)
+      expect((yield* store.load('r'))?.mailbox).toEqual(queued.map((row) => ({ _tag: 'Internal', ...row })))
+      expect((yield* columnsOf(sql, 'effecttea_mailbox')).map(({ name }) => name)).toEqual([
+        'name',
+        'id',
+        'seq',
+        'version',
+        'message',
+        'key',
+        'parameter',
+        'incarnation',
+      ])
+    }).pipe(Effect.orDie)))
+
+// A request holds nothing of the program's, so no migration reads it.
+test('the request that created an entity is read back as it was written, with no migration, by a later version', () =>
+  database((sql) =>
+    Effect.gen(function*() {
+      const requests: ReadonlyArray<Request> = [
+        { _tag: 'Caller', id: 'creation' },
+        { _tag: 'Operation', entity: { name: 'Asker', id: 'a' }, key: { name: 'ask', parameter: [1, 'x'] }, incarnation: 7, name: 'n' },
+        { _tag: 'Self', id: 'self' },
+      ]
+      const first = storage(receiver, sql)
+      for (const [at, request] of requests.entries()) {
+        yield* first.write(`r-${at}`, created({ entity: { state: { last: 'start' }, creation: request } }), 0)
+      }
+      const dies = () => {
+        throw new Error('no migration reads a request')
+      }
+      const later: Program<T> = {
+        ...receiver,
+        migrations: [{ internal: dies, operation: dies, rejection: dies, projection: dies }],
+      }
+      for (const program of [marked, later]) {
+        const after = storage(program, sql)
+        for (const [at, request] of requests.entries()) {
+          expect((yield* after.load(`r-${at}`))?.creation).toEqual(request)
+        }
+      }
+    })))
+
+// A program's data may hold U+0000, and JSON stays text on both dialects: PostgreSQL's `jsonb` would refuse it.
+test('a state, a message and a projection that hold U+0000 are stored and read back, on both dialects', () =>
+  database((sql) =>
+    Effect.gen(function*() {
+      const text = 'a\u0000b'
+      const store = storage(receiver, sql, true)
+      yield* store.write('r', created({
+        entity: { state: { last: text }, creation },
+        queued: [internal(text)],
+        shown: { projection: text, indexes: {} },
+        published: { kind: 'Creation', message: null, projection: text },
+      }), 0)
+      yield* store.write('r', written({ published: { kind: 'Inbound', message: text, projection: text } }), 0)
+      const loaded = yield* store.load('r')
+      expect(loaded?.state).toEqual({ last: text })
+      expect(loaded?.mailbox.map(({ message }) => message)).toEqual([text])
+      expect(yield* store.projected('r')).toBe(text)
+      expect(yield* store.query({ limit: all })).toEqual([{ id: 'r', projection: text, indexes: {} }])
+      const outbox = yield* sql<{ message: string | null; projection: string }>`
+        SELECT message, projection FROM effecttea_outbox WHERE name = 'Receiver' AND id = 'r' ORDER BY step
+      `
+      expect(outbox.map(({ message, projection }) => [message === null ? null : JSON.parse(message), JSON.parse(projection)]))
+        .toEqual([[null, text], [text, text]])
+    }).pipe(Effect.orDie)))
+
 describe('how long a caller’s reply is kept (decision 0125)', () => {
-  const caller = (id: string) => ({ _tag: 'Caller', sender: null, id }) as const
+  const caller = (id: string) => ({ _tag: 'Caller', id }) as const
   const until = (id: string, time: number | null): Machine.ReplyRow => ({
-    request: Machine.requestKey(receiver, caller(id)),
-    carried: null,
+    request: Machine.requestKey(caller(id)),
     tag: 'Accepted',
     reason: null,
     asked: null,
@@ -346,30 +475,18 @@ describe('how long a caller’s reply is kept (decision 0125)', () => {
       Effect.gen(function*() {
         const store = storage(receiver, sql)
         yield* store.write('r', created({ replies: [until('kept', 500), until('forever', null)] }), 0)
-        expect((yield* store.reply('r', caller('kept'), 499))?.reply ?? null).toEqual({ _tag: 'Accepted' })
-        expect((yield* store.reply('r', caller('kept'), 500))?.reply ?? null).toBeNull()
-        expect((yield* store.reply('r', caller('forever'), Number.MAX_SAFE_INTEGER))?.reply ?? null).toEqual({ _tag: 'Accepted' })
+        expect(yield* store.reply('r', caller('kept'), 499)).toEqual({ _tag: 'Accepted' })
+        expect(yield* store.reply('r', caller('kept'), 500)).toBeNull()
+        expect(yield* store.reply('r', caller('forever'), Number.MAX_SAFE_INTEGER)).toEqual({ _tag: 'Accepted' })
       })))
 
   test('a reply a version before stored is read before its time only, as one this version stored', () =>
     database((sql) =>
       Effect.gen(function*() {
-        type Named = Omit<T, 'sender'> & { sender: string }
-        const callers = (migrations: ReadonlyArray<Migration>): Program<Named> => ({
-          ...receiver,
-          schemas: { ...receiver.schemas, sender: Schema.String },
-          update: (message) => () => ({ last: message }),
-          migrations,
-        })
-        const first = callers([])
-        const by = (sender: string) => ({ _tag: 'Caller', sender, id: 'r' }) as const
-        yield* storage(first, sql).write('r', created({
-          replies: [{ request: Machine.requestKey(first, by('a')), carried: null, tag: 'Accepted', reason: null, asked: null, until: 500 }],
-        }), 0)
-        // Version 2 renames the sender 'a' to 'b', so its retry is found by its request id (decision 0065).
-        const after = storage(callers([{ sender: (json) => json === 'a' ? 'b' : json }]), sql)
-        expect((yield* after.reply('r', by('b'), 499))?.reply ?? null).toEqual({ _tag: 'Accepted' })
-        expect((yield* after.reply('r', by('b'), 500))?.reply ?? null).toBeNull()
+        yield* storage(receiver, sql).write('r', created({ replies: [until('kept', 500)] }), 0)
+        const after = storage(marked, sql)
+        expect(yield* after.reply('r', caller('kept'), 499)).toEqual({ _tag: 'Accepted' })
+        expect(yield* after.reply('r', caller('kept'), 500)).toBeNull()
       })))
 
   test('a step that stores a reply deletes the replies of its entity past their time, and no others', () =>
@@ -398,8 +515,8 @@ describe('how long a caller’s reply is kept (decision 0125)', () => {
         yield* store.write('s', created({ replies: [until('gone', 500)] }), 0)
         yield* storage(asker, sql).write('a', created({ replies: [until('gone', 500)] }), 0)
         expect(yield* store.expire(600)).toBe(2)
-        expect((yield* store.reply('r', caller('kept'), 600))?.reply ?? null).toEqual({ _tag: 'Accepted' })
-        expect((yield* store.reply('r', caller('ever'), 600))?.reply ?? null).toEqual({ _tag: 'Accepted' })
+        expect(yield* store.reply('r', caller('kept'), 600)).toEqual({ _tag: 'Accepted' })
+        expect(yield* store.reply('r', caller('ever'), 600)).toEqual({ _tag: 'Accepted' })
         expect(yield* storage(asker, sql).expire(0)).toBe(0)
         expect(yield* storage(asker, sql).expire(600)).toBe(1)
       })))
@@ -412,28 +529,17 @@ describe('how long a caller’s reply is kept (decision 0125)', () => {
         const many = Array.from({ length: 2 * batch + 1 }, (_, i) => until(`gone ${i}`, 500))
         yield* store.write('r', created({ replies: [...many, until('kept', 900)] }), 0)
         expect(yield* store.expire(600)).toBe(2 * batch + 1)
-        expect((yield* store.reply('r', caller('kept'), 600))?.reply ?? null).toEqual({ _tag: 'Accepted' })
+        expect(yield* store.reply('r', caller('kept'), 600)).toEqual({ _tag: 'Accepted' })
         const left = (table: string) =>
           Effect.map(sql<{ count: number }>`SELECT count(*) AS count FROM ${sql(table)}`, (rows) => Number(rows[0]?.count))
         expect(yield* left('effecttea_replies')).toBe(1)
         expect(yield* store.expire(600)).toBe(0)
       }).pipe(Effect.orDie), ['sqlite']))
-
-  test('a message in the mailbox is loaded with the keep it was queued with', () =>
-    database((sql) =>
-      Effect.gen(function*() {
-        const store = storage(receiver, sql)
-        const kept: Machine.EnvelopeRow = { _tag: 'Inbound', message: 'kept', request: caller('kept'), keep: 500 }
-        yield* store.write('r', created({ queued: [kept, inbound('forever')] }), 0)
-        const mailbox = (yield* store.load('r'))?.mailbox ?? []
-        expect(mailbox.map((envelope) => envelope._tag === 'Inbound' ? envelope.keep : null))
-          .toEqual([500, undefined])
-      })))
 })
 
-// A process starts what holds an operation or a message, unless an operator has to resume it first (decisions
-// 0006, 0029, 0071).
-test('a process starts the entities holding an operation or a message, and none of them suspended', () =>
+// A process starts what holds an operation, unless an operator has to resume it first. A message is held by a
+// suspended entity alone, so the mailbox starts none.
+test('a process starts the entities holding an operation, and none of them suspended', () =>
   database((sql) =>
     Effect.gen(function*() {
       const store = storage(receiver, sql)
@@ -444,24 +550,22 @@ test('a process starts the entities holding an operation or a message, and none 
         delivery: 'Idempotent',
         due: null,
       }] as const
-      const queued = [inbound('one')]
+      const queued = [internal('one')]
       const suspension = { on: { _tag: 'Message' }, cause: 'broken' } as const
       yield* store.write('operation', created({ keys }), 0)
-      yield* store.write('message', created({ queued }), 0)
-      yield* store.write('both', created({ keys, queued }), 0)
       yield* store.write('idle', created(), 0)
       yield* store.write('suspended operation', created({ keys, suspension }), 0)
       yield* store.write('suspended message', created({ queued, suspension }), 0)
-      expect(yield* store.interrupted).toEqual(['both', 'message', 'operation'])
+      expect(yield* store.interrupted).toEqual(['operation'])
     })))
 
 test('the mailbox keeps the order its messages were queued in, as its head is handled', () =>
   database((sql) =>
     Effect.gen(function*() {
       const store = storage(receiver, sql)
-      yield* store.write('r', created({ queued: [inbound('one'), inbound('two')] }), 0)
-      yield* store.write('r', written({ handled: 1, queued: [inbound('three')] }), 0)
-      yield* store.write('r', written({ queued: [inbound('four')] }), 0)
+      yield* store.write('r', created({ queued: [internal('one'), internal('two')] }), 0)
+      yield* store.write('r', written({ handled: 1, queued: [internal('three')] }), 0)
+      yield* store.write('r', written({ queued: [internal('four')] }), 0)
       yield* store.write('r', written({ handled: 1 }), 0)
       const mailbox = (yield* store.load('r'))?.mailbox ?? []
       expect(mailbox.map((envelope) => envelope.message)).toEqual(['three', 'four'])
@@ -477,7 +581,7 @@ test('the state is written with the request that created the entity, and only wh
         state: { last: 'start' },
         suspension: { on: { _tag: 'Message' }, cause: 'broken' },
       })
-      yield* store.write('r', written({ entity: { state: { last: 'next' }, creation, flags: null } }), 0)
+      yield* store.write('r', written({ entity: { state: { last: 'next' }, creation } }), 0)
       expect(yield* store.load('r')).toMatchObject({
         state: { last: 'next' },
         creation,
@@ -490,11 +594,9 @@ test('a row the runtime never writes fails the call that meets it, and is read a
   database((sql) =>
     Effect.gen(function*() {
       const store = storage(receiver, sql)
-      yield* store.write('r', created({ queued: [inbound('one')] }), 0)
-      const caller = { _tag: 'Caller', sender: null, id: 'x' } as const
+      yield* store.write('r', created({ queued: [internal('one')] }), 0)
+      const caller = { _tag: 'Caller', id: 'x' } as const
       const broken = [
-        [sql`UPDATE effecttea_mailbox SET tag = 'Outbound' WHERE name = 'Receiver' AND id = 'r'`, store.load('r')],
-        [sql`UPDATE effecttea_mailbox SET request = NULL WHERE name = 'Receiver' AND id = 'r'`, store.load('r')],
         [
           sql`UPDATE effecttea_entities SET suspended_on = '{"_tag":"Message"}' WHERE name = 'Receiver' AND id = 'r'`,
           store.load('r'),
@@ -504,8 +606,7 @@ test('a row the runtime never writes fails the call that meets it, and is read a
             sql.insert({
               name: 'Receiver',
               id: 'r',
-              request: Machine.requestKey(receiver, caller),
-              carried: null,
+              request: Machine.requestKey(caller),
               tag: 'Maybe',
               version: 1,
               reason: null,
@@ -513,8 +614,8 @@ test('a row the runtime never writes fails the call that meets it, and is read a
           }`,
           store.reply('r', caller, 0),
         ],
-        // The columns that go together: an inbound message has no key, an internal one no request, and only a
-        // rejection a reason.
+        // The columns that go together: only a rejection carries a reason, and only an operation a delivery that
+        // names it.
         [
           sql`INSERT INTO effecttea_entity_keys ${
             sql.insert({
@@ -530,23 +631,12 @@ test('a row the runtime never writes fails the call that meets it, and is read a
           }`,
           store.load('r'),
         ],
-        [sql`UPDATE effecttea_mailbox SET key = 'ask' WHERE name = 'Receiver' AND id = 'r'`, store.load('r')],
-        [
-          sql`UPDATE effecttea_mailbox SET tag = 'Outbound', request = NULL, key = 'ask', incarnation = 1
-              WHERE name = 'Receiver' AND id = 'r'`,
-          store.load('r'),
-        ],
-        [
-          sql`UPDATE effecttea_mailbox SET tag = 'Internal', key = 'ask', incarnation = 1 WHERE name = 'Receiver' AND id = 'r'`,
-          store.load('r'),
-        ],
         [
           sql`INSERT INTO effecttea_replies ${
             sql.insert({
               name: 'Receiver',
               id: 'r',
-              request: Machine.requestKey(receiver, caller),
-              carried: null,
+              request: Machine.requestKey(caller),
               tag: 'Accepted',
               version: 1,
               reason: '"why"',
@@ -574,9 +664,11 @@ test('a row the runtime never writes fails the call that meets it, and is read a
           store.load('r'),
         ],
         [sql`UPDATE effecttea_entities SET incarnations = -1 WHERE name = 'Receiver' AND id = 'r'`, store.load('r')],
+        [sql`UPDATE effecttea_mailbox SET incarnation = -1 WHERE name = 'Receiver' AND id = 'r'`, store.load('r')],
+        [sql`UPDATE effecttea_mailbox SET version = 0 WHERE name = 'Receiver' AND id = 'r'`, store.load('r')],
         [
           sql`UPDATE effecttea_mailbox SET seq = -5 WHERE name = 'Receiver' AND id = 'r'`,
-          store.write('r', written({ queued: [inbound('two')] }), 0),
+          store.write('r', written({ queued: [internal('two')] }), 0),
         ],
       ] as const
       for (const [index, [breaking, reading]] of broken.entries()) {
@@ -633,42 +725,8 @@ test('the table refuses a timer’s time the waker would not read, on both diale
       expect((yield* store.due(0)).next).toBe(Number.MAX_SAFE_INTEGER)
     }).pipe(Effect.orDie)))
 
-// A row is keyed by its request as the version that wrote it encoded it, and by that version (decision 0069).
-test('a caller whose request a migration gives the text of another caller’s row takes nothing of it', () =>
-  database((sql) =>
-    Effect.gen(function*() {
-      type Named = Omit<T, 'sender'> & { sender: string }
-      const callers = (migrations: ReadonlyArray<Migration>): Program<Named> => ({
-        ...receiver,
-        schemas: { ...receiver.schemas, sender: Schema.String },
-        update: (message) => () => ({ last: message }),
-        migrations,
-      })
-      const first = callers([])
-      // Version 2 renames the sender 'a' to 'b', and gives 'a' to the one that was 'z'.
-      const second = callers([{ sender: (json) => json === 'a' ? 'b' : json === 'z' ? 'a' : json }])
-      const caller = (sender: string) => ({ _tag: 'Caller', sender, id: 'r' }) as const
-      const accepted = (program: Program<Named>, sender: string): Machine.ReplyRow => ({
-        request: Machine.requestKey(program, caller(sender)),
-        carried: null,
-        tag: 'Accepted',
-        reason: null,
-        asked: null,
-        until: null,
-      })
-      yield* storage(first, sql).write('r', created({ replies: [accepted(first, 'a')] }), 0)
-      const after = storage(second, sql)
-      // The caller that is 'a' in version 2 has the text of the row of 'a' in version 1, and is not answered by it.
-      expect((yield* after.reply('r', caller('a'), 0))?.reply ?? null).toBeNull()
-      yield* after.write('r', written({ replies: [accepted(second, 'a')] }), 0)
-      expect((yield* after.reply('r', caller('a'), 0))?.reply ?? null).toEqual({ _tag: 'Accepted' })
-      // The caller version 1 stored as 'a' is 'b' now, and its retry still finds its own reply.
-      expect((yield* after.reply('r', caller('b'), 0))?.reply ?? null).toEqual({ _tag: 'Accepted' })
-    })))
-
-// A message costs a reading by the table's key, and a caller's that finds nothing one more, by its request id: each
-// by an index, as the storage writes them (decision 0065).
-test('a reply is read by the key of its table, and a caller’s again by an index of its request id', () =>
+// A request is read by the key of its table, whoever sent it and whatever version wrote its reply (decision 0065).
+test('a reply is read by the key of its table', () =>
   database((sql) =>
     Effect.gen(function*() {
       const plan = (query: string) =>
@@ -678,10 +736,6 @@ test('a reply is read by the key of its table, and a caller’s again by an inde
         yield* plan(`SELECT request, tag, version, reason FROM effecttea_replies
                      WHERE name = 'Receiver' AND id = 'r' AND request = '{}'`),
       ).toContain('USING INDEX sqlite_autoindex_effecttea_replies_1 (name=? AND id=? AND request=?)')
-      expect(
-        yield* plan(`SELECT request, tag, version, reason FROM effecttea_replies
-                     WHERE name = 'Receiver' AND id = 'r' AND request_id = 'x' AND version <> 2`),
-      ).toContain('USING INDEX effecttea_replies_by_request_id (name=? AND id=? AND request_id=?)')
     }).pipe(Effect.orDie), ['sqlite']))
 
 // The tables of an application may sit in the runtime's database, so every object the runtime makes is named with
@@ -855,13 +909,7 @@ test('a launch leaves alone the tables of an application named as the runtime on
       yield* sql`INSERT INTO versions VALUES ('Receiver', 7)`
       yield* sql`INSERT INTO consumers VALUES ('Receiver')`
       yield* sql`INSERT INTO log VALUES ('info', 'started')`
-      const columns = (table: string) =>
-        dialectOf(sql) === 'sqlite'
-          ? sql<{ name: string }>`SELECT name FROM pragma_table_info(${table}) ORDER BY cid`
-          : sql<{ name: string }>`
-            SELECT column_name AS name FROM information_schema.columns
-            WHERE table_schema = current_schema() AND table_name = ${table} ORDER BY ordinal_position
-          `
+      const columns = (table: string) => columnsOf(sql, table)
       yield* Effect.provideService(createTables, SqlClient.SqlClient, sql)
       yield* storage(receiver, sql).write('r', created(), 0)
       expect(yield* columns('versions')).toEqual([{ name: 'name' }, { name: 'version' }])
@@ -975,7 +1023,7 @@ test('on PostgreSQL two long names of indexes that share their first bytes name 
 // PostgreSQL uses an index of an expression only where the statement writes the expression as the index does. The
 // test records the statements the storage runs, and reads the plan of each with scans of whole tables turned off: an
 // index that serves a page holds its order, so that no plan sorts (decision 0157).
-test('on PostgreSQL a page and a caller’s reply by its request id are read by their indexes', () =>
+test('on PostgreSQL a page and a reply are read by their indexes', () =>
   database((sql) =>
     Effect.gen(function*() {
       const store = storage(ranked, sql)
@@ -1015,8 +1063,8 @@ test('on PostgreSQL a page and a caller’s reply by its request id are read by 
         expect(plan).toMatch(page)
         expect(plan).not.toContain('Sort')
       }
-      const replies = yield* plans(storage(receiver, sql).reply('r', { _tag: 'Caller', sender: null, id: 'x' }, 0))
-      expect(replies.at(-1)).toContain('effecttea_replies_by_request_id')
+      const replies = yield* plans(storage(receiver, sql).reply('r', { _tag: 'Caller', id: 'x' }, 0))
+      expect(replies.at(-1)).toContain('effecttea_replies_pkey')
     }).pipe(Effect.orDie), ['pg']))
 
 /**
@@ -1027,16 +1075,15 @@ const marked: Program<T> = {
   ...receiver,
   migrations: [{
     state: (json) => ({ ...json as Readonly<Record<string, Json>>, last: 'migrated' }),
-    inbound: (json) => `${String(json)} (inbound)`,
     internal: (json) => `${String(json)} (internal)`,
     projection: (json) => `${String(json)} (projection)`,
   }],
 }
 
-/** The rows of a creation with a timer under way and two messages queued. */
+/** The rows of a creation with a timer under way and two completions queued. */
 const busy = created({
   keys: [{ key: { name: 'ask' }, incarnation: 1, work: { _tag: 'Timer', at: 0, message: 'rang' }, delivery: null, due: 0 }],
-  queued: [inbound('hello'), { _tag: 'Internal', message: 'done', key: { name: 'ask' }, incarnation: 1 }],
+  queued: [internal('hello'), internal('done')],
 })
 
 test('a version reads through its migrations the work and the mailbox another version wrote', () =>
@@ -1048,7 +1095,7 @@ test('a version reads through its migrations the work and the mailbox another ve
       const stored = yield* after.load('r')
       const work = stored?.keys[Machine.keyText({ name: 'ask' })]?.work
       expect(work !== undefined && isTimer(work) ? work.message : null).toBe('rang (internal)')
-      expect(stored?.mailbox.map(({ message }) => message)).toEqual(['hello (inbound)', 'done (internal)'])
+      expect(stored?.mailbox.map(({ message }) => message)).toEqual(['hello (internal)', 'done (internal)'])
       // A read gives the row through the projection's migrations, as a query does (decision 0121).
       expect(yield* after.projected('r')).toBe('start (projection)')
     })))
@@ -1057,8 +1104,8 @@ test('reindex skips an entity that a step wrote since, though its state has the 
   database((sql) =>
     Effect.gen(function*() {
       const first = storage(receiver, sql)
-      yield* first.write('a', created({ entity: { state: { last: 'x' }, creation, flags: null } }), 0)
-      yield* first.write('b', created({ entity: { state: { last: 'x' }, creation, flags: null } }), 0)
+      yield* first.write('a', created({ entity: { state: { last: 'x' }, creation } }), 0)
+      yield* first.write('b', created({ entity: { state: { last: 'x' }, creation } }), 0)
       // As 'a''s row is written, version 2 steps 'b' to the state it writes as the same text, which it reads as
       // its own, with no migration: the step lands between the reading of 'b' and the writing of its row.
       const step = `
@@ -1088,8 +1135,8 @@ test('reindex skips an entity that a step moved to another state since its readi
   database((sql) =>
     Effect.gen(function*() {
       const store = storage(receiver, sql)
-      yield* store.write('a', created({ entity: { state: { last: 'x' }, creation, flags: null } }), 0)
-      yield* store.write('b', created({ entity: { state: { last: 'x' }, creation, flags: null } }), 0)
+      yield* store.write('a', created({ entity: { state: { last: 'x' }, creation } }), 0)
+      yield* store.write('b', created({ entity: { state: { last: 'x' }, creation } }), 0)
       // As the row of 'a' is written, a step moves 'b' to the state 'y' and writes its row: the step lands between
       // the reading of 'b' and the writing of its row.
       const step = `
@@ -1119,7 +1166,7 @@ test('reindex passes over a state a migration or the schema dies on, and fails o
     Effect.gen(function*() {
       const first = storage(receiver, sql)
       for (const id of ['a', 'b', 'c']) {
-        yield* first.write(id, created({ entity: { state: { last: id }, creation, flags: null } }), 0)
+        yield* first.write(id, created({ entity: { state: { last: id }, creation } }), 0)
       }
       // Version 2 dies on 'b' in its migration, and migrates 'c' to a state its schema refuses.
       const dying: Program<T> = {
@@ -1348,7 +1395,7 @@ test('reindex writes an index that is an integer beyond 2^53 with its exact digi
     Effect.gen(function*() {
       const store = storage(ranked, sql)
       const state = { last: JSON.stringify(2 ** 60) }
-      yield* store.write('a', created({ entity: { state, creation, flags: null }, shown: { projection: '0', indexes: { rank: 0 } } }), 0)
+      yield* store.write('a', created({ entity: { state, creation }, shown: { projection: '0', indexes: { rank: 0 } } }), 0)
       expect(yield* store.reindex).toEqual({ written: 1, failed: [] })
       const stored = yield* sql<{ indexes: string }>`SELECT indexes FROM effecttea_projections`
       expect(stored).toEqual([{ indexes: '{"rank":1152921504606846976}' }])
@@ -1361,7 +1408,7 @@ test('reindex passes over a state an index dies on, names it, and writes the res
     Effect.gen(function*() {
       const store = storage(ranked, sql)
       for (const [id, last] of [['a', '1'], ['b', 'no json'], ['c', '3']] as const) {
-        yield* store.write(id, created({ entity: { state: { last }, creation, flags: null }, shown: { projection: '0', indexes: { rank: 0 } } }), 0)
+        yield* store.write(id, created({ entity: { state: { last }, creation }, shown: { projection: '0', indexes: { rank: 0 } } }), 0)
       }
       const reindexed = yield* store.reindex
       expect(reindexed.written).toBe(2)
@@ -1395,7 +1442,8 @@ const onEachDialect = async <A>(body: (sql: SqlClient.SqlClient) => Effect.Effec
 
 // An entry of a B-tree index of PostgreSQL holds 2,704 bytes, where SQLite holds any text. The widest key of the
 // storage is the one of `effecttea_waiting`, with seven texts and an integer. The widest key that holds a request is
-// the one of `effecttea_replies`, with two texts, a request and an integer. So each part at its bound fits in both.
+// the one of `effecttea_replies`, with two texts and a request, which holds four texts, a parameter and an integer.
+// So each part at its bound fits in both.
 test('every text that keys a row, at its bound, is written alike on both dialects', async () => {
   const outcomes = await onEachDialect((sql) =>
     Effect.gen(function*() {
@@ -1403,6 +1451,14 @@ test('every text that keys a row, at its bound, is written alike on both dialect
       yield* store.indexed
       // A text is measured by its JSON, quotes and all.
       const at = (seed: number) => lettersOf(keyedBytes - 2, seed)
+      // The widest request is an operation's, with each of its texts and its parameter at the bound.
+      const widest = {
+        _tag: 'Operation',
+        entity: { name: at(12), id: at(13) },
+        key: { name: at(14), parameter: at(15) },
+        incarnation: Number.MAX_SAFE_INTEGER,
+        name: at(16),
+      } as const
       yield* store.write(at(1), created({ shown: { projection: '0', indexes: { rank: at(2) } } }), 0)
       yield* sql`INSERT INTO effecttea_waiting ${
         sql.insert({
@@ -1417,7 +1473,7 @@ test('every text that keys a row, at its bound, is written alike on both dialect
         })
       }`
       yield* sql`INSERT INTO effecttea_replies ${
-        sql.insert({ name: at(10), id: at(11), request: lettersOf(requestBytes, 12), tag: 'Accepted', version: 1 })
+        sql.insert({ name: at(10), id: at(11), request: Machine.requestKey(widest), tag: 'Accepted', version: 1 })
       }`
       return 'written'
     }))
@@ -1432,7 +1488,7 @@ test('reindex passes over an entity whose new index PostgreSQL cannot hold, alik
       const store = storage(ranked, sql)
       yield* store.indexed
       for (const [id, last] of [['a', '"a"'], ['b', JSON.stringify(longText)], ['c', '"c"']] as const) {
-        yield* store.write(id, created({ entity: { state: { last }, creation, flags: null }, shown: { projection: '0', indexes: { rank: 0 } } }), 0)
+        yield* store.write(id, created({ entity: { state: { last }, creation }, shown: { projection: '0', indexes: { rank: 0 } } }), 0)
       }
       const { written, failed } = yield* store.reindex
       return { written, failed: failed.map(({ id }) => id) }
@@ -1484,29 +1540,28 @@ test('a suspended entity is listed with what it died on, its cause and since whe
       const onMessage = { on: { _tag: 'Message' }, cause: 'broken' } as const
       const onOperation = { on: { _tag: 'Operation', key: { name: 'ask' }, incarnation: 1 }, cause: 'died' } as const
       yield* store.write('fine', created(), 1)
-      yield* store.write('inbound', created({ queued: [inbound('one')], suspension: onMessage }), 5)
+      yield* store.write('message', created({ queued: [internal('one')], suspension: onMessage }), 5)
       yield* store.write('operation', created({ suspension: onOperation }), 3)
-      // The longest suspended first, each with the tag of the message it died on.
+      // The longest suspended first, each with what it died on.
       expect(yield* listed).toEqual([
         { id: 'operation', on: onOperation.on, cause: 'died', since: 3, waiting: [] },
-        { id: 'inbound', on: { _tag: 'Message', kind: 'Inbound' }, cause: 'broken', since: 5, waiting: [] },
+        { id: 'message', on: onMessage.on, cause: 'broken', since: 5, waiting: [] },
       ])
       // A step while the entity stays suspended, a completion recorded or a state written, keeps the time.
-      const completion: Machine.EnvelopeRow = { _tag: 'Internal', message: 'done', key: { name: 'ask' }, incarnation: 1 }
-      yield* store.write('inbound', written({ queued: [completion], suspension: onMessage }), 9)
+      yield* store.write('message', written({ queued: [internal('done')], suspension: onMessage }), 9)
       yield* store.write(
         'operation',
-        written({ entity: { state: { last: 'again' }, creation, flags: null }, suspension: onOperation }),
+        written({ entity: { state: { last: 'again' }, creation }, suspension: onOperation }),
         10,
       )
-      expect((yield* listed).map(({ id, since }) => [id, since])).toEqual([['operation', 3], ['inbound', 5]])
+      expect((yield* listed).map(({ id, since }) => [id, since])).toEqual([['operation', 3], ['message', 5]])
       // The step that takes the entity out of its suspension clears it, and a later suspension is timed anew.
-      yield* store.write('inbound', written({ handled: 1 }), 12)
+      yield* store.write('message', written({ handled: 1 }), 12)
       expect((yield* listed).map(({ id }) => id)).toEqual(['operation'])
-      yield* store.write('inbound', written({ suspension: onMessage }), 20)
+      yield* store.write('message', written({ suspension: onMessage }), 20)
       expect(yield* listed).toEqual([
         { id: 'operation', on: onOperation.on, cause: 'died', since: 3, waiting: [] },
-        { id: 'inbound', on: { _tag: 'Message', kind: 'Internal' }, cause: 'broken', since: 20, waiting: [] },
+        { id: 'message', on: onMessage.on, cause: 'broken', since: 20, waiting: [] },
       ])
     })))
 
@@ -1516,7 +1571,7 @@ test('an entity suspended at a time before 1970 is loaded and listed', () =>
     Effect.gen(function*() {
       const store = storage(receiver, sql)
       const suspension = { on: { _tag: 'Message' }, cause: 'broken' } as const
-      yield* store.write('old', created({ queued: [inbound('one')], suspension }), -5)
+      yield* store.write('old', created({ queued: [internal('one')], suspension }), -5)
       expect((yield* store.load('old')) === null).toBe(false)
       expect((yield* store.suspended).map(({ id, since }) => [id, DateTime.toEpochMillis(since)])).toEqual([['old', -5]])
     })))
@@ -1538,7 +1593,7 @@ test('a suspended entity lists the stored waits whose run holds, and its resumpt
       const onMessage = { on: { _tag: 'Message' }, cause: 'broken' } as const
       yield* storage(asker, sql).write('a', created({ keys: [run(1)], incarnations: 1 }), 0)
       yield* storage(asker, sql).write('b', created({ keys: [run(1)], incarnations: 1 }), 0)
-      yield* store.write('r', created({ queued: [inbound('one')], suspension: onMessage }), 1)
+      yield* store.write('r', created({ queued: [internal('one')], suspension: onMessage }), 1)
       // A wait answered twice is stored once.
       yield* store.write('r', written({ waits: [wait('b', 1, 'want'), wait('a', 1, 'want')], suspension: onMessage }), 2)
       yield* store.write('r', written({ waits: [wait('a', 1, 'want')], suspension: onMessage }), 3)
@@ -1553,7 +1608,7 @@ test('a suspended entity lists the stored waits whose run holds, and its resumpt
       expect(yield* waiting).toEqual([['r', [listedOf('b')]]])
       // The step that takes the entity out of its suspension deletes every wait, and a later suspension lists none.
       yield* store.write('r', written({ handled: 1, woken: true }), 6)
-      yield* store.write('r', written({ queued: [inbound('two')], suspension: onMessage }), 7)
+      yield* store.write('r', written({ queued: [internal('two')], suspension: onMessage }), 7)
       expect(yield* waiting).toEqual([['r', []]])
       const [left] = yield* sql<{ held: number }>`SELECT COUNT(*) AS held FROM effecttea_waiting`
       expect(Number(left?.held)).toBe(0)

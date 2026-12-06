@@ -1,7 +1,8 @@
 /**
  * The histories of `machine.test_histories.ts`, played on a rehearsal. A rehearsal runs the runtime's step, so it
  * keeps the promises the runtime keeps: this is the test that fails if it answers otherwise again. An act that
- * suspends the entity fails with `EntitySuspended`, which the target reads as a send answered `Suspended`.
+ * suspends the entity fails with `EntitySuspended`, which the target reads as a send answered `Suspended`. A send
+ * whose message the toy dies on fails with the toy's defect, which the target reads as a send answered `Failed`.
  */
 import { expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
@@ -24,7 +25,7 @@ import {
   type Version,
   violations,
 } from './machine.test_histories.ts'
-import { isTimer } from './program.ts'
+import { InvariantDefect, isTimer } from './program.ts'
 import { EntitySuspended, type Pending, watched } from './rehearse.ts'
 
 /** `effect`, or `suspended` where it fails with the suspension of an entity. */
@@ -51,7 +52,15 @@ const played = (acts: Parameters<typeof play>[0]) =>
         }
         const target: Target = {
           send: (requestId: string, message: Inbound) =>
-            unless(entity.send(message, { requestId }) as Effect.Effect<Answer>, { _tag: 'Suspended' } as const),
+            Effect.catchDefect(
+              entity.send(message, { requestId }) as Effect.Effect<Answer>,
+              (defect): Effect.Effect<Answer> =>
+                defect instanceof EntitySuspended
+                  ? Effect.succeed({ _tag: 'Suspended' })
+                  : defect instanceof InvariantDefect
+                  ? Effect.succeed({ _tag: 'Failed', reason: defect.reason })
+                  : Effect.die(defect),
+            ),
           running: Effect.gen(function*() {
             const runs: Array<Operation> = []
             for (const key of keys) {
@@ -77,7 +86,6 @@ const played = (acts: Parameters<typeof play>[0]) =>
           advance: (millis) => unless(world.advance(millis), undefined),
           restart: (version) => version === null ? unless(world.restart, undefined) : deployed(version),
           resume: (version) => Effect.andThen(deployed(version), Effect.asVoid(entity.resume)),
-          discard: (version) => Effect.andThen(deployed(version), Effect.asVoid(entity.discard)),
           read: entity.projection as Effect.Effect<T['projection']>,
           suspended: Effect.map(entity.suspension, (suspension) => suspension !== null),
         }

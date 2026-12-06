@@ -51,11 +51,23 @@ const run = async <A>(body: Effect.Effect<A, never, SqlClient.SqlClient>): Promi
   return results
 }
 
-/** An inventory that dies on a hold while `broken.now` holds, so an operator mends it in place, with no deploy. */
+/**
+ * An inventory whose projection dies while `broken.now` holds. A process that activates a stored inventory computes
+ * its projection, so the activation suspends it, and an operator mends it in place, with no deploy.
+ */
 const breakable = (broken: { now: boolean }): typeof inventory => ({
   ...inventory,
-  update: (message, meta) =>
-    broken.now && message._tag === 'HoldRequested' ? () => defect('broken') : inventory.update(message, meta),
+  project: (state) => broken.now ? defect('broken') : inventory.project(state),
+})
+
+/**
+ * Creates the inventory `gig` in a process that then dies. A process activates an entity it has not stepped at its
+ * first transaction of it, so the next process that steps `gig` activates it.
+ */
+const gigBefore = Effect.gen(function*() {
+  const before = yield* launched()
+  yield* (yield* before.deploy(inventory)).create('gig', gig)
+  yield* before.die
 })
 
 const statusOf = (read: Effect.Effect<{ status: string } | null>) => Effect.map(read, (found) => found?.status)
@@ -64,13 +76,14 @@ const availableIn = (read: Effect.Effect<{ available: number } | null>) => Effec
 test('a hold the suspended inventory has no reply to is answered once an operator resumes the inventory', () =>
   run(Effect.gen(function*() {
     const broken = { now: true }
+    yield* gigBefore
     const { deploy, die } = yield* launched(hour)
     const inventories = yield* deploy(breakable(broken))
     const bookings = yield* deploy(booking)
-    yield* inventories.create('gig', gig)
     yield* bookings.create('b1', b1)
     yield* quiet
     expect(yield* statusOf(bookings.read('b1'))).toBe('Holding')
+    expect((yield* inventories.suspended).map(({ on }) => on)).toEqual([{ _tag: 'Activation' }])
     broken.now = false
     expect(yield* inventories.resume('gig')).toEqual({ _tag: 'Resumed' })
     yield* quiet
@@ -82,6 +95,7 @@ test('a hold the suspended inventory has no reply to is answered once an operato
 test('a resumption between the answer Suspended and the wait of the hold ends the wait', () =>
   run(Effect.gen(function*() {
     const broken = { now: true }
+    yield* gigBefore
     // Once armed, the probe resumes the inventory right after the transaction that suspended it commits, and before
     // the hold is given `Suspended`.
     let resumeNext: Effect.Effect<unknown> | null = null
@@ -98,7 +112,6 @@ test('a resumption between the answer Suspended and the wait of the hold ends th
     })
     const inventories = yield* deploy(breakable(broken))
     const bookings = yield* deploy(booking)
-    yield* inventories.create('gig', gig)
     resumeNext = inventories.resume('gig')
     yield* bookings.create('b1', b1)
     yield* quiet
@@ -110,13 +123,16 @@ test('a resumption between the answer Suspended and the wait of the hold ends th
 test('a hold whose inventory another process resumes sends again at the retry, and is answered', () =>
   run(Effect.gen(function*() {
     const retry = { millis: 100 }
+    const broken = { now: true }
+    yield* gigBefore
     const first = yield* launched({ retry })
-    const inventories = yield* first.deploy(breakable({ now: true }))
+    const inventories = yield* first.deploy(breakable(broken))
     const bookings = yield* first.deploy(booking)
-    yield* inventories.create('gig', gig)
     yield* bookings.create('b1', b1)
     yield* quiet
-    // The other process resumes the inventory with the mended program. Nothing tells the first one so.
+    // The other process resumes the inventory with the mended program, and the fix reaches the first one too, which
+    // steps the hold sent again. Nothing tells the first one of the resumption.
+    broken.now = false
     const second = yield* launched()
     expect(yield* (yield* second.deploy(inventory)).resume('gig')).toEqual({ _tag: 'Resumed' })
     yield* quiet
@@ -242,6 +258,36 @@ test('a timer whose fire fails in the database fires at the retry', () =>
     yield* TestClock.adjust(retry.millis)
     yield* quiet
     expect(yield* statusOf(bookings.read('b1'))).not.toBe('Held')
+    yield* die
+  })))
+
+/** An inventory whose `update` dies on a hold of 13 seats, and handles any other message as the inventory does. */
+const superstitious: typeof inventory = {
+  ...inventory,
+  update: (message, meta) =>
+    message._tag === 'HoldRequested' && message.seats === 13 ? () => defect('thirteen') : inventory.update(message, meta),
+}
+
+test('an operation whose receiver dies on its message suspends its sender, and the receiver runs on', () =>
+  run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const { deploy, die } = yield* launched(hour)
+    const inventories = yield* deploy(superstitious)
+    const bookings = yield* deploy(booking)
+    yield* inventories.create('gig', gig)
+    yield* bookings.create('b13', { ...b1, requestId: 'c-b13', flags: { ...b1.flags, seats: 13 } })
+    yield* quiet
+    // The hold dies of the inventory's defect, and its booking suspends on it, with that cause.
+    const suspended = yield* bookings.suspended
+    expect(suspended.map(({ id, on }) => ({ id, on: on._tag }))).toEqual([{ id: 'b13', on: 'Operation' }])
+    expect(suspended[0]?.cause).toContain('thirteen')
+    // The inventory is not suspended, and stored nothing of the hold.
+    expect(yield* storage(inventory, sql).suspended).toEqual([])
+    expect(yield* availableIn(inventories.read('gig'))).toBe(10)
+    yield* bookings.create('b1', b1)
+    yield* quiet
+    expect(yield* statusOf(bookings.read('b1'))).toBe('Held')
+    expect(yield* availableIn(inventories.read('gig'))).toBe(7)
     yield* die
   })))
 

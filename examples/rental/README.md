@@ -5,8 +5,8 @@ refuses the rate if it has changed since: a value one entity needs of another tr
 id is derived from the request id, so a rent sent twice creates one ride. The start email is sent at most once, and
 carried into the states after the ride's end while it is under way. A timer closes the window in which a
 cancellation is free. The customers are a table of the application, in the runtime's database. The bike's second
-version reads what the first wrote through a migration. A first version of the ride suspends on a message, and a fix
-deployed later resumes it.
+version reads what the first wrote through a migration. A first version of the ride dies on its email's completion
+after the end, which suspends the ride, and a fix deployed later resumes it.
 
 - [`bike.ts`](bike.ts): the bike.
 - [`ride.ts`](ride.ts): the ride.

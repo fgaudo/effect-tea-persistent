@@ -7,11 +7,11 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import * as Machine from '../machine.ts'
-import type { Address, Json, Key, Request, Types } from '../program.ts'
+import type { Address, Key, Request, Types } from '../program.ts'
 import type { Storage } from '../storage.ts'
 import type { Held } from './held.ts'
 import { rowOf } from './projections.ts'
-import { batch, callerOf, type Guard, keyOfRow, keyRow, reasonOf, Rows, unguarded } from './rows.ts'
+import { batch, type Guard, keyOfRow, keyRow, reasonOf, Rows, unguarded } from './rows.ts'
 import { transaction } from './tables.ts'
 
 /**
@@ -20,11 +20,8 @@ import { transaction } from './tables.ts'
  */
 export type Suspension = Readonly<{
   id: string
-  /** The mailbox's first message, with its kind, an operation, or the activation of the stored state. */
-  on:
-    | Readonly<{ _tag: 'Message'; kind: 'Inbound' | 'Internal' }>
-    | Readonly<{ _tag: 'Operation'; key: Key; incarnation: number }>
-    | Readonly<{ _tag: 'Activation' }>
+  /** The mailbox's first message, which is an internal one, an operation, or the activation of the stored state. */
+  on: Machine.Suspension['on']
   cause: string
   since: DateTime.Utc
 }>
@@ -84,9 +81,9 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
   | 'examine'
   | 'entities'
 > => {
-  const { program, sql, name, version, upsert, rows, up, upRequest, upReason, readWork, snapshot } = held
+  const { program, sql, name, version, upsert, rows, up, upReason, readWork, snapshot } = held
   const { lockingTheConditionSkipping, dialect } = held
-  const { state, inbound, internal, request, reason, suspended } = held.codecs
+  const { state, internal, request, reason, suspended } = held.codecs
   const row = rowOf(held)
   const encodeReason = Schema.encodeSync(reasonOf(program.schemas.rejection))
 
@@ -105,7 +102,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
   const entity = (id: string, guard: Guard = unguarded) =>
     Effect.gen(function*() {
       const entities = yield* rows('effecttea_entities', Rows.entity)(
-        sql`SELECT state, version, creation, flags, incarnations, suspended_on, suspended_cause, suspended_at
+        sql`SELECT state, version, creation, incarnations, suspended_on, suspended_cause, suspended_at
             FROM effecttea_entities WHERE name = ${name} AND id = ${id}`,
       )
       const row = entities[0]
@@ -115,7 +112,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
             WHERE name = ${name} AND id = ${id}`,
       )
       const queued = yield* rows('effecttea_mailbox', Rows.envelope)(
-        sql`SELECT tag, version, message, request, keep, key, parameter, incarnation FROM effecttea_mailbox
+        sql`SELECT version, message, key, parameter, incarnation FROM effecttea_mailbox
             WHERE name = ${name} AND id = ${id} ORDER BY seq`,
       )
       const keys: Record<string, Machine.Run<T>> = {}
@@ -128,22 +125,12 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
           ...(row.delivery === null ? {} : { delivery: row.delivery }),
         }
       }
-      const mailbox = queued.map((envelope): Machine.Envelope<T> =>
-        envelope.tag === 'Inbound'
-          ? {
-            _tag: 'Inbound',
-            request: request.read(envelope.request, upRequest(envelope.version), guard),
-            message: inbound.read(envelope.message, up('inbound', envelope.version), guard),
-            ...(envelope.keep === null ? {} : { keep: envelope.keep }),
-          }
-          : {
-            _tag: 'Internal',
-            key: keyOfRow(envelope.key, envelope.parameter),
-            incarnation: envelope.incarnation,
-            message: internal.read(envelope.message, up('internal', envelope.version), guard),
-          }
-      )
-      const flags = JSON.parse(row.flags) as Json
+      const mailbox = queued.map((envelope): Machine.Envelope<T> => ({
+        _tag: 'Internal',
+        key: keyOfRow(envelope.key, envelope.parameter),
+        incarnation: envelope.incarnation,
+        message: internal.read(envelope.message, up('internal', envelope.version), guard),
+      }))
       const stored = {
         name,
         id,
@@ -151,11 +138,8 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
         keys,
         incarnations: row.incarnations,
         mailbox,
-        creation: request.read(row.creation, upRequest(row.version), guard),
-        // Read through the migrations, and not decoded: a retry of the creation is compared with the text, and a
-        // schema of the flags that no longer reads them leaves the entity as it was (decision 0269). The migrations
-        // are the program's and run inside `guard`, as those of the state do.
-        flags: guard(() => up('flags', row.version)(flags)),
+        // A request holds nothing of the program's, so no migration reads it.
+        creation: request.read(row.creation),
         // The cause is what was rendered when the entity suspended: an operator reads it, nothing acts on it.
         suspension: row.suspended_on === null
           ? null
@@ -184,10 +168,8 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
         if (found === null) return Effect.succeed(null)
         const { stored, held } = found
         if (stored.suspension === null || held === null) return Effect.succeed({ stored, suspension: null })
-        return Effect.map(
-          listedAs(id, stored.suspension.on, stored.mailbox[0]?._tag ?? null, held.cause, held.at),
-          (suspension) => ({ stored, suspension: { ...suspension, waiting: waiting.get(id) ?? [] } }),
-        )
+        const suspension = listedAs(id, stored.suspension.on, held.cause, held.at)
+        return Effect.succeed({ stored, suspension: { ...suspension, waiting: waiting.get(id) ?? [] } })
       }),
       Effect.orDie,
     )
@@ -222,47 +204,20 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
       Effect.orDie,
     )
 
-  /**
-   * The reply among `found` stored under the request `key`, as this version keys it: a row is compared once read
-   * through the migrations, since only a caller's sender is the program's, and may be migrated (decision 0059).
-   */
-  const replyOf = (found: Effect.Success<ReturnType<typeof Rows.reply>>, key: string) => {
-    for (const held of found) {
-      if (Machine.requestKey(program, request.read(held.request, upRequest(held.version))) !== key) continue
-      const reply = held.tag === 'Accepted'
+  // A request is found by its text, as the machine keys it, by the table's primary key. A reply past its time at
+  // `at` is not read, whether its row is deleted yet or not (decision 0125).
+  const reply = (id: string, asked: Request, at: number) =>
+    Effect.gen(function*() {
+      const found = yield* rows('effecttea_replies', Rows.reply)(sql`
+        SELECT tag, version, reason FROM effecttea_replies
+        WHERE name = ${name} AND id = ${id} AND request = ${Machine.requestKey(asked)}
+          AND (until IS NULL OR until > ${at})
+      `)
+      const held = found[0]
+      if (held === undefined) return null
+      return held.tag === 'Accepted'
         ? { _tag: 'Accepted' } as const
         : { _tag: 'Rejected', reason: reasonIn(held) } as const
-      // What the request carried is read through the migrations, and not decoded, as the creation's flags are
-      // (decision 0269).
-      const carried = held.carried === null ? null : up('inbound', held.version)(JSON.parse(held.carried) as Json)
-      return { reply, carried }
-    }
-    return null
-  }
-
-  // A request is found by its text, as the machine keys it. A caller's request is then looked for among the rows
-  // other versions wrote under its request id, since its sender as such a version wrote it may be another text.
-  // Each reading is by an index (decision 0065). A reply past its time at `at` is not read, whether its row is
-  // deleted yet or not (decision 0125).
-  const reply = (id: string, asked: Request<T['sender']>, at: number) =>
-    Effect.gen(function*() {
-      const key = Machine.requestKey(program, asked)
-      const exact = replyOf(
-        yield* rows('effecttea_replies', Rows.reply)(sql`
-          SELECT request, carried, tag, version, reason FROM effecttea_replies
-          WHERE name = ${name} AND id = ${id} AND request = ${key} AND (until IS NULL OR until > ${at})
-        `),
-        key,
-      )
-      if (exact !== null || asked._tag !== 'Caller') return exact
-      return replyOf(
-        yield* rows('effecttea_replies', Rows.reply)(sql`
-          SELECT request, carried, tag, version, reason FROM effecttea_replies
-          WHERE name = ${name} AND id = ${id} AND request_id = ${asked.id} AND version <> ${version}
-            AND (until IS NULL OR until > ${at})
-        `),
-        key,
-      )
     }).pipe(Effect.orDie)
 
   // Kept under the receiver and the request, by `kind`, so that a creation and a message an operation names alike
@@ -271,7 +226,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
     Effect.gen(function*() {
       const found = yield* rows('effecttea_answers', Rows.answer)(sql`
         SELECT tag, version, reason FROM effecttea_answers
-        WHERE name = ${name} AND id = ${id} AND request = ${Machine.requestKey(program, asked)} AND kind = ${kind}
+        WHERE name = ${name} AND id = ${id} AND request = ${Machine.requestKey(asked)} AND kind = ${kind}
       `)
       const held = found[0]
       if (held === undefined) return null
@@ -290,7 +245,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
   ) =>
     Effect.gen(function*() {
       const asking = keyRow(asked.key)
-      const request = Machine.requestKey(program, asked)
+      const request = Machine.requestKey(asked)
       yield* upsert('effecttea_answers', ['name', 'id', 'request', 'kind'], {
         name,
         id,
@@ -327,7 +282,6 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
             state,
             version,
             creation: JSON.stringify(entity.creation),
-            flags: JSON.stringify(entity.flags),
             incarnations: written.incarnations,
             suspended_on: on,
             suspended_cause: cause,
@@ -340,8 +294,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
         // of the suspension is the first step's that suspended the entity, kept while it stays suspended (decision
         // 0114).
         const changed = entity === null ? sql`` : sql`
-          state = ${state}, version = ${version},
-          creation = ${JSON.stringify(entity.creation)}, flags = ${JSON.stringify(entity.flags)},`
+          state = ${state}, version = ${version}, creation = ${JSON.stringify(entity.creation)},`
         yield* sql`
           UPDATE effecttea_entities
           SET ${changed} incarnations = ${written.incarnations}, suspended_on = ${on}, suspended_cause = ${cause},
@@ -388,18 +341,10 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
               name,
               id,
               seq: first + at,
-              tag: envelope._tag,
               version,
               message: JSON.stringify(envelope.message),
-              ...(envelope._tag === 'Inbound'
-                ? {
-                  request: JSON.stringify(envelope.request),
-                  keep: envelope.keep,
-                  key: null,
-                  parameter: null,
-                  incarnation: null,
-                }
-                : { request: null, keep: null, ...keyRow(envelope.key), incarnation: envelope.incarnation }),
+              ...keyRow(envelope.key),
+              incarnation: envelope.incarnation,
             })
           }`
         }
@@ -407,18 +352,16 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
       // A reply to another entity is kept while the work that asked holds (decision 0021). The work of this
       // entity that ended takes the replies to its requests with it. A reply stored for work of another entity
       // that already ended goes as it is stored, since only the storage sees the asker's keys: an at-most-once
-      // operation that delivered `unknown` while its request waited in the mailbox. No machine holds a reply, so
-      // none is told (decision 0065). On a pool the asker's step may run at once and miss the row, which `expire`
+      // operation that delivered `unknown` while its request waited for the receiver's lock. No machine holds a
+      // reply, so none is told (decision 0065). On a pool the asker's step may run at once and miss the row, which `expire`
       // then deletes (decision 0289).
       for (const reply of written.replies) {
         const { asked } = reply
         const asking = asked === null ? null : keyRow(asked.key)
-        yield* upsert('effecttea_replies', ['name', 'id', 'request', 'version'], {
+        yield* upsert('effecttea_replies', ['name', 'id', 'request'], {
           name,
           id,
           request: reply.request,
-          request_id: callerOf(reply.request),
-          carried: reply.carried === null ? null : JSON.stringify(reply.carried),
           tag: reply.tag,
           version,
           reason: reply.reason === null ? null : JSON.stringify(reply.reason),
@@ -432,7 +375,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
         if (asked === null || asking === null) continue
         yield* sql`
           DELETE FROM effecttea_replies
-          WHERE name = ${name} AND id = ${id} AND request = ${reply.request} AND version = ${version}
+          WHERE name = ${name} AND id = ${id} AND request = ${reply.request}
             AND ${endedWork({ ...asked, ...asking })}
         `
       }
@@ -505,8 +448,8 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
       const replies = yield* untilEmpty(Effect.map(
         rows('effecttea_replies', Rows.id)(sql`
           DELETE FROM effecttea_replies
-          WHERE name = ${name} AND (id, request, version) IN (
-            SELECT id, request, version FROM effecttea_replies
+          WHERE name = ${name} AND (id, request) IN (
+            SELECT id, request FROM effecttea_replies
             WHERE name = ${name} AND until IS NOT NULL AND until <= ${at}
             ORDER BY until LIMIT ${batch} ${lockingTheConditionSkipping}
           )
@@ -514,7 +457,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
         `),
         (gone) => gone.length,
       ))
-      return replies + (yield* ended('effecttea_replies', ['id', 'request', 'version'], Rows.replyKey)) +
+      return replies + (yield* ended('effecttea_replies', ['id', 'request'], Rows.replyKey)) +
         (yield* ended('effecttea_answers', ['id', 'request', 'kind'], Rows.answerKey))
     }).pipe(Effect.orDie)
 
@@ -557,13 +500,12 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
   /** The entities of the program an operator has to resume: nothing of theirs is handled, and no timer of theirs fires. */
   const onHold = sql`(SELECT id FROM effecttea_entities WHERE name = ${name} AND suspended_on IS NOT NULL)`
 
-  // A key holding an operation has no `due`: the time of a timer is what that column is for.
+  // A key holding an operation has no `due`: the time of a timer is what that column is for. The mailbox is not
+  // read, since each transaction handles it to its end, and only a suspended entity holds a message.
   const interrupted = Effect.gen(function*() {
       const found = yield* rows('effecttea_entity_keys', Rows.id)(sql`
-        SELECT id FROM effecttea_entity_keys
+        SELECT DISTINCT id FROM effecttea_entity_keys
         WHERE name = ${name} AND due IS NULL AND id NOT IN ${onHold}
-        UNION
-        SELECT id FROM effecttea_mailbox WHERE name = ${name} AND id NOT IN ${onHold}
         ORDER BY id
       `)
       return found.map((row) => row.id)
@@ -583,23 +525,12 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
       return { ready, next: earliest?.at ?? null } satisfies Due
     }).pipe(Effect.orDie)
 
-  // The tag of the mailbox's first message says what a `Message` the entity died on is: an inbound one is
-  // discarded, an internal one is not (decisions 0041, 0044, 0114).
-  const listedAs = (
-    id: string,
-    on: Machine.Suspension['on'],
-    head: 'Inbound' | 'Internal' | null,
-    cause: string,
-    at: number,
-  ): Effect.Effect<Suspension> =>
-    on._tag === 'Message' && head === null
-      ? Effect.die(new Error(`the entity '${name}' '${id}' is suspended on a message, and its mailbox is empty`))
-      : Effect.succeed({
-        id,
-        on: on._tag === 'Message' ? { _tag: 'Message', kind: head ?? 'Inbound' } : on,
-        cause,
-        since: DateTime.makeUnsafe(at),
-      })
+  const listedAs = (id: string, on: Machine.Suspension['on'], cause: string, at: number): Suspension => ({
+    id,
+    on,
+    cause,
+    since: DateTime.makeUnsafe(at),
+  })
 
   // A wait is listed while the run that sent holds: a row whose run ended or was restarted under another
   // incarnation is left out, and goes when the entity is taken out of its suspension (decision 0265).
@@ -632,23 +563,13 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
   const suspensions = snapshot(Effect.gen(function*() {
     const waiting = yield* waitingOf(null)
     const held = yield* rows('effecttea_entities', Rows.suspended)(sql`
-      SELECT id, suspended_on, suspended_cause, suspended_at, (
-        SELECT tag FROM effecttea_mailbox WHERE effecttea_mailbox.name = effecttea_entities.name AND effecttea_mailbox.id = effecttea_entities.id ORDER BY seq LIMIT 1
-      ) AS head
+      SELECT id, suspended_on, suspended_cause, suspended_at
       FROM effecttea_entities WHERE name = ${name} AND suspended_on IS NOT NULL ORDER BY suspended_at, id
     `)
-    const listed: Array<Suspended> = []
-    for (const row of held) {
-      const suspension = yield* listedAs(
-        row.id,
-        suspended.read(row.suspended_on),
-        row.head,
-        row.suspended_cause,
-        row.suspended_at,
-      )
-      listed.push({ ...suspension, waiting: waiting.get(row.id) ?? [] })
-    }
-    return listed
+    return held.map((row): Suspended => ({
+      ...listedAs(row.id, suspended.read(row.suspended_on), row.suspended_cause, row.suspended_at),
+      waiting: waiting.get(row.id) ?? [],
+    }))
   })).pipe(Effect.orDie)
 
   return {

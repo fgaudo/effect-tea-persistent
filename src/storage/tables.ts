@@ -134,8 +134,7 @@ const tables = Effect.gen(function*() {
   // Text of PostgreSQL is compared by its bytes, as SQLite compares it, so that ids are ordered alike in both
   // dialects (decision 0157).
   const text = sql.literal(dialect === 'pg' ? 'TEXT COLLATE "C"' : 'TEXT')
-  // The state, the request that created the entity with its flags, and the suspension: one row per entity. A
-  // caller's retry of the creation is compared with the flags (decision 0269). `suspended_at` is the
+  // The state, the request that created the entity, and the suspension: one row per entity. `suspended_at` is the
   // time the entity suspended, kept while it stays suspended, which an operator reads (decision 0114).
   // `incarnations` is the last incarnation the entity drew, which never goes back (decision 0132). `steps` counts
   // the entity's writes, its creation the first, and numbers its rows of the outbox.
@@ -146,7 +145,6 @@ const tables = Effect.gen(function*() {
       state ${text} NOT NULL,
       version ${integer} NOT NULL,
       creation ${text} NOT NULL,
-      flags ${text} NOT NULL,
       incarnations ${integer} NOT NULL,
       suspended_on ${text},
       suspended_cause ${text},
@@ -182,22 +180,19 @@ const tables = Effect.gen(function*() {
     )
   `
   yield* sql`CREATE INDEX effecttea_entity_keys_due ON effecttea_entity_keys (due)`
-  // The mailbox, in order: `seq` is given as a message is queued, and the first message is the lowest. `keep` is
-  // how long a caller's reply is kept once its message is answered, null for ever (decision 0125). An internal
-  // message holds the key of its work as `effecttea_entity_keys` does (decision 0136).
+  // The mailbox, in order: `seq` is given as a message is queued, and the first message is the lowest. Every message
+  // is an internal one, of a suspended entity or of the transaction that handles it, and holds the key of its work
+  // as `effecttea_entity_keys` does (decision 0136). An inbound message is never queued.
   yield* sql`
     CREATE TABLE effecttea_mailbox (
       name ${text} NOT NULL,
       id ${text} NOT NULL,
       seq ${integer} NOT NULL,
-      tag ${text} NOT NULL,
       version ${integer} NOT NULL,
       message ${text} NOT NULL,
-      request ${text},
-      keep ${integer},
-      key ${text},
-      parameter ${text},
-      incarnation ${integer},
+      key ${text} NOT NULL,
+      parameter ${text} NOT NULL,
+      incarnation ${integer} NOT NULL,
       PRIMARY KEY (name, id, seq)
     )
   `
@@ -231,23 +226,17 @@ const tables = Effect.gen(function*() {
       PRIMARY KEY (name, id, step)
     )
   `
-  // The replies, by request: a retry gets the one stored (decision 0015). The request is its JSON as the machine
-  // keys it, read through its schema (decision 0059). A row is keyed by the version that wrote it too, since a
-  // migration may give one caller's request the text another's had: two versions never share a row
-  // (decision 0069). A reply to another entity's operation holds the work that asked, its program, id, key and
+  // The replies, by request: a retry gets the one stored. The request is its JSON as the machine keys it, which no
+  // version of a program writes otherwise, so a reply is found by its text across a deploy. `version` says how the
+  // reason is read. A reply to another entity's operation holds the work that asked, its program, id, key and
   // incarnation, and is deleted once that work no longer holds (decision 0021). The key is held as
   // `effecttea_entity_keys` holds it (decision 0136). A caller's reply with an `until` is read before that time only
   // (decision 0125).
-  // `request_id` is the id of a caller's request, null for another's, written by the process: PostgreSQL parses no
-  // JSON that holds U+0000, which the program's data may (decision 0157). `carried` is the message a caller's request
-  // carried, which a retry is compared with, and null for another's (decision 0269).
   yield* sql`
     CREATE TABLE effecttea_replies (
       name ${text} NOT NULL,
       id ${text} NOT NULL,
       request ${text} NOT NULL,
-      request_id ${text},
-      carried ${text},
       tag ${text} NOT NULL,
       version ${integer} NOT NULL,
       reason ${text},
@@ -257,16 +246,11 @@ const tables = Effect.gen(function*() {
       sender_key ${text},
       sender_parameter ${text},
       sender_incarnation ${integer},
-      PRIMARY KEY (name, id, request, version)
+      PRIMARY KEY (name, id, request)
     )
   `
   yield* sql`CREATE INDEX effecttea_replies_sender ON effecttea_replies (sender_name, sender_id)`
   yield* sql`CREATE INDEX effecttea_replies_until ON effecttea_replies (name, until) WHERE until IS NOT NULL`
-  // A caller's request a version before stored is found by its request id: its sender may be migrated since
-  // (decision 0065).
-  yield* sql`
-    CREATE INDEX effecttea_replies_by_request_id ON effecttea_replies (name, id, request_id) WHERE request_id IS NOT NULL
-  `
   // The answers another entity's operation was given that no entity stores: a creation `init` rejected, and a
   // message to no entity. Each is kept under the receiver and the request while the work
   // that asked holds, so that a run after a crash is given it again (decision 0253). `kind` tells a creation's answer

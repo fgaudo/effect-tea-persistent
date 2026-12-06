@@ -31,7 +31,6 @@ export type State = typeof State.Type
 export const Inbound = Schema.Union([
   Schema.TaggedStruct('Want', { key: Key, on: Schema.Boolean, nonce: Schema.String }),
   Schema.TaggedStruct('Refuse', { nonce: Schema.String }),
-  Schema.TaggedStruct('Break', { nonce: Schema.String }),
 ])
 export type Inbound = typeof Inbound.Type
 
@@ -100,8 +99,6 @@ export const program: Program<T> = {
       }
       case 'Refuse':
         return rejectWith('Refused')
-      case 'Break':
-        return defect('broken')
       default:
         return !state.want.includes(message.key)
           ? defect('an internal message for a key the state does not hold')
@@ -130,9 +127,10 @@ export const program: Program<T> = {
 
 /**
  * The operations' hands, recording every act: a test asserts what ran, and how often. `holds` acts and never
- * comes back, which is an operation whose effect is done in the world and not recorded yet.
+ * comes back, which is an operation whose effect is done in the world and not recorded yet. `dies` names a key whose
+ * act dies, which suspends the entity on that operation.
  */
-export const hands = (options: Readonly<{ holds?: boolean }> = {}) =>
+export const hands = (options: Readonly<{ holds?: boolean; dies?: Key }> = {}) =>
   Effect.sync(() => {
     const acted: Array<string> = []
     return {
@@ -143,6 +141,7 @@ export const hands = (options: Readonly<{ holds?: boolean }> = {}) =>
           act: (key, idempotencyKey) =>
             Effect.gen(function*() {
               acted.push(idempotencyKey === null ? key : `${key}:${idempotencyKey}`)
+              if (options.dies === key) return yield* Effect.die(new Error(`the act of '${key}' dies`))
               if (options.holds === true) return yield* Effect.never
             }),
         }),

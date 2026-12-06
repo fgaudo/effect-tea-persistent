@@ -153,15 +153,6 @@ roadmap that waits for it. No question waits today.
   the stored work, which has none due where `work` holds a later time. So nothing fires, and the waker reads the entity
   again after each `retry` until the time in `work`, with nothing logged. Only a row written by hand reaches it.
   - A test of `src/runtime.test.ts` that writes such a `due` and counts the waker's readings would decide it.
-- **A retry stepped past its reply's `keep`.** A caller's reply is kept for `keep` from the step that answers, and a
-  retry whose step reads the reply past its time is a new message. A retry sent before the answer waits for the lock
-  of its entity behind the first step, and its transaction reads the time after the lock, so under a `keep` of 0 it
-  applies the message again. The same holds under a `keep` above 0 behind a slow step, and of a caller answered
-  `Suspended` that sends again while an operator resumes the entity. No test runs either case. It would be decided
-  by:
-  - a test that holds the first step at its commit by `probe`, moves `TestClock` past the `keep`, and counts what
-    the entity applied;
-  - whether the guide tells a boundary that a `keep` covers the retries it sends after the answer alone.
 - **A boundary's clock against the runtime's, for a reply's `keep`.** A caller's reply is kept for the window its
   boundary gives, counted on the runtime's clock alone. A boundary counts its protocol's retries on its own clock, so
   a skew between the two clocks shortens or lengthens the window by that skew. A window shortened past a retry applies
@@ -176,13 +167,14 @@ roadmap that waits for it. No question waits today.
   - a test of the runtime under `TestClock.adjust(Duration.micros(1500n))` that arms a timer from the time of a
     message;
   - a guard that floors the time where `inEntity` reads it, or refuses a clock that is not whole.
-- **A message and a sender given to `update` as sent, or decoded from their JSON.** `send` of `src/runtime.ts` gives
-  the machine a caller's message and sender as the caller sent them, and the mailbox handled in the same transaction
-  holds them so. A message left in the mailbox by a crash is decoded from its row by `load` of
-  `src/storage/entities.ts`. So `update` may be given `-0` at once and `0` after a crash, for the same message. A
-  schema whose decoding is not the inverse of its encoding gives two values that differ more. It would be decided by:
-  - a test that sends a message holding `-0`, once handled at once and once after a crash, and compares what `update`
-    is given;
+- **An internal message given to `update` as its runner gave it, or decoded from its JSON.** A completion recorded
+  and handled in one transaction reaches `update` as the runner returned it. A completion that waited in the mailbox
+  of a suspended entity is decoded from its row by `load` of `src/storage/entities.ts`. So `update` may be given `-0`
+  at once and `0` after a resumption, for the same message. A schema whose decoding is not the inverse of its
+  encoding gives two values that differ more. A caller's message is never stored, so `update` is always given it as
+  sent. It would be decided by:
+  - a test that completes an operation with a message holding `-0`, once handled at once and once behind a
+    suspension, and compares what `update` is given;
   - whether the runtime gives `update` the message decoded from what it stores, at the cost of a decoding for each
     message.
 - **Two versions of a program, or two releases of the library, on one database at once.** A runtime holds no
@@ -252,7 +244,7 @@ roadmap that waits for it. No question waits today.
 ## Programs
 
 - **When a deploy's new work starts on an entity that holds no operation.** A deploy activates the entities whose
-  state holds an operation or whose mailbox holds a message, by `interrupted` of `src/storage/entities.ts`. Any other
+  state holds an operation, by `interrupted` of `src/storage/entities.ts`. Any other
   entity is activated by the program deployed at its next transaction, which a stored timer gives at its time. So an
   operation that a new version computes from a state that held only timers, or no work, starts late, or never on an
   entity no caller touches. The machine activates every entity at the deploy. The histories found it on 2026-11-21: a
@@ -327,16 +319,20 @@ roadmap that waits for it. No question waits today.
   block today.
   - A test that makes the check a function of the text it reads, and gives it a block fenced `typescript` that no
     example holds, would decide it.
-- **A reason an operator gives to a discard.** A discard of a message an operation sent stores a rejection with a
-  reason of `null`, by `discard` of `src/machine.ts`. The sender cannot tell it from a bare `reject` of the receiver,
-  though a discard says the receiver had a bug and an operator dropped the message. An operator could give the reason,
-  as `discard(id, { reason })`, typed by the receiver's schema of rejections, with `null` when none is given. A program
-  whose schema of rejections is `Never` could take no reason. It would be decided by:
-  - a program that acts otherwise on a discard than on a rejection, as one that alerts or sends again later;
-  - whether a reason the receiver's schema declares for a discard reads as the receiver's own rule.
-- **A handle divided by who uses it.** A `Handle` of `src/runtime.ts` gives ten calls in one interface: a caller's
-  `create`, `send` and `read`, `query`, and an operator's `reindex`, `expire`, `suspended`, `inspect`, `resume` and
-  `discard`. A boundary that serves callers holds the operator's calls too. Whether a handle is divided into views is
+- **A defect a receiver gives to a sender does not say whose it is.** A receiver whose program dies on an
+  operation's message gives the defect to the run, by `send` of `src/runtime.ts`, and the sender suspends on its
+  operation with that cause. The cause is the receiver's own, as `Error: boom`, and names neither the receiver nor
+  the message. An operator who lists the sender reads a defect that no code of the sender throws. A creation's
+  defect given to an operation reads the same. It would be decided by:
+  - whether the runtime wraps the cause with the receiver's name and id before it gives it to the run;
+  - an operator's reading of such a suspension in a test of `src/runtime.talk.test.ts`.
+- **Many senders suspended by one receiver's defect.** Each operation that sends a receiver a message the receiver's
+  program dies on suspends its own entity, where one receiver suspended before. After the fix an operator resumes
+  each sender. It would be decided by:
+  - a deployment whose operator meets it, and whether `resume` then takes many ids, or a deploy resumes the senders
+    whose cause is a receiver's.
+- **A handle divided by who uses it.** A `Handle` of `src/runtime.ts` gives nine calls in one interface: a caller's
+  `create`, `send` and `read`, `query`, and an operator's `reindex`, `expire`, `suspended`, `inspect` and `resume`. A boundary that serves callers holds the operator's calls too. Whether a handle is divided into views is
   not decided. It waits for the release, since the surface changes. It would be decided by:
   - the boundaries of the examples, and which calls each uses;
   - whether a view is a type over one handle, or a value a deployment gives, so that a boundary cannot reach what it

@@ -21,8 +21,8 @@ holds at each point where the process may die. The words it uses are defined in 
   longer the current one.
 - **Callers read the projection**, JSON made from the state. A query across entities reads its indexes, and a
   program deployed with the outbox writes a row of the outbox at each step that changes the projection.
-- **A defect suspends the entity**, with its state and its message kept, until an operator resumes it with a fix
-  or discards the message.
+- **A defect in the entity's own work suspends the entity**, with its state and its message kept, until an
+  operator resumes it with a fix. A defect on a caller's message fails that request alone.
 - **Nothing is replayed.** After a crash the runtime reads the state back and starts the work `work` derives from
   it. A new version of a schema reads the version before through a migration.
 - **A program is tested with no database to set up and no clock.** A rehearsal runs the runtime's step on a
@@ -138,8 +138,7 @@ commands are, and its runner sees it, never the state
 is stored, and the projection callers read
 ([decision 0025](decisions/archive/0025-operations-and-projections-have-schemas.md)), and each of them encodes to what
 JSON holds ([decision 0030](decisions/archive/0030-a-schema-encodes-to-json.md)). A program gives the schema of its
-senders too: a queued message's origin is stored through it, so a message handled after a restart keeps who sent
-it ([decision 0027](decisions/archive/0027-a-program-gives-the-schema-of-its-senders.md)).
+senders too, which only types them: a sender is given with a call and reaches `update`, and nothing stores it.
 
 A state is an object, as in the Guide ([decision 0031](decisions/archive/0031-a-state-is-an-object.md)). A tag is no rule
 of the types, and the Guide's one state machine per concern is how the examples are written: it is also what
@@ -244,41 +243,52 @@ step costs more with every child (see [what a step costs](#what-a-step-costs)).
 
 A message is one of two kinds, and the rule for a message that does not apply follows from its kind.
 
-- **Inbound** messages come from callers. Each one carries a request id chosen by the caller, and is answered
-  `Accepted` or `Rejected`, with the reason `update` gave, if any
-  ([decision 0010](decisions/archive/0010-a-rejection-may-carry-a-reason.md)). A caller that retries with the same id
-  gets the same answer, and the message is applied once. The boundary gives `send` a `keep`, the time its
-  protocol retries for, and `keep` is required, since only the boundary knows that time. The reply is then kept for
-  that time from the step that answers, and a retry after it is a new request, applied again. A retry sent before
-  the answer is answered by it and is not applied, however short the `keep`
-  ([decision 0282](decisions/archive/0282-a-callers-message-offered-before-its-answer-is-answered-by-it.md)). A `keep` of
-  `'forever'` keeps the reply for ever. A step that stores a reply deletes its entity's replies past their time, and
+- **Inbound** messages come from callers. Each one carries a request id, and is answered `Accepted` or `Rejected`,
+  with the reason `update` gave, if any
+  ([decision 0010](decisions/archive/0010-a-rejection-may-carry-a-reason.md)). A request under a request id that has a
+  stored reply is answered by that reply, and nothing of it is applied. So a caller that retries with the same id
+  gets the same answer, and the message is applied once.
+
+  **A request is its request id.** Among the requests to one entity, the request id alone names a caller's request.
+  The boundary makes it unique among the callers of the entity: a UUID each, or the identity the boundary
+  authenticated, put before an id the caller chose. Two callers that send under one request id are one request, and
+  the second is given the reply of the first. The sender is no part of the request. It is given with each call and
+  reaches `update` as `meta.from`, and nothing stores it, so a program's schema of its senders only types them. A
+  sender had a schema that was stored, migrations, and a reply keyed by its version, and the review of 2026-11 asked
+  whether it needs them. It needs none. A sender was stored to key a reply and to handle a queued message after a
+  restart. A boundary that authenticates its callers can make an id unique, and no inbound message is queued. The
+  sender stays out of the message, so that a caller cannot forge it: no schema that a browser shares holds a sender.
+  Another entity's request is the run of its operation, with the name the operation gave, stored apart from every
+  caller's ([decision 0015](decisions/archive/0015-a-request-belongs-to-its-sender.md)). A request is a value, stored
+  as its schema writes it, and never parsed out of a string
+  ([decision 0059](decisions/archive/0059-a-request-is-a-value.md)).
+
+  **The first reply answers.** A request under a used request id is given the stored reply, whatever message it
+  carries. The library compares nothing, so it stores no message with a reply. A rule before this one answered such
+  a request `Reused`, and the review of 2026-11 asked whether the first reply could answer it. It can, for three
+  reasons. A caller that sends one message under each request id never caused `Reused`, and every boundary and every
+  screen had to handle that answer all the same. A retry whose encoding kept another order, as a set does, was
+  refused though it was the same request. And a caller that uses an id twice leaves the library's behaviour defined,
+  and meets only its own bug.
+
+  **A reply is kept as long as the boundary says.** The boundary gives `send` a `keep`, and `keep` is required,
+  since only the boundary knows its protocol. The reply is kept for that time from the step that answers. A request
+  stepped after that time is a new request, applied again. That holds for a retry sent before the answer too: it
+  waits for the entity's lock, and its step reads the time after the lock. So a `keep` covers the time the protocol
+  retries for, counted from the answer to the step of the last retry. A `keep` of 0 says that the protocol sends no
+  retry, and stores no reply. A `keep` of `'forever'` keeps the reply for ever. The review of 2026-11 asked whether a
+  least `keep` should replace the join of a retry to a request under way. The join went with the entities held in
+  memory, and no least `keep` replaces it: a retry can wait for a lock longer than any least time, so no bound
+  would make the misuse impossible. A step that stores a reply deletes its entity's replies past their time, and
   `Handle.expire` those of the whole program, which [the sweep](#the-sweep) runs at an interval
   ([decisions 0125](decisions/archive/0125-a-callers-reply-is-kept-as-long-as-its-boundary-says.md),
-  [0245](decisions/archive/0245-a-reply-is-kept-as-long-as-send-says-and-the-runtime-sweeps.md)). A program whose sender is
-  `null` takes none, and its callers' requests leave the sender out. Request ids are their
-  sender's: another entity's are
-  stored under its address, apart from everyone else's
-  ([decision 0015](decisions/archive/0015-a-request-belongs-to-its-sender.md)), and a caller's under its sender, as the
-  program's schema writes it ([decision 0048](decisions/archive/0048-a-callers-request-belongs-to-its-sender.md)). A
-  request is a value — a caller's sender and request id, or the run of another entity's operation and the name it
-  gave — stored as its schema writes it, and never parsed out of a string
-  ([decision 0059](decisions/archive/0059-a-request-is-a-value.md)).
-  A caller's request carries its message too. A second request under a caller's sender and request id is a retry
-  only where its message, as the `inbound` schema encodes it with the fields of each object in order, is the same
-  text. One that carries another message is answered `Reused`: nothing of it is applied, queued or stored, and the
-  first request's reply is kept. So a value whose encoding keeps the order it was built in, as a set, is the same
-  request only built alike, and a retry decoded from the same request is. A reply another version stored is
-  compared once read through the migrations of `inbound`. A boundary answers `Reused` as a refusal of the caller's
-  request, as `422` over HTTP. A program whose sender is `null` keeps one space of request ids for every caller, so
-  its boundary gives request ids unique across its callers, as a UUID each. A request after a reply's `keep` is a
-  new request, whatever it carries
-  ([decision 0269](decisions/archive/0269-a-callers-request-is-its-sender-its-id-and-what-it-carries.md)).
-  `meta.from` says who sent it, read off the request, so that
-  `update` decides who may do what. An inbound message may arrive in any state: a slow client, a retry, a second
-  device, a malicious caller. One that does not apply is rejected.
+  [0245](decisions/archive/0245-a-reply-is-kept-as-long-as-send-says-and-the-runtime-sweeps.md)).
+
+  `meta.from` says who sent the message, so that `update` decides who may do what. A program whose sender is `null`
+  takes none, and its callers leave the sender out. An inbound message may arrive in any state: a slow client, a
+  retry, a second device, a malicious caller. One that does not apply is rejected.
   The runtime trusts the sender it is given: whoever calls `create` and `send` is the boundary, which
-  authenticates the caller and writes the sender as the identity it authenticated. A caller the boundary does not
+  authenticates the caller and gives the sender as the identity it authenticated. A caller the boundary does not
   authenticate never reaches the runtime, and nothing is stored for it. What a sender may do is domain, so a sender
   that may not is rejected, never a defect
   ([decision 0124](decisions/archive/0124-the-boundary-authenticates-and-update-authorizes.md)).
@@ -295,9 +305,9 @@ trusts it, and never compares `meta.at` with the deadline. Another node's clock 
 behind.
 
 An entity is created by a request of its own, with its flags, answered `Created` once and `AlreadyExists`
-after, or `Rejected` where its program's `init` rejects the flags, as the paragraph after this one says. The flags
-are stored with the entity, and a caller's retry of the creation that carries other flags is answered `Reused`, as
-a message is ([decision 0269](decisions/archive/0269-a-callers-request-is-its-sender-its-id-and-what-it-carries.md)). A
+after, or `Rejected` where its program's `init` rejects the flags, as the paragraph after this one says. A retry of
+the request that created the entity is answered `Created` again, whatever flags it carries, as the first reply
+answers a message's retry. So the flags are given to `init` and stored nowhere. A
 message to an entity that does not exist is answered `NotFound`, and creates nothing
 ([decision 0012](decisions/archive/0012-creation-is-a-request-of-its-own.md),
 [decision 0017](decisions/archive/0017-creation-in-the-machine.md)). A caller gives the flags in the request, as
@@ -386,11 +396,13 @@ item sent again after a crash gets the stored reply. `update` rejects an item th
 The boundary acknowledges an item to its source once `send` answers `Accepted` or `Rejected`, since every other
 answer stores nothing of the item. After `Suspended` it sends the same item again, under the same request
 id, after a wait. After `NotFound` it creates the entity and sends again, or drops the item on purpose and logs it.
-After `Reused` it stops without acknowledging, and an operator decides. A source gives an item again after a crash
+An item its entity's program dies on makes `send` die with that defect. The boundary stops there without
+acknowledging, and the source gives the item again once a fix is deployed, which applies or rejects it. A source
+gives one item under an offset: a second item under a request id is given the reply of the first, and is
+acknowledged though it was not applied. A source gives an item again after a crash
 between the answer and the acknowledgement, which may come after the `keep`. So the entity keeps the offset of the
-last item applied and rejects an item at or before it, or the boundary gives a `keep` of `'forever'`. A discard does
-not get a stream past an item the entity dies on, since the item sent again is a new request: the boundary skips it,
-or a fix applies or rejects it. An entity that stays suspended holds the items after its own
+last item applied and rejects an item at or before it, or the boundary gives a `keep` of `'forever'`. An entity that
+stays suspended holds the items after its own
 ([decision 0272](decisions/0272-a-boundary-acknowledges-an-item-once-its-answer-is-stored.md)).
 [`examples/stream`](../examples/stream) is such a boundary.
 
@@ -457,18 +469,18 @@ the same requests, and gets the receiver's stored replies, kept while the work t
 ([decision 0021](decisions/archive/0021-a-reply-is-kept-while-the-work-that-asked-holds.md)). An answer no entity
 stores is kept for the operation the same way: a creation `init` rejected, and a message's `NotFound`. A run after a
 crash is given the kept answer, though another creator has made the entity since, and its message is not applied
-([decision 0253](decisions/archive/0253-an-answer-no-entity-stores-is-kept-for-the-operation-that-was-given-it.md)). What an operation's
-request carries is not compared, since the runtime makes the request and no two intents share it. A run after a crash
-that builds another message, or other flags, under a name is given the reply of the first one, which alone the
-receiver holds. So an operation whose completion reports what it sent builds the message from its stored value and
-the replies it was given, never from what it reads again
-([decision 0269](decisions/archive/0269-a-callers-request-is-its-sender-its-id-and-what-it-carries.md)). While the receiver is
+([decision 0253](decisions/archive/0253-an-answer-no-entity-stores-is-kept-for-the-operation-that-was-given-it.md)). A run
+after a crash that builds another message, or other flags, under a name is given the reply of the first one, as
+any request under a used id is. So an operation whose completion reports what it sent builds the message from its
+stored value and the replies it was given, never from what it reads again. While the receiver is
 suspended, `send` waits for its resumption, and an operation that reaches a program not deployed yet waits for
 its deploy ([decision 0045](decisions/archive/0045-an-operation-waits-for-a-program-not-deployed-yet.md)). The
 operation sends again after the launch's `retry`, 50 ms by default. A resumption or a deploy in the sender's own
 process ends the wait sooner. A resumption or a deploy in another process is seen at the retry. A receiver's
 transaction that fails in the database, as a deadlock fails it, gives no reply either, and the operation sends
-again at the retry. Only a defect of the sender's own suspends it. An operation creates an
+again at the retry. A receiver whose program dies on the message, or at the creation, gives its defect to the run:
+the run dies of it unless its runner handles it, and the sender suspends, as on a defect of its own (see
+[defects](#defects)). An operation creates an
 entity the same way, with `create` and a name. Both name the receiver by its program, or by a *reference*:
 `reference<typeof inventory>('Inventory')` is the program's name with its types, made where an `import type` brings
 none of its code. The compiler checks the name against the program's, and the runtime reads only the name. A
@@ -490,7 +502,7 @@ After each message the runtime stores, in one transaction that locks the entity 
 - the new state, when the step changed it;
 - the work the state holds, by key, with its incarnation and how each operation is delivered, and the last
   incarnation the entity drew;
-- the message, marked as handled, with its reply for an inbound one;
+- the reply to an inbound message, where its `keep` is not 0;
 - and, when the state changed, the row a query reads: the projection, and the value of each index on it
   ([decision 0032](decisions/archive/0032-a-projection-is-a-row.md));
 - and, when the projection changed and the program is deployed with the outbox, the row of the outbox that other
@@ -541,6 +553,12 @@ encoded side is not JSON does not compile: a time is held as `Schema.DateTimeUtc
 `Schema.DateTimeUtc` ([decision 0030](decisions/archive/0030-a-schema-encodes-to-json.md)). `Json` is Effect's
 `Schema.Json`, under the name the library had for it ([decision 0098](decisions/archive/0098-json-is-effect-s.md)). A value its schema refuses,
 or that encodes to a number JSON does not hold (`NaN`, `Infinity`) or to an array with a hole, cannot be stored.
+A string of a program's data may hold any character, U+0000 included, and a column of JSON is text on both
+dialects. The review of 2026-11 asked whether U+0000 should be refused where it is encoded, so that PostgreSQL
+could hold the JSON as `jsonb`. It is not refused. No statement of the runtime reads into the JSON it stores, so
+`jsonb` would take nothing out of the runtime. A refusal would suspend an entity whose operation completes with a
+text it does not control, as a provider's answer. An application that reads the tables as `jsonb` with its own SQL
+refuses U+0000 in its own schemas.
 The machine encodes what a step would store, and a step that would store such a value is a defect; an inbound
 message that does not encode is its caller's defect,
 and reaches no entity ([decision 0040](decisions/archive/0040-what-is-stored-encodes-to-json-as-it-is.md)). So are flags
@@ -576,11 +594,10 @@ that asked ends. The migrations of `rejection` are kept as long as a reply of a 
 ([decision 0100](decisions/archive/0100-a-reason-is-kept-as-long-as-a-reply-of-its-version.md)).
 
 A migration is a record of pure functions **from the JSON a version wrote to the JSON the next one reads**, by
-kind of stored value: `state`, `flags`, `operation`, `inbound`, `internal`, `rejection`, `sender` and `projection`,
-and a kind left out is unchanged. `flags` reads the flags stored with the request that created an entity, which a
-caller's retry of the creation is compared with, and `inbound` reads the message of a stored reply too. Both are
-read as the migrations write them, and not decoded
-([decision 0269](decisions/archive/0269-a-callers-request-is-its-sender-its-id-and-what-it-carries.md)). It works on the JSON, which every schema encodes to
+kind of stored value: `state`, `operation`, `internal`, `rejection` and `projection`, and a kind left out is
+unchanged. No kind reads an inbound message, the flags or a sender, since nothing stores them: an inbound message
+is handled by the transaction that receives it, and a request is compared by its request id alone. A migration
+works on the JSON, which every schema encodes to
 ([decision 0030](decisions/archive/0030-a-schema-encodes-to-json.md)), so the types and schemas of the version before do
 not live on in the code.
 
@@ -644,7 +661,7 @@ the read model, which `reindex` writes ([decision 0247](decisions/archive/0247-c
   launch, in its first transaction of the process. The process remembers the last 10,000 entities it activated, and
   one it forgot is activated again, which writes nothing where the stored work agrees with the program. A
   transaction also activates an entity whose stored operation has no fiber in this process, as after a crash, so
-  that the operation runs again. A deploy activates the entities with an operation or a message stored, and the
+  that the operation runs again. A deploy activates the entities with an operation stored, and the
   others are activated at their next transaction.
 - **A message.** It reads `meta.at`, calls `update`, checks the step (defects included, and `work`,
   `project` and the indexes on the next state), stores it, answers the caller, and starts or ends the work
@@ -652,8 +669,8 @@ the read model, which `reindex` writes ([decision 0247](decisions/archive/0247-c
   An internal message `update` rejects is a defect, since it cannot be late
   ([decision 0014](decisions/archive/0014-rules-the-machine-settled.md)). A message is received and handled in the
   transaction that records it. A suspended entity is the exception, and holds its completions behind the message it
-  died on. A burst of callers' messages waits for the entity's lock, and nothing of a message
-  is stored before its transaction commits.
+  died on. An inbound message is never queued: a burst of callers' messages waits for the entity's lock, and
+  nothing of a message is stored before its transaction commits.
 - **A timer.** Each deployment has one fiber, the waker, that reads the entities with a timer due, fires each timer
   in a transaction of its entity, and sleeps until the earliest time stored, or until a step arms an earlier one. Of
   two timers of one entity due at one time, the one whose key comes first fires first, a key ordered by the JSON of
@@ -661,8 +678,8 @@ the read model, which `reindex` writes ([decision 0247](decisions/archive/0247-c
   its own. A suspended entity's timer does not fire until an operator resumes it.
 
 These rules are a pure state machine, [`src/machine.ts`](../src/machine.ts): its events are a message arriving,
-an operation completing or dying, a timer firing, a step, the process dying, and an operator resuming or
-discarding. A runtime interprets its outputs ([decision 0013](decisions/archive/0013-the-runtime-is-a-pure-machine.md)).
+an operation completing or dying, a timer firing, a step, the process dying, and an operator resuming.
+A runtime interprets its outputs ([decision 0013](decisions/archive/0013-the-runtime-is-a-pure-machine.md)).
 The program is not part of the machine: each event is stepped by the program that runs the entity, and a deploy
 is a `Restart` stepped by another one, so the machine and the runtime never see two programs
 ([decision 0064](decisions/archive/0064-the-program-is-not-the-machines-state.md)).
@@ -689,39 +706,49 @@ exactly once, with its stored replies ([decision 0009](decisions/archive/0009-en
 
 ## Defects
 
-On a phone, a defect ends the app. On a server it must not end the process, and an entity whose message died
-would receive it again and die again, forever. So a defect **suspends** the entity: its state stays as it was
-before the message, the message stays unhandled, its timers are disarmed, and nothing is handled until someone
-resumes it or discards the message ([decision 0006](decisions/archive/0006-a-defect-suspends-the-entity.md)). Its
+On a phone, a defect ends the app. On a server it must not end the process, and what a defect does follows from
+what it happened on. A defect is what the program does: what one of its functions or schemas throws, each caught on
+its own, or a rule of the design it breaks. Anything else thrown while an event is applied — a bug of the machine,
+a row the runtime corrupted — is the runtime's. The transaction of an event the runtime throws on rolls back, and
+the caller of the event is given the defect
+([decision 0061](decisions/archive/0061-only-what-the-program-does-is-its-defect.md)).
+
+**A defect on an inbound message fails its request alone.** The defect is `update` that dies on the message, or a
+next state that `work`, `project`, an index or a schema dies on, or a step that drops an operation under way.
+Nothing of the message is stored. The state stays as it was, the entity runs on with its timers and its operations,
+and the next message is handled. The defect is given to whoever sent the message, as a defect at a creation is
+given to its creator. A caller's `send` dies with it, and the boundary answers as on any bug of its server. An
+operation's `send` dies with it too: the run dies unless its runner handles the defect, and the sender suspends, as
+the paragraphs after this one say. A retry after a fix is applied. Such a defect suspended the entity before, and
+the review of 2026-11 asked whether it should. It does not, for three reasons. A caller's message is stored nowhere
+before its step, so the entity holds nothing to die on again, and a caller retries in either case. A suspension let
+one caller's message stop every other caller and every timer of the entity. And the operator's `discard`, which
+dropped the message, was the one use of a message kept, so `discard` is gone with it.
+
+**A defect in the entity's own work suspends the entity.** That is a defect on an internal message, in an
+operation, or in a new program activating the stored state. The work that sent an internal message is stored, so
+the message cannot be given back to anyone: the entity would receive it again and die again, forever. So the
+entity is suspended: its state stays as it was before the message, the message stays at the head of its mailbox,
+its timers are disarmed, and nothing is handled until an operator resumes it
+([decision 0006](decisions/archive/0006-a-defect-suspends-the-entity.md)). Its
 operations under way run to their end: each completion is recorded behind the message the entity died on, and is
-handled once the entity is resumed, so a charge under way when an unrelated message dies is neither run again nor
+handled once the entity is resumed, so a charge under way when another message dies is neither run again nor
 left `unknown`. An operation still running at the resumption is kept. One that dies meanwhile leaves the suspension
-as it is, and runs again at the resumption ([decision 0113](decisions/archive/0113-a-suspended-entitys-operations-run-to-their-end.md)). A defect in an
-operation, in `work` or `project` on a step's next state, or in a new program activating the stored state,
-suspends it too. An operation that ends interrupted by itself dies: it neither completed nor died, and a run stored
+as it is, and runs again at the resumption ([decision 0113](decisions/archive/0113-a-suspended-entitys-operations-run-to-their-end.md)). An operation that ends interrupted by itself dies: it neither completed nor died, and a run stored
 with no fiber would be restarted as after a crash. A run the runtime interrupts, as its step dropped it or as its
 process stops, records nothing, since Effect ends an interrupted fiber before the run's end is stepped. A rehearsal
-interrupts no run, so there every run that ends interrupted dies. A defect is what the program does: what one of its functions or schemas throws, each caught on
-its own, or a rule of the design it breaks. Anything else thrown while an event is applied — a bug of the machine,
-a row the runtime corrupted — is the runtime's, and is no suspension
-([decision 0061](decisions/archive/0061-only-what-the-program-does-is-its-defect.md)). Resuming activates it as after a
-crash, by the program deployed: a fixed program is a deploy, which the entity stays suspended through, and the
-resumption follows it ([decision 0064](decisions/archive/0064-the-program-is-not-the-machines-state.md)). The
-transaction of an event the runtime throws on rolls back, and the caller of the event is given the defect. A caller's
-discarded message stores no reply, and the caller's retry is a new message
-([decision 0014](decisions/archive/0014-rules-the-machine-settled.md)). A discarded message an operation sent stores a
-rejection with no reason, kept while the work that sent it holds. The operation's `send` sends the request again at
-the resumption, and is given the rejection instead of the message being applied again. A discard that leaves the
-entity suspended, since the program deployed dies on the stored state, keeps the message and stores no rejection
-([decision 0260](decisions/archive/0260-a-discard-of-a-message-an-operation-sent-stores-a-rejection.md)). An internal message is not discarded: the state
-before it still holds its work, so an operation's completion would run the operation again under another
-idempotency key, and a timer's firing would fire again at once. Only a program that handles it gets the entity
-past it ([decision 0041](decisions/archive/0041-a-completion-is-not-discarded.md),
-[decision 0044](decisions/archive/0044-a-firing-is-not-discarded.md)). A caller meanwhile is answered `Suspended`, which
-is not stored: every caller whose message waits in the mailbox when the entity suspends, and every message that
-arrives while it is, which is not queued. `Suspended` says only that the request has no reply yet. The caller
-retries under the same request id, and gets the stored reply once the entity is resumed: the message is applied
-once, whichever retry finds it
+interrupts no run, so there every run that ends interrupted dies.
+
+Resuming activates the entity as after a crash, by the program deployed: a fixed program is a deploy, which the
+entity stays suspended through, and the resumption follows it
+([decision 0064](decisions/archive/0064-the-program-is-not-the-machines-state.md)). No call drops the message a
+suspended entity died on: the state before it still holds its work, so an operation's completion would run the
+operation again under another idempotency key, and a timer's firing would fire again at once. Only a program that
+handles the message gets the entity past it ([decision 0041](decisions/archive/0041-a-completion-is-not-discarded.md),
+[decision 0044](decisions/archive/0044-a-firing-is-not-discarded.md)). A caller meanwhile is answered `Suspended`,
+which is not stored, and nothing of its message is queued. `Suspended` says only that the request has no reply yet.
+The caller retries under the same request id, and its message is applied once the entity is resumed, by the retry
+that finds it so. A request that has a stored reply is given it, suspended or not
 ([decision 0010](decisions/archive/0010-a-rejection-may-carry-a-reason.md),
 [decision 0023](decisions/archive/0023-suspended-means-no-reply-yet.md)).
 
@@ -730,13 +757,12 @@ the cause, since when, and the operations of other entities that wait for its re
 operation `Suspended` stores its wait, and the step that takes the entity out of its suspension deletes the waits.
 So the list is read from storage, in any process and after a restart, and holds a wait while the run that sent it
 holds ([decision 0265](decisions/archive/0265-the-operations-that-wait-for-a-resumption-are-stored-by-the-step-that-answers.md)).
-The cause is stored as text, as [what the storage writes](#what-the-storage-writes) says. Nobody is told on a clock: a sender waits as long as it takes, and a deployment that wants an alarm reads the list. `resume` and `discard` say
-what they did: `Resumed` or `Discarded`; `NotDiscarded`, for an entity that died on an internal message, in an
-operation or on its activation; `StillSuspended`, with the new cause, when the program deployed dies on the stored
-state, and a discard then keeps its message; `NotSuspended`; or `NotFound`. Each operator is told what the
+The cause is stored as text, as [what the storage writes](#what-the-storage-writes) says. Nobody is told on a clock: a sender waits as long as it takes, and a deployment that wants an alarm reads the list. `resume` says
+what it did: `Resumed`; `StillSuspended`, with the new cause, when the program deployed dies on the stored
+state; `NotSuspended`; or `NotFound`. Each operator is told what the
 operator's own event did, even when two operate on one entity at once ([decision 0114](decisions/archive/0114-an-operator-sees-the-suspended-entities-and-what-a-resume-did.md)).
 
-An operator decides between `resume` and `discard` with `inspect(id)`. It gives what is stored of one entity: the
+An operator reads one entity with `inspect(id)` before a `resume`. It gives what is stored of the entity: the
 state, the mailbox with the next message first, the work under way with the oldest first, and the suspension as
 `suspended` lists it. It reads what is stored and activates nothing. Its rows are read through the migrations from one snapshot, so a step that commits meanwhile is read
 whole or not at all. A row that no migration reads is a defect of `inspect`, as it is of the entity's activation,
@@ -836,8 +862,8 @@ event, the `version` of the program that wrote it, the time `written_at`, the `m
 entity's rows have gaps. Nothing more is declared: the message names the fact, and the projection is
 already the public contract.
 
-A step that changes the state without changing what callers read writes no row. Neither does a rejected message, an
-internal message dropped, a step that suspends the entity, a deploy, or `reindex`. A program whose fact must reach
+A step that changes the state without changing what callers read writes no row. Neither does a rejected message, a
+message its program dies on, an internal message dropped, a step that suspends the entity, a deploy, or `reindex`. A program whose fact must reach
 other systems shows it to callers.
 
 No order holds across entities. The rows of one entity commit in the order of `step`, since a step locks its entity
@@ -880,8 +906,8 @@ Each act holds the world's lock, so a scenario that acts from two fibers steps o
 - `send` delivers an inbound message, and returns the reply; `sendFrom` delivers one from another entity. The
   request comes last, as `send(message, { sender, requestId })`. Given a request id, it is a request the test
   names, sent with `keep: 'forever'`: a retry is given the stored reply, through a restart and a deploy, as the
-  runtime reads it. One that carries another message is answered `Reused`. Without a request id, each send is a new
-  request, whose reply is kept for no time. A program whose sender is `null` may leave the sender out, and the
+  runtime reads it, whatever message it carries. Without a request id, each send is a new
+  request, which stores no reply. A program whose sender is `null` may leave the sender out, and the
   request with it, as `send(message)`;
 - `pending(key)` finds the work under way under one of the program's keys, with its idempotency key and its
   value, which a test asserts as it asserts a command in effect-tea. A key with a parameter takes it too:
@@ -907,10 +933,12 @@ Each act holds the world's lock, so a scenario that acts from two fibers steps o
 - `deploy(program)` restarts with a new version of the program, which keeps the work under way it returns the same
   and starts the rest as new work.
 
-A defect suspends its entity, as in the runtime, and the act whose step suspended it fails with `EntitySuspended`,
-which carries the entity and the cause. A deploy that changes, drops or delivers otherwise an operation under way
-fails so, and so does a send to an entity already suspended, whose message waits for the resumption. The entity
-stays suspended: `suspension` reads it as an operator does, and `resume` and `discard` act as the operator's.
+A defect in the entity's own work suspends the entity, as in the runtime, and the act whose step suspended it fails
+with `EntitySuspended`, which carries the entity and the cause. A deploy that changes, drops or delivers otherwise
+an operation under way fails so, and so does a send to an entity already suspended, which stores nothing of its
+message. The entity stays suspended: `suspension` reads it as an operator does, and `resume` acts as the
+operator's. A send whose message the program dies on suspends nothing: it fails with the program's defect, as the
+runtime's `send` does.
 
 [`examples/order/scenarios.test.ts`](../examples/order/scenarios.test.ts) shows them, and
 [`src/rehearse.test.ts`](../src/rehearse.test.ts) rehearses deploys of the order. The histories of
@@ -946,7 +974,7 @@ runtime's step, with one time, one database and one process for all of them:
 
 What the runtime makes a defect suspends the sender, and fails the run with `EntitySuspended`: a run that sends
 twice under one name to one entity, a run that sends under a name that is no text a database holds, a droppable
-operation that sends, and a runner that dies. A receiver with no
+operation that sends, a runner that dies, and a run whose message the receiver's program dies on. A receiver with no
 reply, since it is suspended, fails the run with no step, and the operation stays under way: the runtime would send
 again once the receiver is resumed. A world does not choose the order of steps of the entities: each act of the
 test runs to its end before the next, which is one order the runtime can take.
@@ -967,7 +995,7 @@ How the library tests its own machine and runtime is under
 | an ended subscription waits for its key to leave | a key kept after its work delivered is new work                      | kept, it would not run again until a crash, which starts it anew         |
 | a subscription listens to a service's connection | the boundary reads the stream, and sends each item as a message      | a listening dies with the process, and a sent item is stored             |
 | a model, with the messages the view sends        | a projection, JSON, with the actions it allows                       | a caller is remote: it receives data, never functions                    |
-| a defect ends the run                            | a defect suspends the entity                                         | one entity's bug must not stop the others                                |
+| a defect ends the run                            | a defect fails one request, or suspends one entity                   | one entity's bug must not stop the others                                |
 | `init` always starts the program                 | a program's `init` may reject the flags, and a part's may not        | a caller's flags may break a rule of the domain                          |
 | one program, a tree of children                  | many entities, by id, each a tree of parts in one state              | an entity is the unit of storage and of concurrency                      |
 | a child is any program                           | a child is a part: no name, indexes or migrations                    | the entity, its row and its versions are the parent's                    |
@@ -992,7 +1020,7 @@ one transaction, so that two launches on one database run each migration once. A
 read and write rows launches once the tables' owner has run `createTables` for the release, since the launch then
 finds every migration recorded and makes nothing. `launch` gives a runtime, `deploy(program)`
 a handle to one program's entities — `create`, `send`, `read`, `query`, `reindex` and `expire`, and `suspended`,
-`inspect`, `resume` and `discard` for an operator — and
+`inspect` and `resume` for an operator — and
 the operations of a program are run with the services it was deployed with
 ([`src/runtime.ts`](../src/runtime.ts), [decision 0028](decisions/archive/0028-rules-the-runtime-settled.md)).
 
@@ -1038,25 +1066,22 @@ is written once. A launch on a client of any other dialect is the launcher's def
   every database holds as it is: no U+0000, which PostgreSQL holds in no text, and no lone surrogate, which no
   database gives back as written, so that two ids would be one. Anything else is the defect of whoever gave it.
 - The JSON of each of those texts holds at most 256 bytes of UTF-8, and so does the JSON of a key's parameter. A text
-  is measured by its JSON because a request holds it as JSON, which writes a control character as six bytes. The
-  text of a request holds at most 1,536 bytes. An entry of an index of PostgreSQL holds 2,704 bytes, where SQLite
-  holds any text. The widest key of the storage, of `effecttea_waiting`, holds seven such texts and an integer, so
-  1,800 bytes. The widest key that holds a request, of `effecttea_replies`, holds two texts, a request and an
-  integer, so 2,056 bytes. So a text past its bound is refused where it enters, on both dialects. A step whose row
-  PostgreSQL could not hold would otherwise fail in the database, and be tried again for ever.
-- A caller's id, request id or request past its bound is the caller's defect. The name an operation sends under is
+  is measured by its JSON because a request holds it as JSON, which writes a control character as six bytes. A
+  request holds four such texts at most, a parameter, an integer and less than 120 bytes besides, so 1,536 bytes at
+  most. An entry of an index of PostgreSQL holds 2,704 bytes, where SQLite holds any text. The widest key of the
+  storage, of `effecttea_waiting`, holds seven such texts and an integer, so 1,800 bytes. The key of
+  `effecttea_replies` holds two texts and a request, so 2,048 bytes. So a text past its bound is refused where it
+  enters, on both dialects. A step whose row PostgreSQL could not hold would otherwise fail in the database, and be
+  tried again for ever.
+- A caller's id or request id past its bound is the caller's defect. The name an operation sends under is
   the operation's defect, which suspends the sender. A parameter or an index is the program's, which suspends the
-  entity. An operation's request holds four texts, a parameter, an integer and less than 120 bytes besides, so it
-  always fits, and only a caller's sender can take a request past its bound.
-- A migration of the sender may lengthen a caller's request that waits in the mailbox past its bound. That request is
-  the program's defect. The entity suspends where it handles the message, since the step would key the reply by the
-  request. A step that only compares another request with it, as one received behind it, does not fail.
+  entity.
 - An id is not empty either. The waker and `reindex` page the entities from the empty id up, so an entity under it
   would never be woken nor indexed. A handle, an operation and a rehearsal refuse it as the defect of whoever gave it
   ([decision 0179](decisions/0179-an-id-is-not-empty.md)).
 - A request id may be empty, since nothing pages by it. A handle's `create` and `send`, and a rehearsal's `send`,
-  refuse one that is no text a database holds as the caller's defect, since the storage writes it as it is in
-  `request_id` ([decision 0204](decisions/0204-a-request-id-is-text-a-database-holds.md)).
+  refuse one that is no text a database holds as the caller's defect, since the storage keys a reply by the request
+  that holds it ([decision 0204](decisions/0204-a-request-id-is-text-a-database-holds.md)).
 - The tests of the storage run on both, PostgreSQL on PGlite, and the tests of the runtime whose steps write what the
   dialects write otherwise run on both too. The CI runs them on a server of PostgreSQL with a pool as well, with the
   tests only a server runs: two steps of one entity, two creations of one entity, a deadlock, the overlaps of a
@@ -1162,15 +1187,14 @@ reads by the request just before the step, where no other event of the entity is
 none. A deletion changes no machine, so
 only a step changes one ([decision 0065](decisions/archive/0065-the-machine-holds-no-replies.md)).
 
-A reply's row is keyed by its request's text and by the version that wrote it: a migration of the sender may give
-one caller's request the text another's had, and its reply then replaces nothing that other caller's retry reads
-([decision 0069](decisions/archive/0069-a-reply-is-keyed-by-the-version-that-wrote-it.md)).
+A reply's row is keyed by its request's text alone. A request holds nothing that a version of a program writes, so
+a reply is found by that text across a deploy, and the row's `version` says only how its reason is read.
 
 The cause of a suspension is stored as text, and holds the program's data wherever `defect` or an error of a schema
 cites it. So each U+0000 and each lone surrogate in it is written as the escape JSON gives it, such as `\u0000`,
 which every database holds. A pair of surrogates is one character, and is kept as it is. The rule is the machine's
 `render`, and not the storage's, so every place that shows a cause renders it alike: a suspension, `StillSuspended`
-of `resume` and `discard`, and the failures of `reindex` and of `check`. An operator then reads the same cause from
+of `resume`, and the failures of `reindex` and of `check`. An operator then reads the same cause from
 what is stored and from what a call answered. A cause that holds the six characters `\u0000` reads the same as one
 that held U+0000, since no code compares a cause
 ([decision 0205](decisions/archive/0205-a-defects-cause-is-written-as-text-every-database-holds.md)).
@@ -1190,9 +1214,7 @@ The two dialects hold the same rows in the same columns:
   does: its kind, its number, and its string, by its bytes. Text of PostgreSQL is compared by its bytes, so ids are
   ordered alike too.
 - A column of JSON is text on both, and no statement of PostgreSQL parses JSON that holds the program's data, since
-  PostgreSQL parses no JSON that escapes U+0000. A reply holds the id of a caller's request in a column of its own,
-  `request_id`
-  ([decision 0158](decisions/archive/0158-an-older-database-of-sqlite-is-given-request-id-and-a-page-keeps-the-level-of-a-callers-transaction.md)).
+  PostgreSQL parses no JSON that escapes U+0000, which a program's data may hold.
 
 ### Fibers and locks
 

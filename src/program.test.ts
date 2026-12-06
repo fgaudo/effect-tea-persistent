@@ -33,6 +33,7 @@ import {
   timer,
   type TypesOf,
   key,
+  type Migration,
 } from './program.ts'
 import type { Rehearsal } from './rehearse.ts'
 import type { Query } from './storage.ts'
@@ -484,6 +485,49 @@ test('TypesOf gives the types of a program, and of a reference to it, and never 
   const either: [TypesOf<typeof hall | typeof Hall>] extends [Of] ? true : false = true
   const none: [TypesOf<{ name: 'Hall' }>] extends [never] ? true : false = true
   expect([same, inbound, unknown, reason, either, none]).toHaveLength(6)
+})
+
+// Nothing stores an inbound message the library reads back, the flags of a creation or a sender, so a migration reads
+// none of them.
+test('a migration reads what is stored, so a kind of an inbound message, of flags or of a sender does not compile', () => {
+  const migrations: ReadonlyArray<Migration> = [
+    { state: (json) => json, internal: (json) => json, operation: (json) => json },
+    { rejection: (json) => json, projection: (json) => json },
+    // @ts-expect-error nothing stores an inbound message that a migration would read
+    { inbound: (json: Json) => json },
+    // @ts-expect-error nothing stores the flags of a creation
+    { flags: (json: Json) => json },
+    // @ts-expect-error nothing stores a sender
+    { sender: (json: Json) => json },
+  ]
+  expect(migrations).toHaveLength(5)
+})
+
+// The sender is given with a call and stored nowhere, so its schema only types what `update` reads of it.
+test("a program's sender types meta.from of a caller's message", () => {
+  const seen: Array<unknown> = []
+  const desk = program({
+    state: Schema.Struct({ rings: Schema.Int }),
+    flags: Schema.Null,
+    inbound: Schema.Literal('Ring'),
+    sender: Schema.TaggedStruct('Clerk', { id: Schema.String }),
+    projection: Schema.Int,
+  })({
+    name: 'Desk',
+    init: () => ({ rings: 0 }),
+    update: (_message, { from }) => (state) => {
+      if (from._tag === 'Caller') {
+        seen.push(from.sender.id)
+        // @ts-expect-error a clerk is named by its id alone
+        seen.push(from.sender.name)
+      }
+      return { rings: state.rings + 1 }
+    },
+    project: ({ rings }) => rings,
+  })
+  const at = DateTime.makeUnsafe('2026-10-30T10:00:00Z')
+  desk.update('Ring', { at, from: { _tag: 'Caller', sender: { _tag: 'Clerk', id: 'ann' } } })({ rings: 0 })
+  expect(seen).toEqual(['ann', undefined])
 })
 
 test('a timer needs no type parameter: its message keeps its tag, and work checks it (decision 0181)', () => {

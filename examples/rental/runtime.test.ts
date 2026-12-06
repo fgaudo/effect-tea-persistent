@@ -10,6 +10,7 @@ import * as Layer from 'effect/Layer'
 import type * as Scope from 'effect/Scope'
 import { SqlClient } from 'effect/sql'
 import { check, type Handle, launch, type TypesOf } from '@fgaudo/effect-tea-persistent'
+import { defect } from '@fgaudo/effect-tea-persistent/program'
 import { bike } from './bike.ts'
 import { createCustomers, rent, rideOf } from './boundary.ts'
 import { Mailer, ride } from './ride.ts'
@@ -110,12 +111,14 @@ test('a rent at a rate no bike can hold dies at the boundary, and creates no rid
     expect(yield* rides.query({ limit: 10 })).toHaveLength(0)
   })))
 
-// The ride as one would write it at first: the end holds no email, so a ride that ends while its email is sent
-// drops an operation under way, which is a defect, and suspends the ride.
-const forgetful: typeof ride = {
+// The ride as one would write it at first: a start email is thought sent while the ride runs, so its completion after
+// the ride's end is a defect, and suspends the ride.
+const hasty: typeof ride = {
   ...ride,
-  work: (state) =>
-    state._tag === 'Docking' || state._tag === 'Ended' ? ride.work({ ...state, email: 'Sent' }) : ride.work(state),
+  update: (message, meta) => (state) =>
+    message._tag === 'StartEmailed' && state._tag !== 'Riding'
+      ? defect('a start email was sent after the ride')
+      : ride.update(message, meta)(state),
 }
 
 test('a ride the first version suspends is inspected, and resumed by the fix', () =>
@@ -125,35 +128,42 @@ test('a ride the first version suspends is inspected, and resumed by the fix', (
     const end = { _tag: 'EndRequested' } as const
     const id = rideOf(request)
 
-    // The first process runs the forgetful ride, and its mail server never answers.
+    // The first process runs the hasty ride, and its mail server answers only once the ride has ended.
     yield* Effect.scoped(Effect.gen(function*() {
       const mailing = yield* Deferred.make<void>()
-      const silent = Layer.succeed(
+      const sent = yield* Deferred.make<void>()
+      const slow = Layer.succeed(
         Mailer,
-        Mailer.of({ send: () => Effect.andThen(Deferred.succeed(mailing, undefined), Effect.never) }),
+        Mailer.of({ send: () => Effect.andThen(Deferred.succeed(mailing, undefined), Deferred.await(sent)) }),
       )
       const runtime = yield* launch()
       const sql = yield* SqlClient.SqlClient
       yield* createCustomers
       yield* sql`INSERT INTO customers (id, email) VALUES ('ann', 'ann@example.com')`
       const bikes = yield* runtime.deploy(bike)
-      const rides = yield* Effect.provide(runtime.deploy(forgetful), silent)
+      const rides = yield* Effect.provide(runtime.deploy(hasty), slow)
       yield* bikes.create('bike-7', { flags: { centsPerMinute: 20 }, requestId: 'add-bike-7', sender: operator })
       yield* rent(rides)(request)
       yield* Deferred.await(mailing)
-      // The customer ends the ride while its email is under way: the step dies, and the caller has no reply yet.
-      expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Suspended' })
+      // The customer ends the ride while its email is under way, and the bike docks it.
+      expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Accepted' })
+      yield* Effect.repeat(rides.read(id), { until: (shown) => shown?.status === 'Ended' })
+      // The email's completion arrives after the end, and the step dies on it.
+      yield* Deferred.succeed(sent, undefined)
+      yield* runtime.settled
       const [suspension] = yield* rides.suspended
-      expect(suspension).toMatchObject({ id, on: { _tag: 'Message', kind: 'Inbound' } })
-      expect(suspension?.cause).toContain("the step dropped the operation under 'email' before its completion")
-      // What the operator reads to decide: the state before the message, the message next, and the work the state
-      // holds, the email under way and the cancellation's timer, which waits disarmed until the ride is resumed.
+      expect(suspension).toMatchObject({ id, on: { _tag: 'Message' } })
+      expect(suspension?.cause).toContain('a start email was sent after the ride')
+      // A request with a stored reply is answered by it, and a new one has no reply yet.
+      expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Accepted' })
+      const cancel = { _tag: 'CancelRequested' } as const
+      expect(yield* rides.send(id, cancel, { requestId: 'cancel-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Suspended' })
+      // What the operator reads to decide: the state before the message, and the message next.
       const inspected = yield* rides.inspect(id)
-      expect(inspected?.state).toMatchObject({ _tag: 'Riding', email: 'Sending' })
-      expect(inspected?.mailbox).toMatchObject([{ _tag: 'Inbound', message: end }])
-      expect(inspected?.work.map(({ key }) => key.name)).toEqual(['cancellation', 'email'])
+      expect(inspected?.state).toMatchObject({ _tag: 'Ended', email: 'Sending' })
+      expect(inspected?.mailbox).toMatchObject([{ _tag: 'Internal', message: { _tag: 'StartEmailed' } }])
       // The fix is checked against the stored rides before its deploy, while this process still holds the database.
-      // A resume by the fix gets past the ride's activation, and the end it died on is handled after the check.
+      // A resume by the fix gets past the ride's activation, and the completion it died on is handled after the check.
       expect(yield* check(ride, { limit: 10 })).toEqual({
         active: { checked: 0, failing: 0, failed: [] },
         suspended: { checked: 1, failing: 0, failed: [] },
@@ -168,11 +178,10 @@ test('a ride the first version suspends is inspected, and resumed by the fix', (
       expect((yield* rides.suspended).map((suspension) => suspension.id)).toEqual([id])
       expect(yield* rides.resume(id)).toEqual({ _tag: 'Resumed' })
       yield* runtime.settled
-      // The end is applied by the fix. The email was under way when the first process stopped, and is sent at most
-      // once, so the ride records that it is not known.
-      expect(yield* rides.inspect(id)).toMatchObject({ state: { _tag: 'Ended', email: 'Unsure' }, suspension: null })
+      // The fix handles the email's completion, and the ride records that its email was sent.
+      expect(yield* rides.inspect(id)).toMatchObject({ state: { _tag: 'Ended', email: 'Sent' }, suspension: null })
       expect(yield* bikes.read('bike-7')).toMatchObject({ status: 'Docked', rides: 1 })
-      // The customer's retry is answered from the reply the fix stored, and ends nothing twice.
+      // The customer's retry is answered from the stored reply, and ends nothing twice.
       expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Accepted' })
     }))
   })))

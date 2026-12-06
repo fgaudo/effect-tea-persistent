@@ -53,6 +53,10 @@ Some changes need none, since the old JSON still decodes:
 A check that accepts fewer values needs a migration, or an entity stored with a value it refuses can no longer be
 read.
 
+The runtime reads back no inbound message, no flags and no sender. So a change of the `inbound`, `flags` or
+`sender` schema needs no migration. A row of the [outbox](outbox.md) holds the inbound message its step handled, with
+the version that wrote it, and only the outbox's reader reads it.
+
 ## A migration is a function on the JSON
 
 The bike declares its first migration:
@@ -70,11 +74,11 @@ version 3, and so on. **A program's version is how many migrations it carries, p
 version 2, and there is no version number to declare or to forget.
 
 A migration is a record of pure functions, **from the JSON a version wrote to the JSON the next version reads**,
-one for each kind of stored value: `state`, `operation`, `inbound`, `internal`, `rejection`, `sender` and
-`projection`. A kind left out is unchanged, so the bike's messages and reasons are read as they were. A migration
+one for each of the five kinds of stored value: `state`, `internal`, `operation`, `rejection` and `projection`. A
+kind left out is unchanged, so the bike's messages and reasons are read as they were. A migration
 works on the JSON, which every schema encodes to, as the schema encodes it: a `DateTimeUtcFromMillis` is a number,
 and the children of a parent are inside the parent's state, where its schema puts them. A part has no migrations:
-the parent's read its children too, a child's messages wrapped in the parent's `inbound` and `internal`. So the
+the parent's read its children too, a child's internal messages wrapped in the parent's `internal`. So the
 types and the schemas of version 1 do not live on in the code. `Json` is the type of
 `@fgaudo/effect-tea-persistent/program`.
 
@@ -106,7 +110,8 @@ would migrate the stored operation to the same `subject` its `work` computes. A 
 else suspends the entity when it is activated, since the runtime would otherwise run a second, different email.
 
 A timer has done nothing yet, so a timer the new `work` computes differently is new work, which starts again. A
-message waiting in an entity's mailbox is read through its `inbound` or `internal` migration.
+message waiting in the mailbox of a suspended entity is an internal message, read through its `internal`
+migration.
 
 ## Recording what a migration does
 
@@ -149,7 +154,7 @@ what version 2 wrote.
 ## The rules, in one list
 
 1. **A change needs a migration when the new schema cannot decode what the old one wrote.** A case added or a
-   field made optional needs none.
+   field made optional needs none, and so does a change of the `inbound`, `flags` or `sender` schema.
 2. **A migration is a function from the JSON a version wrote to the JSON the next version reads**, by kind, and a
    program's version is how many migrations it carries, plus one.
 3. **A migration gives only what the old version knew**, and the projection's migration gives what `project` gives

@@ -1,37 +1,56 @@
 # The operator's calls
 
-This page is for whoever runs a program in production: what to do with an entity a defect suspended, and the
-calls that keep the database from growing. Its code is the test `a ride the first version suspends is inspected,
-and resumed by the fix` of [`examples/rental/runtime.test.ts`](../../examples/rental/runtime.test.ts), which
-`bun test` runs. Read the guide's
+This page is for whoever runs a program in production: what a defect does, what to do with an entity a defect
+suspended, and the calls that keep the database from growing. Its code is the test `a ride the first version
+suspends is inspected, and resumed by the fix` of [`examples/rental/runtime.test.ts`](../../examples/rental/runtime.test.ts),
+which `bun test` runs. Read the guide's
 [first page](README.md) before it: this page uses its words for a step, an operation and a delivery. The words in
 bold are defined in [`glossary.md`](../glossary.md), and [`design.md`](../design.md#defects) is the specification
 behind each rule.
 
 ## Contents
 
-- [A defect suspends the entity](#a-defect-suspends-the-entity)
+- [A defect on a caller's message fails its request](#a-defect-on-a-callers-message-fails-its-request)
+- [A defect on the entity's own work suspends it](#a-defect-on-the-entitys-own-work-suspends-it)
 - [What a caller is told](#what-a-caller-is-told)
 - [Finding the suspended entities](#finding-the-suspended-entities)
 - [Reading one before deciding](#reading-one-before-deciding)
 - [Checking a fix before its deploy](#checking-a-fix-before-its-deploy)
 - [Resuming with a fix](#resuming-with-a-fix)
-- [Discarding the message](#discarding-the-message)
-- [What a resume or a discard answers](#what-a-resume-or-a-discard-answers)
+- [What a resume answers](#what-a-resume-answers)
 - [The calls that keep the database small](#the-calls-that-keep-the-database-small)
 - [The rules, in one list](#the-rules-in-one-list)
 
-## A defect suspends the entity
+## A defect on a caller's message fails its request
 
-The first page warns that a ride whose end drops its email is a defect. Here that version is deployed:
+A defect is what the program does: what one of its functions or schemas throws, or a rule of the design it breaks,
+such as an operation dropped while it runs. What the runtime itself throws, such as a write that fails, is no defect.
+It crashes the entity alone, and the next call loads the entity again from what is stored.
+
+**A defect on a caller's message fails that request alone.** The first page warns that a ride whose end drops its
+email is a defect. That defect is on the customer's end, a caller's message. Nothing of the message is stored, and
+the entity is not suspended. Its timers stay armed, its operations run on, and its next message is handled as
+usual. The caller's `send` dies with the defect, so the boundary meets it as a defect of `send`. The boundary
+answers its client as it answers any defect, as `500` over HTTP. A retry sent after a fix is deployed is applied by
+the fix.
+
+A message another entity's operation sends is a caller's message too. Its `send` dies with the defect, and the run of
+the operation dies of it, unless its runner catches it. A run that dies suspends the entity that sent the message,
+not the receiver.
+
+## A defect on the entity's own work suspends it
+
+A first version of the ride thinks the start email is sent while the ride runs:
 
 ```ts
-// The ride as one would write it at first: the end holds no email, so a ride that ends while its email is sent
-// drops an operation under way, which is a defect, and suspends the ride.
-const forgetful: typeof ride = {
+// The ride as one would write it at first: a start email is thought sent while the ride runs, so its completion after
+// the ride's end is a defect, and suspends the ride.
+const hasty: typeof ride = {
   ...ride,
-  work: (state) =>
-    state._tag === 'Docking' || state._tag === 'Ended' ? ride.work({ ...state, email: 'Sent' }) : ride.work(state),
+  update: (message, meta) => (state) =>
+    message._tag === 'StartEmailed' && state._tag !== 'Riding'
+      ? defect('a start email was sent after the ride')
+      : ride.update(message, meta)(state),
 }
 ```
 
@@ -40,45 +59,48 @@ The pieces of a program, as values, are the ones the runtime calls, not those of
 library gives the declaration's third argument, `children`, so a variant that changes a parent's `update` wraps
 this one.
 
-A customer ends a ride while its email is under way, and the step dies. On a phone a defect ends the app. On a
-server it must not end the process, and an entity that received its message again would die again, for ever. So
-**a defect suspends the entity**:
+A customer ends a ride while its email is under way, the bike docks it, and the mail server answers after. The step
+that handles the email's completion dies. No caller waits for that message, so no request can fail in its place.
+An entity that received the message again would die again, for ever. So **a defect on the entity's own work
+suspends the entity**:
 
 - its state stays as it was before the message, and the message stays unhandled, first in the mailbox;
-- its timers are disarmed, and nothing else is handled until an operator resumes it or discards the message;
+- its timers are disarmed, and nothing else is handled until an operator resumes it;
 - its operations under way run to their end. Each completion is recorded behind the message the entity died on,
   and is handled once the entity is resumed.
 
-So a charge under way when an unrelated message dies is neither run again nor left unknown. A defect is what the
-program does: what one of its functions or schemas throws, or a rule of the design it breaks, such as an operation
-dropped while it runs. An operation that dies suspends the entity too, and so does a new version of the program
-that dies on the stored state. What the runtime itself throws, such as a write that fails, is no defect: it
-crashes the entity alone, and the next call loads it again from what is stored.
+So a charge under way when an unrelated message dies is neither run again nor left unknown. The entity's own work is
+an internal message, an operation's completion or a timer's firing, that `update` dies on. An operation whose runner
+dies suspends the entity too, and so does a new version of the program that dies on the stored state when it
+activates the entity.
 
 ## What a caller is told
 
 ```ts
-expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Suspended' })
+// A request with a stored reply is answered by it, and a new one has no reply yet.
+expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Accepted' })
+const cancel = { _tag: 'CancelRequested' } as const
+expect(yield* rides.send(id, cancel, { requestId: 'cancel-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Suspended' })
 ```
 
-**`Suspended` says only that the request has no reply yet.** Every caller whose message waits in the mailbox is
-answered `Suspended`, and so is every message that arrives while the entity is suspended, which is not queued.
-Nothing of it is stored. The caller retries later under the same request id, and once the entity is resumed it
-gets the stored reply: the message is applied once, whichever retry finds it. A boundary answers `Suspended` with a
-status its clients do not retry at once, since the entity waits for a person.
+**`Suspended` says only that the request has no reply yet.** Every message that arrives while the entity is
+suspended is answered `Suspended`, and is not queued. Nothing of it is stored. A request that has a stored reply is
+still answered by that reply, as the customer's end is here. The caller retries later under the same request id, and
+once the entity is resumed the message is applied once, whichever retry finds it. A boundary answers `Suspended` with
+a status its clients do not retry at once, since the entity waits for a person.
 
 ## Finding the suspended entities
 
 ```ts
 const [suspension] = yield* rides.suspended
-expect(suspension).toMatchObject({ id, on: { _tag: 'Message', kind: 'Inbound' } })
-expect(suspension?.cause).toContain("the step dropped the operation under 'email' before its completion")
+expect(suspension).toMatchObject({ id, on: { _tag: 'Message' } })
+expect(suspension?.cause).toContain('a start email was sent after the ride')
 ```
 
-`suspended` lists the program's suspended entities, the longest suspended first. Each gives what it died `on`: a
-message with its kind, an operation with its key, or its activation. It gives the cause, as rendered when the
-entity suspended, `since` when, and the senders `waiting` for its resumption in this process. It reads what is
-stored, so it lists an entity this process does not hold too.
+`suspended` lists the program's suspended entities, the longest suspended first. Each gives what it died `on`: an
+internal message, an operation with its key and incarnation, or its activation. It gives the cause, as rendered when
+the entity suspended, and `since` when. Its `waiting` lists the operations of other entities whose `send` waits for
+the resumption. It reads what is stored, so it lists an entity this process does not hold too.
 
 **Nobody is told on a clock.** A sender waits as long as it takes. A deployment that wants an alarm reads
 `suspended` at an interval of its own, and alerts on what it finds.
@@ -87,14 +109,14 @@ stored, so it lists an entity this process does not hold too.
 
 ```ts
 const inspected = yield* rides.inspect(id)
-expect(inspected?.state).toMatchObject({ _tag: 'Riding', email: 'Sending' })
-expect(inspected?.mailbox).toMatchObject([{ _tag: 'Inbound', message: end }])
-expect(inspected?.work.map(({ key }) => key.name)).toEqual(['cancellation', 'email'])
+expect(inspected?.state).toMatchObject({ _tag: 'Ended', email: 'Sending' })
+expect(inspected?.mailbox).toMatchObject([{ _tag: 'Internal', message: { _tag: 'StartEmailed' } }])
 ```
 
 `inspect(id)` gives what is stored of one entity: its state, its mailbox with the next message first, the work
-the state holds with the oldest first, and its suspension as `suspended` lists it. Here the ride is still
-`Riding`, the end is next, and the email and the cancellation's timer are its work. `inspect` activates nothing,
+the state holds with the oldest first, and its suspension as `suspended` lists it. The mailbox holds internal
+messages alone, since a caller's message is never queued. Here the ride has `Ended` with its email still
+`Sending`, and the email's completion is next. `inspect` activates nothing,
 so it reads an entity of any process, and an entity that is not suspended too. It reads from one snapshot, through
 the migrations, so a step that commits meanwhile is read whole or not at all. Inside a transaction the operator left
 open, `inspect` reads at the transaction's level. On PostgreSQL at `READ COMMITTED` each of its statements reads a snapshot
@@ -125,8 +147,9 @@ the deploy.
 
 ## Resuming with a fix
 
-The cause names the rule the program broke, so the fix is the ride whose end carries its email. **A fix is a
-deploy**, by a new process on the same database, and the entity stays suspended through it. The test stands for
+The cause names the rule the program broke, so the fix is the ride that takes the email's completion in every state
+that carries the email. **A fix is a deploy**, by a new process on the same database, and the entity stays
+suspended through it. The test stands for
 the two processes by two runtimes, each launched in a scope of its own, one after the other, on one client of
 SQLite that outlives both. A test whose client does not outlive the first runtime uses a file, since a database in
 memory goes with its client:
@@ -138,50 +161,36 @@ const rides = yield* Effect.provide(runtime.deploy(ride), mailer)
 expect((yield* rides.suspended).map((suspension) => suspension.id)).toEqual([id])
 expect(yield* rides.resume(id)).toEqual({ _tag: 'Resumed' })
 yield* runtime.settled
-// The end is applied by the fix. The email was under way when the first process stopped, and is sent at most
-// once, so the ride records that it is not known.
-expect(yield* rides.inspect(id)).toMatchObject({ state: { _tag: 'Ended', email: 'Unsure' }, suspension: null })
+// The fix handles the email's completion, and the ride records that its email was sent.
+expect(yield* rides.inspect(id)).toMatchObject({ state: { _tag: 'Ended', email: 'Sent' }, suspension: null })
 expect(yield* bikes.read('bike-7')).toMatchObject({ status: 'Docked', rides: 1 })
-// The customer's retry is answered from the reply the fix stored, and ends nothing twice.
+// The customer's retry is answered from the stored reply, and ends nothing twice.
 expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Accepted' })
 ```
 
-`resume(id)` activates the entity as after a crash, with the program deployed, and its message is handled next.
-The fixed ride takes the end, and the bike is docked. The email was under way when the first process stopped. It
-is sent at most once, so the fix's activation delivers its message for the case not known, and the ride records
-`Unsure`. An operation still running at the resumption is kept, and one that died meanwhile runs again as its
-delivery says.
+**`resume(id)` after the deploy of a fix is the one act of an operator.** It activates the entity as after a crash,
+with the program deployed, and the message the entity died on is handled next. The fixed ride takes the email's
+completion, and records `Sent`. An operation still running at the resumption is kept, and one that died meanwhile
+runs again as its delivery says.
 
 A resume with no fix deployed handles the message with the same program, which dies on it again. The activation
 itself succeeds, so `resume` answers `Resumed`, and the entity suspends again once its message is handled, after
 the call: a test waits with `runtime.settled` and reads `suspended`. It is right only where the cause was outside
 the program, such as a service an operation called that was down and is up again.
 
-## Discarding the message
+No call drops the message an entity died on. The state before an internal message still holds its work. So an
+operation's completion dropped would run the operation again under another idempotency key, and a timer's firing
+dropped would fire again at once. Only a program that handles the message gets the entity past it. The same holds
+for an entity that died in an operation, or on its activation.
 
-`discard(id)` drops the message the entity died on, and activates the entity without it. **Only an inbound message
-is discarded.** A discarded message stores no reply, so its caller's retry is a new message, applied by the
-program deployed.
-
-An internal message is never discarded. The state before it still holds its work, so an operation's completion
-dropped would run the operation again under another idempotency key, and a timer's firing dropped would fire again
-at once. Only a program that handles the internal message gets the entity past it. The same holds for an entity
-that died in an operation, or on its activation.
-
-So the choice is the request's. A message a fix would handle, such as the customer's end, is resumed after the
-fix. A message the business does not want applied at all is discarded. Its caller is not told: a retry under the
-same request id is applied as a new message, by the program deployed.
-
-## What a resume or a discard answers
+## What a resume answers
 
 Each answer says what the operator's own call did, even when two operators act on one entity at once:
 
 | Answer | What happened |
 | --- | --- |
 | `Resumed` | The entity was activated again, and its message is handled next. |
-| `Discarded` | The inbound message was dropped, and the entity activated again. |
-| `NotDiscarded` | The entity died on an internal message, in an operation or on its activation, and stays suspended. |
-| `StillSuspended` | The program deployed dies on the stored state too, with the new `cause`. A discard then keeps its message. |
+| `StillSuspended` | The program deployed dies on the stored state too, with the new `cause`. |
 | `NotSuspended` | The entity is not suspended. |
 | `NotFound` | There is no such entity. |
 
@@ -203,12 +212,13 @@ growing and does not shrink.
 
 ## The rules, in one list
 
-1. **A defect suspends the entity**, with its state and message as they were. Its operations run to their end, and
-   nothing else is handled.
-2. **`Suspended` says only that the request has no reply yet**, and the caller retries under the same request id.
-3. **Nobody is told on a clock.** A deployment that wants an alarm reads `suspended`.
-4. **An operator reads `inspect` before deciding**, and it activates nothing.
-5. **A new program is checked before its deploy**, and the check writes nothing.
-6. **A fix is a deploy, and a resume follows it.**
-7. **Only an inbound message is discarded**, and its caller's retry is a new message.
+1. **A defect on a caller's message fails that request alone.** The caller's `send` dies with the defect, nothing of
+   the message is stored, and the entity is not suspended.
+2. **A defect on the entity's own work suspends the entity**, with its state and message as they were. Its
+   operations run to their end, and nothing else is handled.
+3. **`Suspended` says only that the request has no reply yet**, and the caller retries under the same request id.
+4. **Nobody is told on a clock.** A deployment that wants an alarm reads `suspended`.
+5. **An operator reads `inspect` before deciding**, and it activates nothing.
+6. **A new program is checked before its deploy**, and the check writes nothing.
+7. **A fix is a deploy, and a resume follows it.** No call drops the message an entity died on.
 8. **The runtime sweeps.** The sweep runs `expire` at an interval.
