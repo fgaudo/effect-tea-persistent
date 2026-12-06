@@ -40,7 +40,7 @@ import {
   type SenderOf,
   type Types,
 } from './program.ts'
-import { type Deployment, type Driven, drive, type Driver, type Operated, Unanswered } from './runtime.ts'
+import { type Deployment, type Driven, drive, type Driver, type Handle, type Operated, Unanswered } from './runtime.ts'
 import { createTables, type Suspended } from './storage.ts'
 
 /** The reply `Accepted`, to compare with. */
@@ -214,6 +214,14 @@ export interface World {
    * The flags come last, and are left out where the program's flags are `null`.
    */
   readonly create: <T extends Types>(program: Program<T>, id: string, ...flags: Flagged<T>) => Effect.Effect<Member<T>>
+  /**
+   * The handle of `program`, as the runtime's `deploy` gives it, for a boundary the test runs against the world. It
+   * fails the test when the world runs another program under that name. Each call is an act of the test, at the
+   * world's time, answered as the runtime answers it: a send to a suspended entity is answered `Suspended`. A call
+   * reaches the version of the program the world runs when it is made, so a handle taken before a deploy reaches the
+   * new version.
+   */
+  readonly handle: <T extends Types>(program: Program<T>) => Effect.Effect<Handle<T>>
   /** The process dies after the last commit, and a new one steps every entity from what was stored. */
   readonly restart: Effect.Effect<void>
   /**
@@ -333,6 +341,13 @@ const makeWorld = (sql: SqlClient.SqlClient, scope: Scope.Scope, at: DateTime.Ut
       fallen.length = 0
       return first === undefined ? exit : Effect.die(first)
     })))
+
+  /** Drops the suspensions of `address` the act would fail with, once an operator resumed it. */
+  const forgive = (address: Address) =>
+    Effect.sync(() => {
+      const others = fallen.filter(({ entity }) => entity.name !== address.name || entity.id !== address.id)
+      fallen.splice(0, fallen.length, ...others)
+    })
 
   /** Every id of a program's entities, by id. */
   const idsOf = (d: Deployment<any>) =>
@@ -581,11 +596,7 @@ const makeWorld = (sql: SqlClient.SqlClient, scope: Scope.Scope, at: DateTime.Ut
      * An operator's act. The entity was suspended, so a step that leaves it suspended fails no act: `StillSuspended`
      * says so, with the cause.
      */
-    const resumed = Effect.tap(Effect.suspend(() => process.resume(d(), id)), () =>
-      Effect.sync(() => {
-        const others = fallen.filter(({ entity }) => entity.name !== address.name || entity.id !== id)
-        fallen.splice(0, fallen.length, ...others)
-      }))
+    const resumed = Effect.tap(Effect.suspend(() => process.resume(d(), id)), () => forgive(address))
 
     /** Delivers `message` under `request`, and gives its reply. A suspended entity has none, and fails the act. */
     const receive = (message: T['inbound'], request: Request, sender: T['sender'], keep?: number) =>
@@ -643,16 +654,46 @@ const makeWorld = (sql: SqlClient.SqlClient, scope: Scope.Scope, at: DateTime.Ut
     }
   }
 
+  /**
+   * The deployment of `program`, which the test names itself. A runner reaches a program by name, as in the runtime,
+   * so another program under that name is the test's mistake, and is not run in silence.
+   */
+  const ownDeployment = <T extends Types>(program: Program<T>) =>
+    Effect.flatMap(deployedAs(program), (d) =>
+      d.program === program
+        ? Effect.succeed(d)
+        : Effect.die(`the world runs another program under the name '${program.name}'`))
+
+  /**
+   * The runtime's handle of `program`, each call an act. A call reads the deployment when it runs, since a restart
+   * makes a new process. A request id the handle is given is one the test named, which a drawn one never is.
+   */
+  const handleOf = <T extends Types>(program: Program<T>): Handle<T> => {
+    const now = () => process.handle(deployments.get(program.name) as Deployment<T>)
+    const naming = (requestId: string) => Effect.sync(() => void named.add(requestId))
+    return {
+      create: (id, request) =>
+        act(Effect.andThen(naming(request.requestId), Effect.suspend(() => now().create(id, request)))),
+      send: (id, message, request) =>
+        act(Effect.andThen(naming(request.requestId), Effect.suspend(() => now().send(id, message, request)))),
+      read: (id) => act(Effect.suspend(() => now().read(id))),
+      query: (query) => act(Effect.suspend(() => now().query(query))),
+      reindex: act(Effect.suspend(() => now().reindex)),
+      expire: act(Effect.suspend(() => now().expire)),
+      suspended: act(Effect.suspend(() => now().suspended)),
+      inspect: (id) => act(Effect.suspend(() => now().inspect(id))),
+      // An operator's act, which drops the suspension of the entity it resumes, as a member's `resume` does.
+      resume: (id) =>
+        act(Effect.tap(Effect.suspend(() => now().resume(id)), () => forgive({ name: program.name, id }))),
+    }
+  }
+
   return {
     memberOf,
+    handle: (program) => act(Effect.as(ownDeployment(program), handleOf(program))),
     create: (program, id, ...[flags]) =>
       act(Effect.gen(function*() {
-        // A runner's `create` reaches the program by name, as in the runtime. The test names the program itself, so
-        // another one under that name is the test's mistake, and is not run in silence.
-        const d = yield* deployedAs(program)
-        if (d.program !== program) {
-          return yield* Effect.die(`the world runs another program under the name '${program.name}'`)
-        }
+        const d = yield* ownDeployment(program)
         const fault = idFault(id)
         if (fault !== undefined) return yield* invariant(fault)
         if ((yield* d.storage.load(id)) !== null) {

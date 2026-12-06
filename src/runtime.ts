@@ -860,6 +860,45 @@ const deployed = <T extends Types>(
     return d
   })
 
+/** The handle of the deployment `d` in the process `p`: a launch's, and a rehearsal's world's. */
+const handleOf = <T extends Types>(p: Process, d: Deployment<T>): Handle<T> => {
+  const caller = (request: Readonly<{ requestId: string }>): Request => ({ _tag: 'Caller', id: request.requestId })
+  return {
+    create: (id, request) =>
+      checked(
+        id,
+        request.requestId,
+        create(p, d, id, (request as { flags?: unknown }).flags ?? null, caller(request)),
+        p.sql,
+      ),
+    send: (id, message, request) =>
+      checked(
+        id,
+        request.requestId,
+        Effect.flatMap(Effect.sync(() => keptFor(request.keep)), (keep) => {
+          const asked = caller(request)
+          // A sender left out is `null`, the sender of a program that takes none.
+          const sender: T['sender'] = request.sender === undefined ? null : request.sender
+          return send(p, d, id, message, asked, originOf(asked, sender), keep)
+        }),
+        p.sql,
+      ),
+    read: (id) => checked(id, null, d.storage.projected(id)),
+    query: (query) => asked(query, d.storage.query(query)),
+    reindex: d.storage.reindex,
+    expire: expiring(d),
+    suspended: d.storage.suspended,
+    inspect: (id) =>
+      checked(
+        id,
+        null,
+        Effect.map(d.storage.inspect(id), (found) =>
+          found === null ? null : inspected(id, found.stored, found.suspension)),
+      ),
+    resume: (id) => checked(id, null, resume(p, d, id), p.sql),
+  }
+}
+
 /** The steps of a process that a driver runs by hand, as `rehearse` does, on the client given. */
 export const drive = (sql: SqlClient.SqlClient, scope: Scope.Scope, driver: Driver) => {
   const p = processOf(sql, scope, 1, undefined, driver)
@@ -880,6 +919,8 @@ export const drive = (sql: SqlClient.SqlClient, scope: Scope.Scope, driver: Driv
     create: <T extends Types>(d: Deployment<T>, id: string, flags: T['flags'], request: Request) =>
       create(p, d, id, flags, request),
     resume: <T extends Types>(d: Deployment<T>, id: string) => resume(p, d, id),
+    /** The handle of the deployment, as the runtime's `deploy` gives it. */
+    handle: <T extends Types>(d: Deployment<T>) => handleOf(p, d),
     /** The process forgets the run, once its completion was stepped. */
     release: (entity: Address, key: Key, incarnation: number) => release(p, addressOf(entity), under(key, incarnation)),
     /** What the process runs of a stored entity, with no lock: the machine a step of it would start from. */
@@ -927,42 +968,7 @@ export const launch = (options: Options = {}): Effect.Effect<Runtime, never, Sql
         for (const id of yield* persisting(p, d.storage.interrupted)) {
           yield* persisting(p, inEntity(p, d, id, () => Effect.void))
         }
-        const caller = (request: Readonly<{ requestId: string }>): Request => ({ _tag: 'Caller', id: request.requestId })
-        const handle: Handle<T> = {
-          create: (id, request) =>
-            checked(
-              id,
-              request.requestId,
-              create(p, d, id, (request as { flags?: unknown }).flags ?? null, caller(request)),
-              sql,
-            ),
-          send: (id, message, request) =>
-            checked(
-              id,
-              request.requestId,
-              Effect.flatMap(Effect.sync(() => keptFor(request.keep)), (keep) => {
-                const asked = caller(request)
-                // A sender left out is `null`, the sender of a program that takes none.
-                const sender: T['sender'] = request.sender === undefined ? null : request.sender
-                return send(p, d, id, message, asked, originOf(asked, sender), keep)
-              }),
-              sql,
-            ),
-          read: (id) => checked(id, null, d.storage.projected(id)),
-          query: (query) => asked(query, d.storage.query(query)),
-          reindex: d.storage.reindex,
-          expire: expiring(d),
-          suspended: d.storage.suspended,
-          inspect: (id) =>
-            checked(
-              id,
-              null,
-              Effect.map(d.storage.inspect(id), (found) =>
-                found === null ? null : inspected(id, found.stored, found.suspension)),
-            ),
-          resume: (id) => checked(id, null, resume(p, d, id), sql),
-        }
-        return handle
+        return handleOf(p, d)
       })
 
     const quiet = Effect.gen(function*() {

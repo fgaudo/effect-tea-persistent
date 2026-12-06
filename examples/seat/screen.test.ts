@@ -16,7 +16,7 @@ import * as Layer from 'effect/Layer'
 import * as Opt from 'effect/Option'
 import { TestClock } from 'effect/testing'
 import type { TypesOf } from '@fgaudo/effect-tea-persistent'
-import { type Rehearsal, rehearse } from '@fgaudo/effect-tea-persistent/testing'
+import { type Member, rehearse } from '@fgaudo/effect-tea-persistent/testing'
 import { api } from './api.ts'
 import { boundary, Holds } from './boundary.ts'
 import { hold } from './hold.ts'
@@ -68,7 +68,7 @@ test('the same reading again is the very same state, and a second confirmation b
 
 type Shown = ScreenRehearsal<State, Model, Message, Command, never, Client>
 
-/** The screen rehearsed over the boundary in memory, which calls `holds` in place of a handle. */
+/** The screen rehearsed over the boundary in memory, which calls `holds`: a world's handle, or holds a test writes. */
 const shownOver = <A, E>(holds: Holds['Service'], scenario: (shown: Shown) => Effect.Effect<A, E, Client>) =>
   Effect.gen(function*() {
     const client = yield* HttpApiTest.groups(api, ['holds'])
@@ -89,23 +89,16 @@ const reads = (shown: Shown) =>
 
 const confirm = (model: Model) => model._tag === 'Held' ? Opt.some(model.confirm) : Opt.none()
 
-/**
- * The two calls of a handle, made on a rehearsal of one hold. A rehearsal gives no handle of its program, so the test
- * writes the two calls the boundary makes.
- */
-const holdsOf = (id: string, rehearsal: Rehearsal<TypesOf<typeof hold>>) =>
-  Holds.of({
-    read: (asked) => asked === id ? rehearsal.projection : Effect.succeed(null),
-    send: (asked, message, { requestId }) =>
-      asked === id ? rehearsal.send(message, { requestId }) : Effect.succeed({ _tag: 'NotFound' }),
-  })
+const at = DateTime.makeUnsafe('2026-11-21T10:00:00Z')
 
-/** The hold and its screen, rehearsed together. */
-const together = (scenario: (entity: Rehearsal<TypesOf<typeof hold>>, shown: Shown) => Effect.Effect<void, never, Client>) =>
-  Effect.runPromise(rehearse(
-    hold,
-    { at: DateTime.makeUnsafe('2026-11-21T10:00:00Z') },
-    (entity) => shownOver(holdsOf('seat-12', entity), (shown) => scenario(entity, shown)),
+/** The hold and its screen, rehearsed together: the boundary calls the world's handle of the holds. */
+const together = (scenario: (entity: Member<TypesOf<typeof hold>>, shown: Shown) => Effect.Effect<void, never, Client>) =>
+  Effect.runPromise(rehearse.together(
+    at,
+    Effect.fnUntraced(function*(world) {
+      const entity = yield* world.create(hold, 'seat-12')
+      yield* shownOver(yield* world.handle(hold), (shown) => scenario(entity, shown))
+    }),
   ))
 
 test('a seat confirmed on its screen in time is shown confirmed', () =>
@@ -134,11 +127,16 @@ test('a seat confirmed after its time ran out, on a screen that still shows it h
   })))
 
 test('a screen opened on no hold shows that it is missing', () =>
-  Effect.runPromise(shownOver(
-    Holds.of({ read: () => Effect.succeed(null), send: () => Effect.succeed({ _tag: 'NotFound' }) }),
-    Effect.fnUntraced(function*(shown) {
-      yield* reads(shown)
-      expect((yield* shown.model)._tag).toBe('Missing')
+  Effect.runPromise(rehearse.together(
+    at,
+    Effect.fnUntraced(function*(world) {
+      yield* shownOver(
+        yield* world.handle(hold),
+        Effect.fnUntraced(function*(shown) {
+          yield* reads(shown)
+          expect((yield* shown.model)._tag).toBe('Missing')
+        }),
+      )
     }),
   )))
 

@@ -956,6 +956,12 @@ runtime's step, with one time, one database and one process for all of them:
   creation by another program under a name the world runs fails the test. The flags come last, and a program whose
   flags are `null` leaves them out, as the start of `rehearse` does
   ([decision 0245](decisions/archive/0245-a-reply-is-kept-as-long-as-send-says-and-the-runtime-sweeps.md));
+- `world.handle(program)` gives the runtime's own `Handle` of a program the world runs, so a boundary written on a
+  handle runs against the world unchanged. Each call is an act of the test at the world's time, and is answered as
+  the runtime answers it: a send to a suspended entity is answered `Suspended`, and a reply is kept for its `keep`
+  of the world's time. A call reaches the version the world runs when it is made, so a handle taken before a deploy
+  reaches the new version. A handle of another program under a name the world runs fails the test, as a creation
+  does;
 - `run(pending)` runs the operation's runner, with `Entities` provided by the world and the other services by the
   scenario, and completes the operation with its message, as `answer` does. A run asks for every service of its
   program's runners, since a key may hold any of the program's operations. A test provides a service it does not

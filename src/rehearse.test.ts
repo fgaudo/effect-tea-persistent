@@ -944,6 +944,122 @@ describe('a world', () => {
   })
 })
 
+describe("a world's handle", () => {
+  const at = placedAt
+  const organizer = { _tag: 'Organizer' } as const
+  const close = { _tag: 'CloseRequested' } as const
+  const reasonOf = (exit: Exit.Exit<unknown>) => {
+    const failed = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
+    return failed instanceof InvariantDefect ? failed.reason : failed
+  }
+
+  // A boundary runs against the world on the runtime's own handle, so it answers as it would in production.
+  test('creates, sends and reads as the runtime does, and keeps a reply for the time of the world', () =>
+    Effect.runPromise(rehearse.together(
+      at,
+      Effect.fnUntraced(function*(world) {
+        const seats = yield* world.handle(inventory)
+        expect(yield* seats.read('concert-1')).toBeNull()
+        expect(yield* seats.send('concert-1', close, { requestId: 'close-0', keep: 'forever', sender: organizer }))
+          .toEqual({ _tag: 'NotFound' })
+        const creation = { requestId: 'create-1', flags: { capacity: 4 }, sender: organizer }
+        expect(yield* seats.create('concert-1', creation)).toEqual({ _tag: 'Created' })
+        expect(yield* seats.create('concert-1', creation)).toEqual({ _tag: 'Created' })
+        expect(yield* seats.create('concert-1', { ...creation, requestId: 'create-2' }))
+          .toEqual({ _tag: 'AlreadyExists' })
+        const closing = { requestId: 'close-1', keep: { millis: 1_000 }, sender: organizer }
+        expect(yield* seats.send('concert-1', close, closing)).toEqual(accepted)
+        expect(yield* seats.read('concert-1')).toEqual({ open: false, available: 4, canClose: false })
+        expect(yield* seats.send('concert-1', close, closing)).toEqual(accepted)
+        // The reply is kept for a second of the world's time, and the request is a new one after it.
+        yield* world.advance('1001 millis')
+        expect(yield* seats.send('concert-1', close, closing)).toEqual({ _tag: 'Rejected', reason: null })
+      }),
+    )))
+
+  // A drawn request id is never one the test named, through a member or through the handle.
+  test("names the request ids it is given, which a member's drawn one never is", () =>
+    Effect.runPromise(rehearse.together(
+      at,
+      Effect.fnUntraced(function*(world) {
+        const member = yield* world.create(inventory, 'concert-1', { capacity: 4 })
+        const seats = yield* world.handle(inventory)
+        const named = { requestId: 'request-1', keep: 'forever', sender: organizer } as const
+        expect(yield* seats.send('concert-1', close, named)).toEqual(accepted)
+        expect(yield* member.send(close, { sender: organizer })).toEqual({ _tag: 'Rejected', reason: null })
+      }),
+    )))
+
+  test('answers a send to a suspended entity Suspended, and resumes it', () =>
+    Effect.runPromise(rehearse.together(
+      at,
+      Effect.fnUntraced(function*(world) {
+        const dying = {
+          ...booking,
+          operations: { ...booking.operations, Hold: operation.atLeastOnce(() => Effect.die('no seats today')) },
+        } as unknown as typeof booking
+        const held = yield* world.create(dying, 'booking-1', { customer: 'ada', event: 'concert-1', seats: 2 })
+        const bookings = yield* world.handle(dying)
+        expect(Exit.isFailure(yield* Effect.exit(held.run('hold')))).toBe(true)
+        const cancel = { requestId: 'cancel-1', keep: 'forever', sender: { _tag: 'Customer', id: 'ada' } } as const
+        expect(yield* bookings.send('booking-1', { _tag: 'CancelRequested' }, cancel)).toEqual({ _tag: 'Suspended' })
+        expect((yield* bookings.suspended).map(({ id }) => id)).toEqual(['booking-1'])
+        expect(yield* bookings.resume('booking-1')).toEqual({ _tag: 'Resumed' })
+        expect(yield* bookings.suspended).toEqual([])
+      }),
+    )))
+
+  // An operator's resume that leaves the entity suspended is told so, and the act does not fail.
+  test('fails no resume that leaves the entity suspended', () =>
+    Effect.runPromise(rehearse.together(
+      at,
+      Effect.fnUntraced(function*(world) {
+        const dying = {
+          ...booking,
+          operations: { ...booking.operations, Hold: operation.atLeastOnce(() => Effect.die('no seats today')) },
+        } as unknown as typeof booking
+        const broken: typeof booking = { ...dying, work: () => Effect.runSync(Effect.die('broken')) }
+        const held = yield* world.create(dying, 'booking-1', { customer: 'ada', event: 'concert-1', seats: 2 })
+        expect(Exit.isFailure(yield* Effect.exit(held.run('hold')))).toBe(true)
+        yield* world.deploy(broken)
+        const resumed = yield* (yield* world.handle(broken)).resume('booking-1')
+        expect(resumed._tag).toBe('StillSuspended')
+      }),
+    )))
+
+  test('fails a handle of a program the world runs another version of', async () => {
+    const tacit: typeof booking = { ...booking, project: (state) => ({ ...booking.project(state), canCancel: false }) }
+    const exit = await Effect.runPromiseExit(rehearse.together(
+      at,
+      Effect.fnUntraced(function*(world) {
+        yield* world.handle(booking)
+        yield* world.deploy(tacit)
+        yield* world.handle(booking)
+      }),
+    ))
+    expect(reasonOf(exit)).toBe("the world runs another program under the name 'Booking'")
+  })
+
+  // A restart makes a new process, and a handle taken before it reaches the process that runs.
+  test('reaches the version of the program the world runs when it is called', () =>
+    Effect.runPromise(rehearse.together(
+      at,
+      Effect.fnUntraced(function*(world) {
+        const tacit: typeof booking = {
+          ...booking,
+          project: (state) => ({ ...booking.project(state), canCancel: false }),
+        }
+        yield* world.create(booking, 'booking-1', { customer: 'ada', event: 'concert-1', seats: 2 })
+        const bookings = yield* world.handle(booking)
+        expect((yield* bookings.read('booking-1'))?.canCancel).toBe(true)
+        yield* world.deploy(tacit)
+        // A deploy writes no projection again, and a reindex writes it by the version the world runs.
+        yield* bookings.reindex
+        expect((yield* bookings.read('booking-1'))?.canCancel).toBe(false)
+      }),
+    )))
+})
+
 // A test finds the work under a key with a parameter by the key's name and the parameter (decision 0132).
 describe('a rehearsal of keys with a parameter', () => {
   const lines = declare({

@@ -13,12 +13,6 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-13. **A rehearsal gives the handle of its program.** (Opus 5.5 · medium) It depends on step 7. A boundary is
-    written on `Handle`, and a rehearsal gives none, since a member's `send` takes no id and no `keep`. So
-    `screen.test.ts` of `examples/seat` writes `holdsOf`, the two calls of a handle over one rehearsed hold. The
-    step gives a world the handle of a program it runs, with `create`, `send` and `read` at least. It is done when
-    the example's rehearsal gives its boundary the world's handle, and `holdsOf` is gone.
-
 14. **A reading that waits for a change.** (Fable 5.2 · high) It depends on step 7. `read` gives the projection
     alone, and no call waits for the next one. So the screen of `examples/seat` reads every second, and shows a
     timer's firing up to a second late. Nothing orders two readings either, so the screen stops reading while a
