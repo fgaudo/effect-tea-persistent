@@ -534,7 +534,9 @@ creates an entity follows the same rule: the id comes from the operation's own d
 [`runtime.test.ts`](../../examples/rental/runtime.test.ts) shows what goes wrong otherwise.
 
 The answer of `create` says only that the ride exists. The customer's app then reads the ride's projection with
-`read`, to learn whether the bike unlocked, or why it refused.
+`read`, to learn whether the bike unlocked, or why it refused. A reading gives the projection with its `step`. An
+app that follows the ride passes that step as `read(id, { after })`, and is answered once a step has changed the
+projection, with no request in between. [`examples/seat`](../../examples/seat) follows a hold so, from a browser.
 
 ## Rehearsing, then running
 
@@ -602,8 +604,8 @@ const rides = yield* Effect.provide(runtime.deploy(ride), mailer)
 `launch` creates the runtime's tables on the `SqlClient` it is given. `deploy` gives a **handle** to one program's
 entities, with `create`, `send`, `read` and the queries. A program's runners ask for services, the mailer here, and
 the deploy is where they are provided. `create` answers a `Creation`, `Created`, `AlreadyExists` or `Rejected`, and
-`read` gives the projection, or null for no such entity. A retry of the request that created an entity is answered
-`Created`, whatever flags it carries.
+`read` gives the projection with its step, or null for no such entity. A retry of the request that created an entity
+is answered `Created`, whatever flags it carries.
 
 The runtime reads time from Effect's `Clock`. A test of a timer days away provides `TestClock.layer()` of
 `effect/testing/TestClock` beside the database, and moves the time with `TestClock.adjust({ days: 21 })`. A
@@ -618,7 +620,7 @@ const again = yield* rent(rides)(request)
 expect(again).toEqual(first)
 yield* runtime.settled
 expect(yield* rides.query({ limit: 10 })).toHaveLength(1)
-expect(first._tag === 'Rented' ? yield* rides.read(first.ride) : null).toMatchObject({ status: 'Riding' })
+expect(first._tag === 'Rented' ? (yield* rides.read(first.ride))?.projection : null).toMatchObject({ status: 'Riding' })
 ```
 
 ## The rules, in one list

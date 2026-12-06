@@ -451,8 +451,8 @@ test('a state, a message and a projection that hold U+0000 are stored and read b
       const loaded = yield* store.load('r')
       expect(loaded?.state).toEqual({ last: text })
       expect(loaded?.mailbox.map(({ message }) => message)).toEqual([text])
-      expect(yield* store.projected('r')).toBe(text)
-      expect(yield* store.query({ limit: all })).toEqual([{ id: 'r', projection: text, indexes: {} }])
+      expect(yield* store.projected('r')).toEqual({ step: 1, projection: text })
+      expect(yield* store.query({ limit: all })).toEqual([{ id: 'r', step: 1, projection: text, indexes: {} }])
       const outbox = yield* sql<{ message: string | null; projection: string }>`
         SELECT message, projection FROM effecttea_outbox WHERE name = 'Receiver' AND id = 'r' ORDER BY step
       `
@@ -1097,7 +1097,7 @@ test('a version reads through its migrations the work and the mailbox another ve
       expect(work !== undefined && isTimer(work) ? work.message : null).toBe('rang (internal)')
       expect(stored?.mailbox.map(({ message }) => message)).toEqual(['hello (internal)', 'done (internal)'])
       // A read gives the row through the projection's migrations, as a query does (decision 0121).
-      expect(yield* after.projected('r')).toBe('start (projection)')
+      expect(yield* after.projected('r')).toEqual({ step: 1, projection: 'start (projection)' })
     })))
 
 test('reindex skips an entity that a step wrote since, though its state has the same text at another version', () =>
@@ -1126,7 +1126,7 @@ test('reindex skips an entity that a step wrote since, though its state has the 
       }
       const after = storage(marked, sql)
       expect(yield* after.reindex).toEqual({ written: 1, failed: [] })
-      expect(yield* after.query({ limit: all })).toEqual([{ id: 'a', projection: 'migrated', indexes: {} }, { id: 'b', projection: 'x', indexes: {} }])
+      expect(yield* after.query({ limit: all })).toEqual([{ id: 'a', step: 1, projection: 'migrated', indexes: {} }, { id: 'b', step: 1, projection: 'x', indexes: {} }])
     }).pipe(Effect.orDie)))
 
 // `reindex` writes a row only over the state it computed the row from, so a step that lands between its reading and
@@ -1186,9 +1186,9 @@ test('reindex passes over a state a migration or the schema dies on, and fails o
       expect(reindexed.failed[0]?.cause).toBe('Error: the migration dies')
       // The rows passed over are the ones version 1 wrote.
       expect(yield* after.query({ limit: all })).toEqual([
-        { id: 'a', projection: 'a', indexes: {} },
-        { id: 'b', projection: 'start', indexes: {} },
-        { id: 'c', projection: 'start', indexes: {} },
+        { id: 'a', step: 1, projection: 'a', indexes: {} },
+        { id: 'b', step: 1, projection: 'start', indexes: {} },
+        { id: 'c', step: 1, projection: 'start', indexes: {} },
       ])
       yield* sql`UPDATE effecttea_entities SET state = 'no json' WHERE name = 'Receiver' AND id = 'a'`
       const exit = yield* Effect.exit(after.reindex)
@@ -1254,6 +1254,7 @@ test('a query pages past the last row it gave, through ties and nulls, in either
       // A row carries the indexes the query compared, as stored: the cursor is the row itself.
       expect((yield* store.query({ limit: 1, order: { index: 'rank' } }))[0]).toEqual({
         id: 'b',
+        step: 1,
         projection: 'null',
         indexes: { rank: null },
       })
@@ -1371,7 +1372,7 @@ test('a query pages past, and finds by its value, a row whose index is an intege
       expect((yield* store.query({ limit: all, where: [{ index: 'rank', is: '=', value: 2 ** 60 }] })).map(({ id }) => id))
         .toEqual(['b', 'c'])
       expect((yield* store.query({ limit: 1, order: { index: 'rank' }, after: { id: 'b', indexes: { rank: 2 ** 60 } } }))[0])
-        .toEqual({ id: 'c', projection: '1152921504606847000', indexes: { rank: 2 ** 60 } })
+        .toEqual({ id: 'c', step: 1, projection: '1152921504606847000', indexes: { rank: 2 ** 60 } })
     }).pipe(Effect.orDie)))
 
 // The outbox is the deploy's choice.
@@ -1510,6 +1511,7 @@ test('a page gives at most its limit across its statements, and null for an inde
       expect(page.map(({ id }) => id)).toEqual(['b', 'c'])
       expect((yield* store.query({ limit: 1, order: { index: 'rank' } }))[0]).toEqual({
         id: 'e',
+        step: 1,
         projection: 'null',
         indexes: { rank: null },
       })
@@ -1527,7 +1529,7 @@ test('a row is written at the version that writes it, and read back as it was wr
       const work = stored?.keys[Machine.keyText({ name: 'ask' })]?.work
       expect(work !== undefined && isTimer(work) ? work.message : null).toBe('rang')
       expect(stored?.mailbox.map(({ message }) => message)).toEqual(['hello', 'done'])
-      expect(yield* after.query({ limit: all })).toEqual([{ id: 'r', projection: 'start', indexes: {} }])
+      expect(yield* after.query({ limit: all })).toEqual([{ id: 'r', step: 1, projection: 'start', indexes: {} }])
     })))
 
 // The time an entity suspended is kept while it stays suspended, and read with what it died on (decision 0114).

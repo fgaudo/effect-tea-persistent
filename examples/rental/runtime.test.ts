@@ -43,7 +43,7 @@ const rental = Effect.gen(function*() {
 /** The rate the bike's page shows: the boundary reads it off the bike's projection. */
 const rateShown = (bikes: Handle<TypesOf<typeof bike>>) =>
   Effect.flatMap(bikes.read('bike-7'), (shown) =>
-    shown === null ? Effect.die('bike-7 was never added') : Effect.succeed(shown.centsPerMinute))
+    shown === null ? Effect.die('bike-7 was never added') : Effect.succeed(shown.projection.centsPerMinute))
 
 test('a rent sent twice creates one ride, which unlocks the bike', () =>
   database(Effect.gen(function*() {
@@ -55,8 +55,8 @@ test('a rent sent twice creates one ride, which unlocks the bike', () =>
     expect(again).toEqual(first)
     yield* runtime.settled
     expect(yield* rides.query({ limit: 10 })).toHaveLength(1)
-    expect(first._tag === 'Rented' ? yield* rides.read(first.ride) : null).toMatchObject({ status: 'Riding' })
-    expect(yield* bikes.read('bike-7')).toMatchObject({ status: 'Ridden' })
+    expect(first._tag === 'Rented' ? (yield* rides.read(first.ride))?.projection : null).toMatchObject({ status: 'Riding' })
+    expect((yield* bikes.read('bike-7'))?.projection).toMatchObject({ status: 'Ridden' })
   })))
 
 // What the boundary must not do: an id drawn at each try is a second ride on a retry.
@@ -70,7 +70,7 @@ test('a ride id drawn anew at each try creates a second ride, which the bike ref
     }
     yield* runtime.settled
     expect(yield* rides.query({ limit: 10 })).toHaveLength(2)
-    expect(yield* rides.read('drawn-2')).toMatchObject({ status: 'Refused', refusal: 'InUse' })
+    expect((yield* rides.read('drawn-2'))?.projection).toMatchObject({ status: 'Refused', refusal: 'InUse' })
   })))
 
 test('a rate changed after the customer was shown it refuses the ride', () =>
@@ -85,11 +85,11 @@ test('a rate changed after the customer was shown it refuses the ride', () =>
       requestId: 'r-1',
     })
     yield* runtime.settled
-    expect(rented._tag === 'Rented' ? yield* rides.read(rented.ride) : null).toMatchObject({
+    expect(rented._tag === 'Rented' ? (yield* rides.read(rented.ride))?.projection : null).toMatchObject({
       status: 'Refused',
       refusal: 'RateChanged',
     })
-    expect(yield* bikes.read('bike-7')).toMatchObject({ status: 'Docked', centsPerMinute: 25 })
+    expect((yield* bikes.read('bike-7'))?.projection).toMatchObject({ status: 'Docked', centsPerMinute: 25 })
   })))
 
 test('a customer the application does not know rents nothing', () =>
@@ -147,7 +147,7 @@ test('a ride the first version suspends is inspected, and resumed by the fix', (
       yield* Deferred.await(mailing)
       // The customer ends the ride while its email is under way, and the bike docks it.
       expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Accepted' })
-      yield* Effect.repeat(rides.read(id), { until: (shown) => shown?.status === 'Ended' })
+      yield* Effect.repeat(rides.read(id), { until: (shown) => shown?.projection.status === 'Ended' })
       // The email's completion arrives after the end, and the step dies on it.
       yield* Deferred.succeed(sent, undefined)
       yield* runtime.settled
@@ -180,7 +180,7 @@ test('a ride the first version suspends is inspected, and resumed by the fix', (
       yield* runtime.settled
       // The fix handles the email's completion, and the ride records that its email was sent.
       expect(yield* rides.inspect(id)).toMatchObject({ state: { _tag: 'Ended', email: 'Sent' }, suspension: null })
-      expect(yield* bikes.read('bike-7')).toMatchObject({ status: 'Docked', rides: 1 })
+      expect((yield* bikes.read('bike-7'))?.projection).toMatchObject({ status: 'Docked', rides: 1 })
       // The customer's retry is answered from the stored reply, and ends nothing twice.
       expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Accepted' })
     }))

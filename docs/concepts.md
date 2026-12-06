@@ -51,7 +51,7 @@ current one, so a late answer of a first attempt never reaches the second. [Work
 |          | `Rejected`, with a reason or `null`                             | `update` rejected the message, and the state did not change                               |
 |          | `NotFound`                                                      | no entity has that id, and nothing is created                                             |
 |          | `Suspended`                                                     | the entity is suspended, and the request has no reply yet: retry under the same request id |
-| `read`   | the projection, or `null`                                       | what the last step that changed the state wrote                                           |
+| `read`   | the projection with its `step`, or `null`                       | what the last step that changed the state wrote; with `after`, once a step is past it     |
 | `resume` | `Resumed`, `StillSuspended`, `NotSuspended` or `NotFound`       | what the operator's own resumption did                                                    |
 
 A reply carries no data. A caller learns what a message did by reading the projection after it. A request under a

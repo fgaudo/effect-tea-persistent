@@ -78,16 +78,19 @@ const retry = { requestId: 'act', keep: 'forever' } as const
 
 /** The desk once the new process has nothing left to do. */
 const settled = (files: Files) =>
-  restarted(files, (desks, runtime) => Effect.andThen(runtime.settled, desks.read('d')))
+  restarted(
+    files,
+    (desks, runtime) => Effect.map(Effect.andThen(runtime.settled, desks.read('d')), (read) => read?.projection),
+  )
 
 test('before a step’s transaction commits: nothing of the step is stored, and the retry is handled', () =>
   inDirectory(async (files) => {
     await killedAt(files, 'add', 'BeforeCommit')
     await restarted(files, (desks) =>
       Effect.gen(function*() {
-        expect(yield* desks.read('d')).toMatchObject({ count: 0 })
+        expect((yield* desks.read('d'))?.projection).toMatchObject({ count: 0 })
         expect(yield* desks.send('d', { _tag: 'Added' }, retry)).toEqual({ _tag: 'Accepted' })
-        expect(yield* desks.read('d')).toMatchObject({ count: 1 })
+        expect((yield* desks.read('d'))?.projection).toMatchObject({ count: 1 })
       }))
   }), 30_000)
 
@@ -96,9 +99,9 @@ test('after the commit, before the reply reaches the caller: the retry is given 
     await killedAt(files, 'add', 'AfterCommit')
     await restarted(files, (desks) =>
       Effect.gen(function*() {
-        expect(yield* desks.read('d')).toMatchObject({ count: 1 })
+        expect((yield* desks.read('d'))?.projection).toMatchObject({ count: 1 })
         expect(yield* desks.send('d', { _tag: 'Added' }, retry)).toEqual({ _tag: 'Accepted' })
-        expect(yield* desks.read('d')).toMatchObject({ count: 1 })
+        expect((yield* desks.read('d'))?.projection).toMatchObject({ count: 1 })
       }))
   }), 30_000)
 

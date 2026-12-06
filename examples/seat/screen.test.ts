@@ -143,7 +143,7 @@ test('a screen opened on no hold shows that it is missing', () =>
 /** Holds that answer `Suspended` to the first `suspended` requests, and record the request id of each. */
 const suspendedFor = (suspended: number, requests: Array<string>) =>
   Holds.of({
-    read: () => Effect.succeed({ status: 'Held' }),
+    read: () => Effect.succeed({ step: 1, projection: { status: 'Held' } }),
     send: (_, __, { requestId }) =>
       Effect.sync(() => {
         requests.push(requestId)

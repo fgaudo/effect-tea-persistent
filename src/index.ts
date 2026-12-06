@@ -23,6 +23,7 @@ export {
   type Criterion,
   type Found,
   type Query,
+  type Reading,
   type Reindexed,
   type Suspended,
   type Suspension,

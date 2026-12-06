@@ -64,8 +64,8 @@ test('readings the source gives again are counted once, after the keep too', () 
     yield* run(meters, source, forgetful)
     yield* runtime.settled
     expect(yield* acknowledged).toBe(2)
-    expect(yield* meters.read('m-1')).toEqual({ last: 2, kwh: 25 })
-    expect(yield* meters.read('m-2')).toEqual({ last: 1, kwh: 4 })
+    expect((yield* meters.read('m-1'))?.projection).toEqual({ last: 2, kwh: 25 })
+    expect((yield* meters.read('m-2'))?.projection).toEqual({ last: 1, kwh: 4 })
   })))
 
 const replaced: ReadonlyArray<Reading> = [
@@ -89,7 +89,7 @@ test('a reading its meter dies on is not acknowledged, and the fix applies it on
       expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({ reason: 'a meter never goes back' })
       expect(yield* acknowledged).toBe(1)
       expect(yield* meters.suspended).toEqual([])
-      expect(yield* meters.read('m-1')).toEqual({ last: 1, kwh: 25 })
+      expect((yield* meters.read('m-1'))?.projection).toEqual({ last: 1, kwh: 25 })
     }))
 
     // The fix is a deploy, by a new process on the same database. The source gives the reading again, and the fixed
@@ -100,7 +100,7 @@ test('a reading its meter dies on is not acknowledged, and the fix applies it on
       yield* run(meters, source, options)
       yield* runtime.settled
       expect(yield* acknowledged).toBe(3)
-      expect(yield* meters.read('m-1')).toEqual({ last: 3, kwh: 10 + 15 + 3 + 5 })
+      expect((yield* meters.read('m-1'))?.projection).toEqual({ last: 3, kwh: 10 + 15 + 3 + 5 })
     }))
   })))
 
@@ -115,5 +115,5 @@ test('a reading under an offset given before to another reading is answered the 
     const after = yield* log([{ offset: 0, meter: 'm-1', index: 12 }])
     yield* run(meters, after.source, options)
     expect(yield* after.acknowledged).toBe(0)
-    expect(yield* meters.read('m-1')).toEqual({ last: 0, kwh: 10 })
+    expect((yield* meters.read('m-1'))?.projection).toEqual({ last: 0, kwh: 10 })
   })))

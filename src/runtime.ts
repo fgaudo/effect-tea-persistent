@@ -4,8 +4,10 @@
  * fibers of the operations that run. It also remembers the entities it has activated, at most `remembered` of them,
  * and it may forget one at no cost but an activation.
  *
- * A reading that steps nothing, as `query` or `inspect`, reads the storage outside any lock of an entity.
+ * A reading that steps nothing, as `query` or `inspect`, reads the storage outside any lock of an entity. A reading
+ * that waits holds nothing of the database while it waits: the process holds its signal, by entity.
  */
+import * as Arr from 'effect/Array'
 import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
@@ -13,6 +15,7 @@ import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
+import * as Latch from 'effect/Latch'
 import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
 import type * as Scope from 'effect/Scope'
@@ -45,9 +48,11 @@ import {
   type Types,
 } from './program.ts'
 import {
+  batch,
   createTables,
   type Found,
   type Query,
+  type Reading,
   type Reindexed,
   type Storage,
   storage,
@@ -109,6 +114,12 @@ export interface Options {
    * one runs at the next interval.
    */
   readonly sweep?: Readonly<{ millis: number }> | 'none'
+  /**
+   * How often the runtime looks for the steps of another runtime on its database, while a reading waits: every
+   * `millis`, a positive integer, 1 000 by default. A step of this runtime ends the wait of a reading at once, and a
+   * step of another runtime ends it at the next look. Nothing looks while no reading waits.
+   */
+  readonly look?: Readonly<{ millis: number }>
   /** What runs at each point of an event's transaction, given the entity of the event: a test's hook. */
   readonly probe?: (point: Point, entity: Address) => Effect.Effect<void>
 }
@@ -157,8 +168,17 @@ export interface Handle<T extends Types> {
     message: T['inbound'],
     request: Readonly<{ requestId: string; keep: Keep } & SenderOf<T>>,
   ) => Effect.Effect<Answer<T['rejection']>>
-  /** What callers read of the entity `id`, or null when there is none. */
-  readonly read: (id: string) => Effect.Effect<T['projection'] | null>
+  /**
+   * What callers read of the entity `id`, with the step that left it, or null when there is none. With `after`, the
+   * step of a reading before, the call waits until the entity's step is past it, and gives the reading then, which
+   * is never null. An `after` of 0 waits for the entity's creation, and one left `undefined` waits for nothing. A
+   * step that leaves the projection as it was ends no wait, and neither does `reindex`. The wait has no time limit.
+   * Its caller's interruption ends it, as `Effect.timeout` does, and so does the closing of the scope the runtime
+   * was launched in, which interrupts the caller. A reading that waits holds no connection and no lock meanwhile.
+   * An `after` that is no non-negative integer is the caller's defect. So is a call with `after` within a
+   * transaction of the runtime's client, which would hold the connection the step it waits for may need.
+   */
+  readonly read: (id: string, options?: Readonly<{ after?: number | undefined }>) => Effect.Effect<Reading<T> | null>
   /**
    * What callers read of the entities whose indexes match, at most `query.limit` of them, as `Handle.query` of the
    * library gives it. A query that is no object, or a limit that is no non-negative integer, is the caller's defect.
@@ -237,11 +257,22 @@ export interface Deployment<T extends Types> {
    * due and fires it, and where it waits for a poke alone, so that every timer armed then pokes it.
    */
   next: number | null
+  /** The readings that wait, by entity: each with the step it waits past, and the signal that ends its wait. */
+  readonly waits: Map<string, Set<Waiter>>
+  /** Open while a reading waits, and closed otherwise. The fiber that looks for another runtime's steps waits on it. */
+  readonly waited: Latch.Latch
+}
+
+/** A reading that waits for a step of its entity past `after`. `woken` is done once the entity may have one. */
+interface Waiter {
+  readonly after: number
+  readonly woken: Deferred.Deferred<void>
 }
 
 interface Process {
   readonly sql: SqlClient.SqlClient
   readonly retry: number
+  readonly look: number
   readonly probe: (point: Point, entity: Address) => Effect.Effect<void>
   readonly scope: Scope.Scope
   readonly driver: Driver | undefined
@@ -262,6 +293,8 @@ interface Process {
   changed: Deferred.Deferred<void>
   /** Done when an entity is resumed or a program deployed, and then made anew: what a sender's retry waits on. */
   resumed: Deferred.Deferred<void>
+  /** Whether the scope the runtime was launched in has closed: no reading waits past it. */
+  stopped: boolean
 }
 
 const addressOf = (entity: Address) => JSON.stringify([entity.name, entity.id])
@@ -366,6 +399,7 @@ const inEntity = <T extends Types, A>(
     const outputs: Array<Machine.Output<T>> = []
     const claimed: Array<string> = []
     let woken = false
+    let published = false
     const stepped = Effect.gen(function*() {
       yield* d.storage.lock(id)
       const now = yield* DateTime.now
@@ -377,6 +411,7 @@ const inEntity = <T extends Types, A>(
           outputs.push(...moved.outputs)
           if (moved.written !== null) yield* d.storage.write(id, moved.written, millis)
           if (moved.written?.woken === true) woken = true
+          if (moved.written !== null && moved.written.published !== null) published = true
           return moved.machine
         })
       const held = stored === null ? null : runningOf(p, address, stored)
@@ -444,6 +479,8 @@ const inEntity = <T extends Types, A>(
       }
       // A sender that was answered `Suspended` sends again once an entity leaves its suspension.
       if (woken) tell(p, 'resumed')
+      // The readings that wait for the entity read again once a step has committed another projection.
+      if (published) wake(d, id)
       return result
     }))
   })
@@ -512,6 +549,87 @@ const persisting = <A>(p: Process, effect: Effect.Effect<A>): Effect.Effect<A> =
     failedInDatabase,
     (cause) => Effect.andThen(retried(cause), Effect.andThen(Effect.sleep(`${p.retry} millis`), persisting(p, effect))),
   )
+
+/** Ends the wait of each reading of the entity `id` whose `after` is before `step`, or of every one without it. */
+const wake = <T extends Types>(d: Deployment<T>, id: string, step?: number) => {
+  for (const waiter of d.waits.get(id) ?? []) {
+    if (step === undefined || waiter.after < step) Deferred.doneUnsafe(waiter.woken, Effect.void)
+  }
+}
+
+/**
+ * `Handle.read` with `after`: the reading of the entity `id` once its step is past `after`. The reading enlists its
+ * signal before it reads, so that a step that commits between the reading and the wait ends the wait. One
+ * `acquireUseRelease` enlists and delists it, so that a reading interrupted at any point leaves nothing in the
+ * process. A set of the waiters of each entity is all the process keeps. Effect's `RcMap` counts the uses of a
+ * resource by key, and gives no look at a key that acquires nothing, which a step needs to find no waiter at no cost.
+ */
+const awaited = <T extends Types>(p: Process, d: Deployment<T>, id: string, after: number): Effect.Effect<Reading<T>> =>
+  Effect.suspend(() => {
+    // A runtime that stopped steps nothing, so a reading would wait for ever. The reading looks and enlists in one
+    // synchronous step, so that no closing of the scope falls between the two and misses it.
+    const enlisted = Effect.suspend((): Effect.Effect<Waiter> => {
+      if (p.stopped) return Effect.interrupt
+      const waiter: Waiter = { after, woken: Deferred.makeUnsafe<void>() }
+      const waiters = d.waits.get(id) ?? new Set<Waiter>()
+      waiters.add(waiter)
+      d.waits.set(id, waiters)
+      Latch.openUnsafe(d.waited)
+      return Effect.succeed(waiter)
+    })
+    const delisted = (waiter: Waiter) =>
+      Effect.sync(() => {
+        const waiters = d.waits.get(id)
+        waiters?.delete(waiter)
+        if (waiters?.size === 0) d.waits.delete(id)
+        if (d.waits.size === 0) Latch.closeUnsafe(d.waited)
+      })
+    const once = Effect.acquireUseRelease(
+      enlisted,
+      (waiter) =>
+        Effect.flatMap(d.storage.projected(id), (read) =>
+          read !== null && read.step > after ? Effect.succeed(read) : Effect.as(Deferred.await(waiter.woken), null)),
+      delisted,
+    )
+    return Effect.flatMap(once, (read) => read === null ? awaited(p, d, id, after) : Effect.succeed(read))
+  })
+
+/**
+ * Ends the waits of the readings whose entity another runtime stepped: the one fiber of a deployment that looks at
+ * the database on a clock. A step of this process wakes its entity's readings itself, after its commit, and a step
+ * of another runtime tells this process nothing. So while a reading waits, the fiber reads the steps of the
+ * entities waited for, every `look`, in statements of `batch` entities, and wakes each reading whose entity is past
+ * the step it waits past. It reads the entities this process steps too, so a step whose commit was given as failed,
+ * and that told no reading, ends their wait at the next look. A look that fails in the database wakes nothing, and
+ * the next one reads again.
+ */
+const looking = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<never> =>
+  Effect.forever(Effect.gen(function*() {
+    // Nothing is read while no reading waits.
+    yield* Latch.await(d.waited)
+    yield* Effect.sleep(`${p.look} millis`)
+    for (const ids of Arr.chunksOf([...d.waits.keys()], batch)) {
+      const found = yield* Effect.catchCauseIf(
+        d.storage.steps(ids),
+        failedInDatabase,
+        (cause) => Effect.as(retried(cause, 'a reading of the steps waited for'), []),
+      )
+      for (const { id, step } of found) wake(d, id, step)
+    }
+  }))
+
+/**
+ * Interrupts every reading that waits in the process, and every one that begins after: what the closing of the
+ * runtime's scope does, and the kill of a rehearsal's process. No step of the process would end their wait.
+ */
+const halt = (p: Process) => {
+  p.stopped = true
+  for (const d of p.deployments.values()) {
+    for (const waiters of d.waits.values()) {
+      for (const waiter of waiters) Deferred.doneUnsafe(waiter.woken, Effect.interrupt)
+    }
+  }
+}
 
 /** The last output of a transaction that `pick` reads an answer from. */
 const answerOf = <T extends Types, A>(tx: Transaction<T>, pick: (output: Machine.Output<T>) => A | undefined): A => {
@@ -815,11 +933,13 @@ const processOf = (
   sql: SqlClient.SqlClient,
   scope: Scope.Scope,
   retry: number,
+  look: number,
   probe: Options['probe'],
   driver: Driver | undefined,
 ): Process => ({
   sql,
   retry,
+  look,
   probe: probe ?? (() => Effect.void),
   scope,
   driver,
@@ -828,6 +948,7 @@ const processOf = (
   activated: new Set(),
   changed: Deferred.makeUnsafe<void>(),
   resumed: Deferred.makeUnsafe<void>(),
+  stopped: false,
 })
 
 /** Deploys `program` in the process, with no waker and no sweep, once it is checked. */
@@ -853,6 +974,8 @@ const deployed = <T extends Types>(
       provide,
       poke: yield* Queue.sliding<void>(1),
       next: null,
+      waits: new Map(),
+      waited: Latch.makeUnsafe(),
     }
     yield* d.storage.indexed
     p.deployments.set(program.name, d)
@@ -883,7 +1006,16 @@ const handleOf = <T extends Types>(p: Process, d: Deployment<T>): Handle<T> => {
         }),
         p.sql,
       ),
-    read: (id) => checked(id, null, d.storage.projected(id)),
+    read: (id, options) => {
+      const after = options?.after
+      if (after === undefined) return checked(id, null, d.storage.projected(id))
+      const waited = Effect.suspend(() => {
+        if (Number.isSafeInteger(after) && after >= 0) return awaited(p, d, id, after)
+        const reason = `the reading is after ${String(after)}, which is no non-negative integer`
+        return Effect.die(new InvariantDefect({ reason }))
+      })
+      return checked(id, null, waited, p.sql)
+    },
     query: (query) => asked(query, d.storage.query(query)),
     reindex: d.storage.reindex,
     expire: expiring(d),
@@ -901,8 +1033,10 @@ const handleOf = <T extends Types>(p: Process, d: Deployment<T>): Handle<T> => {
 
 /** The steps of a process that a driver runs by hand, as `rehearse` does, on the client given. */
 export const drive = (sql: SqlClient.SqlClient, scope: Scope.Scope, driver: Driver) => {
-  const p = processOf(sql, scope, 1, undefined, driver)
+  const p = processOf(sql, scope, 1, 1, undefined, driver)
   return {
+    /** The process is killed: its readings that wait are interrupted, as the closing of a runtime's scope does. */
+    stop: () => halt(p),
     deploy: <T extends Types>(program: Program<T>) =>
       deployed(p, program, false, (operation) => operation as Effect.Effect<void>),
     /** One transaction of the entity `id`, as every event of the runtime runs. */
@@ -936,7 +1070,7 @@ export type Driven = ReturnType<typeof drive>
 
 /**
  * Launches the runtime on the client. It creates the tables of the storage, and holds no database: another runtime
- * may run on the same one. A retry that is no positive integer of milliseconds is the launcher's defect.
+ * may run on the same one. A retry or a look that is no positive integer of milliseconds is the launcher's defect.
  */
 export const launch = (options: Options = {}): Effect.Effect<Runtime, never, SqlClient.SqlClient | Scope.Scope> =>
   Effect.gen(function*() {
@@ -950,9 +1084,16 @@ export const launch = (options: Options = {}): Effect.Effect<Runtime, never, Sql
       const reason = `the sweep is ${JSON.stringify(sweep)}, which is neither 'none' nor a positive integer of millis`
       return yield* Effect.die(new InvariantDefect({ reason }))
     }
+    const look = options.look === undefined ? 1_000 : (options.look as { millis?: unknown } | null)?.millis
+    if (!isMillis(look, 1)) {
+      const reason = `the look is ${JSON.stringify(options.look)}, which is no positive integer of millis`
+      return yield* Effect.die(new InvariantDefect({ reason }))
+    }
     const sql = yield* SqlClient.SqlClient
     yield* createTables
-    const p = processOf(sql, yield* Effect.scope, retry, options.probe, undefined)
+    const p = processOf(sql, yield* Effect.scope, retry, look, options.probe, undefined)
+    // A reading that waits runs on its caller's fiber, which the scope does not hold, so the closing interrupts it.
+    yield* Effect.addFinalizer(() => Effect.sync(() => halt(p)))
 
     const deploy = <T extends Types>(program: Program<T>, options: Readonly<{ outbox?: boolean }> = {}) =>
       Effect.gen(function*() {
@@ -962,6 +1103,7 @@ export const launch = (options: Options = {}): Effect.Effect<Runtime, never, Sql
         // The deployment is whole before the restarts, so that a deploy whose restarts wait on the database, or whose
         // caller gives up, leaves the program deployed with its waker and its sweep.
         yield* apart(p, waking(p, d))
+        yield* apart(p, looking(p, d))
         if (sweep !== 'none') yield* apart(p, sweeping(d, sweep.millis))
         // An operation a crash interrupted has no fiber in this process, so a transaction of its entity restarts it.
         // The restarts are the runtime's own transactions, tried again while they fail in the database.

@@ -70,7 +70,7 @@ test('fires a timer whose time passes while the waker reads what is due', () =>
         yield* TestClock.adjust('60 millis')
         yield* quiet
         const state = yield* handle.read(id)
-        expect(state?.seen.some(({ tag }) => tag === 'Rang')).toBe(true)
+        expect(state?.projection.seen.some(({ tag }) => tag === 'Rang')).toBe(true)
         yield* die
       }
     }),
@@ -119,7 +119,7 @@ test('fires a timer that a step arms while the waker reads what is due', () =>
       expect(armed.now).toBe(false)
       yield* TestClock.adjust('60 millis')
       yield* quiet
-      expect((yield* handle.read('y'))?.seen.some(({ tag }) => tag === 'Rang')).toBe(true)
+      expect((yield* handle.read('y'))?.projection.seen.some(({ tag }) => tag === 'Rang')).toBe(true)
       yield* Scope.close(scope, Exit.void)
     }),
     TestClock.layer(),
@@ -151,7 +151,7 @@ test('a reading of what is due that fails in the database is read again at the r
       expect(armed.now).toBe(false)
       yield* TestClock.adjust('60 millis')
       yield* quiet
-      expect((yield* handle.read('e'))?.seen.some(({ tag }) => tag === 'Rang')).toBe(true)
+      expect((yield* handle.read('e'))?.projection.seen.some(({ tag }) => tag === 'Rang')).toBe(true)
       yield* Scope.close(scope, Exit.void)
     }),
     TestClock.layer(),
@@ -256,7 +256,7 @@ test('a deploy whose reading of the interrupted entities waits for the retry fir
       yield* TestClock.adjust('50 millis')
       yield* quiet
       const handle = yield* Fiber.join(deploying)
-      expect((yield* handle.read('e'))?.seen.some(({ tag }) => tag === 'Rang')).toBe(true)
+      expect((yield* handle.read('e'))?.projection.seen.some(({ tag }) => tag === 'Rang')).toBe(true)
       yield* Scope.close(scope, Exit.void)
     }),
     TestClock.layer(),
@@ -291,7 +291,7 @@ test('a completion whose step writes a long index is stepped or suspends its ent
         yield* quiet
       }
       // The completion is stepped, or the entity is suspended, and the operation ran once.
-      const seen = (yield* handle.read('e'))?.seen ?? []
+      const seen = (yield* handle.read('e'))?.projection.seen ?? []
       const suspended = yield* handle.suspended
       expect({ runs, settled: seen.some(({ tag }) => tag === 'Done') || suspended.length === 1 })
         .toEqual({ runs: 1, settled: true })
@@ -344,7 +344,7 @@ test('a timer read as due does not fire once its entity suspends before the fire
       yield* TestClock.adjust(10)
       yield* quiet
       expect(armed.now).toBe(false)
-      expect((yield* handle.read('e1'))?.seen.map((seen) => seen.tag)).toEqual(['Rang'])
+      expect((yield* handle.read('e1'))?.projection.seen.map((seen) => seen.tag)).toEqual(['Rang'])
       // The mailbox of `e2` holds the completion it died on, and no firing of its timer.
       expect(yield* queuedIn(sql, 'e2')).toBe(1)
       expect((yield* handle.inspect('e2'))?.mailbox.map(({ message }) => message._tag)).toEqual(['Done'])
@@ -391,13 +391,15 @@ test('an id, a request id or a time to keep a reply that is no such value is the
     yield* die
   })))
 
-test('a retry or a sweep that is no positive integer of milliseconds is the launcher’s defect', () =>
+test('a retry, a sweep or a look that is no positive integer of milliseconds is the launcher’s defect', () =>
   run(Effect.gen(function*() {
     const launched = Effect.scoped(launch({ retry: { millis: 0 } }))
     expect(yield* defect(launched)).toBe('the retry is 0 milliseconds, and it is a positive integer')
     const swept = Effect.scoped(launch({ sweep: { millis: 1.5 } }))
     expect(yield* defect(swept))
       .toBe(`the sweep is {"millis":1.5}, which is neither 'none' nor a positive integer of millis`)
+    const looked = Effect.scoped(launch({ look: { millis: 0 } }))
+    expect(yield* defect(looked)).toBe('the look is {"millis":0}, which is no positive integer of millis')
   })))
 
 /** A counter whose projection is its count times `factor`, indexed by what callers read of it. */
@@ -522,10 +524,10 @@ test('a message the program dies on fails its request alone, and the entity runs
       // The timer it holds still fires at its time, and a later message is accepted.
       yield* TestClock.adjust('10 millis')
       yield* quiet
-      expect((yield* handle.read('e'))?.seen.map(({ tag }) => tag)).toEqual(['Rang'])
+      expect((yield* handle.read('e'))?.projection.seen.map(({ tag }) => tag)).toEqual(['Rang'])
       expect(yield* handle.send('e', { _tag: 'Start', key: 'b', nonce: 'n' }, { requestId: 'n', keep }))
         .toEqual({ _tag: 'Accepted' })
-      expect((yield* handle.read('e'))?.applied).toEqual(['t', 'n'])
+      expect((yield* handle.read('e'))?.projection.applied).toEqual(['t', 'n'])
       yield* die
     }),
     TestClock.layer(),
@@ -576,7 +578,7 @@ test('a reply kept for no time is not stored, and its request sent again is appl
     expect(yield* handle.send('e', once, { requestId: 'r', keep: { millis: 0 } })).toEqual({ _tag: 'Accepted' })
     expect(yield* repliesKept(sql)).toBe(kept)
     expect(yield* handle.send('e', once, { requestId: 'r', keep: { millis: 0 } })).toEqual({ _tag: 'Accepted' })
-    expect((yield* handle.read('e'))?.applied).toEqual(['n', 'n'])
+    expect((yield* handle.read('e'))?.projection.applied).toEqual(['n', 'n'])
     yield* die
   })))
 
@@ -590,10 +592,10 @@ test('a request stepped after its reply’s time to keep is a new request, and i
       yield* handle.send('e', once, { requestId: 'r', keep })
       yield* TestClock.adjust(9)
       expect(yield* handle.send('e', once, { requestId: 'r', keep })).toEqual({ _tag: 'Accepted' })
-      expect((yield* handle.read('e'))?.applied).toEqual(['n'])
+      expect((yield* handle.read('e'))?.projection.applied).toEqual(['n'])
       yield* TestClock.adjust(1)
       expect(yield* handle.send('e', once, { requestId: 'r', keep })).toEqual({ _tag: 'Accepted' })
-      expect((yield* handle.read('e'))?.applied).toEqual(['n', 'n'])
+      expect((yield* handle.read('e'))?.projection.applied).toEqual(['n', 'n'])
       yield* die
     }),
     TestClock.layer(),
@@ -629,12 +631,12 @@ test('a request under a request id that has a reply is given that reply, whateve
     // Another message, and another sender, under the same request id.
     expect(yield* ledgers.send('l', { _tag: 'Add', n: 5 }, { requestId: 'r', sender: 'ann', keep })).toEqual(rejected)
     expect(yield* ledgers.send('l', { _tag: 'Add', n: 5 }, { requestId: 'r', sender: 'bob', keep })).toEqual(rejected)
-    expect(yield* ledgers.read('l')).toEqual({ entries: [] })
+    expect((yield* ledgers.read('l'))?.projection).toEqual({ entries: [] })
     expect(yield* ledgers.send('l', { _tag: 'Add', n: 2 }, { requestId: 's', sender: 'ann', keep }))
       .toEqual({ _tag: 'Accepted' })
     expect(yield* ledgers.send('l', { _tag: 'Add', n: 7 }, { requestId: 's', sender: 'bob', keep }))
       .toEqual({ _tag: 'Accepted' })
-    expect(yield* ledgers.read('l')).toEqual({ entries: [{ n: 2, by: 'ann' }] })
+    expect((yield* ledgers.read('l'))?.projection).toEqual({ entries: [{ n: 2, by: 'ann' }] })
     yield* Scope.close(scope, Exit.void)
   })))
 
@@ -646,6 +648,6 @@ test('a retry of the request that created an entity is answered Created, whateve
     expect(yield* tallies.create('a', { requestId: 'c', flags: { count: 1 } })).toEqual({ _tag: 'Created' })
     expect(yield* tallies.create('a', { requestId: 'c', flags: { count: 5 } })).toEqual({ _tag: 'Created' })
     expect(yield* tallies.create('a', { requestId: 'd', flags: { count: 1 } })).toEqual({ _tag: 'AlreadyExists' })
-    expect(yield* tallies.read('a')).toEqual({ count: 1 })
+    expect((yield* tallies.read('a'))?.projection).toEqual({ count: 1 })
     yield* Scope.close(scope, Exit.void)
   })))

@@ -70,8 +70,10 @@ const gigBefore = Effect.gen(function*() {
   yield* before.die
 })
 
-const statusOf = (read: Effect.Effect<{ status: string } | null>) => Effect.map(read, (found) => found?.status)
-const availableIn = (read: Effect.Effect<{ available: number } | null>) => Effect.map(read, (found) => found?.available)
+const statusOf = (read: Effect.Effect<{ projection: { status: string } } | null>) =>
+  Effect.map(read, (found) => found?.projection.status)
+const availableIn = (read: Effect.Effect<{ projection: { available: number } } | null>) =>
+  Effect.map(read, (found) => found?.projection.available)
 
 test('a hold the suspended inventory has no reply to is answered once an operator resumes the inventory', () =>
   run(Effect.gen(function*() {

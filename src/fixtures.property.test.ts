@@ -124,7 +124,8 @@ const ran = (program: Program<Any>, dialect: Dialect, { flags, creator, sends }:
     for (const [at, { message, sender }] of sends.entries()) {
       replies.push(yield* entities.send('a', message, { requestId: named(sends)[at]!, sender, keep: 'forever' }))
     }
-    return { replies, projection: yield* entities.read('a') }
+    const projection: unknown = (yield* entities.read('a'))?.projection
+    return { replies, projection }
   })).pipe(
     // The clock starts at the rehearsal's time and stays there, so no timer is due.
     Effect.provide(TestClock.layer()),

@@ -18,11 +18,19 @@ import type * as Machine from './machine.ts'
 import type { Program, Request, Types } from './program.ts'
 import { type Due, entitiesOf, type Examined, type Inspection, type Suspended } from './storage/entities.ts'
 import { heldOf } from './storage/held.ts'
-import { type Found, projectionsOf, type Query, type Reindexed } from './storage/projections.ts'
+import { type Found, projectionsOf, type Query, type Reading, type Reindexed } from './storage/projections.ts'
 
 export { type Suspended, type Suspension, type Waiting } from './storage/entities.ts'
 export { batch } from './storage/rows.ts'
-export { type After, type Comparison, type Criterion, type Found, type Query, type Reindexed } from './storage/projections.ts'
+export {
+  type After,
+  type Comparison,
+  type Criterion,
+  type Found,
+  type Query,
+  type Reading,
+  type Reindexed,
+} from './storage/projections.ts'
 export { createTables, type Dialect, dialectOf, migrate, tablesMade, transaction } from './storage/tables.ts'
 
 export interface Storage<T extends Types> {
@@ -89,8 +97,16 @@ export interface Storage<T extends Types> {
   readonly indexed: Effect.Effect<void>
   /** The entities of the program whose indexes match, with what callers read of them (decision 0032). */
   readonly query: (query: Query<T>) => Effect.Effect<ReadonlyArray<Found<T>>>
-  /** `Handle.read`, as the storage keeps it: the projection of the entity's row, or null for none (decision 0121). */
-  readonly projected: (id: string) => Effect.Effect<T['projection'] | null>
+  /**
+   * `Handle.read`, as the storage keeps it: the projection of the entity's row with its step, or null for none
+   * (decision 0121).
+   */
+  readonly projected: (id: string) => Effect.Effect<Reading<T> | null>
+  /**
+   * The step of the projection of each entity of `ids` that has a row, as `projected` gives it, in one statement:
+   * what the readings that wait are compared with. The caller gives at most `batch` ids.
+   */
+  readonly steps: (ids: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<Readonly<{ id: string; step: number }>>>
   /**
    * `Handle.reindex`, as the storage keeps it. Each row is its own write, so a crash leaves the rest to the next
    * run. It gives how many were written, and the entities whose row the program could not compute, which keep

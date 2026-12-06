@@ -55,6 +55,9 @@ so.
   finite, and one the program does not declare is a defect.
 - **Lock.** What a step's transaction takes of its entity first: an advisory lock of the transaction on PostgreSQL,
   and the one writer on SQLite. The process holds no lock of an entity of its own.
+- **Look.** What a runtime does while a reading waits, at the interval `launch`'s `look` gives: it reads the steps
+  of the entities waited for, and ends the wait of each reading whose entity another runtime stepped. A step of the
+  same runtime ends a wait as it commits, with no look.
 - **Machine.** The runtime's semantics as a pure state machine, in [`src/machine.ts`](../src/machine.ts): from an event
   to the next machine and the rows it writes. `rehearse` runs it, and the runtime interprets it.
 - **Mailbox.** The entity's stored queue of internal messages, in order. A message is received and handled in the
@@ -85,10 +88,13 @@ so.
   `Recorded`, `BeforeCommit` and `AfterCommit`.
 - **Program.** Everything declared in `program(schemas)(…)`: `name`, `keys`, `children`, `init`, `update`,
   `onEvent`, `work`, `operations`, `project`, `indexes` and `migrations`.
-- **Projection, read model.** `project(state)`: what a caller reads of an entity, with the actions it allows, as
-  JSON, a time as its milliseconds. Stored as a row with the value of each index, which `read` and a query read. The
-  read model answers what the program's application reads to act; any other question over the entities is a
-  *report*.
+- **Projection, read model.** `project(state)`: what a caller reads of an entity, with the actions it allows, as JSON,
+  a time as its milliseconds. Stored as a row with the value of each index, which `read` and a query read. The row
+  bears the `step` of the last step that changed the projection. The read model answers what the program's application
+  reads to act; any other question over the entities is a *report*.
+- **Reading, a reading that waits.** What `read` gives of an entity, of the type `Reading`: its projection, and the `step` of the last
+  step that changed it. `read(id, { after })` waits until the entity's step is past `after`, the step of a reading
+  before, so a caller follows an entity with no call while its projection stands.
 - **Reference, `reference`.** A program's name with its types, and none of its code, which `send` and `create`
   name a receiver by. `reference<typeof p>(name)` makes one, and the compiler checks the name against `p`'s.
 - **Raised event.** What a child's `update` tells its parent with `raise(event)(state)`, handled by the parent's
@@ -121,7 +127,7 @@ so.
 - **Step.** `update` applied to one message: the next state, checked, and stored in one transaction that locks the
   entity, with the message, its reply, the work that changed, the row a query reads, and the row of the outbox
   where the program is deployed with it. An entity's count of steps after a write is the `step` of its row of the
-  outbox.
+  outbox, and the `step` of a reading of the projection that write left.
 - **Suspended.** An entity after a defect in its own work: on an internal message, in an operation, or at its
   activation. Its state stays, the message stays unhandled, its timers are disarmed, and nothing is handled until an
   operator resumes it. Its operations run to their end, and their completions wait behind the message. A caller

@@ -65,9 +65,19 @@ export type After<T extends Types> = Readonly<{ id: string; indexes: Readonly<Re
  */
 export type Found<T extends Types> = Readonly<{
   id: string
+  /** The step of the projection, as `Reading` gives it: what a reading of the entity that waits is given as `after`. */
+  step: number
   projection: T['projection']
   indexes: Readonly<Record<T['index'], Scalar>>
 }>
+
+/**
+ * An entity as `Handle.read` gives it: what callers read of it, and the step that left it. `step` is the entity's
+ * count of writes after the last step that changed the projection, its creation the first, which is the `step` of
+ * that step's row of the outbox. So of two readings of one entity, the one of the higher step is the later, and a
+ * reading that waits is given the step of the one before as `after`.
+ */
+export type Reading<T extends Types> = Readonly<{ step: number; projection: T['projection'] }>
 
 /**
  * What a `reindex` did: how many rows it wrote, and the entities whose row it could not compute, each with the
@@ -110,20 +120,30 @@ const indexesText = (indexes: Machine.Shown['indexes']) =>
     ).join(',')
   }}`
 
-/** The row of the read model the machine computed of a state, written over the entity's (decision 0032). */
-export const rowOf = <T extends Types>({ name, version, upsert }: Held<T>) => (id: string, shown: Machine.Shown) =>
-  upsert('effecttea_projections', ['name', 'id'], {
-    name,
-    id,
-    projection: JSON.stringify(shown.projection),
-    indexes: indexesText(shown.indexes),
-    version,
-  })
+/**
+ * The row of the read model the machine computed of a state, written over the entity's (decision 0032). `published`
+ * says whether the step changed the projection. The row then takes as its `step` the entity's `steps`, which the
+ * step counted before this, as the step's row of the outbox does. A row whose projection the step left keeps the
+ * `step` it had, so that a reading that waits is not told of a step that changed nothing a caller reads.
+ */
+export const rowOf =
+  <T extends Types>({ sql, name, version }: Held<T>) => (id: string, shown: Machine.Shown, published: boolean) =>
+    sql`
+      INSERT INTO effecttea_projections (name, id, projection, indexes, version, step)
+      SELECT name, id, CAST(${JSON.stringify(shown.projection)} AS TEXT), CAST(${
+      indexesText(shown.indexes)
+    } AS TEXT), CAST(${version} AS INTEGER), steps
+      FROM effecttea_entities WHERE name = ${name} AND id = ${id}
+      ON CONFLICT (name, id)
+      DO UPDATE SET projection = excluded.projection, indexes = excluded.indexes, version = excluded.version${
+      sql.literal(published ? ', step = excluded.step' : '')
+    }
+    `
 
 /** The part of the storage of one program that reads and writes its read model. */
 export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
   Storage<T>,
-  'indexed' | 'query' | 'projected' | 'reindex'
+  'indexed' | 'query' | 'projected' | 'steps' | 'reindex'
 > => {
   const { program, sql, name, version, dialect, rows, up, snapshot, lockingTheCondition } = held
   const { state, projection } = held.codecs
@@ -307,7 +327,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
       const read = parts(after, order)
       const page = (clause: Statement.Fragment, by: Statement.Fragment, left: number) =>
         rows('effecttea_projections', Rows.projection)(sql`
-          SELECT id, projection, indexes, version FROM effecttea_projections
+          SELECT id, projection, indexes, version, step FROM effecttea_projections
           WHERE ${sql.and([...clauses, clause])} ORDER BY ${by} LIMIT ${left}
         `)
       // The parts are read from one snapshot, so that a step between two of them moves no row into the page twice
@@ -323,6 +343,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
       // A row the version before wrote is read through its migrations; `reindex` is what writes it again.
       return found.map((held): Found<T> => ({
         id: held.id,
+        step: held.step,
         projection: projection.read(held.projection, up('projection', held.version)),
         indexes: storedIndexes(held.indexes),
       }))
@@ -342,11 +363,19 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
   const projected = (id: string) =>
     Effect.gen(function*() {
       const found = yield* rows('effecttea_projections', Rows.projection)(
-        sql`SELECT id, projection, indexes, version FROM effecttea_projections WHERE name = ${name} AND id = ${id}`,
+        sql`SELECT id, projection, indexes, version, step FROM effecttea_projections
+            WHERE name = ${name} AND id = ${id}`,
       )
       const held = found[0]
-      return held === undefined ? null : projection.read(held.projection, up('projection', held.version))
+      return held === undefined
+        ? null
+        : { step: held.step, projection: projection.read(held.projection, up('projection', held.version)) }
     }).pipe(Effect.orDie)
+
+  const steps = (ids: ReadonlyArray<string>) =>
+    rows('effecttea_projections', Rows.step)(
+      sql`SELECT id, step FROM effecttea_projections WHERE name = ${name} AND ${sql.in('id', ids)}`,
+    ).pipe(Effect.orDie)
 
   const reindex = Effect.gen(function*() {
     let cursor = ''
@@ -383,12 +412,13 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
         // The row is written only if the state it was computed from is still the one stored, in one statement
         // (decision 0070). A step that committed since wrote its own row, which this would replace with a
         // projection the entity has moved past. The entity's row is locked, so that on a pool the guard is read
-        // again on the state a step committed while the statement waited (decision 0284).
+        // again on the state a step committed while the statement waited (decision 0284). A row written again keeps
+        // its `step`, since no step of the entity changed what callers read: the program deployed did.
         const rewritten = yield* rows('effecttea_projections', Rows.id)(sql`
-          INSERT INTO effecttea_projections (name, id, projection, indexes, version)
+          INSERT INTO effecttea_projections (name, id, projection, indexes, version, step)
           SELECT name, id, CAST(${JSON.stringify(shown.projection)} AS TEXT), CAST(${
           indexesText(shown.indexes)
-        } AS TEXT), CAST(${version} AS INTEGER)
+        } AS TEXT), CAST(${version} AS INTEGER), steps
           FROM effecttea_entities WHERE name = ${name} AND id = ${held.id} AND state = ${held.state}
             AND version = ${held.version} ${lockingTheCondition}
           ON CONFLICT (name, id)
@@ -400,5 +430,5 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
     }
   }).pipe(Effect.orDie)
 
-  return { indexed, query, projected, reindex }
+  return { indexed, query, projected, steps, reindex }
 }

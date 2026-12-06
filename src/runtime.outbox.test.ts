@@ -10,39 +10,10 @@ import * as SchemaTransformation from 'effect/SchemaTransformation'
 import * as Scope from 'effect/Scope'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
-import { type Migration, noWork, program, reject } from './program.ts'
 import { launch } from './runtime.ts'
+import { first, note } from './runtime.test_note.ts'
 import { clientOf, dialects, quietly } from './runtime.test_shared.ts'
 import { onEach } from './storage.test_databases.ts'
-
-const Inbound = Schema.TaggedUnion({ Set: { value: Schema.String }, Touch: {}, Refuse: {} })
-
-/**
- * A note whose projection is its last value, as `project` shows it. `Touch` changes the state and leaves the
- * projection, and `Refuse` is rejected.
- */
-const note = (project: (last: string) => string, migrations: ReadonlyArray<Migration> = []) =>
-  program({
-    state: Schema.Struct({ last: Schema.String, touched: Schema.Int }),
-    flags: Schema.Null,
-    inbound: Inbound,
-    projection: Schema.String,
-  })({
-    name: 'Note',
-    keys: [],
-    init: () => ({ last: 'a', touched: 0 }),
-    update: (message) => (state) => {
-      if (message._tag === 'Refuse') return reject
-      if (message._tag === 'Touch') return { ...state, touched: state.touched + 1 }
-      return { ...state, last: message.value }
-    },
-    work: () => noWork,
-    operations: {},
-    project: ({ last }) => project(last),
-    migrations,
-  })
-
-const first = note((last) => last)
 
 const keep = 'forever' as const
 
@@ -104,6 +75,8 @@ test('a creation and each step that changes the projection write one row, in the
       ['n', 2, 'Inbound', { _tag: 'Set', value: 'b' }, 'b', 1],
       ['n', 6, 'Inbound', { _tag: 'Set', value: 'c' }, 'c', 1],
     ])
+    // A reading bears the step of the last row, so a reader of the outbox and a caller of `read` order alike.
+    expect(yield* notes.read('n')).toEqual({ step: 6, projection: 'c' })
     const times = yield* sql<{ written_at: number }>`SELECT written_at FROM effecttea_outbox ORDER BY step`
     const written = times.map(({ written_at }) => Number(written_at))
     expect(written.every((at, index) => at >= before && at >= (written[index - 1] ?? before))).toBe(true)
@@ -124,13 +97,16 @@ test('a deploy and a reindex write no row, and a step of a later version writes 
     const later = yield* launch()
     const second = yield* later.deploy(note((last) => last.toUpperCase(), [{}]), { outbox: true })
     expect((yield* second.reindex).written).toBe(1)
-    expect(yield* second.read('n')).toBe('A')
+    // The row written again keeps its step, since no step of the entity changed it.
+    expect(yield* second.read('n')).toEqual({ step: 1, projection: 'A' })
     expect(yield* outbox).toEqual(written)
     // A step compares the projections the program deployed computes before and after it.
     yield* second.send('n', { _tag: 'Touch' }, { requestId: 'r1', keep })
+    expect(yield* second.read('n')).toEqual({ step: 1, projection: 'A' })
     yield* second.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'r2', keep })
     yield* later.settled
     expect((yield* outbox).slice(1)).toEqual([['n', 3, 'Inbound', { _tag: 'Set', value: 'b' }, 'B', 2]])
+    expect(yield* second.read('n')).toEqual({ step: 3, projection: 'B' })
   })))
 
 test('a program deployed without the outbox writes no row, beside one deployed with it', () =>

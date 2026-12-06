@@ -55,7 +55,7 @@ test('a query finds the orders nobody paid, and leaves out the one that was', ()
     }
     yield* orders.send('o-2', { _tag: 'PayRequested', payment: 'card-1' }, { requestId: 'p-2', sender: ada, keep: 'forever' })
     yield* runtime.settled
-    expect(yield* orders.read('o-2')).toMatchObject({ status: 'Paid', deadline: null })
+    expect((yield* orders.read('o-2'))?.projection).toMatchObject({ status: 'Paid', deadline: null })
 
     // Every order is created with half an hour to pay: the ones still awaiting it are the ones to chase.
     const now = DateTime.toEpochMillis(yield* DateTime.now)

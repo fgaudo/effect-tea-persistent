@@ -28,5 +28,6 @@ test('a seat confirmed in time is confirmed once', () =>
     const confirm = { requestId: 'confirm-1', keep: { millis: 86_400_000 } }
     expect(yield* holds.send('seat-12', { _tag: 'Confirm' }, confirm)).toEqual({ _tag: 'Accepted' })
     expect(yield* holds.send('seat-12', { _tag: 'Confirm' }, confirm)).toEqual({ _tag: 'Accepted' })
-    expect(yield* holds.read('seat-12')).toEqual({ status: 'Confirmed' })
+    // A reading gives the projection, and the step that left it: the creation was the first, and `Confirm` the second.
+    expect(yield* holds.read('seat-12')).toEqual({ step: 2, projection: { status: 'Confirmed' } })
   })).pipe(Effect.provide(SqliteClient.layer({ filename: ':memory:' })))))

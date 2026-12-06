@@ -50,8 +50,9 @@ every try. Once the state moves on, its timer is gone, and nothing has to cancel
 an **incarnation**, a number that never goes back. The answer of a charge carries the incarnation of its run, and the
 runtime drops an answer whose run is no longer the current one.
 
-Callers read a **projection**, data made from the state, such as `{ status: 'Paid' }`. A query across entities reads
-the projection too. The **outbox** publishes it for other systems: a program deployed with it gets a row in one
+Callers read a **projection**, data made from the state, such as `{ status: 'Paid' }`. A caller that follows an entity
+waits for the reading past the one it holds, and makes no call while the projection stands. A query across entities
+reads the projection too. The **outbox** publishes it for other systems: a program deployed with it gets a row in one
 table each time its projection changes, which another system reads with its own SQL.
 
 ```mermaid
@@ -159,7 +160,8 @@ test('a seat confirmed in time is confirmed once', () =>
     const confirm = { requestId: 'confirm-1', keep: { millis: 86_400_000 } }
     expect(yield* holds.send('seat-12', { _tag: 'Confirm' }, confirm)).toEqual({ _tag: 'Accepted' })
     expect(yield* holds.send('seat-12', { _tag: 'Confirm' }, confirm)).toEqual({ _tag: 'Accepted' })
-    expect(yield* holds.read('seat-12')).toEqual({ status: 'Confirmed' })
+    // A reading gives the projection, and the step that left it: the creation was the first, and `Confirm` the second.
+    expect(yield* holds.read('seat-12')).toEqual({ step: 2, projection: { status: 'Confirmed' } })
   })).pipe(Effect.provide(SqliteClient.layer({ filename: ':memory:' })))))
 ```
 

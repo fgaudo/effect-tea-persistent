@@ -139,7 +139,7 @@ const onRuntime = Effect.gen(function*() {
         yield* quiet
       }),
     read: Effect.flatMap(Effect.suspend(() => launched().read(id)), (state) =>
-      state === null ? Effect.die(new Error(`${id} is not stored`)) : Effect.succeed(state)),
+      state === null ? Effect.die(new Error(`${id} is not stored`)) : Effect.succeed(state.projection)),
     suspended: Effect.suspend(() =>
       Effect.map(storage(toy(version), sql).suspended, (listed) => listed.some((entity) => entity.id === id))
     ),

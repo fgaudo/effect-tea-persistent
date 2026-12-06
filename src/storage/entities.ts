@@ -303,7 +303,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
           WHERE name = ${name} AND id = ${id}
         `
       }
-      if (written.shown !== null) yield* row(id, written.shown)
+      if (written.shown !== null) yield* row(id, written.shown, written.published !== null)
       for (const held of written.keys) {
         yield* upsert('effecttea_entity_keys', ['name', 'id', 'key', 'parameter'], {
           name,

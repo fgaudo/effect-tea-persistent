@@ -197,7 +197,9 @@ const tables = Effect.gen(function*() {
     )
   `
   // What callers read of each entity, and the values of the program's indexes on it: the read model of a
-  // query across entities, written in the step's transaction (decision 0032).
+  // query across entities, written in the step's transaction (decision 0032). `step` is the entity's `steps` after
+  // the last step that changed the projection, its creation the first: the `step` of that step's row of the outbox,
+  // which orders two readings of the entity.
   yield* sql`
     CREATE TABLE effecttea_projections (
       name ${text} NOT NULL,
@@ -205,6 +207,7 @@ const tables = Effect.gen(function*() {
       projection ${text} NOT NULL,
       indexes ${text} NOT NULL,
       version ${integer} NOT NULL,
+      step ${integer} NOT NULL,
       PRIMARY KEY (name, id)
     )
   `

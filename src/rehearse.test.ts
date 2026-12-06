@@ -8,6 +8,7 @@ import * as DateTime from 'effect/DateTime'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
+import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import * as Scheduler from 'effect/Scheduler'
 import * as Schema from 'effect/Schema'
@@ -969,7 +970,7 @@ describe("a world's handle", () => {
           .toEqual({ _tag: 'AlreadyExists' })
         const closing = { requestId: 'close-1', keep: { millis: 1_000 }, sender: organizer }
         expect(yield* seats.send('concert-1', close, closing)).toEqual(accepted)
-        expect(yield* seats.read('concert-1')).toEqual({ open: false, available: 4, canClose: false })
+        expect((yield* seats.read('concert-1'))?.projection).toEqual({ open: false, available: 4, canClose: false })
         expect(yield* seats.send('concert-1', close, closing)).toEqual(accepted)
         // The reply is kept for a second of the world's time, and the request is a new one after it.
         yield* world.advance('1001 millis')
@@ -1051,11 +1052,31 @@ describe("a world's handle", () => {
         }
         yield* world.create(booking, 'booking-1', { customer: 'ada', event: 'concert-1', seats: 2 })
         const bookings = yield* world.handle(booking)
-        expect((yield* bookings.read('booking-1'))?.canCancel).toBe(true)
+        expect((yield* bookings.read('booking-1'))?.projection.canCancel).toBe(true)
         yield* world.deploy(tacit)
         // A deploy writes no projection again, and a reindex writes it by the version the world runs.
         yield* bookings.reindex
-        expect((yield* bookings.read('booking-1'))?.canCancel).toBe(false)
+        expect((yield* bookings.read('booking-1'))?.projection.canCancel).toBe(false)
+      }),
+    )))
+
+  // A reading that waits is no act, so it holds no act's lock while the act it waits for runs.
+  test('answers a reading that waits by the act that changes the projection, and the death of the process interrupts one', () =>
+    Effect.runPromise(rehearse.together(
+      at,
+      Effect.fnUntraced(function*(world) {
+        const seats = yield* world.handle(inventory)
+        const made = yield* Effect.forkChild(seats.read('concert-1', { after: 0 }))
+        yield* world.create(inventory, 'concert-1', { capacity: 4 })
+        expect(yield* Fiber.join(made)).toEqual({ step: 1, projection: { open: true, available: 4, canClose: true } })
+        const closed = yield* Effect.forkChild(seats.read('concert-1', { after: 1 }))
+        yield* seats.send('concert-1', close, { requestId: 'close-1', keep: 'forever', sender: organizer })
+        expect((yield* Fiber.join(closed))?.projection).toEqual({ open: false, available: 4, canClose: false })
+        const waiting = yield* Effect.forkChild(seats.read('concert-1', { after: 2 }))
+        yield* Effect.yieldNow
+        yield* world.restart
+        const exit = yield* Fiber.await(waiting)
+        expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
       }),
     )))
 })

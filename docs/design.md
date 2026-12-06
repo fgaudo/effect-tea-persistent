@@ -20,7 +20,9 @@ holds at each point where the process may die. The words it uses are defined in 
 - **An incarnation** numbers each run of the work under a key. The runtime drops an answer of a run that is no
   longer the current one.
 - **Callers read the projection**, JSON made from the state. A query across entities reads its indexes, and a
-  program deployed with the outbox writes a row of the outbox at each step that changes the projection.
+  program deployed with the outbox writes a row of the outbox at each step that changes the projection. A caller
+  that follows an entity asks for the reading past the step it last read, and is answered once the projection
+  changes.
 - **A defect in the entity's own work suspends the entity**, with its state and its message kept, until an
   operator resumes it with a fix. A defect on a caller's message fails that request alone.
 - **Nothing is replayed.** After a crash the runtime reads the state back and starts the work `work` derives from
@@ -504,7 +506,8 @@ After each message the runtime stores, in one transaction that locks the entity 
   incarnation the entity drew;
 - the reply to an inbound message, where its `keep` is not 0;
 - and, when the state changed, the row a query reads: the projection, and the value of each index on it
-  ([decision 0032](decisions/archive/0032-a-projection-is-a-row.md));
+  ([decision 0032](decisions/archive/0032-a-projection-is-a-row.md)), with the `step` of the last step that changed
+  the projection, which [a reading](#reading) bears;
 - and, when the projection changed and the program is deployed with the outbox, the row of the outbox that other
   systems learn from (see [publishing](#publishing-what-happened)).
 
@@ -794,14 +797,53 @@ An index that gives anything but null, a string, a boolean or a finite number is
 suspends the entity: `(projection) => projection.tags[0]` is typed a string, and gives `undefined` for a projection
 with no tag ([decision 0206](decisions/0206-an-index-that-is-no-scalar-is-the-programs-defect.md)).
 
-`read` gives the same row for one entity, and never calls `project`. It takes no sender, so the boundary alone
-decides who may read a projection
+`read` gives the same row for one entity, the projection with its `step`, and never calls `project`. It takes no
+sender, so the boundary alone decides who may read a projection
 ([decision 0124](decisions/archive/0124-the-boundary-authenticates-and-update-authorizes.md)). A new `project` that dies on a stored state
 is then no reader's defect. The entity suspends at its activation or its next step, as on any defect of the
 program, and a reader meanwhile gets the projection its last event wrote. After a deploy that changes `project`,
 `read` and `query` both give the rows as they are, until a step or `reindex` writes them again. A row is read
 through the projection's migrations and schema, and one of them that dies on it gives the defect to whoever reads
 the row, `read` or `query` ([decision 0121](decisions/archive/0121-a-read-answers-from-the-row-of-the-read-model.md)).
+
+A reading's `step` orders the readings of one entity. It is the entity's count of writes after the last step that
+changed the projection, its creation the first, which is the `step` of that step's row of the
+[outbox](#publishing-what-happened). So of two readings of an entity, the one of the higher step is the later,
+whatever order they arrive in. A caller of `read` and a reader of the outbox number a change alike, and a row a
+query finds bears its step too. A step that leaves the projection leaves the step, though it writes the entity: one
+that changes the state alone does, and one that stores the reply of a rejection. `reindex` leaves the step too, and
+so does a step that changes the state alone under a new `project`. So a deploy that changes `project` changes what
+a reading gives under one step, as it changes a row and writes no row of the outbox. No step of the entity changed
+what callers read: the program deployed did.
+
+`read(id, { after })` is a reading that waits. It takes the step of a reading before, and is answered once the
+entity's step is past it, with the reading that stands then, which is never null. Without `after` it is answered at
+once. An `after` of 0, the step of no entity, waits for the entity's creation. So a caller that follows an entity
+reads it once, and then asks each time for the reading past the one before. It makes no call while the projection
+stands. It misses no change between two calls, since the step it gives says what it has seen, so a caller cut off
+asks again with the same `after`. A reading gives the projection that stands, and not each one the entity passed
+through, which the outbox holds. The screen of [`examples/seat`](../examples/seat) follows a hold so, over HTTP.
+
+- The wait has no time limit. The caller's interruption ends it, as `Effect.timeout` does, and as a server does for
+  a request whose connection closed. The runtime keeps nothing of a reading that was interrupted.
+- The closing of the scope the runtime was launched in interrupts every reading that waits, and every one begun
+  after it, since no step of the runtime would answer it.
+- An `after` that is no non-negative integer is the caller's defect. So is a reading that waits within a
+  transaction of the runtime's client. It would hold the caller's connection while it waits, and on SQLite the one
+  writer, which the step it waits for needs. A reading that waits for nothing is allowed there.
+- A step of the same runtime ends the wait as it commits. A step of another runtime on the database ends it at the
+  next look, and so does a step of the same runtime whose commit the database gave as failed. While a reading waits, a runtime reads the steps of the entities waited for, every `look` of `launch`,
+  given as `{ millis }`, 1 000 by default. A `look` that is no positive integer of milliseconds is the launcher's
+  defect. A look is plain SQL, alike on both dialects. A notice between processes would be a `LISTEN` of one
+  driver on PostgreSQL and a version of the file on SQLite, and each is a premise the look does not need.
+
+A wait costs its caller's fiber, and an entry in the process's memory. It holds no connection, no transaction and
+no lock, so readings wait in any number beside a pool of a few connections. A reading reads its row once as it
+begins, and once more each time a step changes its entity's projection. A step looks its entity up
+in memory once after its commit, where it changed the projection, and pays nothing for the readings of other
+entities. While any reading waits, each look costs one statement for every 256 entities waited for, which reads
+their steps by the primary key. While none waits, the runtime reads nothing and sleeps on nothing. The runtime
+bounds neither how many readings wait nor for how long. Both are the boundary's, as the connections it accepts are.
 
 `query` takes the criteria that hold, an index to order by and a limit, and gives the ids found with their
 projections, at most `limit` of them. The limit is required: a reading that holds a program's whole read model in
@@ -960,8 +1002,9 @@ runtime's step, with one time, one database and one process for all of them:
   handle runs against the world unchanged. Each call is an act of the test at the world's time, and is answered as
   the runtime answers it: a send to a suspended entity is answered `Suspended`, and a reply is kept for its `keep`
   of the world's time. A call reaches the version the world runs when it is made, so a handle taken before a deploy
-  reaches the new version. A handle of another program under a name the world runs fails the test, as a creation
-  does;
+  reaches the new version. A `read` that waits is no act. A test forks it, the act that changes the projection
+  answers it, and a restart or a deploy interrupts it. A handle of another program under a name the world runs
+  fails the test, as a creation does;
 - `run(pending)` runs the operation's runner, with `Entities` provided by the world and the other services by the
   scenario, and completes the operation with its message, as `answer` does. A run asks for every service of its
   program's runners, since a key may hold any of the program's operations. A test provides a service it does not
@@ -1094,17 +1137,18 @@ is written once. A launch on a client of any other dialect is the launcher's def
 - The tests of the storage run on both, PostgreSQL on PGlite, and the tests of the runtime whose steps write what the
   dialects write otherwise run on both too. The CI runs them on a server of PostgreSQL with a pool as well, with the
   tests only a server runs: two steps of one entity, two creations of one entity, a deadlock, the overlaps of a
-  receiver's step and its asker's, the levels of a page, a role whose `search_path` is set by `ALTER ROLE`, and two
-  runs of `createTables` at once.
+  receiver's step and its asker's, the levels of a page, a role whose `search_path` is set by `ALTER ROLE`, two
+  runs of `createTables` at once, and more readings that wait than the pool has connections.
 
 ### Deployments
 
-A deployment's waker, its sweep and its operations run in the scope the runtime was launched in, and stop when
-that scope closes. A deploy registers the program and starts its waker and its sweep, and then restarts the
-entities a crash interrupted. So a deploy whose caller gives up still leaves the program whole, and an entity it
-did not reach waits for its next transaction, or for the deploy of a later process. A restart that fails in the database is tried again after the
-`retry`, as every transaction of the runtime's own is. A process deploys a name once: a new version, a fix included, is deployed by
-a new process ([decision 0075](decisions/archive/0075-a-name-is-deployed-once-in-a-process.md)).
+A deployment's waker, its sweep, its look and its operations run in the scope the runtime was launched in, and stop
+when that scope closes. A reading that waits runs on its caller's fiber, which the closing interrupts. A deploy
+registers the program and starts its waker and its sweep, and then restarts the entities a crash interrupted. So a
+deploy whose caller gives up still leaves the program whole, and an entity it did not reach waits for its next
+transaction, or for the deploy of a later process. A restart that fails in the database is tried again after the
+`retry`, as every transaction of the runtime's own is. A process deploys a name once: a new version, a fix included,
+is deployed by a new process ([decision 0075](decisions/archive/0075-a-name-is-deployed-once-in-a-process.md)).
 
 ### The public surface
 
@@ -1245,6 +1289,14 @@ The process's bookkeeping, the fibers of the operations that run and the entitie
 changed in one synchronous step and never across a yield. A sender's wait takes the process's signal of a
 resumption before it sends, so that a resumption between the answer `Suspended` and the wait ends the wait.
 
+A reading that waits enlists its signal in the process, by entity, before it reads its row. A step that commits
+between the reading and the wait then finds the signal, and ends the wait. One `Effect.acquireUseRelease` enlists
+and delists the signal, so a reading interrupted at any point leaves nothing. A step tells the readings of its
+entity after its commit, where one of its events changed the projection, and they read again. The fiber that looks
+for another runtime's steps waits on a latch, which the first reading to wait opens and the last to end closes. A
+look that fails in the database wakes nothing, and the next one reads again
+([`src/runtime.read.test.ts`](../src/runtime.read.test.ts)).
+
 The waker sleeps by `Effect.sleep` until the earliest time stored, or until a step arms an earlier timer. It then
 reads the wall clock and the due timers again, so a wall clock set back fires no timer early. While it reads and
 fires, every timer a step arms wakes it again. On a pool a step of another entity may commit its timer after the
@@ -1270,7 +1322,9 @@ restart kills the process and launches it again on the same database.
 the machine ends from what the killed process stored. The launch's `probe` is the test's hook, and runs at three
 points of an event's transaction: `Recorded`, `BeforeCommit` and `AfterCommit`.
 [`src/runtime.processes.test.ts`](../src/runtime.processes.test.ts) runs two runtimes on one file, and checks that
-they lose no step. [`src/runtime.pool.test.ts`](../src/runtime.pool.test.ts) holds the tests only a server runs, and
+they lose no step. [`src/runtime.read.test.ts`](../src/runtime.read.test.ts) holds the readings that wait, with two
+runtimes on one client for the look. [`src/runtime.pool.test.ts`](../src/runtime.pool.test.ts) holds the tests only a
+server runs, and
 [`src/runtime.talk.test.ts`](../src/runtime.talk.test.ts) runs the booking and the inventory of `src/fixtures/`,
 which talk. A test waits for `settled`, which ends once no operation runs in the process and no stored timer is due.
 

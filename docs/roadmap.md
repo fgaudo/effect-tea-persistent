@@ -13,14 +13,6 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-14. **A reading that waits for a change.** (Fable 5.2 · high) It depends on step 7. `read` gives the projection
-    alone, and no call waits for the next one. So the screen of `examples/seat` reads every second, and shows a
-    timer's firing up to a second late. Nothing orders two readings either, so the screen stops reading while a
-    message is under way. The entity's `step`, which a row of the outbox already holds, would order them. The step
-    decides how a caller waits for a projection past the step it last read, on SQLite and on a pool of PostgreSQL,
-    and what wakes the wait where another process stepped the entity. It is done when a test over HTTP sees the
-    screen make no request while the projection stands, and `docs/design.md` says what a wait costs.
-
 9. **The documents, from what exists.** (Opus 5.5 · medium) `docs/design.md` is written again, under 600 lines:
    the contract first, then how the runtime keeps it. The guide, the README, the glossary
    and `CONTRIBUTING.md` lose what went. The README says the library is the server half of effect-tea, and compares
@@ -40,6 +32,9 @@ come first, since no feature is built while more than ten bugs are open.
      the request, the first reply and `keep` under Messages, a defect on an inbound message under Defects, U+0000
      under The tables, and the kinds of a migration under Schemas that change. The design written again keeps each
      rule with its reason, and no longer names the review.
+   - Step 14 gave `read` a `step` and a reading that waits, `read(id, { after })`, and `launch` a `look`. Its rules
+     are under Reading of `docs/design.md`, with what a wait costs, and the design written again keeps them. The
+     notes 0063, 0142 and 0163 are of a wait the restart took out, and say nothing of this one.
    - The table "Where it departs from effect-tea" compares with effect-tea 0.7, and the repository pins 0.12 since
      2026-12-06. The library now keeps a parent's children, declared by `child`, `childWhen` and `childById`, and
      `external` is apart from `update`. The table is written again from the guide of the pinned version, in
@@ -72,16 +67,18 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Later
 
-- **Several machines, on Effect Cluster and PostgreSQL.** (Fable 5.2 · high) It depends on the release, and it is
-  why Cluster was asked for. Cluster assigns the shards, and a shard's runner runs the operations of the shard's
-  entities and fires their timers. The step's own transaction is the fence, so the step waits for no change of
-  Cluster. Nothing of the library's is persisted in Cluster, and no statement of the library reads Cluster's
-  tables. The step decides three things: how an operation that acts at most once is claimed, which version of a
-  program steps a row during a rolling deploy, and whether a request is routed to the shard's runner or stepped
-  where it arrives. A planned stop comes back with it. It begins from [`cluster.md`](cluster.md) and decision 0162.
-  It is done when two runners on two connections of the CI's server pass the histories of step 3, with a runner
-  killed and a shard moved during them. Of the review's six rules the runtime of one machine keeps the first, the
-  third for a request, and the fourth. It breaks the second where the storage does, and in no place of its own.
+- **Several machines, on Effect Cluster and PostgreSQL.** (Fable 5.2 · high) It depends on the release, and it is why
+  Cluster was asked for. Cluster assigns the shards, and a shard's runner runs the operations of the shard's entities
+  and fires their timers. The step's own transaction is the fence, so the step waits for no change of Cluster. Nothing
+  of the library's is persisted in Cluster, and no statement of the library reads Cluster's tables. The step decides
+  three things: how an operation that acts at most once is claimed, which version of a program steps a row during a
+  rolling deploy, and whether a request is routed to the shard's runner or stepped where it arrives. A planned stop
+  comes back with it. It begins from [`cluster.md`](cluster.md) and decision 0162. It is done when two runners on two
+  connections of the CI's server pass the histories of step 3, with a runner killed and a shard moved during them. A
+  reading that waits learns of another runtime's step by a look at an interval, `looking` of `src/runtime.ts`. On
+  several machines most steps are another runner's, so the step decides whether a `LISTEN` of PostgreSQL ends the
+  waits in place of the look. Of the review's six rules the runtime of one machine keeps the first, the third for a
+  request, and the fourth. It breaks the second where the storage does, and in no place of its own.
 - **Several databases.** It is not planned, and no step builds it until an application needs it. It stays possible
   while a step's transaction writes its own entity's rows alone, the second rule of the review's section Where it
   must be able to go.

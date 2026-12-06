@@ -20,7 +20,9 @@ export const boundary = HttpApiBuilder.group(
   Effect.fnUntraced(function*(handlers) {
     const holds = yield* Holds
     return handlers.handleAll({
-      read: ({ params }) => holds.read(params.id),
+      // A reading that waits ends when its caller leaves, since the server interrupts the request of a closed
+      // connection.
+      read: ({ params, query }) => holds.read(params.id, query),
       // The runtime's answer is the contract's, tag for tag, so the boundary maps nothing.
       send: ({ params, payload }) =>
         holds.send(params.id, payload.message, { requestId: payload.requestId, keep }),

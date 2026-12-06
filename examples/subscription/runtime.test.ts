@@ -31,7 +31,7 @@ test('a subscription is charged at its creation, and again when its stored renew
       const flags = { customer: 'ada', payment: 'card-1', plan: { name: 'Basic', priceInCents: 900 } }
       expect(yield* subscriptions.create('s-1', { flags, requestId: 'c-1', sender: ada })).toEqual({ _tag: 'Created' })
       yield* runtime.settled
-      const first = yield* subscriptions.read('s-1')
+      const first = (yield* subscriptions.read('s-1'))?.projection
       expect(first).toMatchObject({ status: 'Active' })
 
       // A day before the renewal nothing is due, and the day after it the renewal has fired and charged.
@@ -40,7 +40,7 @@ test('a subscription is charged at its creation, and again when its stored renew
       expect(charges.length).toBe(1)
       yield* TestClock.adjust('5 days')
       yield* runtime.settled
-      const second = yield* subscriptions.read('s-1')
+      const second = (yield* subscriptions.read('s-1'))?.projection
       expect(second).toMatchObject({ status: 'Active' })
       expect(second?.paidUntil ?? 0).toBeGreaterThan(first?.paidUntil ?? 0)
       // Each charge ran once, under the idempotency key of its own run.

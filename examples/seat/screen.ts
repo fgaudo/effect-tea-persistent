@@ -1,5 +1,5 @@
 /**
- * The screen of one hold, a program of effect-tea that runs in the browser. It reads the hold's projection while
+ * The screen of one hold, a program of effect-tea that runs in the browser. It follows the hold's projection while
  * it shows it, and sends `Confirm`. The entity alone decides what a hold is: the screen never works out a
  * projection, and reads it again after every message it sent.
  */
@@ -70,7 +70,7 @@ export const update: Update<State, Message, Command> = (message) => (state) => {
   }
 }
 
-/** How long the screen waits between two readings, and before it sends a request again. */
+/** How long the screen waits before it sends again a request that got no reply. */
 const pause = '1 second'
 
 /** A request the network lost, or one the server failed for now, which the same request sent again may pass. */
@@ -79,25 +79,33 @@ const lost = HttpClientError.isHttpClientError
 /** A confirmation with no reply yet: a lost one, or one to a hold that is suspended. */
 const unanswered = (error: unknown) => lost(error) || Predicate.isTagged(error, 'Suspended')
 
-const read = (hold: string) =>
+const read = (hold: string, after: number | undefined) =>
   Effect.service(Client).pipe(
-    Effect.flatMap((client) => client.holds.read({ params: { id: hold } })),
+    Effect.flatMap((client) => client.holds.read({ params: { id: hold }, query: { after } })),
+    // A reading that waits and whose connection was cut is lost too, and asks again past the same step.
     Effect.retry({ schedule: Schedule.spaced(pause), while: lost }),
     // A reading the contract does not decode is a deploy that broke the contract, and no state of the screen.
     Effect.orDie,
   )
 
 /**
- * The hold's projection, read at once and then at each pause. The runtime has no reading that waits for a change,
- * so the screen asks again.
+ * The hold's projection, read at once, and then each time a step of the hold changes it. Each reading but the first
+ * asks for a step past the one before, and the boundary answers it once the hold has one. So the screen makes no
+ * request while the projection stands, and is shown a timer's firing as its step commits.
  */
 const readings = (hold: string): Subscription<Message, Client> =>
-  Channel.forever(
-    Channel.fromEffect(read(hold)).pipe(
-      Channel.map((seat): Message => ({ _tag: 'SeatRead', seat })),
-      Channel.concatWith(() => Channel.fromEffectDrain(Effect.sleep(pause))),
-    ),
-  )
+  Channel.suspend(() => {
+    // The step of the reading before: none before the first reading, and 0 after a reading of no hold.
+    let after: number | undefined
+    return Channel.forever(
+      Channel.fromEffect(Effect.suspend(() => read(hold, after))).pipe(
+        Channel.map((read): Message => {
+          after = read?.step ?? 0
+          return { _tag: 'SeatRead', seat: read?.projection ?? null }
+        }),
+      ),
+    )
+  })
 
 /** How many times a confirmation is sent again: for half a minute, which is less than the boundary's `keep`. */
 const tries = 30
@@ -138,7 +146,8 @@ export const screen = program<{
   update,
   runCommand: confirm,
   // The hold's projection is a subscription under the hold's id. It stops while a confirmation is under way, and
-  // starts anew once it ended, so a reading begun before the reply never reaches `update` after it.
+  // starts anew once it ended, with a reading that waits for nothing. So the screen shows a reading begun after the
+  // reply, and a reading begun before it never reaches `update`.
   subscriptions: (state) => state.seat._tag === 'Confirming' ? [] : [state.hold],
   listen: readings,
   makeModel: ({ seat }) =>

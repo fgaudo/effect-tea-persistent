@@ -50,7 +50,7 @@ const counted = async () => {
         const replies = yield* sql<{ request: string }>`SELECT request FROM effecttea_replies ORDER BY rowid`
         const writers = replies.map(({ request }) => request.includes('first-'))
         const turns = writers.filter((first, at) => at > 0 && first !== writers[at - 1]).length
-        return { code, count: (yield* desks.read('d'))?.count, turns }
+        return { code, count: (yield* desks.read('d'))?.projection.count, turns }
       })).pipe(Effect.provide(SqliteClient.layer({ filename }))),
     )
   } finally {

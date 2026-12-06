@@ -57,15 +57,15 @@ test('a booking holds its seats in the inventory, and confirms them', () =>
 
     // The booking's hold is an operation: it sends to the inventory and waits for its reply.
     yield* runtime.settled
-    expect(yield* bookings.read('b1')).toMatchObject({ status: 'Held', canConfirm: true })
-    expect(yield* inventories.read('gig')).toMatchObject({ open: true, available: 7 })
+    expect((yield* bookings.read('b1'))?.projection).toMatchObject({ status: 'Held', canConfirm: true })
+    expect((yield* inventories.read('gig'))?.projection).toMatchObject({ open: true, available: 7 })
 
     expect(yield* bookings.send('b1', { _tag: 'ConfirmRequested' }, { requestId: 'r1', sender: ann, keep: 'forever' }))
       .toEqual({ _tag: 'Accepted' })
     yield* runtime.settled
-    expect(yield* bookings.read('b1')).toMatchObject({ status: 'Confirmed', canConfirm: false })
+    expect((yield* bookings.read('b1'))?.projection).toMatchObject({ status: 'Confirmed', canConfirm: false })
     // The seats are sold, not held: the booking's confirmation moved them.
-    expect(yield* inventories.read('gig')).toMatchObject({ available: 7 })
+    expect((yield* inventories.read('gig'))?.projection).toMatchObject({ available: 7 })
 
     // What other systems learn: the booking's whole story, step by step.
     expect((yield* outbox('Booking')).map(({ kind, tag, projection }) => [kind, tag, projection.status])).toEqual([
@@ -91,8 +91,8 @@ test('a booking of more seats than are left is cancelled with the inventory’s 
     yield* bookings.create('b2', { flags: { customer: 'ann', event: 'small', seats: 5 }, requestId: 'c-b2', sender: ann })
     yield* runtime.settled
 
-    expect(yield* bookings.read('b2')).toMatchObject({ status: 'Cancelled', canConfirm: false })
-    expect(yield* inventories.read('small')).toMatchObject({ available: 2 })
+    expect((yield* bookings.read('b2'))?.projection).toMatchObject({ status: 'Cancelled', canConfirm: false })
+    expect((yield* inventories.read('small'))?.projection).toMatchObject({ available: 2 })
   }))))
 
 test('a booking for an event that does not exist is cancelled', () =>
@@ -104,7 +104,7 @@ test('a booking for an event that does not exist is cancelled', () =>
     yield* bookings.create('b3', { flags: { customer: 'ann', event: 'nowhere', seats: 1 }, requestId: 'c-b3', sender: ann })
     yield* runtime.settled
 
-    expect(yield* bookings.read('b3')).toMatchObject({ status: 'Cancelled' })
+    expect((yield* bookings.read('b3'))?.projection).toMatchObject({ status: 'Cancelled' })
   }))))
 
 test('a booking whose hold sends a message the inventory cannot encode is suspended, not sent again', () =>
@@ -130,7 +130,7 @@ test('a booking whose hold sends a message the inventory cannot encode is suspen
     yield* runtime.settled
     expect(yield* bookings.send('b1', { _tag: 'ConfirmRequested' }, { requestId: 'r1', sender: ann, keep: 'forever' }))
       .toEqual({ _tag: 'Suspended' })
-    expect(yield* inventories.read('gig')).toMatchObject({ available: 10 })
+    expect((yield* inventories.read('gig'))?.projection).toMatchObject({ available: 10 })
   }))))
 
 test('an operation that sends two requests to one inventory has both applied, each under its name', () =>
@@ -159,7 +159,7 @@ test('an operation that sends two requests to one inventory has both applied, ea
     yield* inventories.create('gig', { flags: { capacity: 10 }, requestId: 'c-gig', sender: organizer })
     yield* bookings.create('b1', { flags: { customer: 'ann', event: 'gig', seats: 3 }, requestId: 'c-b1', sender: ann })
     yield* runtime.settled
-    expect(yield* inventories.read('gig')).toMatchObject({ available: 10 })
+    expect((yield* inventories.read('gig'))?.projection).toMatchObject({ available: 10 })
   }))))
 
 test('an operation that sends twice under one name to one inventory is suspended', () =>
@@ -191,7 +191,7 @@ test('an operation that sends twice under one name to one inventory is suspended
     expect(yield* bookings.send('b1', { _tag: 'ConfirmRequested' }, { requestId: 'r1', sender: ann, keep: 'forever' }))
       .toEqual({ _tag: 'Suspended' })
     // The release reached no inventory.
-    expect(yield* inventories.read('gig')).toMatchObject({ available: 7 })
+    expect((yield* inventories.read('gig'))?.projection).toMatchObject({ available: 7 })
   }))))
 
 // A booking that opens its event's inventory itself: an operation creates an entity under a name, and a creation
@@ -217,7 +217,7 @@ test('an operation creates an entity, and sends it a message under the same name
     const bookings = yield* runtime.deploy(opening(1))
     yield* bookings.create('b1', { flags: { customer: 'ann', event: 'gig', seats: 3 }, requestId: 'c-b1', sender: ann })
     yield* runtime.settled
-    expect(yield* inventories.read('gig')).toMatchObject({ available: 7 })
+    expect((yield* inventories.read('gig'))?.projection).toMatchObject({ available: 7 })
   }))))
 
 test('an operation that creates twice under one name is suspended', () =>
@@ -230,5 +230,5 @@ test('an operation that creates twice under one name is suspended', () =>
     expect(yield* bookings.send('b1', { _tag: 'ConfirmRequested' }, { requestId: 'r1', sender: ann, keep: 'forever' }))
       .toEqual({ _tag: 'Suspended' })
     // The first creation reached the inventory, and the hold did not.
-    expect(yield* inventories.read('gig')).toMatchObject({ available: 10 })
+    expect((yield* inventories.read('gig'))?.projection).toMatchObject({ available: 10 })
   }))))

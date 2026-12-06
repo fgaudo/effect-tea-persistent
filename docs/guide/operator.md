@@ -163,7 +163,7 @@ expect(yield* rides.resume(id)).toEqual({ _tag: 'Resumed' })
 yield* runtime.settled
 // The fix handles the email's completion, and the ride records that its email was sent.
 expect(yield* rides.inspect(id)).toMatchObject({ state: { _tag: 'Ended', email: 'Sent' }, suspension: null })
-expect(yield* bikes.read('bike-7')).toMatchObject({ status: 'Docked', rides: 1 })
+expect((yield* bikes.read('bike-7'))?.projection).toMatchObject({ status: 'Docked', rides: 1 })
 // The customer's retry is answered from the stored reply, and ends nothing twice.
 expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Accepted' })
 ```

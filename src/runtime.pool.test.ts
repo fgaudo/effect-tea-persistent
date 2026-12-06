@@ -20,7 +20,7 @@ import { first, type T, toy } from './machine.test_histories.ts'
 import { type Address, operation, type Program, send, type Types } from './program.ts'
 import { server } from './storage.test_databases.ts'
 import { type Handle, launch, type Options, type Point } from './runtime.ts'
-import { clientOf, quiet, quietly } from './runtime.test_shared.ts'
+import { clientOf, fixed, quiet, quietly } from './runtime.test_shared.ts'
 
 const onServer = test.skipIf(server === undefined)
 
@@ -78,6 +78,27 @@ const toyOn = (options: Options) =>
 
 const keep = 'forever' as const
 
+// A reading that waits holds no connection while it waits, so more readings wait than the pool has connections, and
+// a step still finds one.
+onServer('readings that wait hold no connection of the pool, however many they are', () =>
+  run(Effect.gen(function*() {
+    const { handle, die } = yield* toyOn({})
+    yield* handle.create('e', { requestId: 'creation' })
+    yield* quiet
+    const step = (yield* handle.read('e'))?.step ?? 0
+    const waiting = yield* Effect.forEach(
+      Array.from({ length: fixed * 3 }),
+      () => Effect.forkChild(handle.read('e', { after: step })),
+    )
+    // `quiet` ends once no connection of the pool is used, which a reading that held one would never let it.
+    yield* quiet
+    expect(waiting.every((fiber) => fiber.pollUnsafe() === undefined)).toBe(true)
+    yield* handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'n1' }, { requestId: 'n1', keep })
+    const read = yield* Effect.forEach(waiting, (fiber) => Fiber.join(fiber))
+    expect(read.map((reading) => reading?.projection.applied)).toEqual(read.map(() => ['n1']))
+    yield* die
+  })))
+
 onServer('a step of an entity waits for another step of the entity, and reads what that step wrote', () =>
   run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
@@ -95,7 +116,7 @@ onServer('a step of an entity waits for another step of the entity, and reads wh
     yield* Deferred.succeed(release, undefined)
     expect(yield* Fiber.join(one)).toEqual({ _tag: 'Accepted' })
     expect(yield* Fiber.join(two)).toEqual({ _tag: 'Accepted' })
-    expect((yield* handle.read('e'))?.applied).toEqual(['n1', 'n2'])
+    expect((yield* handle.read('e'))?.projection.applied).toEqual(['n1', 'n2'])
     yield* die
   })))
 
@@ -169,12 +190,12 @@ onServer('a hold whose transaction of the inventory a deadlock ends sends again 
     })
     expect(yield* Fiber.join(closing)).toEqual({ _tag: 'Accepted' })
     yield* quiet
-    expect((yield* bookings.read('b1'))?.status).toBe('Holding')
-    expect((yield* inventories.read('gig'))?.available).toBe(10)
+    expect((yield* bookings.read('b1'))?.projection.status).toBe('Holding')
+    expect((yield* inventories.read('gig'))?.projection.available).toBe(10)
     yield* TestClock.adjust(retry.millis)
     yield* quiet
-    expect((yield* bookings.read('b1'))?.status).toBe('Held')
-    expect((yield* inventories.read('gig'))?.available).toBe(7)
+    expect((yield* bookings.read('b1'))?.projection.status).toBe('Held')
+    expect((yield* inventories.read('gig'))?.projection.available).toBe(7)
     yield* Scope.close(scope, Exit.void)
   })), 30_000)
 
@@ -266,7 +287,7 @@ const overlapping = (event: 'gig' | 'none', first: 'receiver' | 'asker') =>
     }
     yield* quiet
     const table = event === 'gig' ? 'effecttea_replies' : 'effecttea_answers'
-    const status = (yield* bookings.read('b1'))?.status
+    const status = (yield* bookings.read('b1'))?.projection.status
     const left = yield* leftBy(sql, table)
     // The row is stored under the receiver's name, so the receiver's `expire` deletes it, as the sweep of each
     // program deployed does.

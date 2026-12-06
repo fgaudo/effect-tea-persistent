@@ -14,10 +14,21 @@ import { Confirm, Seat } from './schemas.ts'
  */
 export const keep = { millis: 60_000 } as const
 
+/**
+ * The step of a reading, as the address of a request holds it: a non-negative integer, which a handle takes as
+ * `after`.
+ */
+const Step = Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))
+
 export const api = HttpApi.make('seat').add(
   HttpApiGroup.make('holds')
-    // The hold's projection, or null where there is no such hold.
-    .add(HttpApiEndpoint.get('read', '/holds/:id', { params: { id: Id }, success: Schema.NullOr(Seat) }))
+    // The hold's projection with its step, or null where there is no such hold. A request with `after` is answered
+    // once the hold's step is past it, and waits until then.
+    .add(HttpApiEndpoint.get('read', '/holds/:id', {
+      params: { id: Id },
+      query: { after: Schema.optional(Step) },
+      success: Schema.NullOr(Schema.Struct({ step: Schema.Number, projection: Seat })),
+    }))
     // An inbound message, under the request id its caller chose.
     .add(HttpApiEndpoint.post('send', '/holds/:id/messages', {
       params: { id: Id },

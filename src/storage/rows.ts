@@ -169,7 +169,10 @@ export const Rows = {
     projection: Schema.String,
     indexes: Schema.String,
     version: Version,
+    step: Count,
   })),
+  /** The step of an entity's projection, as a reading that waits compares it. */
+  step: decoder(Schema.Struct({ id: Schema.String, step: Count })),
   state: decoder(Schema.Struct({ id: Schema.String, state: Schema.String, version: Version })),
   id: decoder(Schema.Struct({ id: Schema.String })),
   /** The primary key of a reply under its program, and of an answer: the receiver and the request, and an answer's kind. */

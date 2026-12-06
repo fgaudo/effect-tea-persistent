@@ -29,10 +29,7 @@ const holds = Layer.effect(
   }),
 ).pipe(Layer.provide(SqliteClient.layer({ filename: ':memory:' })), Layer.orDie)
 
-// The screen reads every second, so the server logs where it listens and no request.
-HttpRouter.serve(HttpApiBuilder.layer(api).pipe(Layer.provide(boundary), Layer.provide(holds)), {
-  disableLogger: true,
-}).pipe(
+HttpRouter.serve(HttpApiBuilder.layer(api).pipe(Layer.provide(boundary), Layer.provide(holds))).pipe(
   Layer.provide(BunHttpServer.layer({ port: 3000, routes: { '/': page } })),
   Layer.launch,
   BunRuntime.runMain,
