@@ -95,24 +95,3 @@ await $`bunx typedoc --readme .build/README.md --gitRevision ${revision} ${docum
 // Split, so that a page loads only the kinds of diagram it draws.
 await $`bun build mermaid.ts --outdir ${dist}/assets/mermaid --splitting --target browser --minify`.cwd(here)
 
-// A citation of a note, `decision 0193`, links the note on GitHub, in the pages and in the doc comments alike. Only
-// text outside a tag and outside a link is read, so that no link is nested in another. A note deleted keeps its
-// citation as text.
-const notes = new Map<string, string>()
-for (const folder of ['docs/decisions', 'docs/decisions/archive']) {
-  for (const name of readdirSync(join(root, folder))) {
-    const number = /^(\d{4})-/.exec(name)?.[1]
-    if (number !== undefined) notes.set(number, `${repository}/blob/${revision}/${folder}/${name}`)
-  }
-}
-const cite = (text: string) =>
-  text.replace(/\bdecisions? 0\d{3}(?:,? (?:and |to )?0\d{3})*/g, (citation) =>
-    citation.replace(/0\d{3}/g, (number) => {
-      const note = notes.get(number)
-      return note === undefined ? number : `<a href="${note}">${number}</a>`
-    }))
-for (const file of readdirSync(dist, { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.html'))) {
-  const html = await Bun.file(join(dist, file)).text()
-  const cited = html.split(/(<a\b[\s\S]*?<\/a>|<[^>]*>)/).map((piece, at) => at % 2 === 0 ? cite(piece) : piece)
-  await Bun.write(join(dist, file), cited.join(''))
-}

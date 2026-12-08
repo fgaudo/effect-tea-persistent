@@ -47,7 +47,7 @@ export type ProjectionViolation<T extends Types> = Readonly<{ _tag: 'Rejected' |
  * kind `allows` leaves out are skipped. A retry is answered from the stored reply, so nothing here checks that a message acts once.
  * `allows` is given the projection as a caller reads it, decoded from its JSON, where `-0` is `0`. A projection that
  * does not encode throws the defect the runtime fails the step on, since no caller could read it. `update` is given
- * `state` and each candidate as the test gives them (decision 0276).
+ * `state` and each candidate as the test gives them.
  * Returns every violation, so that a test can assert there are none, for generated states.
  */
 export const projectionViolations = <T extends Types>(program: Program<T>, allows: NoInfer<Allows<T>>) =>
@@ -77,7 +77,7 @@ export const projectionViolations = <T extends Types>(program: Program<T>, allow
 /**
  * A case of a migration, recorded when the migration was written: version `from` wrote `written` of the kind `of`,
  * and version `from + 1` reads `read`. A migration that is deployed is never changed, so a case holds for as long
- * as the program carries the migration (decision 0126).
+ * as the program carries the migration.
  */
 export type MigrationCase = Readonly<{ from: number; of: Migrated; written: Json; read: Json }>
 
@@ -100,7 +100,7 @@ export type MigrationViolation =
  * recorded, and what it wrote must still be read at the program's version: migrated through every migration after
  * it, and decoded by the program's schema. Each function a migration declares must have a case, so that a
  * migration nobody recorded is not changed in silence. Returns every violation, so that a test can assert there
- * are none (decision 0126).
+ * are none.
  */
 export const migrationViolations = <T extends Types>(
   program: Program<T>,
@@ -139,7 +139,7 @@ export const migrationViolations = <T extends Types>(
 /**
  * A value frozen through: its plain objects and arrays. Anything else — a `DateTime`, a schema — is left as it is,
  * since Effect may keep on it what it computes of it. The library's tests run on such values, so that a mutation of
- * the library's throws (decision 0052); not part of the public surface.
+ * the library's throws; not part of the public surface.
  */
 export const frozen = <A>(value: A): A => {
   if (typeof value !== 'object' || value === null || Object.isFrozen(value)) return value

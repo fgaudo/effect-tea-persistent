@@ -1,5 +1,5 @@
 /**
- * What decision 0116 rests on, at `effect` 4.1.3, under Effect's own scheduler: a race of a take alone loses no item
+ * What the library rests on, at `effect` 4.1.3, under Effect's own scheduler: a race of a take alone loses no item
  * offered as the other side wins, under any budget of steps of the racing fiber. At 4.1.2 it lost the item under a
  * budget of 3 (Effect-TS/effect#10365): the racing fiber interrupted the loser only once it was resumed, and under that
  * budget it yielded first, so the take's fiber, woken by the offer, took the item and its end was not the race's. 4.1.3
@@ -50,6 +50,6 @@ test('a race of a take loses no item when the racing fiber has a budget above 3'
 })
 
 test('a race of a take loses no item when the racing fiber has a budget of 3', async () => {
-  // Failing here means a release loses the item again, as 4.1.2 did: decision 0116 keeps the wait from racing its take.
+  // Failing here means a release loses the item again, as 4.1.2 did. The runtime keeps a wait from racing its take.
   expect(await ends([3])).toEqual(['left', 'taken'])
 })

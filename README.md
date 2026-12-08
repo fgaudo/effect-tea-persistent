@@ -1,10 +1,11 @@
 # effect-tea-persistent
 
-Long-lived entities on a server, written as pure functions and stored in SQL. An order that waits for its payment, a
+The server half of the Elm architecture on Effect: [effect-tea](https://github.com/fgaudo/effect-tea) runs the
+screens in the browser, this library runs long-lived entities on the server, and one set of schemas serves both.
+Entities are written as pure functions and stored in SQL. An order that waits for its payment, a
 booking held until a deadline and a subscription billed every month are each an entity. An entity is addressed by
-its id, and its state survives crashes, restarts and deploys. A program is written in the Elm architecture, as in
-[effect-tea](https://github.com/fgaudo/effect-tea), on [Effect](https://effect.website) v4, and is tested without a
-database or a clock.
+its id, and its state survives crashes, restarts and deploys. A program is written as effect-tea's are, on
+[Effect](https://effect.website) v4, and is tested without a database or a clock.
 
 **Experimental, and not published yet.** It runs on SQLite or PostgreSQL, with every step a transaction of the
 database. It is not for production while it depends on Effect's unstable modules ([status](#status)).
@@ -187,10 +188,10 @@ what the one before stored. This library writes it once, so that a program holds
   included. Whoever writes a program can get only the use case wrong, and a type error or a failed scenario says
   so without a database or a clock. What holds where the process may die is checked once, in the library.
 - **One model, in the browser and on the server.** A program is written as in effect-tea: who writes the Elm
-  architecture for a screen writes it the same way for an order. [`src/program.ts`](src/program.ts) imports no
-  module of Node or of Bun, so a browser imports a program's schemas from it
-  ([decision 0192](docs/decisions/0192-the-digest-of-a-key-is-computed-by-the-machine.md)).
-  [`examples/seat`](examples/seat) runs a screen and its entity on one module of schemas.
+  architecture for a screen writes it the same way for an order. The screen and the entity import one module of
+  schemas, and the screen takes from `@fgaudo/effect-tea-persistent/program` the schemas of an id, a request id and
+  an answer, which reach no module of Node or of Bun. [`examples/seat`](examples/seat) runs a screen and its entity
+  so.
 
 ## What it is not for
 
@@ -219,6 +220,13 @@ what the one before stored. This library writes it once, so that a program holds
 - **[Akka Persistence](https://akka.io)** rebuilds an
   event-sourced actor by replaying its events, on the JVM. Here the state after each message is what is stored, and
   the timers and the work are derived from it.
+- **[DBOS Transact](https://www.dbos.dev)** is a library that checkpoints each step of a workflow in PostgreSQL,
+  with no server of its own. After a crash it runs the workflow again from its start, and takes the stored results
+  of the steps already done, so the workflow's code must be deterministic. Here the database holds the state, and no
+  function runs again.
+- **[XState](https://stately.ai/docs/xstate)** writes an actor as a statechart, whose snapshot the application
+  persists and restores itself. Its delayed events and invoked actors live in the process, so the application makes
+  them durable. Here the runtime stores each step, and derives the timers and the work from the stored state.
 - **Effect's `effect/workflow`** replays the stored results of a workflow's activities, in Effect, as Temporal does.
   Here a program is written as effect-tea's are, and is tested as pure functions.
 - **A cron over a table** polls rows by their status. The lock between the cron and the requests, the idempotency
@@ -241,9 +249,8 @@ Each example is a program with its scenarios as tests. If an example reads badly
 
 ## Status
 
-The library is experimental, as long as it depends on Effect's unstable module `effect/sql`
-([decision 0099](docs/decisions/archive/0099-a-library-on-unstable-modules-is-released-as-experimental.md)).
-An API that changes under it costs an update of the runtime, never of the pure core or of a program. It pins Effect
+The library is experimental, as long as it depends on Effect's unstable module `effect/sql`, whose API may change
+in a minor release. An API that changes under it costs an update of the runtime, never of the pure core or of a program. It pins Effect
 4.1.7.
 
 - **What runs:** a program and its rehearsals, and the runtime on SQLite or PostgreSQL.

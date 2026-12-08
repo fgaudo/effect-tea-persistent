@@ -23,10 +23,10 @@ import {
 } from '../program.ts'
 import type { inventory } from './inventory.ts'
 
-// The inventory imports the booking's name too, so each imports only the other's types (decision 0183).
+// The inventory imports the booking's name too, so each imports only the other's types.
 const Inventory = reference<typeof inventory>('Inventory')
 
-// Checked with the flags, before the booking exists: a booking holds some seats (decision 0049).
+// Checked with the flags, before the booking exists: a booking holds some seats.
 const Seats = Schema.Int.check(Schema.isGreaterThan(0))
 
 const Booking = Schema.Struct({
@@ -74,7 +74,7 @@ const Sender = Schema.TaggedStruct('Customer', { id: Schema.String })
 export type Sender = typeof Sender.Type
 
 // What callers read: it leaves the process, so it has a schema too, and it is JSON: the deadline is its
-// milliseconds (decision 0139).
+// milliseconds.
 const Projection = Schema.Struct({
   status: Schema.Literals(['Holding', 'Held', 'Confirming', 'Releasing', 'Confirmed', 'Cancelled']),
   seats: Schema.Int,

@@ -1,6 +1,6 @@
 /**
  * The check of a program against the stored entities, before its deploy: what it finds, against what a deploy of the
- * same program then does, and what it refuses (decision 0247).
+ * same program then does, and what it refuses.
  */
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { describe, expect, test } from 'bun:test'
@@ -215,7 +215,7 @@ describe('the check of a program', () => {
       expect((yield* storage(program, sql).load('t-1'))?.state.want).toEqual(['t'])
     })))
 
-  // A check reads the tables a launch would read, so it dies where the launch dies (decision 0263).
+  // A check reads the tables a launch would read, so it dies where the launch dies.
   test('dies on PostgreSQL where a schema further on the search_path holds the tables', () =>
     database(
       Effect.gen(function*() {
@@ -238,8 +238,8 @@ describe('the check of a program', () => {
     })))
 
   // The check runs in the new version's process, on a client of its own, while the old version's runtime holds the
-  // database (decision 0247). On SQLite the runtime holds a file of its own beside the database, and leaves the
-  // database to any reader (decision 0267). The check's client is opened `readonly`, with no busy wait, so that it
+  // database. On SQLite the runtime holds a file of its own beside the database, and leaves the
+  // database to any reader. The check's client is opened `readonly`, with no busy wait, so that it
   // waits for no step of the old version, and a reading it cannot take fails at once.
   test('a check from a client of its own reads a file of SQLite the old version holds', () => {
     const directory = mkdtempSync(join(tmpdir(), 'effect-tea-persistent-'))

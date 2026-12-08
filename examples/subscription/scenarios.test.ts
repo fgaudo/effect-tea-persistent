@@ -8,7 +8,7 @@ import { accepted, rehearse, rejected } from '@fgaudo/effect-tea-persistent/test
 import { type Sender, subscription } from './subscription.ts'
 
 const startedAt = DateTime.makeUnsafe('2026-01-31T10:00:00Z')
-/** A time as the projection gives it: its milliseconds (decision 0139). */
+/** A time as the projection gives it: its milliseconds. */
 const millis = (iso: string) => DateTime.toEpochMillis(DateTime.makeUnsafe(iso))
 
 const start = {
@@ -34,7 +34,7 @@ describe('subscription', () => {
       }),
     )))
 
-  // Time passes by a duration, and the renewal fires at its time within it, not before (decision 0187).
+  // Time passes by a duration, and the renewal fires at its time within it, not before.
   test('the renewal comes due when its period has passed', () =>
     Effect.runPromise(rehearse(
       subscription,
@@ -106,7 +106,7 @@ describe('subscription', () => {
       }),
     )))
 
-  // The charge restarted after a crash is the one that started, under the same idempotency key (decision 0018).
+  // The charge restarted after a crash is the one that started, under the same idempotency key.
   test('a new payment method during a charge is used from the next one, even after a crash', () =>
     Effect.runPromise(rehearse(
       subscription,

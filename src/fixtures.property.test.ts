@@ -1,6 +1,6 @@
 /**
  * Every program of `src/fixtures/` answers on the runtime as its rehearsal does, over values derived from the
- * program's own schemas by `effect/Arbitrary` (decision 0212): the same flags, the same messages from the same
+ * program's own schemas by `effect/Arbitrary`: the same flags, the same messages from the same
  * senders under the same request ids are given the same replies, and leave the same projection, on both dialects.
  *
  * No operation of the property ends: each runner never returns, and the clock stands still. So the replies are
@@ -44,7 +44,7 @@ type Case = Readonly<{
 
 /**
  * What the property needs of each program of `src/fixtures/`, by the program's name. The programs are read from the
- * folder, so a fixture added gets the property, and a test fails until it is listed here (decision 0254).
+ * folder, so a fixture added gets the property, and a test fails until it is listed here.
  */
 const needs: Readonly<Record<string, Case>> = {
   Inventory: {},

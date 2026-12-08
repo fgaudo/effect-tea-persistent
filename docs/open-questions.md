@@ -327,6 +327,13 @@ roadmap that waits for it. No question waits today.
 
 ## The surface
 
+- **`read(id, { after })` is typed `Reading | null`, though it never gives null.** The type of `read` of `Handle`, in
+  `src/runtime.ts`, is one signature for the reading that waits and the one that does not. A caller that follows an
+  entity writes `!` or a check that never holds. An overload that gives `Reading` where `after` is given makes the
+  runtime, a rehearsal's world and every fake `Handle` of a user's test cast their implementation, which a reader of
+  the guide met in `examples/seat/http.test.ts` too. It would be decided by:
+  - a shape of `Handle` that types both readings and that an implementation meets with no cast, as two members.
+
 - **The checks of the guide's code and of the quick start read only the blocks fenced `ts`.** The tests of
   `src/form.test.ts` take the blocks fenced exactly `ts`, by the patterns at lines 432 and 451. A block fenced
   `typescript` or `tsx`, or `ts` with an info string, is compared with no example and passes. No page holds such a
@@ -402,7 +409,7 @@ The rest is not decided, and is listed here.
 - **The tests on Node.** effect-tea runs its tests on Node too, through a shim of `bun:test`, since browsers run V8.
   This repository tests on Bun alone. `./testing` imports `@effect/sql-sqlite-node`, an optional peer dependency, and
   step 11 of the [roadmap](roadmap.md) runs a rehearsal on Node in a project outside Bun. It would be decided by:
-  - whether a deployment runs the runtime on Node, or a browser loads more than a program's module;
+  - whether a deployment runs the runtime on Node, or a browser loads more than a module of schemas;
   - whether the run of step 11 is a job of the CI, or the tests of `src/` run on Node too.
 - **Three slow tests of timers.** On the maintainer's Windows machine, `fires a timer whose time passes while the
   waker reads what is due` of `src/runtime.test.ts`, `changes nothing a test reads of the entities` of

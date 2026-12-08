@@ -1,7 +1,6 @@
 /**
  * What a step's transaction rests on, at `@effect/sql-sqlite-bun` 4.1.3 on a file in WAL mode: a transaction is
- * stored whole or not at all, whether it fails, is interrupted, or its process is killed inside it (decisions 0002,
- * 0007, 0013).
+ * stored whole or not at all, whether it fails, is interrupted, or its process is killed inside it.
  */
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { expect, test } from 'bun:test'

@@ -1,6 +1,6 @@
 /**
  * The rows of the storage as the runtime writes them, and the codecs of the JSON they hold: what every module of the
- * storage reads a row through (decisions 0043, 0062, 0157).
+ * storage reads a row through.
  */
 import type * as DateTime from 'effect/DateTime'
 import * as Schema from 'effect/Schema'
@@ -8,15 +8,14 @@ import * as SchemaTransformation from 'effect/SchemaTransformation'
 import type * as Machine from '../machine.ts'
 import { type Json, type Key, KeyCodec, type Program, type Types } from '../program.ts'
 
-/** Runs what the program reads of a row: as it is, or, for `check`, telling what it dies on apart (decision 0247). */
+/** Runs what the program reads of a row: as it is, or, for `check`, telling what it dies on apart. */
 export type Guard = <A>(read: () => A) => A
 
 /** What the program reads of a row, run as it is: what it throws is thrown. */
 export const unguarded: Guard = (read) => read()
 
 /**
- * A value read from JSON text through its schema: what the machine wrote, encoded by the same schema
- * (decisions 0030, 0040, 0057).
+ * A value read from JSON text through its schema: what the machine wrote, encoded by the same schema.
  */
 export const json = <A>(codec: Schema.Codec<A, Json>) => {
   const decode = Schema.decodeSync(codec)
@@ -24,7 +23,7 @@ export const json = <A>(codec: Schema.Codec<A, Json>) => {
     /**
      * `up` is how the version that wrote the text is read at the program's, and is identity for its own. The text
      * is parsed outside `guard`, since a text that is no JSON is no row the runtime writes; the migrations and the
-     * schema are the program's, and run inside it (decision 0247).
+     * schema are the program's, and run inside it.
      */
     read: (text: string, up: (json: Json) => Json = (json) => json, guard: Guard = unguarded): A => {
       const parsed = JSON.parse(text) as Json
@@ -46,7 +45,7 @@ export const workOf = <T extends Types>(program: Program<T>) =>
     Schema.TaggedStruct('Timer', { at: Schema.DateTimeUtcFromMillis, message: program.schemas.internal }),
   ]) as unknown as Schema.Codec<Written<T>, Json>
 
-/** The reason a reply carries: null for a bare `reject` (decision 0010). */
+/** The reason a reply carries: null for a bare `reject`. */
 export const reasonOf = <Reason>(rejection: Schema.Codec<Reason, Json>) =>
   Schema.NullOr(rejection) as unknown as Schema.Codec<Reason | null, Json>
 
@@ -61,8 +60,8 @@ const safest = BigInt(Number.MAX_SAFE_INTEGER)
 
 /**
  * An integer of a row, as a driver gives it: a number, or a bigint up to 2^53 read as a number. PGlite gives a
- * `BIGINT` as a number up to 2^53, and `@effect/sql-pg` gives every one as a bigint (decision 0222). A value past 2^53
- * is no row the runtime writes, and fails the call that meets it (decision 0157).
+ * `BIGINT` as a number up to 2^53, and `@effect/sql-pg` gives every one as a bigint. A value past 2^53
+ * is no row the runtime writes, and fails the call that meets it.
  */
 const Integer = Schema.Union([
   Schema.Int,
@@ -72,19 +71,18 @@ const Integer = Schema.Union([
   ),
 ])
 
-/** The version of the program that wrote a row: the first is 1 (decision 0036). */
+/** The version of the program that wrote a row: the first is 1. */
 const Version = Integer.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)))
 
-/** An incarnation, a `seq` or a count, as a driver gives an integer up to 2^53 (decision 0157). */
+/** An incarnation, a `seq` or a count, as a driver gives an integer up to 2^53. */
 export const Count = Integer.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)))
 
-/** How an operation is delivered, as its runner declared (decisions 0011, 0123). */
+/** How an operation is delivered, as its runner declared. */
 const Delivery = Schema.Literals(['Idempotent', 'IdempotentDigest', 'AtLeastOnce', 'AtMostOnce', 'Droppable'])
 
 /**
  * A key as its columns hold it: its name, and the JSON of its parameter, or '' for a key without one. No JSON is
- * empty, so '' is never a parameter's, and the column is never NULL, which a primary key would not compare
- * (decision 0136).
+ * empty, so '' is never a parameter's, and the column is never NULL, which a primary key would not compare.
  */
 export const keyRow = (key: Key): Readonly<{ key: string; parameter: string }> => ({
   key: key.name,
@@ -111,7 +109,7 @@ const replyRow = { version: Version }
 
 /**
  * The rows of each table as the runtime writes them, which a reading takes through their schema. A row that is
- * none of them fails the call that meets it, as a row no version reads does (decisions 0043, 0062). The JSON a
+ * none of them fails the call that meets it, as a row no version reads does. The JSON a
  * column holds is the program's, and is read through the program's schemas.
  */
 export const Rows = {
@@ -120,7 +118,7 @@ export const Rows = {
     Schema.Struct({ ...entityRow, suspended_on: Schema.Null, suspended_cause: Schema.Null, suspended_at: Schema.Null }),
     Schema.Struct({ ...entityRow, suspended_on: Schema.String, suspended_cause: Schema.String, suspended_at: Integer }),
   ])),
-  /** A suspended entity (decision 0114). */
+  /** A suspended entity. */
   suspended: decoder(Schema.Struct({
     id: Schema.String,
     suspended_on: Schema.String,
@@ -154,12 +152,12 @@ export const Rows = {
     parameter: Schema.String,
     incarnation: Count,
   })),
-  /** Only a rejection carries a reason, and null for a bare `reject` (decision 0010). */
+  /** Only a rejection carries a reason, and null for a bare `reject`. */
   reply: decoder(Schema.Union([
     Schema.Struct({ ...replyRow, tag: Schema.Literal('Accepted'), reason: Schema.Null }),
     Schema.Struct({ ...replyRow, tag: Schema.Literal('Rejected'), reason: Schema.NullOr(Schema.String) }),
   ])),
-  /** An answer an operation was given that no entity stores: a creation's `Rejected`, or `NotFound` (decision 0253). */
+  /** An answer an operation was given that no entity stores: a creation's `Rejected`, or `NotFound`. */
   answer: decoder(Schema.Union([
     Schema.Struct({ tag: Schema.Literal('NotFound'), version: Version, reason: Schema.Null }),
     Schema.Struct({ tag: Schema.Literal('Rejected'), version: Version, reason: Schema.NullOr(Schema.String) }),
@@ -187,7 +185,6 @@ export const Rows = {
 } as const
 
 /**
- * How many rows one reading gives, or one transaction of `expire` deletes: one that fills it is followed by another
- * (decision 0245).
+ * How many rows one reading gives, or one transaction of `expire` deletes: one that fills it is followed by another.
  */
 export const batch = 256

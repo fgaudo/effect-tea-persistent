@@ -29,7 +29,7 @@ jobs:
         working-directory: site
 
   # `bun test`, its files dealt among four jobs that run at once. Each job runs its files alone on its runner, as one
-  # job ran them all (decision 0242).
+  # job ran them all.
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -45,7 +45,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun test --shard=${{ matrix.shard }}/4
 
-  # The spikes, which `bun test` runs none of, on every push as at each move of Effect or Bun (decision 0250).
+  # The spikes, which `bun test` runs none of, on every push as at each move of Effect or Bun.
   spikes:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -57,7 +57,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run test:spikes
 
-  # The tests of the storage and of the runtime on a server of PostgreSQL with a pool (decision 0222).
+  # The tests of the storage and of the runtime on a server of PostgreSQL with a pool.
   postgres:
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -1,6 +1,6 @@
 /**
- * The check of a program's migrations against the cases a test recorded (decision 0126), and of a projection
- * against `update`, by sender (decision 0213), read as a caller reads it (decision 0276).
+ * The check of a program's migrations against the cases a test recorded, and of a projection
+ * against `update`, by sender, read as a caller reads it.
  */
 import { describe, expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
@@ -15,7 +15,7 @@ import { type Json, type Migration, noWork, operation, type Program } from './pr
 import { program as declareProgram, reject as rejectStep } from './program.ts'
 import { type MigrationCase, migrationViolations, projectionViolations } from './testing.ts'
 
-describe('migrationViolations (decision 0126)', () => {
+describe('migrationViolations', () => {
   type T = {
     state: Readonly<{ count: number; label: string }>
     flags: null
@@ -96,7 +96,7 @@ describe('migrationViolations (decision 0126)', () => {
   })
 })
 
-describe('projectionViolations (decision 0213)', () => {
+describe('projectionViolations', () => {
   const at = DateTime.makeUnsafe('2026-10-30T10:00:00Z')
   const ada: OrderSender = { _tag: 'Customer', id: 'ada' }
   const warehouse: OrderSender = { _tag: 'Warehouse' }
@@ -144,7 +144,7 @@ describe('projectionViolations (decision 0213)', () => {
   })
 })
 
-describe('projectionViolations reads the projection as a caller does (decision 0276)', () => {
+describe('projectionViolations reads the projection as a caller does', () => {
   const at = DateTime.makeUnsafe('2026-10-30T10:00:00Z')
   const signed = (project: (state: { readonly x: number }) => { readonly x: number }) =>
     declareProgram({
@@ -166,7 +166,7 @@ describe('projectionViolations reads the projection as a caller does (decision 0
       indexes: {},
     })
 
-  // A caller reads the projection from its JSON, where `-0` is `0` (decision 0211). Given the value `project`
+  // A caller reads the projection from its JSON, where `-0` is `0`. Given the value `project`
   // returns, `allows` would allow the message, and the check would pass where a caller is not allowed to act.
   test('gives allows the projection decoded from its JSON, where -0 is 0', () => {
     const check = projectionViolations(signed((state) => state), { Act: (projection) => Object.is(projection.x, -0) })

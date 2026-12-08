@@ -1,5 +1,5 @@
 /**
- * What a step of a parent costs as its children by id grow, on the runtime over SQLite, for decisions 0133 and 0135.
+ * What a step of a parent costs as its children by id grow, on the runtime over SQLite.
  * A composed step lists the children by id of a state once, encoding each id, and lists the work of every child
  * that is there, so a step does work for each child on top of writing the state whole. The spike creates a parent with as many children
  * as its flags say, and times the sends that each change one child. A child here holds no work, so what the spike
@@ -8,13 +8,13 @@
  * It prints what it measured, and checks only that the step changes the one child it was sent to.
  *
  * A second test times a step that tells every child a message, through `forEach` and through one `andThen` after
- * the other, for decision 0155. It checks only that every child took the message.
+ * the other. It checks only that every child took the message.
  *
  * Seen on 2026-11-05, on Windows with Bun 1.4.2, on a file, 20 steps each, three runs. A step took 2.9 ms at 10
  * children (1 KB), 3.5 ms at 1 000 (63 KB) and 10 ms at 10 000 (652 KB). The parent projects a count. The spike on
  * large states, run the same day, saw 2.9 ms for a flat state of 48 KB and 6.7 ms for one of 497 KB with a count as
  * projection. So at 10 000 children the listing takes about half as long as the write: the step encodes each id
- * once, and `work` asks each child for its work. The default threshold of decision 0135 warned at 10 000
+ * once, and `work` asks each child for its work. The threshold of a large state the runtime once had warned at 10 000
  * children, where the step wrote 667 801 characters.
  *
  * Seen on 2026-11-06, the same machine, three runs of the second test. A step told every child by `forEach` in 5 ms
@@ -118,7 +118,7 @@ const measure = (size: number) =>
 
 /**
  * The warnings and errors the runtime logs, collected rather than printed. A step of the largest states passes the
- * threshold of decision 0135, so the warning of a large state is the one each test may meet.
+ * threshold of a large state the runtime once had, so the warning of a large state is the one each test may meet.
  */
 const logged: Array<string> = []
 

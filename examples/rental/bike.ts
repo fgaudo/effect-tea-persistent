@@ -16,7 +16,7 @@ import {
 } from '@fgaudo/effect-tea-persistent/program'
 import type { ride } from './ride.ts'
 
-// The ride sends to the bike, so each imports only the other's types (decision 0183).
+// The ride sends to the bike, so each imports only the other's types.
 const Ride = reference<typeof ride>('Ride')
 
 const Rate = Schema.Int.check(Schema.isGreaterThan(0))

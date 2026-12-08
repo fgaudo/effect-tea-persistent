@@ -43,7 +43,7 @@ const State = Schema.Union([
   // Paid until the end of the period.
   Schema.TaggedStruct('Active', { account: Account }),
   // Charging the next period. Only the charge's completion leaves it: a cancellation meanwhile is remembered.
-  // What the charge uses is fixed when it starts: a charge does not change while it runs (decision 0018), so a
+  // What the charge uses is fixed when it starts: a charge does not change while it runs, so a
   // new payment method meanwhile is used from the next one.
   Schema.TaggedStruct('Charging', {
     account: Account,
@@ -85,7 +85,7 @@ const Projection = Schema.Struct({
   status: Schema.Literals(['Active', 'Charging', 'PastDue', 'Cancelled']),
   plan: Plan,
   nextPlan: Schema.NullOr(Plan),
-  // In milliseconds: the projection is JSON (decision 0139).
+  // In milliseconds: the projection is JSON.
   paidUntil: Schema.Number,
   creditInCents: Schema.Int,
   canChangePlan: Schema.Boolean,
@@ -139,7 +139,7 @@ const charge = Effect.fn('Charge')(
 )
 
 // The next period, from the credit when it covers the price. Staying `Active` keeps the `renewal` key: its
-// timer has fired, so it is armed again at the end of the new period (decision 0008).
+// timer has fired, so it is armed again at the end of the new period.
 const renew = (account: Account): State => {
   const plan = account.nextPlan ?? account.plan
   const next = { ...account, plan, nextPlan: null }

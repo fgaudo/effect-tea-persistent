@@ -1,6 +1,6 @@
 # Glossary
 
-The words of [`design.md`](design.md) and of the notes, each defined once. A word used in a sense of Effect's says
+The words of [`design.md`](design.md), each defined once. A word used in a sense of Effect's says
 so.
 
 - **Activation.** The runtime reads an entity's state, incarnations and stored work, computes `work(state)`,
@@ -72,8 +72,6 @@ so.
   recorded by a test when the migration is written. `migrationViolations` checks a program against its cases.
 - **Name.** What the runtime stores a program's entities under, and what other entities address them by. A process
   deploys a name once.
-- **Note.** A decision, numbered, in [`decisions/`](decisions); what one is, and when it is taken, is in
-  [`AGENTS.md`](../AGENTS.md).
 - **Operation.** Work that acts on the world, as a value of the program's own type. Its runner turns it into an effect
   that ends with an internal message. It leaves the state only through its completion, unless it is droppable: one
   that acts on nothing, which a step may drop or change while it runs.
@@ -148,9 +146,7 @@ so.
   of its entity, and sleeps until the earliest time stored, or until a step arms an earlier one. A due timer whose
   fire failed is read again after `retry`.
 - **Work.** What the state holds under its keys, operations and timers, computed by `work(state)` and compared with
-  the previous state's after each step: a new key starts its work, a missing one ends it. The notes before
-  [decision 0195](decisions/0195-the-package-is-effect-tea-persistent.md) call it durable work, and the function
-  `durable`.
+  the previous state's after each step: a new key starts its work, a missing one ends it.
 - **World, member.** In a rehearsal: entities on one process together, with one time and one database for all of
   them, made by `rehearse.together`. A member is one entity of a world, whose `run` runs an operation's runner, and
   what the runner sends reaches the receiver's step.

@@ -37,31 +37,31 @@ const comparisons: ReadonlyArray<Comparison> = ['=', '<>', '<', '<=', '>', '>=']
  */
 export type Criterion<T extends Types> = Readonly<{ index: T['index']; is: Comparison; value: Scalar }>
 
-/** What a query across the entities of one program asks (decision 0032). */
+/** What a query across the entities of one program asks. */
 export type Query<T extends Types> = Readonly<{
   /** Every criterion holds of the entities found; a query with none finds them all. */
   where?: ReadonlyArray<Criterion<T>>
   /**
    * The index they are ordered by, then the id, ascending unless `descending`, which reverses both: entities whose
-   * index is null come first ascending and last descending (decision 0145).
+   * index is null come first ascending and last descending.
    */
   order?: Readonly<{ index: T['index']; descending?: boolean }>
-  /** How many at most, in that order: a query is a page (decision 0141). */
+  /** How many at most, in that order: a query is a page. */
   limit: number
   /**
    * The last row a page gave: the rows given are past it in the order, by the value of the index ordered by and,
    * among the rows that tie, by the id. None, `undefined` included, is the first page, so that the last row of a
-   * page is passed as it is, `undefined` where the page was empty (decision 0143).
+   * page is passed as it is, `undefined` where the page was empty.
    */
   after?: After<T> | undefined
 }>
 
-/** A row a query gave, as a later page reads past it (decision 0143). */
+/** A row a query gave, as a later page reads past it. */
 export type After<T extends Types> = Readonly<{ id: string; indexes: Readonly<Record<T['index'], Scalar>> }>
 
 /**
  * An entity a query found, as a caller reads it, with the value of each index as its row stores it: the values the
- * query compared, which a row written by an older version holds until `reindex` (decision 0143).
+ * query compared, which a row written by an older version holds until `reindex`.
  */
 export type Found<T extends Types> = Readonly<{
   id: string
@@ -81,7 +81,7 @@ export type Reading<T extends Types> = Readonly<{ step: number; projection: T['p
 
 /**
  * What a `reindex` did: how many rows it wrote, and the entities whose row it could not compute, each with the
- * cause, rendered as a suspension's is. The row of such an entity is left as it was (decision 0122).
+ * cause, rendered as a suspension's is. The row of such an entity is left as it was.
  */
 export type Reindexed = Readonly<{
   written: number
@@ -93,8 +93,7 @@ const quoted = (identifier: string) => `"${identifier.replaceAll('"', '""')}"`
 
 /**
  * The name of an index on PostgreSQL, which keeps the first 63 bytes of a name. A longer name keeps its first 50
- * bytes, and ends with the hash of the whole, so that two long names that share their first bytes name two indexes
- * (decision 0157).
+ * bytes, and ends with the hash of the whole, so that two long names that share their first bytes name two indexes.
  */
 const indexName = (whole: string) => {
   const bytes = new TextEncoder().encode(whole)
@@ -107,7 +106,7 @@ const indexName = (whole: string) => {
 /**
  * The JSON of a row's indexes, as `json_extract` reads them equal to the value a query binds. An integer beyond
  * 2^53 is written with the exact digits of its double, since `JSON.stringify` writes the fewest digits that read
- * back as it, which SQLite reads as the exact integer they spell, another number (decision 0146).
+ * back as it, which SQLite reads as the exact integer they spell, another number.
  */
 const indexesText = (indexes: Machine.Shown['indexes']) =>
   `{${
@@ -121,7 +120,7 @@ const indexesText = (indexes: Machine.Shown['indexes']) =>
   }}`
 
 /**
- * The row of the read model the machine computed of a state, written over the entity's (decision 0032). `published`
+ * The row of the read model the machine computed of a state, written over the entity's. `published`
  * says whether the step changed the projection. The row then takes as its `step` the entity's `steps`, which the
  * step counted before this, as the step's row of the outbox does. A row whose projection the step left keeps the
  * `step` it had, so that a reading that waits is not told of a step that changed nothing a caller reads.
@@ -150,7 +149,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
 
   /**
    * The path of an index in the JSON of a row's indexes. A program's indexes are words, which its check made sure of
-   * where it entered (decision 0054).
+   * where it entered.
    */
   const pathOf = (index: string) => {
     if (!Object.hasOwn(program.indexes, index)) {
@@ -167,7 +166,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
    * query must share them, since a database uses an index of an expression only where the query writes the
    * expression the same way. On SQLite the expression is what `json_extract` gives. On PostgreSQL three expressions
    * order a value as `json_extract` does: its kind, null first, then numbers and booleans, then strings; its
-   * number, a boolean being 1 or 0; and its string, compared by its bytes as SQLite compares text (decision 0157).
+   * number, a boolean being 1 or 0; and its string, compared by its bytes as SQLite compares text.
    */
   const expressionsOf = (index: string): ReadonlyArray<string> => {
     const path = pathOf(index)
@@ -193,9 +192,9 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
   const indexed = Effect.gen(function*() {
     for (const index of Object.keys(program.indexes)) {
       // The id follows the value, so that the rows that tie are in the order of their id and a page reads them past
-      // its cursor as a range (decision 0145). PostgreSQL takes an expression of an index in parentheses, and cuts a name past
-      // 63 bytes, so the storage cuts a longer name itself, and ends it with a hash of the whole (decision 0157). Every
-      // deploy makes the indexes its program declares, so an index is made only where it is missing (decision 0218).
+      // its cursor as a range. PostgreSQL takes an expression of an index in parentheses, and cuts a name past
+      // 63 bytes, so the storage cuts a longer name itself, and ends it with a hash of the whole. Every
+      // deploy makes the indexes its program declares, so an index is made only where it is missing.
       const whole = `effecttea_projections ${name} ${index} by id`
       const named = quoted(dialect === 'pg' ? indexName(whole) : whole)
       const on = `effecttea_projections (name, ${expressionsOf(index).join(', ')}, id)`
@@ -207,7 +206,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
    * A value as a query compares an index with it. On SQLite a boolean is stored as JSON's, which `json_extract`
    * gives as 1 or 0. On PostgreSQL the value is the row of its kind, its number and its string, as the expressions of
    * an index read a row of it. A number is bound by the digits a row of it holds: the exact digits of an integer
-   * beyond 2^53 (decisions 0146, 0157).
+   * beyond 2^53.
    */
   const bound = (value: Exclude<Scalar, null>): Statement.Fragment => {
     if (dialect === 'sqlite') return sql`${typeof value === 'boolean' ? (value ? 1 : 0) : value}`
@@ -242,7 +241,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
 
   /**
    * Checks `after`, and gives its value for the index ordered by, or null without an order. A row that holds no id,
-   * or no scalar of that index, is the caller's defect (decision 0143).
+   * or no scalar of that index, is the caller's defect.
    */
   const cursorOf = (after: After<T>, index: string | undefined) => {
     if (typeof after !== 'object' || after === null) {
@@ -264,7 +263,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
   /**
    * The parts of the order past `after`, each a clause and the order SQLite reads it in as a range of the index, in
    * the order of the query: the rows that tie with `after` past its id, then the rows past its value, then, in a
-   * descending order, the rows that hold no value, which come last there (decision 0145).
+   * descending order, the rows that hold no value, which come last there.
    */
   const parts = (after: After<T> | undefined, order: Query<T>['order']) => {
     const descending = order?.descending === true
@@ -280,14 +279,13 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
     const value = cursorOf(after, order.index)
     const id = sql`id ${sql.literal(descending ? '<' : '>')} ${after.id}`
     // The rows that tie hold one value, so the order of the index is their order by id. PostgreSQL does not know
-    // that the expressions of a value are the same for each of them, and sorts rows ordered by the id alone
-    // (decision 0157).
+    // that the expressions of a value are the same for each of them, and sorts rows ordered by the id alone.
     const byId = dialect === 'pg' ? ordered : sql`id ${direction}`
     if (value === null) {
       const tied = { clause: sql`${isNull(order.index)} AND ${id}`, by: byId }
       // On SQLite every value an index stores but null is greater than -Infinity, which no stored value is, since
       // the indexes are written by `JSON.stringify`: so the rows past the nulls are a range, where `IS NOT NULL` is
-      // not. On PostgreSQL the kind of every value but null is past 0 (decision 0157).
+      // not. On PostgreSQL the kind of every value but null is past 0.
       const past = dialect === 'pg'
         ? sql`${kindOf(order.index)} > 0`
         : sql`${columnOf(order.index)} > ${-Infinity}`
@@ -304,7 +302,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
     for (const { index, is, value } of where) {
       if (!comparisons.includes(is)) throw new Error(`'${is}' is no comparison`)
       // SQLite finds no row under `NaN`, where PostgreSQL holds it a number past every other, and PostgreSQL takes
-      // no U+0000 in a parameter of text: so the dialects would answer the same question otherwise (decision 0207).
+      // no U+0000 in a parameter of text: so the dialects would answer the same question otherwise.
       if (!isCompared(value)) {
         throw new InvariantDefect({
           reason: `the value compared with the index '${index}' is ${shownValue(value)}, which is no scalar a query compares`,
@@ -330,8 +328,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
           SELECT id, projection, indexes, version, step FROM effecttea_projections
           WHERE ${sql.and([...clauses, clause])} ORDER BY ${by} LIMIT ${left}
         `)
-      // The parts are read from one snapshot, so that a step between two of them moves no row into the page twice
-      // (decision 0145).
+      // The parts are read from one snapshot, so that a step between two of them moves no row into the page twice.
       const found = yield* snapshot(Effect.gen(function*() {
         const found: Array<Effect.Success<ReturnType<typeof page>>[number]> = []
         for (const { clause, by } of read) {
@@ -391,8 +388,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
         cursor = held.id
         // What the program computes of the row is caught for each entity, and leaves that entity's row: a state no
         // version reads, a migration or the state's schema that dies on it, or the program's defect in `shownOf`.
-        // The others are written (decision 0122). What the runtime throws still fails the whole call (decision
-        // 0061): a statement, a text that is no JSON, which only a corrupted row holds, and anything `shownOf`
+        // The others are written. What the runtime throws still fails the whole call: a statement, a text that is no JSON, which only a corrupted row holds, and anything `shownOf`
         // throws that is not the program's.
         const text = JSON.parse(held.state) as Json
         let read: T['state']
@@ -409,10 +405,9 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
           failed.push({ id: held.id, cause: Machine.programCause(thrown) })
           continue
         }
-        // The row is written only if the state it was computed from is still the one stored, in one statement
-        // (decision 0070). A step that committed since wrote its own row, which this would replace with a
+        // The row is written only if the state it was computed from is still the one stored, in one statement. A step that committed since wrote its own row, which this would replace with a
         // projection the entity has moved past. The entity's row is locked, so that on a pool the guard is read
-        // again on the state a step committed while the statement waited (decision 0284). A row written again keeps
+        // again on the state a step committed while the statement waited. A row written again keeps
         // its `step`, since no step of the entity changed what callers read: the program deployed did.
         const rewritten = yield* rows('effecttea_projections', Rows.id)(sql`
           INSERT INTO effecttea_projections (name, id, projection, indexes, version, step)

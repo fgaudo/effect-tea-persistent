@@ -9,10 +9,10 @@ import { Migrator, SqlClient, type SqlError } from 'effect/sql'
 import { InvariantDefect } from '../program.ts'
 import { Count } from './rows.ts'
 
-/** The dialects the storage speaks (decision 0157). */
+/** The dialects the storage speaks. */
 export type Dialect = 'sqlite' | 'pg'
 
-/** The client's dialect. One the storage does not speak is the launcher's defect, and is named (decision 0157). */
+/** The client's dialect. One the storage does not speak is the launcher's defect, and is named. */
 export const dialectOf = (sql: SqlClient.SqlClient): Dialect => {
   const dialect = sql.onDialect({
     sqlite: () => 'sqlite',
@@ -45,17 +45,17 @@ export const transaction = <A, E, R>(
 
 /**
  * The tables, made by the migrations not yet recorded in `effecttea_migrations`. Every entity of every program sits in
- * them: the name of the program and the id are the entity's address (decision 0022). Every table, index, trigger and
+ * them: the name of the program and the id are the entity's address. Every table, index, trigger and
  * function the runtime makes is named with `effecttea_`, so that the tables of an application in the same database are
  * never taken for its own. The first migration creates each object without `IF NOT EXISTS`, so that a launch on a
- * database that already holds an object under one of those names dies, and leaves none of its own (decision 0218).
+ * database that already holds an object under one of those names dies, and leaves none of its own.
  * `Migrator` runs the pending migrations in one transaction, so that two
- * launches on one database run each migration once (decision 0216). On SQLite the transaction takes the file's write
+ * launches on one database run each migration once. On SQLite the transaction takes the file's write
  * lock as it begins, which the driver does by default and this asks for by name, since a transaction begun without
  * it dies while another runs; on PostgreSQL `Migrator` locks its table.
  *
  * Dies within a transaction of its client, and makes nothing. Within one, the migrations' transaction would be a
- * savepoint, which begins after the caller's snapshot and does not take SQLite's write lock (decision 0279).
+ * savepoint, which begins after the caller's snapshot and does not take SQLite's write lock.
  */
 export const createTables: Effect.Effect<void, never, SqlClient.SqlClient> = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient
@@ -68,7 +68,7 @@ export const createTables: Effect.Effect<void, never, SqlClient.SqlClient> = Eff
 
 /**
  * The migrations of `createTables`, run on the transaction they are given. Only tests call it so, where a
- * `SET LOCAL` of a caller's transaction gives the migrations a `search_path` (decision 0279).
+ * `SET LOCAL` of a caller's transaction gives the migrations a `search_path`.
  */
 export const migrate: Effect.Effect<void, never, SqlClient.SqlClient> = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient
@@ -105,7 +105,7 @@ const onFirstSchema = (sql: SqlClient.SqlClient) =>
 
 /**
  * Dies unless the tables were made by the migrations `createTables` runs, every one and no other: `check` reads the
- * tables a launch of this release would read, and makes none (decision 0247).
+ * tables a launch of this release would read, and makes none.
  */
 export const tablesMade: Effect.Effect<void, never, SqlClient.SqlClient> = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient
@@ -128,15 +128,14 @@ export const tablesMade: Effect.Effect<void, never, SqlClient.SqlClient> = Effec
 const tables = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient
   const dialect = dialectOf(sql)
-  // An integer of SQLite holds 64 bits, and one of PostgreSQL 32: a time, a `seq` and a count are bigints there
-  // (decision 0157).
+  // An integer of SQLite holds 64 bits, and one of PostgreSQL 32: a time, a `seq` and a count are bigints there.
   const integer = sql.literal(dialect === 'pg' ? 'BIGINT' : 'INTEGER')
   // Text of PostgreSQL is compared by its bytes, as SQLite compares it, so that ids are ordered alike in both
-  // dialects (decision 0157).
+  // dialects.
   const text = sql.literal(dialect === 'pg' ? 'TEXT COLLATE "C"' : 'TEXT')
   // The state, the request that created the entity, and the suspension: one row per entity. `suspended_at` is the
-  // time the entity suspended, kept while it stays suspended, which an operator reads (decision 0114).
-  // `incarnations` is the last incarnation the entity drew, which never goes back (decision 0132). `steps` counts
+  // time the entity suspended, kept while it stays suspended, which an operator reads.
+  // `incarnations` is the last incarnation the entity drew, which never goes back. `steps` counts
   // the entity's writes, its creation the first, and numbers its rows of the outbox.
   yield* sql`
     CREATE TABLE effecttea_entities (
@@ -154,10 +153,10 @@ const tables = Effect.gen(function*() {
     )
   `
   // One row per key the state holds work under, with its incarnation. A key whose work is gone has no row, since
-  // the entity's counter keeps its incarnations from going back (decision 0132). `due` is a timer's time, by which
-  // an entity nothing else holds loaded is woken (decision 0029). `key` is the key's name and `parameter` the JSON
+  // the entity's counter keeps its incarnations from going back. `due` is a timer's time, by which
+  // an entity nothing else holds loaded is woken. `key` is the key's name and `parameter` the JSON
   // of its parameter, or '' for a key without one: no JSON is empty, and a NULL in a primary key would let two rows
-  // of one key coexist (decision 0136). The table refuses a time the waker would not read, so that a row an
+  // of one key coexist. The table refuses a time the waker would not read, so that a row an
   // operator writes by hand stops no timer. A time is an integer of milliseconds within 2^53, as a driver gives it
   // to the reading. An integer column of SQLite holds any value, so its check names the type.
   const time = sql.literal(
@@ -182,7 +181,7 @@ const tables = Effect.gen(function*() {
   yield* sql`CREATE INDEX effecttea_entity_keys_due ON effecttea_entity_keys (due)`
   // The mailbox, in order: `seq` is given as a message is queued, and the first message is the lowest. Every message
   // is an internal one, of a suspended entity or of the transaction that handles it, and holds the key of its work
-  // as `effecttea_entity_keys` does (decision 0136). An inbound message is never queued.
+  // as `effecttea_entity_keys` does. An inbound message is never queued.
   yield* sql`
     CREATE TABLE effecttea_mailbox (
       name ${text} NOT NULL,
@@ -197,7 +196,7 @@ const tables = Effect.gen(function*() {
     )
   `
   // What callers read of each entity, and the values of the program's indexes on it: the read model of a
-  // query across entities, written in the step's transaction (decision 0032). `step` is the entity's `steps` after
+  // query across entities, written in the step's transaction. `step` is the entity's `steps` after
   // the last step that changed the projection, its creation the first: the `step` of that step's row of the outbox,
   // which orders two readings of the entity.
   yield* sql`
@@ -232,9 +231,8 @@ const tables = Effect.gen(function*() {
   // The replies, by request: a retry gets the one stored. The request is its JSON as the machine keys it, which no
   // version of a program writes otherwise, so a reply is found by its text across a deploy. `version` says how the
   // reason is read. A reply to another entity's operation holds the work that asked, its program, id, key and
-  // incarnation, and is deleted once that work no longer holds (decision 0021). The key is held as
-  // `effecttea_entity_keys` holds it (decision 0136). A caller's reply with an `until` is read before that time only
-  // (decision 0125).
+  // incarnation, and is deleted once that work no longer holds. The key is held as
+  // `effecttea_entity_keys` holds it. A caller's reply with an `until` is read before that time only.
   yield* sql`
     CREATE TABLE effecttea_replies (
       name ${text} NOT NULL,
@@ -256,7 +254,7 @@ const tables = Effect.gen(function*() {
   yield* sql`CREATE INDEX effecttea_replies_until ON effecttea_replies (name, until) WHERE until IS NOT NULL`
   // The answers another entity's operation was given that no entity stores: a creation `init` rejected, and a
   // message to no entity. Each is kept under the receiver and the request while the work
-  // that asked holds, so that a run after a crash is given it again (decision 0253). `kind` tells a creation's answer
+  // that asked holds, so that a run after a crash is given it again. `kind` tells a creation's answer
   // from a message's, which an operation may send under the same name.
   yield* sql`
     CREATE TABLE effecttea_answers (
@@ -277,7 +275,7 @@ const tables = Effect.gen(function*() {
   `
   yield* sql`CREATE INDEX effecttea_answers_sender ON effecttea_answers (sender_name, sender_id)`
   // The operations a suspended entity answered `Suspended`, by their run and the name each sent under, written by
-  // the step that answered. The step that takes the entity out of its suspension deletes them (decision 0265).
+  // the step that answered. The step that takes the entity out of its suspension deletes them.
   yield* sql`
     CREATE TABLE effecttea_waiting (
       name ${text} NOT NULL,

@@ -1,9 +1,9 @@
 /**
- * What decision 0242 rests on, at Bun 1.4.4: the shards of `bun test --shard=i/n`, for `i` from 1 to `n`, run between
+ * What the library rests on, at Bun 1.4.4: the shards of `bun test --shard=i/n`, for `i` from 1 to `n`, run between
  * them every file the whole run runs, each file in one shard alone. `bun test --help` says a shard runs "a subset of
  * test files", and says nothing of the subsets together. Each run here names a test no file holds, so that it loads
  * every file of its shard and runs none, and its JUnit report lists the files it loaded. The whole run is that of
- * `bun test`, which runs no spike (decision 0250), so the spike checks it by a file of `src/`.
+ * `bun test`, which runs no spike, so the spike checks it by a file of `src/`.
  */
 import { expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'

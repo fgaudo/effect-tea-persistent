@@ -47,9 +47,6 @@ bun run build
   each point where the process may die. Its last section, How the runtime keeps it, is for whoever changes the
   runtime.
 - [`docs/glossary.md`](docs/glossary.md): the words of the design, each defined once.
-- [`docs/decisions/`](docs/decisions): one note per decision, with the alternatives it rejected, listed by what
-  they decide in [its index](docs/decisions/README.md). The reviews of the notes are in
-  [`docs/decisions/reviews.md`](docs/decisions/reviews.md).
 - [`docs/open-questions.md`](docs/open-questions.md): what is not decided yet, and what would decide it.
 - [`docs/bugs.md`](docs/bugs.md): the bugs open on `main`, numbered, each with the test that fails while it holds.
 - [`docs/roadmap.md`](docs/roadmap.md): the steps from this design to a library, in order.

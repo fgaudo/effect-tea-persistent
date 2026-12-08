@@ -1,6 +1,6 @@
 /**
  * What the storage of one program holds once its schemas are read, which the modules of the storage share: the
- * program, its client, its codecs, and the readings of what an older version wrote (decision 0036). `storage`, in
+ * program, its client, its codecs, and the readings of what an older version wrote. `storage`, in
  * [`storage.ts`](../storage.ts), makes one `Held` for each program, and gives it to each module's part of the
  * storage.
  */
@@ -38,8 +38,7 @@ export const heldOf = <T extends Types>(program: Program<T>, sql: SqlClient.SqlC
   const dialect = dialectOf(sql)
 
   /**
-   * Writes `record` into `table`, or over the row of the same `keys`: an upsert, which both dialects read alike
-   * (decision 0157).
+   * Writes `record` into `table`, or over the row of the same `keys`: an upsert, which both dialects read alike.
    */
   const upsert = (table: string, keys: ReadonlyArray<string>, record: Readonly<Record<string, unknown>>) =>
     sql`INSERT INTO ${sql(table)} ${sql.insert(record)} ON CONFLICT (${sql.literal(keys.join(', '))}) DO UPDATE SET ${
@@ -51,7 +50,7 @@ export const heldOf = <T extends Types>(program: Program<T>, sql: SqlClient.SqlC
 
   /**
    * The rows `read` gives from `table`, through their schema: a row it refuses fails the call that meets it, and
-   * names where it is (decisions 0043, 0062).
+   * names where it is.
    */
   const rows = <A>(table: string, decode: (held: unknown) => Effect.Effect<A, Schema.SchemaError>) =>
   <E>(read: Effect.Effect<ReadonlyArray<unknown>, E>): Effect.Effect<A, E | Error> =>
@@ -62,14 +61,14 @@ export const heldOf = <T extends Types>(program: Program<T>, sql: SqlClient.SqlC
           new Error(`a row of '${table}' for the program '${name}' is no row the runtime writes: ${error.message}`),
       ))
 
-  /** The reading of one kind of value written by `from`, composed once and kept (decision 0036). */
+  /** The reading of one kind of value written by `from`, composed once and kept. */
   const readings = new Map<string, (json: Json) => Json>()
   const up = (of: Migrated, from: number): (json: Json) => Json => {
     const at = `${of}@${from}`
     const held = readings.get(at)
     if (held !== undefined) return held
     // A version no migration reads throws where its reading runs, and not where it is composed, so that the
-    // throw falls inside what `check` tells apart as the program's (decision 0247).
+    // throw falls inside what `check` tells apart as the program's.
     let reading: (json: Json) => Json
     try {
       reading = migrationOf(program, of, from)
@@ -109,22 +108,21 @@ export const heldOf = <T extends Types>(program: Program<T>, sql: SqlClient.SqlC
   /**
    * Runs `effect` in one transaction, whose statements read one snapshot. At PostgreSQL's default level each
    * statement reads a snapshot of its own, so the transaction begins at `REPEATABLE READ`, whose statements read its
-   * first (decision 0157). The level is read where the transaction is the outermost: inside a transaction the caller
-   * left open, the statements read at the caller's level (decision 0158).
+   * first. The level is read where the transaction is the outermost: inside a transaction the caller
+   * left open, the statements read at the caller's level.
    */
   const snapshot = <A, E, R>(effect: Effect.Effect<A, E, R>) => transaction(sql, effect, 'REPEATABLE READ')
 
   /**
    * The clause that locks the rows a statement reads its condition from, on PostgreSQL. A statement that writes or
    * deletes a row on a condition reads the condition from a row it has locked: on a pool at `READ COMMITTED` the
-   * statement then waits for a transaction that holds the row, and reads the condition again on the row committed
-   * (decision 0284). On SQLite one transaction writes at a time, and the clause is empty.
+   * statement then waits for a transaction that holds the row, and reads the condition again on the row committed. On SQLite one transaction writes at a time, and the clause is empty.
    */
   const lockingTheCondition = sql.literal(dialect === 'pg' ? 'FOR UPDATE' : '')
   /**
    * The clause of `lockingTheCondition` for a batch of a sweep, which skips a row another transaction holds rather
    * than waiting for it. A row skipped is read again by a later batch or sweep, and a row a transaction committed
-   * meanwhile is read again on the row committed (decision 0285). On SQLite the clause is empty.
+   * meanwhile is read again on the row committed. On SQLite the clause is empty.
    */
   const lockingTheConditionSkipping = sql.literal(dialect === 'pg' ? 'FOR UPDATE SKIP LOCKED' : '')
 

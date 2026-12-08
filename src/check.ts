@@ -1,7 +1,7 @@
 /**
  * The check of a program against the stored entities, before it is deployed: each entity is read as an activation
  * reads it, through the new program's migrations, and the activation is stepped by the machine, in memory. Nothing
- * is launched, held or written, so the check runs while another version holds the database (decision 0247).
+ * is launched, held or written, so the check runs while another version holds the database.
  */
 import * as Effect from 'effect/Effect'
 import { SqlClient } from 'effect/sql'
@@ -51,7 +51,7 @@ export type Checked = Readonly<{
  *
  * Nothing is activated, held or written, so it runs on the database another version holds. On SQLite the client is
  * opened `readonly`, since a writable client begins each transaction with `BEGIN IMMEDIATE`, which waits for the
- * other version's steps even where it only reads (decision 0267). Each entity is read from
+ * other version's steps even where it only reads. Each entity is read from
  * a snapshot of its own, as `inspect` reads it, and at the caller's level within a transaction the caller left
  * open. The entities are read by pages of their ids. So the check is a reading of
  * a moment: an entity created while it runs is read or not by its id, and an operation under way that ends before
@@ -67,7 +67,7 @@ export const check = <T extends Types>(
   options: Readonly<{ limit: number }>,
 ): Effect.Effect<Checked, never, SqlClient.SqlClient> =>
   Effect.gen(function*() {
-    // What a deploy and a launch refuse is refused before any row is read (decisions 0054, 0156).
+    // What a deploy and a launch refuse is refused before any row is read.
     yield* Effect.sync(() => checkProgram(program))
     const { limit } = options
     if (!(Number.isSafeInteger(limit) && limit >= 0)) {
@@ -111,7 +111,7 @@ export const check = <T extends Types>(
 /**
  * The cause the activation of `stored` by `program` suspends it with, or null where it activates: the `Restart` of a
  * deploy, or the `Resume` of an operator for a suspended entity, stepped as the runtime steps them, the rows the step
- * would write included. What the runtime throws is thrown again (decision 0061).
+ * would write included. What the runtime throws is thrown again.
  */
 const activated = <T extends Types>(program: Program<T>, stored: Machine.Stored<T>): string | null => {
   const event: Machine.Event<T> = stored.suspension === null ? { _tag: 'Restart' } : { _tag: 'Resume' }

@@ -66,23 +66,16 @@ write the step then reviews its commits against the step's "It is done when", th
 next step begins. A finding is mended by a new commit and reviewed again. The run stops when a step is not done by
 its third agent or fails its third review, or when every open step waits for the owner.
 
-## The notes are frozen
-
-The notes of `docs/decisions/`, `docs/premises.md` and `docs/rejected.md` are frozen: none is added, moved or
-edited, and the notes still `proposed` stay so. A comment keeps its citation of a note until its code is written
-again, and code written again cites no note. Step 9 of the roadmap deletes the notes.
-
 ## The rules of work
 
 - **One specification, kept true.** `docs/design.md` says what holds. A commit that changes a behaviour changes its
-  sentence in the same commit. Why a rule holds is a sentence beside the rule. There are no new notes.
+  sentence in the same commit. Why a rule holds is a sentence beside the rule. There are no notes beside it.
 - **A rule the code keeps has a test that fails without it.** A fact about a dependency that a rule rests on has a
   spike.
 - **Removing comes first.** A change asks what it can take out before it asks what to add. An edge case is refused
   where it enters, before it is given a mechanism. One job has one mechanism.
 - **Budgets.** The runtime and the storage, without tests, stay under 3,000 lines together. `AGENTS.md` stays under
-  180 lines and `docs/roadmap.md` under 150. `docs/design.md` comes under 600 lines at step 9 of the roadmap, and
-  stays there. A change that would cross a budget first takes something out. Where nothing can go, its commit raises
+  180 lines and `docs/roadmap.md` under 150. `docs/design.md` stays under 600 lines. A change that would cross a budget first takes something out. Where nothing can go, its commit raises
   the number, and says in a line what the lines buy.
 - **No feature while more than ten bugs are open.**
 - **What a session finds is a failing test, a bug of `docs/bugs.md`, a question of `docs/open-questions.md` or a
@@ -122,7 +115,7 @@ again, and code written again cites no note. Step 9 of the roadmap deletes the n
   `@fgaudo/effect-tea-persistent`, `@fgaudo/effect-tea-persistent/program` and
   `@fgaudo/effect-tea-persistent/testing`. The `exports` of `package.json` resolve each to its file of `src/`, so
   the examples run on the sources with no build. A module that declares a program imports from
-  `@fgaudo/effect-tea-persistent/program`, the import a browser can load. When the design changes, the code, its
+  `@fgaudo/effect-tea-persistent/program`, which reaches no module of Node. When the design changes, the code, its
   tests and the examples change with it, and `bun run typecheck`, `bun test` and `bun run links` pass.
 - The library's tests run on programs of [`src/fixtures/`](src/fixtures), copied from the examples once. They import
   no example, so that a change of an example breaks no test of the library, as a test of `src/form.test.ts` checks.

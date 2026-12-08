@@ -1,7 +1,7 @@
 /**
  * Compares the JSDoc of the declarations the premises rest on, in two releases of Effect, as `AGENTS.md` asks. A spike
  * tells when a behaviour changes; this tells when a promise is added or taken away. The list is the ledger of the
- * premises about Effect: which its documentation promises, and which only a spike or its source holds. A note whose
+ * premises about Effect: which its documentation promises, and which only a spike or its source holds. A rule whose
  * premise rests on another declaration adds it, with why.
  *
  *     bun scripts/compare-docs.ts <old version> <new version>
@@ -28,7 +28,7 @@
  * included. Each is printed on a line of its own, first `source`, then the file and its status, followed by the lines
  * that differ. A change does not fail the run, since only a reader of the lines can tell whether the rule still
  * holds. Then the sources of the drivers of PostgreSQL that a premise was read in are compared whole in the same way,
- * each on a line that starts with `driver` (decision 0254).
+ * each on a line that starts with `driver`.
  */
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -46,23 +46,23 @@ type Why = 'unstable' | 'undocumented' | 'stable'
 type Declaration = readonly [pkg: Package, file: string, name: string, why: Why]
 
 const declarations: ReadonlyArray<Declaration> = [
-  // Releases its permits when the effect it wraps exits, whichever way: the lock of an entity (decision 0067).
+  // Releases its permits when the effect it wraps exits, whichever way: the lock of an entity.
   ['effect', 'Semaphore.ts', 'withPermits', 'stable'],
   // Acquires uninterruptibly, and runs the release uninterruptibly once acquired: `holding` in `src/runtime/process.ts`.
   ['effect', 'Effect.ts', 'acquireUseRelease', 'stable'],
-  // Run when the effect succeeds, fails or is interrupted: the finalizers of the runtime's forks (decision 0068).
+  // Run when the effect succeeds, fails or is interrupted: the finalizers of the runtime's forks.
   ['effect', 'Effect.ts', 'ensuring', 'stable'],
   ['effect', 'Effect.ts', 'onExit', 'stable'],
-  // Interrupt the effect when the time runs out, and the loser: an idle entity's wait (decision 0029), the tests.
+  // Interrupt the effect when the time runs out, and the loser: an idle entity's wait, the tests.
   ['effect', 'Effect.ts', 'timeoutOption', 'stable'],
   ['effect', 'Effect.ts', 'raceFirst', 'stable'],
   // Runs its finalizers uninterruptibly, so a fiber that closes a scope waits for them; and a child closes with its
-  // parent: a deployment's scope (decisions 0051 and 0102).
+  // parent: a deployment's scope.
   ['effect', 'Scope.ts', 'close', 'stable'],
   ['effect', 'Scope.ts', 'fork', 'stable'],
-  // The default scheduler keeps the order of the tasks of one priority (decision 0101).
+  // The default scheduler keeps the order of the tasks of one priority.
   ['effect', 'Scheduler.ts', 'MixedScheduler', 'stable'],
-  // Reads the `Clock` service, which a test moves ahead of the sleeps (decision 0103).
+  // Reads the `Clock` service, which a test moves ahead of the sleeps.
   ['effect', 'DateTime.ts', 'now', 'stable'],
   // What an interrupted take leaves in the queue.
   ['effect', 'Queue.ts', 'take', 'undocumented'],
@@ -80,28 +80,28 @@ const declarations: ReadonlyArray<Declaration> = [
   ['effect', 'Effect.ts', 'callback', 'undocumented'],
   // That a fiber forked before the clock moves is given one turn.
   ['effect', 'testing/TestClock.ts', 'adjust', 'undocumented'],
-  // Rolls back when its effect fails or is interrupted, which its docs do not say when (decisions 0002 and 0013).
-  // Fails the statements of a fiber that outlives it (decision 0243).
+  // Rolls back when its effect fails or is interrupted, which its docs do not say when.
+  // Fails the statements of a fiber that outlives it.
   ['effect', 'sql/SqlClient.ts', 'withTransaction', 'unstable'],
   // Serializes access to the database, opens it in WAL mode, and begins a transaction with `BEGIN IMMEDIATE`, which
-  // holds the write lock for its duration (decisions 0080 and 0092).
+  // holds the write lock for its duration.
   ['@effect/sql-sqlite-bun', 'SqliteClient.ts', 'make', 'unstable'],
   ['@effect/sql-sqlite-bun', 'SqliteClient.ts', 'layer', 'unstable'],
-  // The client of a server of PostgreSQL, with a pool, and how it begins a transaction (decision 0222).
+  // The client of a server of PostgreSQL, with a pool, and how it begins a transaction.
   ['@effect/sql-pg', 'PgClient.ts', 'make', 'unstable'],
   ['@effect/sql-pg', 'PgClient.ts', 'layer', 'unstable'],
-  // The client of PGlite, which runs one statement at a time (decision 0157).
+  // The client of PGlite, which runs one statement at a time.
   ['@effect/sql-pglite', 'PgliteClient.ts', 'make', 'unstable'],
   ['@effect/sql-pglite', 'PgliteClient.ts', 'layer', 'unstable'],
 ]
 
 /** The sources of the drivers of PostgreSQL that a premise was read in, compared whole, code included. */
 const drivers: ReadonlyArray<readonly [pkg: Package, file: string]> = [
-  // The codec of `int8`, which gives a `BIGINT` as a bigint (decision 0222).
+  // The codec of `int8`, which gives a `BIGINT` as a bigint.
   ['@effect/sql-pg', 'PgTypes.ts'],
-  // `40P01` as `DeadlockError` and `40001` as `SerializationError` (decision 0222).
+  // `40P01` as `DeadlockError` and `40001` as `SerializationError`.
   ['@effect/sql-pg', 'internal/sqlError.ts'],
-  // The client, which takes one statement at a time (decision 0157).
+  // The client, which takes one statement at a time.
   ['@effect/sql-pglite', 'PgliteClient.ts'],
 ]
 

@@ -79,7 +79,7 @@ const done = (key: Key): Internal => ({ _tag: 'Done', key, then: 'End' })
 
 const Key = Schema.Literals(keys)
 
-// The machine encodes what it would store, to check that a runtime can write it (decision 0040).
+// The machine encodes what it would store, to check that a runtime can write it.
 const schemas: Program<T>['schemas'] = {
   state: Schema.Struct({ want: Schema.Array(Key), applied: Schema.Array(Schema.String), tune: Schema.Number }),
   flags: Schema.Null,
@@ -304,7 +304,7 @@ const reuse = (sent: Receive, nonce: string): Receive => ({
   message: sent.message._tag === 'Refuse' ? { _tag: 'Retune', nonce } : { _tag: 'Refuse', nonce },
 })
 
-/** An event, and the version deployed to step it and what follows, if it brings one (decision 0064). */
+/** An event, and the version deployed to step it and what follows, if it brings one. */
 type Stepped = Readonly<{ event: Machine.Offered<T>; deploy?: Program<T> }>
 
 /**
@@ -396,7 +396,7 @@ type Traced = Readonly<{
 
 /**
  * The replies of a table as a storage holds them, read back from the rows a step writes: what a `Receive` is given,
- * since the machine holds none (decision 0065).
+ * since the machine holds none.
  */
 type Replies<Reason> = Map<string, Machine.StoredReply<Reason>>
 
@@ -458,14 +458,14 @@ const handledBy = (
 
 /**
  * The machine under a sequence of commands, and what it did. `freeze` runs it on values frozen through — what the
- * program gives and what callers offer — so that a mutation of the machine's throws (decision 0052).
+ * program gives and what callers offer — so that a mutation of the machine's throws.
  */
 const run = (commands: ReadonlyArray<Command>, freeze = false) => {
   const as = (version: Program<T>) => (freeze ? freezing(version) : version)
   const created = Machine.start(as(program), 'toy', null, epoch, freeze ? frozen({ ...creation }) : creation)
   if (created._tag !== 'Created') throw created._tag === 'Defect' ? created.cause : created.reply
   let machine = created.machine
-  // The program deployed, which steps every event until another is (decision 0064).
+  // The program deployed, which steps every event until another is.
   let deployed = as(program)
   const requests: Array<Receive> = []
   const replies: Replies<T['rejection']> = new Map()
@@ -533,7 +533,7 @@ const queued = (machine: Toy, text: string, incarnation: number) =>
 describe('the machine', () => {
   // A mutation of the machine's throws on a frozen value, and so fails the run, or, where the program's schemas
   // encode it, suspends the entity on it: the run is then another than on values that are not frozen.
-  test('mutates nothing the program gives or a caller offers (decision 0052)', () =>
+  test('mutates nothing the program gives or a caller offers', () =>
     fc.assert(
       fc.property(fc.array(command, { maxLength: 40 }), (commands) => {
         const free = run(commands)
@@ -546,8 +546,8 @@ describe('the machine', () => {
     ))
 
   // A rehearsal's `sendFrom` stands for a run of another entity under an incarnation below 1, which no entity's own
-  // run then shares (decision 0262).
-  test('every incarnation an entity draws is 1 or more, through creation, steps, deploys and restarts (decision 0132)', () =>
+  // run then shares.
+  test('every incarnation an entity draws is 1 or more, through creation, steps, deploys and restarts', () =>
     property(({ trace }) => {
       for (const { after, written } of trace) {
         for (const row of Object.values(after.stored.keys)) expect(row.incarnation).toBeGreaterThanOrEqual(1)
@@ -563,7 +563,7 @@ describe('the machine', () => {
         for (const output of outputs) {
           if (output._tag !== 'Replied' && output._tag !== 'CreationReplied') continue
           if (output.reply._tag === 'Suspended') continue
-          // A creation and a message are requests apart, whose ids may be the same (decision 0050).
+          // A creation and a message are requests apart, whose ids may be the same.
           const request = `${output._tag} ${Machine.requestKey(output.request)}`
           const first = replies.get(request)
           if (first === undefined) replies.set(request, output.reply)
@@ -645,7 +645,7 @@ describe('the machine', () => {
       for (const { after } of trace) {
         const work = workByText(after.stored)
         if (after.stored.suspension !== null) {
-          // Only operations run, each one the stored work holds in its incarnation (decision 0113).
+          // Only operations run, each one the stored work holds in its incarnation.
           for (const [key, running] of Object.entries(after.running)) {
             expect(running.kind).toBe('Operation')
             expect(work[key] !== undefined && !isTimer(work[key])).toBe(true)
@@ -822,8 +822,7 @@ describe('the machine', () => {
         // Only an internal message, an operation or an activation suspends the entity.
         expect(event._tag).not.toBe('Receive')
         expect({ ...after.stored, suspension: null }).toEqual({ ...before.stored, suspension: null })
-        // The timers leave what runs. The operations stay, but the one that died, and none survives a restart
-        // (decision 0113).
+        // The timers leave what runs. The operations stay, but the one that died, and none survives a restart.
         const died = event._tag === 'Die' || event._tag === 'Complete' ? Machine.keyText(event.key) : null
         const kept = event._tag === 'Restart' ? {} : Object.fromEntries(
           Object.entries(before.running).filter(([key, running]) => running.kind === 'Operation' && key !== died),
@@ -840,7 +839,7 @@ describe('the machine', () => {
         const { mailbox: previous, ...was } = before.stored
         expect(stored).toEqual(was)
         expect(mailbox.slice(0, previous.length)).toEqual([...previous])
-        // What is recorded behind the message is the completion of an operation that was running (decision 0113).
+        // What is recorded behind the message is the completion of an operation that was running.
         for (const envelope of mailbox.slice(previous.length)) {
           expect(envelope._tag).toBe('Internal')
           if (envelope._tag === 'Internal') {
@@ -906,7 +905,7 @@ describe('the machine', () => {
 /** A caller's request, under the request id `id`. */
 const by = (id: string) => ({ _tag: 'Caller', id }) as const
 
-// The state is the last message, held in an object as every state is (decision 0031), and the work each state
+// The state is the last message, held in an object as every state is, and the work each state
 // holds is given: enough to break each check of a step.
 type Tiny = {
   state: Readonly<{ last: string }>
@@ -944,8 +943,7 @@ const tiny = (
   index: (projection: string) => string = (projection) => projection,
 ): Program<Tiny> => ({
   name,
-  // Every key these tests hold work under: the machine checks what `work` returns against them
-  // (decision 0037).
+  // Every key these tests hold work under: the machine checks what `work` returns against them.
   keys: { charge: null, deadline: null, work: null, reminder: null, mail: null },
   schemas: {
     state: Schema.Struct({ last: Schema.String }),
@@ -966,7 +964,7 @@ const tiny = (
     Object.fromEntries(Object.entries(work(last)).map(([key, kind]) => [
       key,
       // An annotated operation carries a property its schema does not declare, which the types let through a
-      // spread: it is not stored (decision 0058).
+      // spread: it is not stored.
       kind === 'annotated operation'
         ? { ...{ _tag: 'Work', size: 1 } as const, ...{ note: last } }
         : kind === 'operation' || kind === 'larger operation' || kind === 'unmeasured operation'
@@ -980,7 +978,7 @@ const tiny = (
 
 /**
  * An entity of a tiny program: its machine, with the program deployed for it, which steps its events, and the
- * replies its steps stored, as a storage holds them (decision 0065).
+ * replies its steps stored, as a storage holds them.
  */
 type Entity = Machine.Machine<Tiny> & Readonly<{ program: Program<Tiny>; replies: Replies<never> }>
 
@@ -993,7 +991,7 @@ const checked = (...args: Parameters<typeof tiny>): Entity => {
 
 /**
  * One event, stepped by the entity's program, or by `deploy`, which is the entity's from then on: a deploy is a
- * `Restart` stepped by another program, and a fix a deploy before a resumption (decision 0064). A message is given
+ * `Restart` stepped by another program, and a fix a deploy before a resumption. A message is given
  * the reply the entity's steps stored under its request.
  */
 const stepped = (entity: Entity, offered: Sent<Tiny>, deploy: Program<Tiny> = entity.program) => {
@@ -1015,7 +1013,7 @@ const resumedBy = (entity: Entity, fixed: Program<Tiny>) =>
 const handled = (machine: Entity, event: Sent<Tiny>) =>
   event._tag === 'Receive' ? stepped(machine, event) : stepped(stepped(machine, event).machine, { _tag: 'Handle', at })
 
-/** An entity of a tiny program whose operations are droppable (decision 0128). */
+/** An entity of a tiny program whose operations are droppable. */
 const droppable = (...args: Parameters<typeof tiny>): Entity => {
   const base = tiny(...args)
   const program: Program<Tiny> = { ...base, operations: { Work: operation.droppable(() => Effect.succeed('done')) } }
@@ -1068,7 +1066,7 @@ describe('the checks of a step', () => {
     expect(late.machine.stored.mailbox).toEqual([])
   })
 
-  // Run twice, it has acted on nothing twice, so a crash runs it again as an at-least-once one (decision 0128).
+  // Run twice, it has acted on nothing twice, so a crash runs it again as an at-least-once one.
   test('a crash runs a droppable operation again, in the same incarnation', () => {
     const machine = droppable((message) => message, () => ({ charge: 'operation' }))
     const restarted = stepped(machine, { _tag: 'Restart' })
@@ -1148,7 +1146,7 @@ describe('the checks of a step', () => {
   })
 
   // A record is written with its fields in the order they were set, where a struct writes its schema's order: the
-  // JSON is compared with its fields in any order (decision 0058).
+  // JSON is compared with its fields in any order.
   test('an operation is the same whatever the order its schema writes its fields in', () => {
     const base = tiny((message) => message, () => ({}))
     const program = {
@@ -1233,7 +1231,7 @@ describe('the checks of a step', () => {
 })
 
 // A defect is what the program does; anything else thrown in a step is the runtime's, which crashes the entity
-// instead of suspending it as the program's (decisions 0042, 0061).
+// instead of suspending it as the program's.
 describe('what the program throws', () => {
   const inbound = { _tag: 'Receive', request: by('r'), message: 'go' } as const
   /**
@@ -1275,7 +1273,7 @@ describe('what the program throws', () => {
     expect(fired.machine.stored.suspension).toEqual({ cause: broken, on: { _tag: 'Message' } })
   })
 
-  // PostgreSQL holds U+0000 in no text, and no database gives a lone surrogate back as written (decision 0205).
+  // PostgreSQL holds U+0000 in no text, and no database gives a lone surrogate back as written.
   test('the cause a suspension writes is text a database holds, with each character none holds escaped', () => {
     const machine = checked((message) => {
       if (message === 'rang') throw new TypeError('a\u0000b\ud800c😀')
@@ -1310,7 +1308,7 @@ describe('what the program throws', () => {
     }
   })
 
-  // A sum of durations may leave a time between two milliseconds, which the storage would not read back (decision 0266).
+  // A sum of durations may leave a time between two milliseconds, which the storage would not read back.
   test('a timer due at no whole millisecond is a defect', () => {
     const base = checked((message) => message, () => ({}))
     const at = DateTime.addDuration(epoch, Duration.micros(500n))
@@ -1333,7 +1331,7 @@ describe('what the program throws', () => {
     expect(Machine.start(program, 'tiny', null, epoch, by('creation'))).toEqual({ _tag: 'Defect', cause: broken })
   })
 
-  test('flags init rejects create nothing, and the creator is given the reason (decision 0182)', () => {
+  test('flags init rejects create nothing, and the creator is given the reason', () => {
     const base = tiny((message) => message, () => ({}))
     const refusing = (init: Program<Tiny>['init'], rejection: Schema.Codec<never, Json> = Schema.String as never) => ({
       ...base,
@@ -1354,13 +1352,13 @@ describe('what the program throws', () => {
     )
     expect(unencoded._tag === 'Defect' && unencoded.cause instanceof InvariantDefect && unencoded.cause.reason)
       .toStartWith('the reason of the rejection does not encode')
-    // Flags that do not encode are a defect before `init` runs (decision 0049).
+    // Flags that do not encode are a defect before `init` runs.
     const flagged = Machine.start(refusing(() => reject), 'tiny', 1 as never, epoch, by('creation'))
     expect(flagged._tag).toBe('Defect')
   })
 
   // A retry is given the reason its storage decodes from JSON, which writes `-0` as `0`.
-  test('a reason is given as a caller reads it from its JSON, -0 as 0 (decision 0214)', () => {
+  test('a reason is given as a caller reads it from its JSON, -0 as 0', () => {
     const base = tiny((message) => message, () => ({}))
     const numbered: Program<Tiny> = {
       ...base,
@@ -1400,7 +1398,7 @@ describe('what a runtime writes', () => {
             projection === 'go' ? Number.POSITIVE_INFINITY as never : projection),
           "the index 'shown' is a number JSON does not hold",
         ],
-        // An index that reads past an array's end is `undefined`, which no store writes as JSON (decision 0206).
+        // An index that reads past an array's end is `undefined`, which no store writes as JSON.
         ...[undefined, {}, [], 1n].map((value) =>
           [
             checked((message) => message, () => ({}), undefined, undefined, (projection) =>
@@ -1408,13 +1406,13 @@ describe('what a runtime writes', () => {
             "the index 'shown' is no scalar: null, a string, a boolean or a number",
           ] as const
         ),
-        // An index that is a string holding U+0000, which PostgreSQL holds in no text (decision 0157).
+        // An index that is a string holding U+0000, which PostgreSQL holds in no text.
         [
           checked((message) => message, () => ({}), undefined, undefined, (projection) =>
             projection === 'go' ? 'a\u0000b' : projection),
           "the index 'shown' is a string a database does not hold",
         ],
-        // An index that is a string holding a lone surrogate, which no database gives back as written (decision 0157).
+        // An index that is a string holding a lone surrogate, which no database gives back as written.
         [
           checked((message) => message, () => ({}), undefined, undefined, (projection) =>
             projection === 'go' ? '\ud800' : projection),
@@ -1443,7 +1441,7 @@ describe('what a runtime writes', () => {
     expect(created._tag).toBe('Defect')
   })
 
-  test('flags a refinement of their schema refuses never reach init, and store nothing (decision 0049)', () => {
+  test('flags a refinement of their schema refuses never reach init, and store nothing', () => {
     const initialized: Array<unknown> = []
     const base = tiny((message) => message, () => ({}))
     // A refinement is no rule of the types: flags of the right type its schema refuses.
@@ -1524,7 +1522,7 @@ describe('what a runtime writes', () => {
   })
 })
 
-// A suspension stops the handling of messages and the timers, and the operations run to their end (decision 0113).
+// A suspension stops the handling of messages and the timers, and the operations run to their end.
 describe('what a suspension stops', () => {
   const working = (state: string): TinyWork =>
     state === 'start'
@@ -1727,8 +1725,7 @@ describe("the choice of an entity's next timer", () => {
 
 describe('the runners a program gives', () => {
   const inbound = { _tag: 'Receive', request: by('r'), message: 'go' } as const
-  // A cast lets a program through with no runner for an operation it holds: the machine admits none (decision
-  // 0054).
+  // A cast lets a program through with no runner for an operation it holds: the machine admits none.
   const unrun = (program: Program<Tiny>): Program<Tiny> => ({
     ...program,
     operations: {} as Program<Tiny>['operations'],
@@ -1803,7 +1800,7 @@ describe('a suspended entity', () => {
     expect(again.machine.stored.state).toEqual({ last: 'later' })
   })
 
-  // The program is not the machine's: a fix is deployed, and the resumption is stepped by it (decision 0064).
+  // The program is not the machine's: a fix is deployed, and the resumption is stepped by it.
   test('stays as it was through the deploy of a fix, and is resumed by the program deployed', () => {
     const machine = suspended()
     const deployed = stepped(machine, { _tag: 'Restart' }, fix(machine))
@@ -2018,12 +2015,12 @@ describe('a new program', () => {
   })
 })
 
-/** The request named `name` of a run of an operation of another entity, which a reply is kept for (decision 0021). */
+/** The request named `name` of a run of an operation of another entity, which a reply is kept for. */
 const ran = (program: string, name: string, incarnation = 1) =>
   ({ _tag: 'Operation', entity: { name: program, id: 'b1' }, key: { name: 'hold' }, incarnation, name }) as const
 
 // A suspended entity stores a wait for each operation it answers `Suspended`, in the step that answers, and the
-// step that takes it out of its suspension says so, for the storage to delete them (decision 0265).
+// step that takes it out of its suspension says so, for the storage to delete them.
 describe('the operations a suspended entity answers', () => {
   const dying = () =>
     checked((message) => {
@@ -2141,7 +2138,7 @@ describe('who a request belongs to', () => {
     }
   })
 
-  // The machine holds no reply: what answers a retry is what storage read for it (decision 0065).
+  // The machine holds no reply: what answers a retry is what storage read for it.
   test('a message is answered the reply it is given, and handled when it is given none', () => {
     const machine = checked((message) => message, () => ({}))
     const accepted = { _tag: 'Accepted' } as const
@@ -2194,7 +2191,7 @@ describe('who a request belongs to', () => {
     expect(seen).toEqual([...froms])
   })
 
-  // So its reply goes once that work no longer holds, which only the storage sees of another entity (decision 0021).
+  // So its reply goes once that work no longer holds, which only the storage sees of another entity.
   test("a reply to another entity's operation says which work asked, and a caller's says none", () => {
     const machine = checked((message) => message, () => ({}))
     const operation = handled(machine, { _tag: 'Receive', request: ran('Booking', 'hold', 3), message: 'go' })
@@ -2305,7 +2302,7 @@ describe('an inbound message', () => {
   })
 })
 
-describe('how long a reply is kept (decision 0125)', () => {
+describe('how long a reply is kept', () => {
   test("a caller's reply is kept for its keep from the step that answers it, and for ever without one", () => {
     const machine = checked((message) => message, () => ({}))
     const kept = handled(machine, { _tag: 'Receive', request: by('r'), message: 'go', keep: 500 })
@@ -2364,7 +2361,7 @@ describe('creation', () => {
     }
   })
 
-  // A runtime waits for each apart: a reply to the one must not reach a caller of the other (decision 0050).
+  // A runtime waits for each apart: a reply to the one must not reach a caller of the other.
   test('a creation is answered apart from a message under the same request id', () => {
     const machine = checked((message) => message, () => ({}))
     expect(stepped(machine, { _tag: 'Create', request: by('creation') }).outputs)
@@ -2383,7 +2380,7 @@ describe('creation', () => {
 
 describe('what an event writes', () => {
   // The checks of a step encode what it stores, and publishing compares the projections before and after: what was
-  // computed is kept by the value, and written as it is (decision 0057).
+  // computed is kept by the value, and written as it is.
   test('a step that changes the state projects it once, and encodes it and its projection once', () => {
     const count = { projected: 0, state: 0, projection: 0 }
     const counted = (what: keyof typeof count) =>
@@ -2446,7 +2443,7 @@ describe('what an event writes', () => {
       }
     }))
 
-  // A storage gives back what a step wrote, and the machine holds none of it (decision 0065).
+  // A storage gives back what a step wrote, and the machine holds none of it.
   test('a step writes the reply it answers the message it handles, and no other event writes one', () =>
     property(({ trace }) => {
       for (const { event, before, outputs, written } of trace.slice(1)) {
@@ -2464,7 +2461,7 @@ describe('what an event writes', () => {
       }
     }))
 
-  test('it says which work ended, so that the replies to its requests go with it (decision 0021)', () =>
+  test('it says which work ended, so that the replies to its requests go with it', () =>
     property(({ trace }) => {
       for (const { before, after, written } of trace.slice(1)) {
         const ended = Object.values(before.stored.keys)
@@ -2511,8 +2508,7 @@ describe('what an event writes', () => {
     }))
 })
 
-// A key may take a parameter, and every piece of work of an entity draws its incarnation from one counter
-// (decision 0132).
+// A key may take a parameter, and every piece of work of an entity draws its incarnation from one counter.
 describe('keys with a parameter', () => {
   // A message `+x` charges the line `x`, whose charge leaves once it completes with `charged x`. The shipment of
   // each line charged is a timer under `ship`, whose parameter `flip` writes with its properties in the other
@@ -2599,7 +2595,7 @@ describe('keys with a parameter', () => {
     expect(Machine.keyOf(lines, 'fee')).toEqual(fee)
   })
 
-  // Nothing tells a key with a parameter from a name by its text, so a name may read as one (decision 0136).
+  // Nothing tells a key with a parameter from a name by its text, so a name may read as one.
   test('a name that reads as the JSON of a key with a parameter is a key of its own', () => {
     const bracketed = { ...lines, keys: { ...lines.keys, '["charge","a"]': null } } as unknown as Program<L>
     const work = (state: L['state']) => ({ ...lines.work(state), '["charge","a"]': timer(at, 'odd') })
@@ -2688,8 +2684,8 @@ describe('keys with a parameter', () => {
 })
 
 // The digests were computed apart from this code, with Python's `hashlib` and `base64.urlsafe_b64encode`: a
-// digest that changed would run an operation under way again under a new key (decision 0123).
-test('the digest of an idempotency key is the SHA-256 of its JSON, in unpadded base64url (decision 0123)', () => {
+// digest that changed would run an operation under way again under a new key.
+test('the digest of an idempotency key is the SHA-256 of its JSON, in unpadded base64url', () => {
   const of = (id: string): string => Machine.digestOf(idempotencyKey({ name: 'Order', id }, { name: 'charge' }, 1))
   expect(of('42')).toBe('HCSqboASEfxZ9VbqnZMHHhT3RAKlBw43wTMZfFDyotw')
   expect(of('caf\u00e9 \u2713')).toBe('3Hq7WV5mz3BQ1-DHpJ_MmRiZTcPfyVJqXEzyGfsxlhE')
@@ -2700,7 +2696,7 @@ test('the digest of an idempotency key is the SHA-256 of its JSON, in unpadded b
 })
 
 // A key's text and its idempotency key are what the work under way is found by after a restart: two parameters
-// that are one value must give one, and two values two (decisions 0123, 0136).
+// that are one value must give one, and two values two.
 test('a key is one text for one parameter, whatever the order of its fields, and an idempotency key one digest', () => {
   const slots = declare({
     state: Schema.Struct({}),

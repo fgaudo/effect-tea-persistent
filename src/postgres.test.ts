@@ -1,6 +1,6 @@
 /**
  * What only a server of PostgreSQL runs: many connections, each a session of its own, where PGlite runs one
- * statement at a time on one session (decision 0222). Each test makes a new database on the server `POSTGRES_URL`
+ * statement at a time on one session. Each test makes a new database on the server `POSTGRES_URL`
  * names, and opens pools of connections to it, as the runtimes of several processes would. Without a server the
  * tests are skipped: `bun run test:postgres` runs them where one is given, and so does the CI on Linux.
  */
@@ -147,7 +147,7 @@ let roles = 0
 
 /**
  * A role that logs in, whose `search_path` is a schema of its own, set by `ALTER ROLE`, as a launcher sets the role of
- * the runtime's for Cluster (decision 0215). Dropped with what it owns when the scope closes.
+ * the runtime's for Cluster. Dropped with what it owns when the scope closes.
  */
 const roleWithSchema = (sql: SqlClient.SqlClient) =>
   Effect.acquireRelease(
@@ -216,7 +216,7 @@ describe('the level of a step’s transaction', () => {
     }))
 })
 
-describe('a step that meets a deadlock (decision 0222)', () => {
+describe('a step that meets a deadlock', () => {
   // The step takes its entity's row, then waits for its projection's, which a third transaction holds. Another
   // transaction holds the key of the step's row of the outbox and waits for the entity's row. The step then closes
   // the cycle as it writes its row of the outbox, and PostgreSQL ends the transaction that closes it once its own
@@ -268,7 +268,7 @@ describe('a step that meets a deadlock (decision 0222)', () => {
     }))
 })
 
-describe('a page of the read model (decisions 0157, 0158)', () => {
+describe('a page of the read model', () => {
   /**
    * Reads the page of the ranks past `a`, in `begin`, while another connection moves `b` from rank 1 to rank 2 and
    * commits between the page's first statement and its second.
@@ -308,7 +308,7 @@ describe('a page of the read model (decisions 0157, 0158)', () => {
       expect(yield* pageWhileMoved(url, sql, (effect) => effect)).toEqual(['b'])
     }))
 
-  // Inside a transaction the caller left open, the page reads at the caller's level (decision 0158).
+  // Inside a transaction the caller left open, the page reads at the caller's level.
   onServer('a page read in a caller’s transaction gives a row twice at READ COMMITTED, and once at REPEATABLE READ', (url, sql) =>
     Effect.gen(function*() {
       yield* on(sql)(createTables)
@@ -326,7 +326,7 @@ describe('a page of the read model (decisions 0157, 0158)', () => {
     }))
 })
 
-describe('a role whose search_path is set by ALTER ROLE (decision 0215)', () => {
+describe('a role whose search_path is set by ALTER ROLE', () => {
   onServer('every connection of the pool finds the tables of the runtime in the role’s schema', (url, sql) =>
     Effect.gen(function*() {
       const role = yield* roleWithSchema(sql)
@@ -375,7 +375,7 @@ describe('a role whose search_path is set by ALTER ROLE (decision 0215)', () => 
     }))
 })
 
-describe('a role under the default search_path (decision 0263)', () => {
+describe('a role under the default search_path', () => {
   // Under `"$user", public`, a schema of the role's name made after the tables moves `current_schema()` of every
   // connection of the pool, those already open included. Bug 41 of the roadmap: the launch made empty tables there.
   onServer('a schema of the role’s name made after the tables makes the launch die on every connection of the pool', (url, sql) =>
@@ -397,7 +397,7 @@ describe('a role under the default search_path (decision 0263)', () => {
       }))
       yield* sql.unsafe(`CREATE SCHEMA ${role} AUTHORIZATION ${role}`)
       // Each of the pool's connections is held at once, so that each is read apart. `createTables` dies within a
-      // transaction, so each runs `migrate`, which holds the check of decision 0263 (decision 0279).
+      // transaction, so each runs `migrate`, which holds the check of a schema further on the `search_path`.
       const all = yield* Deferred.make<void>()
       let entered = 0
       const seen = yield* Effect.forEach(
@@ -424,7 +424,7 @@ describe('a role under the default search_path (decision 0263)', () => {
     }))
 })
 
-describe('a call that waits for a step, within a transaction of a pool (decision 0256)', () => {
+describe('a call that waits for a step, within a transaction of a pool', () => {
   // Each transaction below holds a connection of the pool. A create within one commits its step on another
   // connection, and would wait for ever where the transactions hold every connection a step could take. So each is
   // refused, and once the transactions end a create is answered.
@@ -469,8 +469,8 @@ describe('a call that waits for a step, within a transaction of a pool (decision
     }))
 })
 
-describe('the migrations of createTables (decision 0216)', () => {
-  // `createTables` dies within a transaction (decision 0279), so the test holds the lock of `effecttea_migrations`
+describe('the migrations of createTables', () => {
+  // `createTables` dies within a transaction, so the test holds the lock of `effecttea_migrations`
   // itself, on a table `Migrator` made with no migration, and two runs of `createTables` wait on it.
   onServer('two runs that wait on the lock of effecttea_migrations make the tables once, and both succeed', (url, sql) =>
     Effect.gen(function*() {
@@ -488,7 +488,7 @@ describe('the migrations of createTables (decision 0216)', () => {
       yield* waitingOnLocks(sql, 2)
       yield* Deferred.succeed(release, undefined)
       yield* Fiber.join(holder)
-      // A second run of the first migration would die on a table the first made already (decision 0218).
+      // A second run of the first migration would die on a table the first made already.
       for (const run of runs) expect(Exit.isSuccess(yield* Fiber.join(run))).toBe(true)
       expect(yield* sql`SELECT migration_id FROM effecttea_migrations`).toEqual([{ migration_id: 1 }])
     }))
@@ -504,7 +504,7 @@ describe('the migrations of createTables (decision 0216)', () => {
     }))
 })
 
-describe('a reply to work that ends while its receiver stores it (decisions 0021, 0090, 0253, 0289)', () => {
+describe('a reply to work that ends while its receiver stores it', () => {
   const asker: Program<T> = { ...ranked, name: 'Asker' }
   const receiver: Program<T> = { ...ranked, name: 'Receiver' }
   const asked = { _tag: 'Operation', entity: { name: 'Asker', id: 'a' }, key: { name: 'ask' }, incarnation: 1, name: 'n' } as const
@@ -513,7 +513,7 @@ describe('a reply to work that ends while its receiver stores it (decisions 0021
   // deletes the replies to it. Each statement reads the other's row only once it is committed, so the two steps run at
   // once on two connections, one of them held open while the other runs, and both commit with the row left. A sweep
   // that runs while the first is open waits for neither, and deletes nothing the work still holds. The sweep after
-  // both commit deletes the row (decision 0289). Before that note no sweep did, so the row stayed for ever.
+  // both commit deletes the row. Before that note no sweep did, so the row stayed for ever.
   const cases = [
     ['a reply', 'the receiver first'],
     ['a reply', 'the asker first'],

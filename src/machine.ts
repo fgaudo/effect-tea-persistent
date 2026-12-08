@@ -43,7 +43,7 @@ import {
 /**
  * What the program threw, or a rule of the design it broke: the one exception that suspends the entity. Anything
  * else thrown while an event is applied is the runtime's, and leaves the step: a bug of the machine, or a machine
- * the runtime gave it corrupted. A runtime crashes the entity on it (decisions 0042, 0061).
+ * the runtime gave it corrupted. A runtime crashes the entity on it.
  */
 class Defect extends Error {
   // Legible where it leaves the machine: `shownOf`, which `reindex` calls, throws it too.
@@ -52,7 +52,7 @@ class Defect extends Error {
   }
 }
 
-/** Calls the program, each of its functions and schemas on its own: what it throws is its defect (decision 0061). */
+/** Calls the program, each of its functions and schemas on its own: what it throws is its defect. */
 const byProgram = <A>(call: () => A): A => {
   try {
     return call()
@@ -66,7 +66,7 @@ const broken = (reason: string): never => {
   throw new Defect(new InvariantDefect({ reason }))
 }
 
-/** The cause of the program's defect `thrown`. Anything else is thrown again, as the runtime's (decision 0061). */
+/** The cause of the program's defect `thrown`. Anything else is thrown again, as the runtime's. */
 const defectOf = (thrown: unknown): unknown => {
   if (thrown instanceof Defect) return thrown.cause
   throw thrown
@@ -78,8 +78,7 @@ const encodeBy = <A>(codec: Schema.Codec<A, Json>, value: A, what: string): Json
 
 /**
  * A rejection's reason as a caller reads it: encoded, written as JSON and decoded, so `-0` is `0`. A retry is given
- * the reason its storage holds, and Cluster's client the one it sends as text, so a first reply gives the same
- * (decision 0214). A reason its schema refuses is a defect.
+ * the reason its storage holds, and Cluster's client the one it sends as text, so a first reply gives the same. A reason its schema refuses is a defect.
  */
 const replied = <Reason>(codec: Schema.Codec<Reason, Json>, reason: Reason | null): Reason | null =>
   reason === null ? null : byProgram(() => readBack(codec, reason, 'reason of the rejection'))
@@ -106,7 +105,7 @@ const keyBy = (name: string, schema: Schema.Codec<unknown, Json> | null, paramet
 /**
  * The text the machine indexes its records of a key by, in `Stored.keys` and `Machine.running`: the JSON of the
  * name, with the parameter's after it for a key that has one. Nothing reads it back for the name or the parameter,
- * which every value that leaves the machine carries as data (decision 0136).
+ * which every value that leaves the machine carries as data.
  */
 export const keyText = (key: Key): string =>
   JSON.stringify(key.parameter === undefined ? [key.name] : [key.name, key.parameter])
@@ -117,7 +116,7 @@ export const shownKey = (key: Key): string =>
 
 /**
  * The key `name`, with its parameter for a key that takes one: what the work under it is held under, in the
- * outputs, the mailbox and the idempotency key (decisions 0132, 0136). A key the program does not declare, or a
+ * outputs, the mailbox and the idempotency key. A key the program does not declare, or a
  * parameter its schema refuses, throws.
  */
 export const keyOf = <T extends Types>(program: Program<T>, name: T['key'], parameter?: unknown): Key => {
@@ -147,11 +146,11 @@ const checkWork = <T extends Types>(program: Program<T>, key: string, work: unkn
 
 /**
  * The work the state holds, by the `keyText` of each key, under the keys the program declares and no others:
- * a key it does not declare is a defect, where the state holding it is read (decision 0037). The types catch a key a
+ * a key it does not declare is a defect, where the state holding it is read. The types catch a key a
  * program never declared where the state holds that key alone, and not where it holds a declared key beside a
- * misspelt one. So is an operation the program gives no runner for, which a cast lets through (decision 0054), and
+ * misspelt one. So is an operation the program gives no runner for, which a cast lets through, and
  * anything a cast lets through that is no work at all. Under a key with a parameter, a parameter its schema refuses
- * is a defect, and so are two pieces of work whose parameters encode alike (decision 0132).
+ * is a defect, and so are two pieces of work whose parameters encode alike.
  */
 const workUnder = <T extends Types>(program: Program<T>, state: T['state']): Held<T> => {
   const work: unknown = byProgram(() => program.work(state))
@@ -188,7 +187,7 @@ const workUnder = <T extends Types>(program: Program<T>, state: T['state']): Hel
 
 /**
  * A value's JSON as `codec` writes it, kept by the value, so that what the checks of a step encoded is what is
- * written: a value is never mutated (decisions 0052, 0057). A value that is no object is encoded each time.
+ * written: a value is never mutated. A value that is no object is encoded each time.
  */
 const encodings = new WeakMap<object, WeakMap<object, Json>>()
 
@@ -220,7 +219,7 @@ const works = new WeakMap<object, WeakMap<object, Encoded>>()
 
 /**
  * The work under a key as it is stored, by the program's schemas: an operation, or a timer's time in milliseconds
- * and its message. Kept by the work, for each program, which is never mutated (decision 0052).
+ * and its message. Kept by the work, for each program, which is never mutated.
  */
 const encodeWork = <T extends Types>(
   program: Program<T>,
@@ -248,7 +247,7 @@ const encodeWork = <T extends Types>(
   return encoded
 }
 
-/** What callers read of a state, encoded, with the value of each index on it: the row a query reads (decision 0032). */
+/** What callers read of a state, encoded, with the value of each index on it: the row a query reads. */
 export type Shown = Readonly<{ projection: Json; indexes: Readonly<Record<string, Scalar>> }>
 
 /**
@@ -279,14 +278,14 @@ export const shownOf = <T extends Types>(
   const indexes = byProgram(() => indexesOf(program, projection))
   for (const [name, value] of Object.entries(indexes)) {
     // The types say an index is a scalar, and an index that reads past an array's end is `undefined` all the same,
-    // which the storage would write as no JSON (decision 0206).
+    // which the storage would write as no JSON.
     if (value !== null && typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
       broken(`the index '${name}' is no scalar: null, a string, a boolean or a number`)
     }
     if (typeof value === 'number' && !Number.isFinite(value)) {
       broken(`the index '${name}' is a number JSON does not hold`)
     }
-    // The database parses the indexes, as JSON (decision 0157).
+    // The database parses the indexes, as JSON.
     if (typeof value === 'string' && !isText(value)) {
       broken(`the index '${name}' is a string a database does not hold`)
     }
@@ -301,7 +300,7 @@ export const shownOf = <T extends Types>(
  * The work of a state the machine may store, with everything a runtime writes of it checked. The checks are
  * `work`, what callers read with the indexes a query reads it by, and the encoding of the state, its work and
  * its projection to what JSON holds. Any of them may die, and one that does suspends the entity. What is encoded
- * here is kept, and is what the step writes (decisions 0014, 0032, 0040, 0057).
+ * here is kept, and is what the step writes.
  */
 const admitted = <T extends Types>(program: Program<T>, state: T['state']): Held<T> => {
   const work = workUnder(program, state)
@@ -385,19 +384,19 @@ export const requestKey = (request: Request): string => {
 
 /**
  * The run of the work under a key the state holds work under. A key whose work is gone has no row, since its
- * incarnation is drawn from the entity's counter, which never goes back (decision 0132).
+ * incarnation is drawn from the entity's counter, which never goes back.
  */
 export type Run<T extends Types> = Readonly<{
   key: Key
   incarnation: number
   /**
    * The work the state holds under the key, as the program that stored it computed it: what an activation compares
-   * a new program's work with (decision 0020).
+   * a new program's work with.
    */
   work: Piece<T['operation'], T['internal']>
   /**
    * How the operation under the key is delivered, as the program that started it declared: what an activation
-   * compares a new program's runners with (decision 0022).
+   * compares a new program's runners with.
    */
   delivery?: Delivery
 }>
@@ -405,18 +404,18 @@ export type Run<T extends Types> = Readonly<{
 /**
  * What is stored, and survives a crash. Each event changes it at once or not at all: one transaction. The replies
  * are stored too, and are not here: a `Receive` is given the one stored under its request, and the reply a step
- * stores is in what it writes (decision 0065).
+ * stores is in what it writes.
  */
 export type Stored<T extends Types> = Readonly<{
-  /** The name of the program the entity was created by: with its id, the entity's address (decision 0022). */
+  /** The name of the program the entity was created by: with its id, the entity's address. */
   name: string
   id: string
   state: T['state']
-  /** The work under way, by the `keyText` of each key, which each run carries as data (decision 0136). */
+  /** The work under way, by the `keyText` of each key, which each run carries as data. */
   keys: Readonly<Record<string, Run<T>>>
   /**
    * The last incarnation the entity drew. Each piece of work that starts anew, under any key, draws the next one,
-   * so no two runs of the entity's work share an incarnation (decision 0132).
+   * so no two runs of the entity's work share an incarnation.
    */
   incarnations: number
   mailbox: ReadonlyArray<Envelope<T>>
@@ -430,7 +429,7 @@ export type Running = Readonly<{ kind: 'Operation' | 'Timer'; incarnation: numbe
 
 /**
  * An entity as the machine sees it. The program is not part of it: each event is stepped by the program that runs
- * the entity, which a deploy changes, so the machine and the runtime never see two programs (decision 0064).
+ * the entity, which a deploy changes, so the machine and the runtime never see two programs.
  */
 export type Machine<T extends Types> = Readonly<{
   stored: Stored<T>
@@ -467,10 +466,10 @@ export type Event<T extends Types> =
   | Readonly<{ _tag: 'Die'; key: Key; incarnation: number; cause: unknown }>
   /**
    * The process dies, and the entity is activated again from what was stored, by the program the event is stepped
-   * by: when it is another than the one before, a deploy (decision 0064).
+   * by: when it is another than the one before, a deploy.
    */
   | Readonly<{ _tag: 'Restart' }>
-  /** An operator resumes a suspended entity. A fixed program is a deploy, before the resume (decision 0064). */
+  /** An operator resumes a suspended entity. A fixed program is a deploy, before the resume. */
   | Readonly<{ _tag: 'Resume' }>
 
 /**
@@ -494,8 +493,7 @@ export type Output<T extends Types> =
    */
   | Readonly<{ _tag: 'Failed'; request: Request; cause: unknown }>
   /**
-   * A creation's request answered: apart from a message's, since a creation and a message share request ids
-   * (decisions 0017, 0050).
+   * A creation's request answered: apart from a message's, since a creation and a message share request ids.
    */
   | Readonly<{ _tag: 'CreationReplied'; request: Request; reply: Creation }>
   /** A completion, a firing or an `unknown` written to the mailbox. */
@@ -512,9 +510,9 @@ export type Output<T extends Types> =
     operation: T['operation']
   }>
   | Readonly<{ _tag: 'Armed'; key: Key; incarnation: number; timer: Timer<T['internal']> }>
-  /** A timer, or a droppable operation, that the step dropped or changed: it stops (decision 0128). */
+  /** A timer, or a droppable operation, that the step dropped or changed: it stops. */
   | Readonly<{ _tag: 'Disarmed'; key: Key; incarnation: number }>
-  /** The entity is suspended: its timers stop, and its operations run to their end (decision 0113). */
+  /** The entity is suspended: its timers stop, and its operations run to their end. */
   | Readonly<{ _tag: 'Suspended'; cause: unknown }>
 
 /** A key's row: its incarnation and the work it holds, as stored, with how it is delivered and when it is due. */
@@ -523,14 +521,14 @@ export type KeyRow = Readonly<{
   incarnation: number
   work: Json
   delivery: Delivery | null
-  /** A timer's time, in milliseconds, by which an entity nothing else holds loaded is woken (decision 0029). */
+  /** A timer's time, in milliseconds, by which an entity nothing else holds loaded is woken. */
   due: number | null
 }>
 
 /** A message queued at the end of the mailbox, encoded, with the key and the incarnation of the work that sent it. */
 export type EnvelopeRow = Readonly<{ message: Json; key: Key; incarnation: number }>
 
-/** The work of another entity that sent a request: its reply is kept while that work holds (decision 0021). */
+/** The work of another entity that sent a request: its reply is kept while that work holds. */
 export type Asker = Readonly<{ name: string; id: string; key: Key; incarnation: number }>
 
 /** An operation of another entity that waits for the entity's resumption: its run, and the name it sent under. */
@@ -544,7 +542,7 @@ export type Answered = 'Create' | 'Message'
 
 /**
  * An answer no entity stores: a creation `init` rejected, or a request to no entity. An operation's is kept for
- * its work, so that a run after a crash is given it again (decision 0253).
+ * its work, so that a run after a crash is given it again.
  */
 export type Unstored<Reason = unknown> =
   | Readonly<{ _tag: 'Rejected'; reason: Reason | null }>
@@ -553,8 +551,8 @@ export type Unstored<Reason = unknown> =
 /**
  * A reply stored under a request: `request` is its `requestKey`, the request's JSON as text, which the reply is
  * found by. A rejection's reason is null for a bare `reject`, and `asked` is the operation of another entity that
- * sent the request, read off it (decision 0059). `until` is the time in milliseconds from which a caller's reply
- * is no longer read, or null for one kept for ever (decision 0125).
+ * sent the request, read off it. `until` is the time in milliseconds from which a caller's reply
+ * is no longer read, or null for one kept for ever.
  */
 export type ReplyRow = Readonly<{
   request: string
@@ -575,7 +573,7 @@ export type Publication = Readonly<{
 }>
 
 /**
- * What an event writes, encoded, in one transaction: a storage writes it and decides nothing (decision 0057).
+ * What an event writes, encoded, in one transaction: a storage writes it and decides nothing.
  * The one thing it checks is what only it sees, another entity's keys: a reply whose asker's work no longer holds
  * is deleted as it is stored.
  */
@@ -588,7 +586,7 @@ export type Written = Readonly<{
   suspension: Readonly<{ on: Suspension['on']; cause: string }> | null
   /** The keys that changed, whole. */
   keys: ReadonlyArray<KeyRow>
-  /** The keys whose work is gone: their rows are deleted (decision 0132). */
+  /** The keys whose work is gone: their rows are deleted. */
   gone: ReadonlyArray<Key>
   /** The last incarnation the entity drew, after the event. */
   incarnations: number
@@ -597,13 +595,13 @@ export type Written = Readonly<{
   queued: ReadonlyArray<EnvelopeRow>
   /** The replies added. */
   replies: ReadonlyArray<ReplyRow>
-  /** The work of the entity that ended: the replies to the requests it sent are deleted (decision 0021). */
+  /** The work of the entity that ended: the replies to the requests it sent are deleted. */
   ended: ReadonlyArray<Readonly<{ key: Key; incarnation: number }>>
-  /** The operations of other entities the event answered `Suspended`: each waits for the resumption (decision 0265). */
+  /** The operations of other entities the event answered `Suspended`: each waits for the resumption. */
   waits: ReadonlyArray<Wait>
-  /** Whether the event took the entity out of its suspension: the waits stored for it are deleted (decision 0265). */
+  /** Whether the event took the entity out of its suspension: the waits stored for it are deleted. */
   woken: boolean
-  /** The row a query reads, when the state changed (decision 0032). */
+  /** The row a query reads, when the state changed. */
   shown: Shown | null
   /** The row of the outbox, for a creation and a step whose projection changed, or null for any other event. */
   published: Publication | null
@@ -626,7 +624,7 @@ type Moved<T extends Types> =
 
 /**
  * Whether the work under `key` in `incarnation` is stored, and not yet done. Once it is not, it never is again, and
- * its idempotency key is never used again: a reply stored for a request it sent may be deleted (decision 0021).
+ * its idempotency key is never used again: a reply stored for a request it sent may be deleted.
  */
 export const holds = <T extends Types>(stored: Stored<T>, key: Key, incarnation: number) =>
   stored.keys[keyText(key)]?.incarnation === incarnation
@@ -634,12 +632,12 @@ export const holds = <T extends Types>(stored: Stored<T>, key: Key, incarnation:
 /**
  * The digest of an idempotency key, for a service that caps a key's length: the SHA-256 of its UTF-8 bytes, in
  * unpadded base64url, 43 characters of `[A-Za-z0-9_-]`. It never changes: a digest that did would run an
- * operation under way again under a new key (decision 0123).
+ * operation under way again under a new key.
  */
 export const digestOf = (key: IdempotencyKey): IdempotencyKey =>
   // Effect's `Digest` runs SHA-256 only on `crypto.subtle`, which answers with a promise, and the key a runner is
   // given is a pure function of what is stored, so its digest is synchronous. It is computed here, and not in
-  // `src/program.ts`, since a browser that imports a program's schemas has no `node:crypto` (decision 0192).
+  // `src/program.ts`, since a browser that imports a program's schemas has no `node:crypto`.
   Base64Url.encode(createHash('sha256').update(key, 'utf8').digest()) as IdempotencyKey
 
 /**
@@ -706,8 +704,8 @@ const deliveryOf = <T extends Types>(program: Program<T>, work: Piece<T['operati
 /**
  * The keys once the state holds `next`, as `program` delivers it: what is the same as in `previous` keeps its
  * incarnation, and anything else is new work, which draws the next incarnation of the entity's counter. A key that
- * `next` leaves has no row (decision 0132). A key that does not change is the same object, so that only the keys
- * that changed are written (decision 0057).
+ * `next` leaves has no row. A key that does not change is the same object, so that only the keys
+ * that changed are written.
  */
 const renew = <T extends Types>(
   program: Program<T>,
@@ -738,7 +736,7 @@ const kindOf = (work: unknown): Running['kind'] => (isTimer(work) ? 'Timer' : 'O
 
 /**
  * Whether `next` is the work `previous` was: the same JSON, as the program stores them. An operation is stored
- * by its schema, a timer by its time and its message. That JSON is what a crash compares (decisions 0018, 0058).
+ * by its schema, a timer by its time and its message. That JSON is what a crash compares.
  */
 export const isSame = <T extends Types>(
   program: Program<T>,
@@ -770,7 +768,7 @@ const startWork = <T extends Types>(
 /**
  * The work a program returns on the stored state, against the work stored with it: what is the same keeps its
  * incarnation, and anything else is new work. A program of another name, or one that changes, drops or delivers
- * otherwise an operation before its completion, is a defect, as in a step (decisions 0020, 0022).
+ * otherwise an operation before its completion, is a defect, as in a step.
  */
 const reconcile = <T extends Types>(program: Program<T>, stored: Stored<T>): Stored<T> => {
   if (program.name !== stored.name) {
@@ -779,8 +777,7 @@ const reconcile = <T extends Types>(program: Program<T>, stored: Stored<T>): Sto
   const work = admitted(program, stored.state)
   const { keys, incarnations } = renew(program, stored, workOf(stored), work)
   for (const [text, { key, work: was, delivery }] of Object.entries(stored.keys)) {
-    // A droppable operation acts on nothing, so a new program may drop it, change it or deliver it otherwise
-    // (decision 0128).
+    // A droppable operation acts on nothing, so a new program may drop it, change it or deliver it otherwise.
     if (isTimer(was) || delivery === 'Droppable') continue
     const next = work[text]?.work
     if (!isSame(program, key, was, next)) {
@@ -799,13 +796,13 @@ const reconcile = <T extends Types>(program: Program<T>, stored: Stored<T>): Sto
 
 /**
  * Starts what the stored state says, as `program` computes it: the work under each key, unless its message is
- * already in the mailbox, or its operation is still running in `machine`, which a resumption keeps (decision 0113).
+ * already in the mailbox, or its operation is still running in `machine`, which a resumption keeps.
  * An at-most-once operation that may have run before may have acted, so its `unknown` is recorded instead of
  * running it again. `mayHaveRun` says so after a crash or a suspension, and never at a creation. One that is new
  * work at this activation never ran, and starts: its incarnation is one the stored work did not hold. A suspended
- * entity starts nothing: a deploy of a fix leaves it as it is (decision 0064). A defect leaves the entity as it was
+ * entity starts nothing: a deploy of a fix leaves it as it is. A defect leaves the entity as it was
  * before the event, `before`, suspended on what suspended it, or on the activation. The defect is the program's on
- * the stored state, or an `unknown` that dies or does not encode (decision 0040).
+ * the stored state, or an `unknown` that dies or does not encode.
  *
  * A passivation is a `Restart` the runtime chooses, with an empty mailbox and only timers under way: activating
  * again arms the same timers, in the same incarnations, which the stored work holds while it is unloaded.
@@ -853,7 +850,7 @@ export type Start<T extends Types> =
   | Readonly<{ _tag: 'Created'; machine: Machine<T>; outputs: ReadonlyArray<Output<T>>; written: Written }>
   /**
    * `init` rejected the flags: nothing is stored, and the creator is answered with the reply, which is not stored
-   * either (decision 0182).
+   * either.
    */
   | Readonly<{ _tag: 'Rejected'; reply: Readonly<{ _tag: 'Rejected'; reason: T['rejection'] | null }> }>
   /** The flags do not encode, or `init`, `work`, `project` or an index died on the first state: nothing is stored. */
@@ -861,7 +858,7 @@ export type Start<T extends Types> =
 
 /**
  * Creates the entity `id` from its flags, answers the request `Created`, and activates it. An `init` that rejects the
- * flags creates nothing (decision 0182).
+ * flags creates nothing.
  */
 export const start = <T extends Types>(
   program: Program<T>,
@@ -874,12 +871,12 @@ export const start = <T extends Types>(
   let work: Held<T>
   try {
     // `init` is given the flags its schema takes, and no others: flags that do not encode are a defect, and
-    // nothing is stored (decision 0049).
+    // nothing is stored.
     encodeOnce(program.schemas.flags, flags, 'value of the flags')
     const first = byProgram(() => program.init(flags, at))
     if (isRejected(first)) {
       // The reason reaches the creator as a message's does, and on Cluster as text: one that does not encode is a
-      // defect, as it is for `update` (decision 0182).
+      // defect, as it is for `update`.
       const reply = { _tag: 'Rejected', reason: replied(program.schemas.rejection, reasonOf(first)) } as const
       return { _tag: 'Rejected', reply }
     }
@@ -908,7 +905,7 @@ export const start = <T extends Types>(
 
 /**
  * Suspends the entity. The timers leave what runs, and the operations stay: each runs to its end, and its completion
- * is recorded behind the message (decision 0113). No caller waits in the mailbox, which holds no inbound message.
+ * is recorded behind the message. No caller waits in the mailbox, which holds no inbound message.
  */
 const suspend = <T extends Types>(machine: Machine<T>, suspension: Suspension): Moved<T> => ({
   machine: {
@@ -935,7 +932,7 @@ const receive = <T extends Types>(
   if (machine.stored.suspension !== null) {
     return { machine, outputs: [{ _tag: 'Replied', request, reply: { _tag: 'Suspended' } }] }
   }
-  // Only a caller's reply has a time: another entity's is kept while the work that asked holds (decision 0021).
+  // Only a caller's reply has a time: another entity's is kept while the work that asked holds.
   const arrived: Arrived<T> = event.keep === undefined || request._tag !== 'Caller'
     ? { _tag: 'Inbound', request, from, message }
     : { _tag: 'Inbound', request, from, message, keep: event.keep }
@@ -944,7 +941,7 @@ const receive = <T extends Types>(
 
 /**
  * Records the message of the work under way under `key` in `incarnation`, if it is the work of that kind. An
- * operation's message that does not encode cannot be stored, and is the operation's defect (decision 0040).
+ * operation's message that does not encode cannot be stored, and is the operation's defect.
  */
 const record = <T extends Types>(
   program: Program<T>,
@@ -1030,7 +1027,7 @@ const take = <T extends Types>(
     const state: T['state'] = result
     const after = admitted(program, state)
 
-    // The work whose message is handled is done: its key counts as gone (decision 0008).
+    // The work whose message is handled is done: its key counts as gone.
     const previous: Record<string, Keyed<T>> = { ...workOf(stored) }
     if (taken._tag === 'Internal') delete previous[keyText(taken.key)]
 
@@ -1041,8 +1038,7 @@ const take = <T extends Types>(
       : []
     for (const [text, { key, work }] of Object.entries(previous)) {
       if (isSame(program, key, work, after[text]?.work)) continue
-      // An operation leaves only through its completion, and does not change while it runs (decisions 0005,
-      // 0018); a timer has done nothing yet, and a droppable operation acts on nothing (decision 0128).
+      // An operation leaves only through its completion, and does not change while it runs; a timer has done nothing yet, and a droppable operation acts on nothing.
       if (!isTimer(work) && stored.keys[text]?.delivery !== 'Droppable') {
         const next = after[text]?.work
         broken(
@@ -1082,8 +1078,7 @@ const take = <T extends Types>(
 }
 
 /**
- * Activates a suspended entity again, as after a crash, by the program that runs it, which a fix deployed
- * (decision 0064), keeping the operations still running (decision 0113). A program whose `work`, `project` or
+ * Activates a suspended entity again, as after a crash, by the program that runs it, which a fix deployed, keeping the operations still running. A program whose `work`, `project` or
  * index dies on the stored state, or that changes an operation under way, leaves it suspended, with that cause.
  */
 const resume = <T extends Types>(program: Program<T>, machine: Machine<T>): Moved<T> => {
@@ -1094,15 +1089,15 @@ const resume = <T extends Types>(program: Program<T>, machine: Machine<T>): Move
 /**
  * An operation died, or ended with a message that does not encode: it has left `machine.running`. The defect
  * suspends the entity, unless it is suspended already: then the suspension keeps its first cause, and the operation
- * is started again at the resumption, as after a crash (decision 0113).
+ * is started again at the resumption, as after a crash.
  */
 const died = <T extends Types>(machine: Machine<T>, suspension: Suspension): Moved<T> =>
   machine.stored.suspension === null ? suspend(machine, suspension) : { machine, outputs: [] }
 
 /**
- * A defect's cause as an operator reads it: a suspension stores this, not the value (decision 0028). The cause holds
+ * A defect's cause as an operator reads it: a suspension stores this, not the value. The cause holds
  * the program's data wherever `defect` or an error of a schema cites it, so it is made text every database holds:
- * each U+0000 and each lone surrogate is written as the escape JSON gives it, such as `\u0000` (decision 0205). A
+ * each U+0000 and each lone surrogate is written as the escape JSON gives it, such as `\u0000`. A
  * regular expression with the flag `u` reads a pair of surrogates as one code point, so `\p{Cs}` finds a lone one
  * only.
  */
@@ -1112,7 +1107,7 @@ export const render = (cause: unknown): string =>
 
 /**
  * The cause of the program's defect `thrown`, as a suspension stores it. Anything else is thrown again, as the
- * runtime's (decision 0061).
+ * runtime's.
  */
 export const programCause = (thrown: unknown): string => render(defectOf(thrown))
 
@@ -1124,7 +1119,7 @@ const envelopeRow = <T extends Types>(program: Program<T>, envelope: Envelope<T>
 
 /**
  * The work of another entity that sent a request, read off the request: an operation's is its run's, with its
- * entity, key and incarnation (decisions 0021, 0059). Null for any other request.
+ * entity, key and incarnation. Null for any other request.
  */
 const askerOf = (request: Request): Asker | null =>
   request._tag === 'Operation'
@@ -1134,7 +1129,7 @@ const askerOf = (request: Request): Asker | null =>
 /**
  * What an event writes: the difference from what was stored before it, null for a new entity, to what is stored
  * after it. It carries the message the event handled and the reply it stored for it, and is nothing for an event
- * that changed nothing stored (decisions 0057, 0065). Only a step that handles a message changes the state of an
+ * that changed nothing stored. Only a step that handles a message changes the state of an
  * entity that exists, so the row it publishes is that message's.
  */
 export const writes = <T extends Types>(
@@ -1234,7 +1229,7 @@ export const writes = <T extends Types>(
 
 /**
  * One event, stepped by the program that runs the entity: the one an event of a deploy, a `Restart`, activates it
- * by, and every event after it until the next (decision 0064).
+ * by, and every event after it until the next.
  */
 export const step = <T extends Types>(program: Program<T>, machine: Machine<T>, event: Event<T>): Transition<T> => {
   const { handled = null, answered = null, at = null, ...moved } = move(program, machine, event)
@@ -1250,7 +1245,7 @@ export const step = <T extends Types>(program: Program<T>, machine: Machine<T>, 
 
 /**
  * The operations an event answered `Suspended`. Each is stored as a wait in the event's own step, so that every
- * runner lists it, after a restart too, and a resumption committed before it is never missed (decision 0265).
+ * runner lists it, after a restart too, and a resumption committed before it is never missed.
  */
 const waitsOf = <T extends Types>(outputs: ReadonlyArray<Output<T>>): ReadonlyArray<Wait> =>
   outputs.flatMap((output): ReadonlyArray<Wait> => {
@@ -1288,7 +1283,7 @@ const move = <T extends Types>(program: Program<T>, machine: Machine<T>, event: 
         : { machine, outputs: [] }
     }
     case 'Restart': {
-      // The process died, and its operations with it: none is kept running (decision 0113).
+      // The process died, and its operations with it: none is kept running.
       const restarted = { ...machine, running: {} }
       return activate(program, restarted, restarted, true)
     }

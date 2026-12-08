@@ -1,10 +1,10 @@
 /**
- * What decision 0066 says of `TestClock`, at `effect` 4.1.3, provided by its `layer` as the runtime's tests provide
+ * What the library relies on in `TestClock`, at `effect` 4.1.3, provided by its `layer` as the runtime's tests provide
  * it: the clock starts at 0, and `DateTime.now`, `Effect.sleep` and `Effect.timeoutOption` read it; `adjust` wakes
  * the sleeps due in the order of their times, and after each one waits until every fiber it woke, and every fiber
  * those set going, waits again, under any budget of steps. What it gives a fiber forked before it is one turn, of as
  * many steps as `Scheduler.MaxOpsBeforeYield` gives: one that has not reached its sleep by then sleeps from the time
- * the clock was moved to, and misses the move (decision 0101).
+ * the clock was moved to, and misses the move.
  */
 import { expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'

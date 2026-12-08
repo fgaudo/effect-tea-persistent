@@ -1,6 +1,6 @@
 /**
  * What PostgreSQL does, at `@effect/sql-pglite` 4.1.3 and the `@electric-sql/pglite` it pins, with the statements
- * the storage would write on it (decision 0157). PGlite is PostgreSQL compiled to run in the process, on one
+ * the storage would write on it. PGlite is PostgreSQL compiled to run in the process, on one
  * session: what a server with many connections does is not seen here.
  */
 import { PgliteClient } from '@effect/sql-pglite'
@@ -97,7 +97,7 @@ test('neither json nor jsonb parses a text escaping U+0000 or holding a lone sur
     expect(yield* reason(sql`SELECT ${'a\u0000b'}::text AS v`)).toBe('invalid byte sequence for encoding "UTF8": 0x00')
   })), 30_000)
 
-// A lone surrogate is written as U+FFFD, so that two ids that differ by one are one (decision 0157).
+// A lone surrogate is written as U+FFFD, so that two ids that differ by one are one.
 test('a text with a lone surrogate is written with U+FFFD in its place', () =>
   run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient

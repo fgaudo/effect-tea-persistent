@@ -23,11 +23,11 @@ import {
 } from '@fgaudo/effect-tea-persistent/program'
 import type { bike } from './bike.ts'
 
-// The bike imports the ride's name too, so each imports only the other's types (decision 0183).
+// The bike imports the ride's name too, so each imports only the other's types.
 const Bike = reference<typeof bike>('Bike')
 
 // Checked with the flags, before the ride exists: the bike's schema refuses any other rate, and a ride that sent
-// one would die in its operation (decision 0049).
+// one would die in its operation.
 const Rate = Schema.Int.check(Schema.isGreaterThan(0))
 
 const Ride = Schema.Struct({
@@ -81,7 +81,7 @@ type Internal = typeof Internal.Type
 const Sender = Schema.TaggedStruct('Customer', { id: Schema.String })
 export type Sender = typeof Sender.Type
 
-// What callers read. It is JSON, so a time is its milliseconds (decision 0139).
+// What callers read. It is JSON, so a time is its milliseconds.
 const Projection = Schema.Struct({
   status: Schema.Literals(['Unlocking', 'Refused', 'Riding', 'Docking', 'Ended']),
   bike: Schema.String,
@@ -114,7 +114,7 @@ const Operation = Schema.TaggedUnion({
 type Operation = typeof Operation.Type
 
 // The email under way, in every state that holds it. The same value under the same key keeps the email running:
-// a state that dropped it while it runs would be a defect (decision 0005).
+// a state that dropped it while it runs would be a defect.
 const emailing = (ride: Ride, email: Email) =>
   email === 'Sending' ? { email: Operation.cases.EmailStart.make({ to: ride.email, bike: ride.bike }) } : noWork
 

@@ -1,5 +1,5 @@
 /**
- * What decision 0274 says of a wait that a crash ends, at `effect` 4.1.3. A race run inside an uninterruptible region,
+ * What the library relies on in a wait that a crash ends, at `effect` 4.1.3. A race run inside an uninterruptible region,
  * or in the finalizer of a fiber that is interrupted, ends once its first side ends, and interrupts the other side:
  * so an operation's `send` that waits in a region the crash cannot interrupt is ended by a signal of the crash.
  */

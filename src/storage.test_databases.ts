@@ -1,6 +1,6 @@
 /**
- * The databases the tests run on, one of each dialect the storage speaks (decision 0157). PostgreSQL is PGlite, or a
- * server where `POSTGRES_URL` names one, so that what many connections do is tested (decision 0222). It is for the
+ * The databases the tests run on, one of each dialect the storage speaks. PostgreSQL is PGlite, or a
+ * server where `POSTGRES_URL` names one, so that what many connections do is tested. It is for the
  * tests, and the library does not export it.
  */
 import { PGlite } from '@electric-sql/pglite'
@@ -23,7 +23,7 @@ export const server: string | undefined = Bun.env['POSTGRES_URL'] || undefined
 
 /**
  * The data of a new database of PGlite, which each test copies, since a copy starts in a fifth of the time of a new
- * database (decision 0157).
+ * database.
  */
 let empty: Promise<File | Blob> | undefined
 const copied = () =>
@@ -35,7 +35,7 @@ const copied = () =>
 
 // The first database of PGlite takes seconds to make, and more under load. A test that made it would spend its own
 // timeout on it, so every file that imports this module makes it first, in a hook with a timeout of its own. A run of
-// one process makes it once, and each shard or worker once per file (decision 0242).
+// one process makes it once, and each shard or worker once per file.
 if (server === undefined) beforeAll(async () => void await copied(), 60_000)
 
 let made = 0

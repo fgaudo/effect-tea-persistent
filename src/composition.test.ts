@@ -1,5 +1,5 @@
 /**
- * The laws of composition (decision 0133): a parent with one child and nothing of its own does what the child does,
+ * The laws of composition: a parent with one child and nothing of its own does what the child does,
  * up to its messages, work and keys being wrapped, and a child of a child does what it does as a child of the
  * parent, wrapped twice. Then what a parent of children by id adds: routing by id, its events and its external
  * messages, the keys it derives, and the names it refuses.
@@ -239,7 +239,7 @@ const single = part({
   onEvent: { Line: (event) => raise(event) },
 })
 
-test('a parent with one child and nothing of its own does what the child does (decision 0133)', () => {
+test('a parent with one child and nothing of its own does what the child does', () => {
   behavesAs(line as unknown as AnyPart, single as unknown as AnyPart, wrappedBy('Line'))
 })
 
@@ -293,11 +293,11 @@ const nested = part({
   onEvent: { Single: (event) => raise(event) },
 })
 
-test('a child of a child does what it does as a child of the parent, wrapped twice (decision 0133)', () => {
+test('a child of a child does what it does as a child of the parent, wrapped twice', () => {
   behavesAs(line as unknown as AnyPart, nested as unknown as AnyPart, then(wrappedBy('Single'), wrappedBy('Line')))
 })
 
-test('a parent with no own message leaves out update, and its children and events keep their types (decision 0202)', () => {
+test('a parent with no own message leaves out update, and its children and events keep their types', () => {
   const Shelf = Schema.Struct({ line: LineState, charges: Schema.Array(Schema.String) })
   const own = { state: Shelf, flags: Schema.Null, inbound: Schema.Never, projection: LineProjection }
   const pieces = {
@@ -513,7 +513,7 @@ test('andThen keeps the events of both steps, in order', () => {
 
 const lines = Optic.id<Order>().key('lines').compose(Optic.entries())
 
-test("a parent's name with a '.' is refused where it is declared, since a child's names hold one (decision 0133)", () => {
+test("a parent's name with a '.' is refused where it is declared, since a child's names hold one", () => {
   const declare = (keys: ReadonlyArray<string>, name: string) => () =>
     part({
       state: Order,
@@ -524,7 +524,7 @@ test("a parent's name with a '.' is refused where it is declared, since a child'
       rejection: Schema.Never,
       projection: Schema.Null,
     })({
-      // A list of names typed `string` does not compile (decision 0199), and the check under test is at runtime.
+      // A list of names typed `string` does not compile, and the check under test is at runtime.
       keys: keys as unknown as readonly [],
       children: { [name]: each(line, { id: Schema.String, at: lines }) },
       init: () => ({ lines: {}, charged: 0 }),
@@ -613,7 +613,7 @@ test("a child's operation runs as the parent's, and its answer reaches the child
     }),
   )))
 
-test('a child by id removed and added again does not get the answer of its earlier run (decision 0004)', () =>
+test('a child by id removed and added again does not get the answer of its earlier run', () =>
   Effect.runPromise(rehearse(
     order,
     { at },
@@ -706,7 +706,7 @@ test('a child that rejects an external message, and the projection of a child th
   })
 })
 
-test("a parent's operation with a '.' is refused where it is declared (decision 0133)", () => {
+test("a parent's operation with a '.' is refused where it is declared", () => {
   const declare = () =>
     part({
       state: Order,
@@ -826,7 +826,7 @@ const talliesOf = (telling: 'forEach' | 'steps' | 'andThen') =>
           ? (state: Tallies) => ({ ...state, own: state.own + 1 })
           : children.Tally.update(told.id, told.message)
       if (telling === 'forEach') return forEach(state, message.told, next)
-      // A chain the program made itself, told through `forEach` with the identity (decision 0240).
+      // A chain the program made itself, told through `forEach` with the identity.
       if (telling === 'steps') return forEach(state, message.told.map(next), (step) => step)
       return message.told.reduce((step: Step<Tallies, string>, told) => andThen(step, next(told)), state)
     },
@@ -846,7 +846,7 @@ const talliesOf = (telling: 'forEach' | 'steps' | 'andThen') =>
     },
   })
 
-test('a forEach of messages to children by id gives the step the messages told one after the other give (decision 0155)', () => {
+test('a forEach of messages to children by id gives the step the messages told one after the other give', () => {
   const ids = fc.constantFrom('a', 'b', 'x', 'ghost')
   const message = fc.oneof(
     { weight: 4, arbitrary: fc.record({ _tag: fc.constant('Add' as const), by: fc.integer({ min: -3, max: 3 }) }) },
@@ -881,7 +881,7 @@ test('a forEach of messages to children by id gives the step the messages told o
   )
 })
 
-test('a forEach of messages to children by id that raise no event puts the children back once (decision 0155)', () => {
+test('a forEach of messages to children by id that raise no event puts the children back once', () => {
   const start: Tallies = {
     tallies: Object.fromEntries(Array.from({ length: 50 }, (_, id) => [`t${id}`, { n: 0 }])),
     own: 0,
@@ -924,7 +924,7 @@ const schemasBesideLine = {
   projection: Schema.Null,
 } as const
 
-test("an own message, reason or operation whose tag may be a child's does not compile (decision 0270)", () => {
+test("an own message, reason or operation whose tag may be a child's does not compile", () => {
   const declarations = [
     // @ts-expect-error an own message takes the name of a child
     () => program({ ...schemasBesideLine, inbound: Schema.Struct({ _tag: Schema.String }) })(besideLine),
@@ -962,32 +962,32 @@ const encodes = (schema: unknown, value: unknown) => Schema.encodeUnknownSync(sc
 
 // Bug 8 of the roadmap: a union takes its first member that fits, so an own member with a tag typed `string`, or
 // with no tag, that stood first took a child's wrapper and dropped the fields the wrapper adds.
-test("a child's message keeps its wrapper beside an own message whose tag is typed string (decision 0270)", () => {
+test("a child's message keeps its wrapper beside an own message whose tag is typed string", () => {
   const message = { _tag: 'Line', id: 'a', message: { _tag: 'Added', quantity: 1 } }
   const inbound = wide({ inbound: Schema.Struct({ _tag: Schema.String }) as never }).schemas.inbound
   expect(encodes(inbound, message)).toEqual(message)
   expect(Schema.decodeUnknownSync(inbound as Schema.Codec<unknown, unknown>)(message)).toEqual(message)
 })
 
-test("a child's internal message keeps its wrapper beside an own message with no tag (decision 0270)", () => {
+test("a child's internal message keeps its wrapper beside an own message with no tag", () => {
   const message = { _tag: 'Line', id: 'a', message: { _tag: 'Charged', charge: 'c' } }
   const internal = wide({ internal: Schema.Struct({ id: Schema.String }) as never }).schemas.internal
   expect(encodes(internal, message)).toEqual(message)
 })
 
-test("a child's reason keeps its wrapper beside an own reason named like the child (decision 0270)", () => {
+test("a child's reason keeps its wrapper beside an own reason named like the child", () => {
   const reason = { _tag: 'Line', id: 'a', reason: 'Empty' }
   const rejection = wide({ rejection: Schema.TaggedStruct('Line', {}) as never }).schemas.rejection
   expect(encodes(rejection, reason)).toEqual(reason)
 })
 
-test("a child's operation keeps its wrapper beside an own operation whose tag is typed string (decision 0270)", () => {
+test("a child's operation keeps its wrapper beside an own operation whose tag is typed string", () => {
   const lifted = { _tag: 'Line.Charge', id: 'a', operation: { _tag: 'Charge', quantity: 1 } }
   const operation = wide({ operation: Schema.Struct({ _tag: Schema.String }) as never }).schemas.operation
   expect(encodes(operation, lifted)).toEqual(lifted)
 })
 
-test("an own value tagged as a child's, which no wrapper takes, is refused by the composed schemas (decision 0270)", () => {
+test("an own value tagged as a child's, which no wrapper takes, is refused by the composed schemas", () => {
   const program = wide({
     inbound: Schema.Struct({ _tag: Schema.String }) as never,
     operation: Schema.Struct({ _tag: Schema.String }) as never,

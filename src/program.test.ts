@@ -1,8 +1,8 @@
 /**
- * What the compiler checks of a program: each schema encodes to what JSON holds (decisions 0030, 0098), the
- * projection is JSON (decision 0139), a state is an object (decision 0031), the schemas applied first type the
- * pieces (decision 0035), the work is held under the declared keys (decisions 0033, 0037), and an operation
- * answers the messages of its runner (decision 0034).
+ * What the compiler checks of a program: each schema encodes to what JSON holds, the
+ * projection is JSON, a state is an object, the schemas applied first type the
+ * pieces, the work is held under the declared keys, and an operation
+ * answers the messages of its runner.
  */
 import { expect, test } from 'bun:test'
 import * as Context from 'effect/Context'
@@ -49,7 +49,7 @@ test('a time encoded to its milliseconds is a codec of a program, and one declar
   expect([millis, declared]).toHaveLength(2)
 })
 
-test('a value is JSON as it is: finite numbers, and plain objects and arrays of such values (decision 0040)', () => {
+test('a value is JSON as it is: finite numbers, and plain objects and arrays of such values', () => {
   // A schema that encodes anything as it is: what is checked is the value, not the schema.
   const any = Schema.Unknown as unknown as Schema.Codec<unknown, Json>
   const reasonOf = (value: unknown) => {
@@ -79,8 +79,7 @@ test('a value encode lets through is read back from its JSON as it was, and ever
       return false
     }
   }
-  // A hole of an array is told from a value, which `toEqual` would not. `-0` is read back as `0`, which it equals
-  // (decision 0210).
+  // A hole of an array is told from a value, which `toEqual` would not. `-0` is read back as `0`, which it equals.
   const same = (left: unknown, right: unknown): boolean =>
     Array.isArray(left)
       ? Array.isArray(right) && left.length === right.length && left.every((value, at) => at in right && same(value, right[at]))
@@ -125,7 +124,7 @@ const schemas = {
 
 const charge = { _tag: 'Charge' } as const
 
-test('a projection is JSON: a schema that decodes to a DateTime is refused where the program is declared (decision 0139)', () => {
+test('a projection is JSON: a schema that decodes to a DateTime is refused where the program is declared', () => {
   const json = program({ ...schemas, projection: Schema.Struct({ until: Schema.Number }) })
   const ofPart = part({ ...schemas, projection: Schema.Struct({ until: Schema.Number }) })
   // @ts-expect-error the projection is read as it is, so its type is JSON, which a `DateTime.Utc` is not
@@ -156,7 +155,7 @@ test('work under a key the program does not declare does not compile where the s
     // @ts-expect-error `charg` shares no key with the declared ones
     work: ({ charging }) => (charging ? { charg: charge } : noWork),
   })
-  // Beside a declared key, a misspelt one is accepted by the types: the machine is what refuses it (decision 0037).
+  // Beside a declared key, a misspelt one is accepted by the types: the machine is what refuses it.
   const beside = program(schemas)({
     ...pieces,
     work: ({ charging }) => (charging ? { charge, charg: charge } : noWork),
@@ -164,7 +163,7 @@ test('work under a key the program does not declare does not compile where the s
   expect([alone, beside]).toHaveLength(2)
 })
 
-test('a list of keys whose names widened to string does not compile, since it would declare every key (decision 0199)', () => {
+test('a list of keys whose names widened to string does not compile, since it would declare every key', () => {
   const pieces = {
     name: 'Charges',
     keys: ['charge'],
@@ -216,7 +215,7 @@ test('a runner that answers a message the program does not have does not compile
   expect([answered, unknown]).toHaveLength(2)
 })
 
-test('a droppable runner whose services hold `Entities` does not compile (decision 0129)', () => {
+test('a droppable runner whose services hold `Entities` does not compile', () => {
   class Rates extends Context.Service<Rates, { readonly rate: Effect.Effect<number> }>()('test/Rates') {}
   class Notices extends Context.Service<Notices, { readonly notice: Effect.Effect<void> }>()('test/Notices') {}
   // A layer that builds its service from `Entities`, which a runner may provide to itself.
@@ -259,7 +258,7 @@ test('a droppable runner whose services hold `Entities` does not compile (decisi
   expect([reads, services, sends, provides]).toHaveLength(4)
 })
 
-test('the schemas applied first type the pieces, where one call would widen a tag to a string (decision 0035)', () => {
+test('the schemas applied first type the pieces, where one call would widen a tag to a string', () => {
   const State = Schema.Union([Schema.TaggedStruct('Open', {}), Schema.TaggedStruct('Closed', {})])
   const pieces = {
     name: 'Doors',
@@ -284,7 +283,7 @@ test('the schemas applied first type the pieces, where one call would widen a ta
 })
 
 // A name and a key's name are stored as text of their own: no database gives a lone surrogate back as written, so that two
-// names would be one, and PostgreSQL holds U+0000 in no text (decision 0157).
+// names would be one, and PostgreSQL holds U+0000 in no text.
 test('a program whose name or key is no text a database holds is refused, naming it', () => {
   const charges = program({
     state: Schema.Struct({}),
@@ -312,7 +311,7 @@ test('a program whose name or key is no text a database holds is refused, naming
   expect(() => checkProgram(charges)).not.toThrow()
 })
 
-test('a program without work leaves out what it does not have, and each piece left out is empty (decision 0180)', () => {
+test('a program without work leaves out what it does not have, and each piece left out is empty', () => {
   const bare = {
     state: Schema.Struct({ open: Schema.Boolean }),
     flags: Schema.Null,
@@ -348,7 +347,7 @@ test('a program without work leaves out what it does not have, and each piece le
   expect('sender' in latch.schemas).toBe(false)
 })
 
-test('work is left out only with no key, and operations only with no kind of operation (decision 0180)', () => {
+test('work is left out only with no key, and operations only with no kind of operation', () => {
   const pieces = {
     name: 'Charges',
     init: () => ({ charging: true }),
@@ -364,7 +363,7 @@ test('work is left out only with no key, and operations only with no kind of ope
   expect([workless, runnerless, whole]).toHaveLength(3)
 })
 
-test("a program's init may reject with the program's reasons, and a part's may not (decision 0182)", () => {
+test("a program's init may reject with the program's reasons, and a part's may not", () => {
   const schemas = {
     state: Schema.Struct({ seats: Schema.Int }),
     flags: Schema.Struct({ seats: Schema.Int }),
@@ -390,7 +389,7 @@ test("a program's init may reject with the program's reasons, and a part's may n
 })
 
 // A case of `Match.valueTags` has no return type around it, so a reason typed as its argument alone would widen to
-// `string`, and the program would refuse it (decision 0201).
+// `string`, and the program would refuse it.
 test('rejectWith keeps the literal of its reason where nothing around the call types it', () => {
   const Inbound = Schema.Union([Schema.TaggedStruct('Go', {}), Schema.TaggedStruct('Stop', {})])
   const gate = program({
@@ -417,7 +416,7 @@ test('rejectWith keeps the literal of its reason where nothing around the call t
   expect(gate.update({ _tag: 'Stop' }, meta)({ open: false })).toEqual(rejectWith('Closed'))
 })
 
-test('a reference is the name of its program, which the compiler checks, and types send and create as the program does (decision 0183)', async () => {
+test('a reference is the name of its program, which the compiler checks, and types send and create as the program does', async () => {
   const hall = program({
     state: Schema.Struct({ seats: Schema.Int }),
     flags: Schema.Struct({ seats: Schema.Int }),
@@ -464,7 +463,7 @@ test('a reference is the name of its program, which the compiler checks, and typ
   expect([misnamed, unchecked]).toHaveLength(2)
 })
 
-test('TypesOf gives the types of a program, and of a reference to it, and never of anything else (decision 0188)', () => {
+test('TypesOf gives the types of a program, and of a reference to it, and never of anything else', () => {
   const hall = program({
     state: Schema.Struct({ seats: Schema.Int }),
     flags: Schema.Struct({ seats: Schema.Int }),
@@ -534,7 +533,7 @@ test("a program's sender types meta.from of a caller's message", () => {
   expect(seen).toEqual(['ann', undefined])
 })
 
-test('a timer needs no type parameter: its message keeps its tag, and work checks it (decision 0181)', () => {
+test('a timer needs no type parameter: its message keeps its tag, and work checks it', () => {
   const Doors = Schema.Union([
     Schema.TaggedStruct('Open', { closesAt: Schema.DateTimeUtcFromMillis }),
     Schema.TaggedStruct('Closed', {}),
@@ -594,7 +593,7 @@ test('a timer needs no type parameter: its message keeps its tag, and work check
   expect([given, inferred]).toHaveLength(2)
 })
 
-test('a rehearsal and a query name only the keys and the indexes the program declares (decisions 0032, 0033)', () => {
+test('a rehearsal and a query name only the keys and the indexes the program declares', () => {
   const pieces = {
     name: 'Charges',
     keys: ['charge'],
@@ -627,7 +626,7 @@ test('a rehearsal and a query name only the keys and the indexes the program dec
 })
 
 // A key with a parameter: `work` returns a list of pairs under it and one piece under a key without, the
-// parameter is the schema's type, and `pending` takes it for such a key alone (decision 0132).
+// parameter is the schema's type, and `pending` takes it for such a key alone.
 test('the work under a key with a parameter is a list of pairs typed by its schema, and pending takes the parameter', () => {
   const pieces = {
     name: 'Lines',
@@ -678,12 +677,12 @@ test('the work under a key with a parameter is a list of pairs typed by its sche
   expect([lines, piece, list, mistyped, undeclared, pending]).toHaveLength(6)
 })
 
-// A list may hold a name twice, which the record a program holds cannot (decision 0197).
+// A list may hold a name twice, which the record a program holds cannot.
 test('a name listed twice among the keys is refused where it is declared, with or without a parameter', () => {
   const declare = (keys: ReadonlyArray<string | ReturnType<typeof key<string, string>>>) => () =>
     program(schemas)({
       name: 'Charges',
-      // A list of names typed `string` does not compile (decision 0199), and the check under test is at runtime.
+      // A list of names typed `string` does not compile, and the check under test is at runtime.
       keys: keys as unknown as readonly [],
       init: () => ({ charging: true }),
       update: () => () => ({ charging: false }),

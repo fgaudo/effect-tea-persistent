@@ -1,5 +1,5 @@
 /**
- * What decision 0243 sees of `effect/sql` 4.1.3, on `@effect/sql-sqlite-bun` over a file: a fiber forked inside a
+ * What the library relies on in `effect/sql` 4.1.3, on `@effect/sql-sqlite-bun` over a file: a fiber forked inside a
  * transaction, which keeps the transaction in its services and runs a statement once the transaction has committed,
  * fails that statement with a `SqlError`. At 4.1.2 the statement ran on the transaction's connection
  * (Effect-TS/effect#10431). A fiber forked without the transaction, as `untransacted` of `src/runtime/process.ts`

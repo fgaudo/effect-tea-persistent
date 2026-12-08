@@ -1,5 +1,5 @@
 /**
- * What decisions 0078, 0079 and 0271 say of interruption, at `effect` 4.1.3. A region made `uninterruptible` runs to its
+ * What the library relies on in interruption, at `effect` 4.1.3. A region made `uninterruptible` runs to its
  * end when its fiber is interrupted inside it, and the fiber stops at the region's end, before the next step: a
  * deploy registers its deployment and starts its waker whole, and `detached` counts a fork with the fork. A fiber
  * forked inside such a region is interruptible, so the scope it is forked in still stops it: the waker, and what
@@ -51,7 +51,7 @@ test('a fiber forked inside an uninterruptible region is interruptible, and its 
     expect(Exit.hasInterrupts(yield* Fiber.await(child))).toBe(true)
   })))
 
-// The option every fork of the runtime passes (decision 0271): the fiber is interruptible whatever the default is.
+// The option every fork of the runtime passes: the fiber is interruptible whatever the default is.
 test('a fiber forked with uninterruptible false inside an uninterruptible region is stopped by its scope', () =>
   Effect.runPromise(Effect.gen(function*() {
     const scope = yield* Scope.make()

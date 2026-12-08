@@ -12,7 +12,7 @@ what the documents lack. The reader is a subagent of the session, as [`AGENTS.md
 
 1. Choose a requirement that no example of `examples/` holds, and that needs every page the check is for. A
    requirement used by an earlier check is not used again: the rental of bikes, the gym membership, the loan of
-   books and the bank of parcel lockers are taken.
+   books, the bank of parcel lockers and the appointments of a clinic are taken.
 2. Make sure `scratch/` does not exist, since the reader writes there.
 
 ## The reader's brief
@@ -50,7 +50,7 @@ surprised you, as possible bugs. Say too if you read anything the rules forbid.
 
 ## What to do with the report
 
-- Check each possible bug against `src/` and the notes before acting on it. A defect of the code is fixed as any
+- Check each possible bug against `src/` and `docs/design.md` before acting on it. A defect of the code is fixed as any
   other, with its test. A choice of the API that the reader found awkward is decided by the values of `AGENTS.md`,
   or goes in [`docs/open-questions.md`](../../../docs/open-questions.md), with what would decide it.
 - Put each gap of (a) and (b) into the page where the reader looked for it. Check each sentence added against

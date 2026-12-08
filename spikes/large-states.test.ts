@@ -20,14 +20,14 @@
  * 3.1 s at worst. The thread gave no timer a turn for up to 2 s at once, which is several of the large entity's
  * steps in a row: `bun:sqlite` writes synchronously, and the encoding is synchronous work too.
  *
- * Before decision 0134, the large entity kept the thread for several steps because its loop (`steps` in
+ * Before the loop yielded, the large entity kept the thread for several steps because its loop (`steps` in
  * `src/runtime/loop.ts`) went from one event to the next without yielding. Effect yields a fiber after a count of
  * operations, 2 048 by default (the JSDoc of `MaxOpsBeforeYield` in `effect/src/Scheduler.ts`), not after a time. A
  * large step is a few operations that each take long, so the loop runs many steps before its budget runs out. The
  * sender is resumed inline by the reply's `Deferred`, and puts the next message in the queue before the loop takes
  * from it, so the loop never waits either. The small entity's message waits in the dispatcher's next task, which a
  * timeline of the steps showed to run only once the large entity's sends were all done: 2 `setImmediate` callbacks
- * ran in 1.8 s. Since decision 0134 the loop yields after a step that leaves it more to do. Beside 100 000 items,
+ * ran in 1.8 s. Since then the loop yields after a step that leaves it more to do. Beside 100 000 items,
  * the small entity's worst step is then 345 to 355 ms, about one step of the large entity, and the thread is held at
  * most 350 ms at once. The average is 220 to 255 ms, since the small entity now waits for one large step at each of
  * its own.
@@ -125,7 +125,7 @@ const measure = (rooms: typeof whole | typeof counted, label: string, size: numb
 
 /**
  * The warnings and errors the runtime logs, collected rather than printed. A step of the largest states passes the
- * threshold of decision 0135, so the warning of a large state is the one each test may meet.
+ * threshold of a large state the runtime once had, so the warning of a large state is the one each test may meet.
  */
 const logged: Array<string> = []
 

@@ -13,33 +13,6 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-9. **The documents, from what exists.** (Opus 5.5 · medium) `docs/design.md` is written again, under 600 lines:
-   the contract first, then how the runtime keeps it. The guide, the README, the glossary
-   and `CONTRIBUTING.md` lose what went. The README says the library is the server half of effect-tea, and compares
-   it with DBOS Transact and XState's durable execution too. `docs/decisions/`, `docs/premises.md` and
-   `docs/rejected.md` are deleted. `docs/cluster.md` stays, as the study the step on several machines begins from.
-   A reader checks the guide by the skill `guide-reader`. It is done when `bun run links` and the build of the site
-   pass, and no comment cites a note.
-   - The design written again keeps its section What is left to you, where `AGENTS.md` sends a rule nothing checks.
-   - The browser of `examples/seat` imports `./program` through `api.ts` alone, for the schemas of an id, a request
-     id and an answer. The hold's schemas are a module of the example that imports `effect/Schema` alone, and both
-     programs import that module. The README and `docs/design.md` say that a browser imports a program's module
-     through `./program`, which the example does not do.
-   - Step 12 gave `Answer`, `Creation`, `Id` and `RequestId` from `./program`. The schemas of the answers take the
-     program's `rejection` schema, not the program, so that a browser imports none of the entity's code.
-   - The three choices of the slice are in the README of `examples/seat`, and `docs/design.md` says none of them.
-   - Step 8 wrote its five decisions into `docs/design.md`, each beside the question of the review it answers:
-     the request, the first reply and `keep` under Messages, a defect on an inbound message under Defects, U+0000
-     under The tables, and the kinds of a migration under Schemas that change. The design written again keeps each
-     rule with its reason, and no longer names the review.
-   - Step 14 gave `read` a `step` and a reading that waits, `read(id, { after })`, and `launch` a `look`. Its rules
-     are under Reading of `docs/design.md`, with what a wait costs, and the design written again keeps them. The
-     notes 0063, 0142 and 0163 are of a wait the restart took out, and say nothing of this one.
-   - The table "Where it departs from effect-tea" compares with effect-tea 0.7, and the repository pins 0.12 since
-     2026-12-06. The library now keeps a parent's children, declared by `child`, `childWhen` and `childById`, and
-     `external` is apart from `update`. The table is written again from the guide of the pinned version, in
-     `node_modules/@fgaudo/effect-tea/site/guide/`.
-
 10. **What a deploy may change of a program.** (Fable 5.2 · high) It depends on step 4. It is the rule of bugs 1 and
     96. A table lists each piece a program declares and each way a deploy changes it, against an entity stored
     or suspended, and against a browser that still holds the schemas of the version before. Each case has a test, or
@@ -56,7 +29,7 @@ come first, since no feature is built while more than ten bugs are open.
     - Since step 8 nothing stores an inbound message, the flags or a sender, and `Migration` has five kinds. A
       deploy that changes one of those three schemas meets no stored row, and the table says so for each.
 
-11. **The release, experimental.** (Opus 5.5 · medium) It depends on steps 9, 10 and 15, and on ten open bugs at
+11. **The release, experimental.** (Opus 5.5 · medium) It depends on steps 10 and 15, and on ten open bugs at
     most. It decides what `exports` names, writes the metadata of `package.json`, and packs the package into a
     project outside Bun that runs and typechecks it. It publishes nothing, since a release is the owner's.
     - No spike sees the runtime on a full volume since the consumers went. A spike of it is owed before the release.
@@ -73,7 +46,9 @@ come first, since no feature is built while more than ten bugs are open.
   of the library's is persisted in Cluster, and no statement of the library reads Cluster's tables. The step decides
   three things: how an operation that acts at most once is claimed, which version of a program steps a row during a
   rolling deploy, and whether a request is routed to the shard's runner or stepped where it arrives. A planned stop
-  comes back with it. It begins from [`cluster.md`](cluster.md) and decision 0162. It is done when two runners on two
+  comes back with it. It begins from [`cluster.md`](cluster.md), and from how the runtime learned its shards before the
+  restart, at the tag `pre-restart`: a singleton per shard, whose start is a shard gained and whose finalizer a shard
+  lost. It is done when two runners on two
   connections of the CI's server pass the histories of step 3, with a runner killed and a shard moved during them. A
   reading that waits learns of another runtime's step by a look at an interval, `looking` of `src/runtime.ts`. On
   several machines most steps are another runner's, so the step decides whether a `LISTEN` of PostgreSQL ends the

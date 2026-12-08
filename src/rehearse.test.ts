@@ -119,7 +119,7 @@ describe('a deploy', () => {
       .toBe("the program changed the operation under 'charge' before its completion")
   })
 
-  // The program is not the machine's: what follows a deploy is the deployed program's, its schemas too (decision 0064).
+  // The program is not the machine's: what follows a deploy is the deployed program's, its schemas too.
   test('runs what follows it by the program deployed, whose schemas a message is checked by', async () => {
     const strict: typeof order = {
       ...order,
@@ -166,7 +166,7 @@ describe('a program that cannot run as written', () => {
       }),
     )
 
-  test('is refused before its scenario runs, as the runtime refuses it (decision 0054)', async () => {
+  test('is refused before its scenario runs, as the runtime refuses it', async () => {
     const refused: ReadonlyArray<readonly [typeof order, string]> = [
       [{ ...order, name: '' as typeof order.name }, "the program '' has an empty name"],
       [
@@ -194,7 +194,7 @@ describe('a program that cannot run as written', () => {
 
 describe('a rehearsal', () => {
   // No one retries a rehearsal's creation, so its request is the entity's own: a program need not have a sender for
-  // it, nor take any (decision 0048).
+  // it, nor take any.
   test('creates its entity under the entity itself, whatever senders the program takes', () =>
     Effect.runPromise(rehearse(
       { ...order, schemas: { ...order.schemas, sender: order.schemas.sender.check(Schema.makeFilter(() => 'none')) } },
@@ -205,7 +205,7 @@ describe('a rehearsal', () => {
     )))
 
   // Time stands at the start's time, and moves to a timer's when it fires: a message after it is handled at the
-  // latest time the scenario reached, never at the start's again (decision 0187).
+  // latest time the scenario reached, never at the start's again.
   test('handles each message at the latest time it reached', () => {
     const seen: Array<DateTime.Utc> = []
     const clocked: typeof order = {
@@ -303,7 +303,7 @@ describe('a rehearsal', () => {
       }),
     )))
 
-  // A retry belongs inside the runner, or behind a timer: one with no pause loops (decision 0130).
+  // A retry belongs inside the runner, or behind a timer: one with no pause loops.
   test('fails when a completion returns the same operation, which would run again at once', async () => {
     const insistent: typeof order = {
       ...order,
@@ -402,7 +402,7 @@ describe("a rehearsal's request ids", () => {
       1,
     )))
 
-  // The runtime refuses such a request id, so that a test passes only what a deployment runs (decision 0204).
+  // The runtime refuses such a request id, so that a test passes only what a deployment runs.
   test('fails a send under a request id that is no text a database holds', () =>
     Effect.runPromise(rehearse(
       door,
@@ -487,7 +487,7 @@ describe("a rehearsal's request ids", () => {
     )))
 
   // Only a named request's reply is kept, so a send drawn first leaves no reply that a request named later under the
-  // same id would be given as a retry (decision 0200).
+  // same id would be given as a retry.
   test('gives a named request no reply of a send drawn before it, whatever id that send drew', () =>
     Effect.runPromise(rehearse(
       door,
@@ -618,7 +618,7 @@ describe('a world', () => {
   } as unknown as Program<Omit<TypesOf<typeof booking>, 'services'> & { services: Entities | Receipts }>
 
   // A program's types hold its runners' services as one union, and a key holds any of its operations, so a run asks
-  // for them all: a test provides a service it does not run with `Layer.mock` (decision 0189).
+  // for them all: a test provides a service it does not run with `Layer.mock`.
   test('asks a run for every service of its program, and takes a mock of the ones it does not run', async () => {
     const scenario = Effect.fnUntraced(function*(world: World) {
       const seats = yield* world.create(inventory, 'concert-1', { capacity: 4 })
@@ -650,7 +650,7 @@ describe('a world', () => {
     expect(reason instanceof Error ? reason.message : reason).toBe('Receipts: Unimplemented method "mail"')
   })
 
-  // The runtime answers a second request under one name with the first one's reply, so it is a defect (decision 0047).
+  // The runtime answers a second request under one name with the first one's reply, so it is a defect.
   test('fails a run that sends twice under one name to one entity', async () => {
     const twice = holdingBy(operation.atLeastOnce(({ event, seats }) =>
       Effect.as(
@@ -673,10 +673,10 @@ describe('a world', () => {
   })
 
   // A droppable operation interrupted between a request and its reply would leave the receiver acted on, so the
-  // runtime makes its send a defect, and the world fails the test (decision 0128).
+  // runtime makes its send a defect, and the world fails the test.
   test('fails a run of a droppable operation that sends', async () => {
     const dropping = holdingBy(operation.droppable(({ event, seats }) =>
-      // The type refuses a droppable runner that sends (decision 0129), and the world is what a cast meets.
+      // The type refuses a droppable runner that sends, and the world is what a cast meets.
       // @ts-expect-error a droppable operation sends to no entity
       Effect.as(
         send(inventory, event, { _tag: 'HoldRequested', seats }, 'hold'),
@@ -694,7 +694,7 @@ describe('a world', () => {
     expect(reasonOf(exit)).toBe("the droppable operation under 'hold' sent to Inventory 'concert-1'")
   })
 
-  // A rehearsal refuses the ids the runtime refuses (decision 0179).
+  // A rehearsal refuses the ids the runtime refuses.
   test('fails a creation and a send under an id that is empty', async () => {
     const empty = 'the id is empty, and an id is not'
     const created = await Effect.runPromiseExit(rehearse.together(
@@ -715,7 +715,7 @@ describe('a world', () => {
     expect(reasonOf(sent)).toBe(empty)
   })
 
-  // A creation is stored under its request, so a run after a crash is answered `Created` again (decision 0017).
+  // A creation is stored under its request, so a run after a crash is answered `Created` again.
   test('creates an entity from a run, and answers the run sent again after a crash as the first', () => {
     const creating = holdingBy(operation.atLeastOnce(({ event, seats }) =>
       Effect.gen(function*() {
@@ -738,7 +738,7 @@ describe('a world', () => {
     ))
   })
 
-  // A premise of decision 0269, proposed: an operation's request is found by its run and name, so a run after a crash
+  // An operation's request is found by its run and name, so a run after a crash
   // that creates with other flags is answered `Created` and the entity keeps the first flags, and one that sends
   // another message is given the first one's reply, which alone the receiver holds.
   test("answers a run after a crash that builds another message or other flags with the first one's reply", () => {
@@ -768,7 +768,7 @@ describe('a world', () => {
     ))
   })
 
-  // A reference brings no code, so a world creates through one only a program it runs (decision 0183).
+  // A reference brings no code, so a world creates through one only a program it runs.
   test('creates through a reference a program the world runs, and fails the run where it runs none', async () => {
     const Inventory = reference<typeof inventory>('Inventory')
     const creating = holdingBy(operation.atLeastOnce(({ event, seats }) =>
@@ -818,7 +818,7 @@ describe('a world', () => {
     expect(failed instanceof Error ? failed.message : failed).toBe("Inventory 'concert-1' exists in the world already")
   })
 
-  // A rejection at creation creates nothing, and a run's `create` is answered it (decision 0182).
+  // A rejection at creation creates nothing, and a run's `create` is answered it.
   test("answers a run's creation init rejects, creates nothing, and fails the test's own", async () => {
     const closed = { ...inventory, init: () => rejectWith('SalesClosed' as const) }
     const creating = holdingBy(operation.atLeastOnce(({ event }) =>
@@ -842,8 +842,7 @@ describe('a world', () => {
   })
 
   // A rejection at creation and a message to no entity store no entity, and the world keeps each for the work that
-  // asked, as the runtime does: a run after a crash is given the same answers, though the entity exists by then
-  // (decision 0253).
+  // asked, as the runtime does: a run after a crash is given the same answers, though the entity exists by then.
   test('answers a run after a crash as the first, where init rejected its creation or its message found no entity', () => {
     const gated = {
       ...inventory,
@@ -931,7 +930,7 @@ describe('a world', () => {
       }),
     )))
 
-  // The runtime refuses a second deploy of a name (decision 0075): a test that creates by the old version is told.
+  // The runtime refuses a second deploy of a name: a test that creates by the old version is told.
   test('fails a creation by a program the world runs another version of', async () => {
     const exit = await Effect.runPromiseExit(rehearse.together(
       at,
@@ -1081,7 +1080,7 @@ describe("a world's handle", () => {
     )))
 })
 
-// A test finds the work under a key with a parameter by the key's name and the parameter (decision 0132).
+// A test finds the work under a key with a parameter by the key's name and the parameter.
 describe('a rehearsal of keys with a parameter', () => {
   const lines = declare({
     state: Schema.Struct({ lines: Schema.Array(Schema.String) }),
@@ -1124,8 +1123,7 @@ describe('a rehearsal of keys with a parameter', () => {
     )))
 })
 
-// A test names the work by its key where it does not keep the pending, and asserts that a key holds none in one line
-// (decision 0186).
+// A test names the work by its key where it does not keep the pending, and asserts that a key holds none in one line.
 describe('a rehearsal by a key', () => {
   const lines = declare({
     state: Schema.Struct({ lines: Schema.Array(Schema.String) }),
@@ -1205,7 +1203,7 @@ describe('a rehearsal by a key', () => {
 
 // A meter arms a timer under a key at a time it is sent, and records the time each message is handled at. Given
 // `every`, each firing arms the timer again `every` later, under `next` when it is given one, which then arms the
-// first key in its turn (decision 0187).
+// first key in its turn.
 describe('time that passes', () => {
   const Name = Schema.Literals(['a', 'b'])
   type Name = typeof Name.Type
@@ -1339,7 +1337,7 @@ describe('time that passes', () => {
     )))
 
   // Bug 93: a time between two milliseconds made a timer armed from it a defect, though the runtime, whose clock
-  // reads whole milliseconds, runs the program. The rehearsal's time stays at a whole millisecond (decision 0281).
+  // reads whole milliseconds, runs the program. The rehearsal's time stays at a whole millisecond.
   test('fails on a duration or a start between two milliseconds, and a timer armed after whole microseconds fires', async () => {
     const between = await Effect.runPromiseExit(rehearse(
       meter('Meter'),
@@ -1507,8 +1505,7 @@ describe('a program with no sender', () => {
 
 // A world's `sendFrom` stands for a run of another entity's operation under the key 'rehearsal', under any address
 // the test gives, the address of an entity of the world included. Its incarnation is below 1, which no entity draws,
-// so the run is none of the entity's own, whose send of the same text is applied as the runtime applies it
-// (decisions 0021, 0262). The counter of the drawn requests is moved first, onto the incarnation of the operation, so
+// so the run is none of the entity's own, whose send of the same text is applied as the runtime applies it. The counter of the drawn requests is moved first, onto the incarnation of the operation, so
 // that a `sendFrom` drawn from it would forge the operation's request.
 describe('a sendFrom under the address of an entity of the world', () => {
   const tally = declare({
@@ -1588,8 +1585,8 @@ describe('a sendFrom under the address of an entity of the world', () => {
 })
 
 // A repeating timer armed from its own last due time, not from the time it fires at, is how a timer catches up after
-// a downtime: the runtime fires it once for each period it missed, at once (decision 0130). At one time, a key fires
-// again only with a due time later than the one it last fired with (decision 0266).
+// a downtime: the runtime fires it once for each period it missed, at once. At one time, a key fires
+// again only with a due time later than the one it last fired with.
 describe('a repeating timer that catches up', () => {
   type Renewing = {
     state: { periods: number }
@@ -1744,8 +1741,7 @@ describe('a repeating timer that catches up', () => {
 
 // In a world, an entity reaches another only through an operation, which runs when the test runs it, and the firing
 // of a timer reaches only its own entity, whose `update` is pure. So the order in which two entities' timers due at
-// one time fire changes nothing a test reads of either: its state, its projection and its work under way
-// (decision 0293). `advance` fires first the timer of the entity created first, so two worlds that create the same
+// one time fire changes nothing a test reads of either: its state, its projection and its work under way. `advance` fires first the timer of the entity created first, so two worlds that create the same
 // entities in two orders, and do the same to each, fire such timers in two orders.
 describe("the order of two entities' timers due at one time", () => {
   const keys = ['payment-deadline', 'charge', 'tell-warehouse', 'email-shipment', 'refund'] as const
@@ -1935,7 +1931,7 @@ describe("the order of two entities' timers due at one time", () => {
   })
 })
 
-// A suspension closes the world, and a failure that suspends no entity leaves it open (decision 0293). Which failures
+// A suspension closes the world, and a failure that suspends no entity leaves it open. Which failures
 // suspend an entity today, in a rehearsal: a later message to the entity is handled only where none did.
 describe('a failure a scenario catches', () => {
   const flags = { customer: 'ada', event: 'concert-1', seats: 2 }

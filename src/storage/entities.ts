@@ -16,7 +16,7 @@ import { transaction } from './tables.ts'
 
 /**
  * A suspended entity, as an operator sees it: what it died on, the cause as it was rendered when the entity
- * suspended, and since when, by the runtime's clock (decision 0114).
+ * suspended, and since when, by the runtime's clock.
  */
 export type Suspension = Readonly<{
   id: string
@@ -28,13 +28,13 @@ export type Suspension = Readonly<{
 
 /**
  * An operation of another entity whose `send` waits for the entity's resumption: its run, and the name it sent
- * under (decisions 0114, 0265).
+ * under.
  */
 export type Waiting = Readonly<{ entity: Address; key: Key; incarnation: number; name: string }>
 
 /**
  * A suspended entity, as `Handle.suspended` lists it: what the storage holds of the suspension, and the operations
- * stored as waiting for its resumption whose run still holds (decision 0265).
+ * stored as waiting for its resumption whose run still holds.
  */
 export type Suspended = Suspension & Readonly<{ waiting: ReadonlyArray<Waiting> }>
 
@@ -42,7 +42,7 @@ export type Inspection<T extends Types> = Readonly<{ stored: Machine.Stored<T>; 
 
 /**
  * One entity as `check` reads it: what is stored, or the cause of what the program read of a row and died on, a
- * migration or a schema (decision 0247).
+ * migration or a schema.
  */
 export type Examined<T extends Types> =
   | Readonly<{ _tag: 'Read'; stored: Machine.Stored<T> }>
@@ -53,7 +53,7 @@ class Unread {
   constructor(readonly reason: string) {}
 }
 
-/** The entities an unloaded timer is due for, and the next time one is (decision 0029). */
+/** The entities an unloaded timer is due for, and the next time one is. */
 export type Due = Readonly<{
   /** The entities with a stored timer due at or before the time asked: each is activated, and its timer fires. */
   ready: ReadonlyArray<string>
@@ -161,7 +161,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
 
   const load = (id: string) => entity(id).pipe(Effect.map((found) => found?.stored ?? null), Effect.orDie)
 
-  // The rows are read from one snapshot, so that a step between two readings is not read in half (decision 0185).
+  // The rows are read from one snapshot, so that a step between two readings is not read in half.
   const inspect = (id: string): Effect.Effect<Inspection<T> | null> =>
     snapshot(Effect.all([entity(id), waitingOf(id)])).pipe(
       Effect.flatMap(([found, waiting]): Effect.Effect<Inspection<T> | null> => {
@@ -175,7 +175,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
     )
 
   // What the program reads of a row and dies on is told apart from what the runtime throws, a row that is no JSON
-  // included, which still fails the call (decisions 0122, 0247).
+  // included, which still fails the call.
   const examine = (id: string): Effect.Effect<Examined<T> | null> =>
     snapshot(entity(id, (read) => {
       try {
@@ -205,7 +205,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
     )
 
   // A request is found by its text, as the machine keys it, by the table's primary key. A reply past its time at
-  // `at` is not read, whether its row is deleted yet or not (decision 0125).
+  // `at` is not read, whether its row is deleted yet or not.
   const reply = (id: string, asked: Request, at: number) =>
     Effect.gen(function*() {
       const found = yield* rows('effecttea_replies', Rows.reply)(sql`
@@ -221,7 +221,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
     }).pipe(Effect.orDie)
 
   // Kept under the receiver and the request, by `kind`, so that a creation and a message an operation names alike
-  // keep an answer each (decision 0253).
+  // keep an answer each.
   const answer = (id: string, kind: Machine.Answered, asked: Machine.OperationRequest) =>
     Effect.gen(function*() {
       const found = yield* rows('effecttea_answers', Rows.answer)(sql`
@@ -236,7 +236,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
     }).pipe(Effect.orDie)
 
   // Written in the caller's transaction. The answer of work that already ended goes as it is written, as a reply
-  // to such work does, since no step of the work's entity is left to delete it (decisions 0021, 0253).
+  // to such work does, since no step of the work's entity is left to delete it.
   const keepAnswer = (
     id: string,
     kind: Machine.Answered,
@@ -291,8 +291,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
         }`
       } else {
         // The request that created the entity is written with the state, at the version that reads both. The time
-        // of the suspension is the first step's that suspended the entity, kept while it stays suspended (decision
-        // 0114).
+        // of the suspension is the first step's that suspended the entity, kept while it stays suspended.
         const changed = entity === null ? sql`` : sql`
           state = ${state}, version = ${version}, creation = ${JSON.stringify(entity.creation)},`
         yield* sql`
@@ -349,12 +348,12 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
           }`
         }
       }
-      // A reply to another entity is kept while the work that asked holds (decision 0021). The work of this
+      // A reply to another entity is kept while the work that asked holds. The work of this
       // entity that ended takes the replies to its requests with it. A reply stored for work of another entity
       // that already ended goes as it is stored, since only the storage sees the asker's keys: an at-most-once
       // operation that delivered `unknown` while its request waited for the receiver's lock. No machine holds a
-      // reply, so none is told (decision 0065). On a pool the asker's step may run at once and miss the row, which `expire`
-      // then deletes (decision 0289).
+      // reply, so none is told. On a pool the asker's step may run at once and miss the row, which `expire`
+      // then deletes.
       for (const reply of written.replies) {
         const { asked } = reply
         const asking = asked === null ? null : keyRow(asked.key)
@@ -390,7 +389,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
         }
       }
       // The step that takes the entity out of its suspension takes its waits with it, before the step's own are
-      // written (decision 0265).
+      // written.
       if (written.woken) yield* sql`DELETE FROM effecttea_waiting WHERE name = ${name} AND id = ${id}`
       for (const { asked, name: request } of written.waits) {
         const sending = keyRow(asked.key)
@@ -411,7 +410,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
           DO NOTHING
         `
       }
-      // A step that answers a caller takes its entity's replies past their time with it (decision 0125).
+      // A step that answers a caller takes its entity's replies past their time with it.
       if (written.replies.length > 0) {
         yield* sql`DELETE FROM effecttea_replies WHERE name = ${name} AND id = ${id} AND until IS NOT NULL AND until <= ${at}`
       }
@@ -427,8 +426,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
       }
     }).pipe(Effect.orDie)
 
-  // Each batch is a transaction of its own, so that a sweep holds SQLite's one writer for a batch at a time
-  // (decision 0245). A batch whose rows a step holds may delete fewer than `batch` with rows left, so the sweep ends
+  // Each batch is a transaction of its own, so that a sweep holds SQLite's one writer for a batch at a time. A batch whose rows a step holds may delete fewer than `batch` with rows left, so the sweep ends
   // at a batch that deletes nothing.
   const untilEmpty = <E>(deleting: Effect.Effect<number, E>) =>
     Effect.gen(function*() {
@@ -442,7 +440,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
 
   // A batch is read in the order of the times, by the index of each table by program and time. A batch locks the
   // rows it selects and skips those a step holds, so that a reply a step wrote again with a new time is read again on
-  // the row committed (decision 0285).
+  // the row committed.
   const expire = (at: number) =>
     Effect.gen(function*() {
       const replies = yield* untilEmpty(Effect.map(
@@ -471,7 +469,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
   })
 
   // The replies and the answers kept for work that has ended, which the asker's step did not see: on a pool its step
-  // and the receiver's run at once, and each reads the other's row only once committed (decision 0289). A work that
+  // and the receiver's run at once, and each reads the other's row only once committed. A work that
   // ended never holds again, so a key absent from what is committed stays absent. The first statement locks a batch
   // and skips the rows a step holds. The second deletes them on the condition read again from its own snapshot, taken
   // once the rows are locked, so that a row whose sender was written again after the first snapshot is read as
@@ -533,7 +531,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
   })
 
   // A wait is listed while the run that sent holds: a row whose run ended or was restarted under another
-  // incarnation is left out, and goes when the entity is taken out of its suspension (decision 0265).
+  // incarnation is left out, and goes when the entity is taken out of its suspension.
   const waitingOf = (id: string | null) =>
     Effect.map(
       rows('effecttea_waiting', Rows.waiting)(sql`

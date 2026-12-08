@@ -2,7 +2,7 @@
  * A take from a queue that a timeout interrupts, at `effect` 4.1.3 under the default budget of steps: an item offered
  * as the timeout fires is either the take's or still in the queue, and never lost. At 4.1.2, under a budget of 3, it
  * could be lost, as `spikes/effect-queue-take-timeout-scheduled.test.ts` says, so an entity's wait no longer races its
- * take (decision 0116).
+ * take.
  */
 import { expect, test } from 'bun:test'
 import * as Effect from 'effect/Effect'

@@ -1,6 +1,5 @@
 /**
- * The booking and its inventory on the runtime, in one database: two entities that talk through operations
- * (decision 0009), where the scenarios of `scenarios.test.ts` rehearse the booking alone and answer for the
+ * The booking and its inventory on the runtime, in one database: two entities that talk through operations, where the scenarios of `scenarios.test.ts` rehearse the booking alone and answer for the
  * inventory. It is also how a program is run: a client, a runtime that creates its tables, and a handle per program.
  * What only a probe or values frozen through show is the library's, under `two entities that talk` in
  * `src/runtime/callers.test.ts`.
@@ -110,7 +109,7 @@ test('a booking for an event that does not exist is cancelled', () =>
 test('a booking whose hold sends a message the inventory cannot encode is suspended, not sent again', () =>
   database(Effect.scoped(Effect.gen(function*() {
     const runtime = yield* launch()
-    // Half a seat is no `Int`: the message is the booking's defect, and reaches no inventory (decision 0040).
+    // Half a seat is no `Int`: the message is the booking's defect, and reaches no inventory.
     const halving = {
       ...booking,
       operations: {
@@ -136,8 +135,7 @@ test('a booking whose hold sends a message the inventory cannot encode is suspen
 test('an operation that sends two requests to one inventory has both applied, each under its name', () =>
   database(Effect.scoped(Effect.gen(function*() {
     const runtime = yield* launch()
-    // A hold taken back at once: two messages to the same entity from one run, which their names keep apart
-    // (decision 0047).
+    // A hold taken back at once: two messages to the same entity from one run, which their names keep apart.
     const undoing = {
       ...booking,
       operations: {
@@ -165,8 +163,7 @@ test('an operation that sends two requests to one inventory has both applied, ea
 test('an operation that sends twice under one name to one inventory is suspended', () =>
   database(Effect.scoped(Effect.gen(function*() {
     const runtime = yield* launch()
-    // The second message would be answered the first one's reply, and never applied: it is the booking's defect
-    // (decision 0047).
+    // The second message would be answered the first one's reply, and never applied: it is the booking's defect.
     const twice = {
       ...booking,
       operations: {
@@ -195,7 +192,7 @@ test('an operation that sends twice under one name to one inventory is suspended
   }))))
 
 // A booking that opens its event's inventory itself: an operation creates an entity under a name, and a creation
-// and a message are requests apart, so the same name serves both (decisions 0050, 0060).
+// and a message are requests apart, so the same name serves both.
 const opening = (creations: number) => ({
   ...booking,
   operations: {

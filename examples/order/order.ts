@@ -89,7 +89,7 @@ const Projection = Schema.Struct({
   status: Schema.Literals(['AwaitingPayment', 'Charging', 'Paid', 'Refunding', 'Shipped', 'Cancelled']),
   // By when the customer has to pay, while there is still something to pay: it is what a query reads to find
   // the orders nobody paid, so what it filters by is what the customer is told, in milliseconds, since the
-  // projection is JSON (decisions 0032, 0139).
+  // projection is JSON.
   deadline: Schema.NullOr(Schema.Number),
   // What the order costs, which a query of the orders still awaiting their payment orders by.
   totalInCents: Schema.Int,

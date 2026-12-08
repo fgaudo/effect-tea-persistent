@@ -50,8 +50,7 @@ table of the application, read and written by request handlers, as in any backen
 
 ```ts
 // A customer has no life of its own, so it is a row of the application's table, and no entity. The table lives in
-// the runtime's database, under a name that does not start with `effecttea_`, which the runtime keeps for its own
-// (decision 0218).
+// the runtime's database, under a name that does not start with `effecttea_`, which the runtime keeps for its own.
 export const createCustomers = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient
   yield* sql`CREATE TABLE IF NOT EXISTS customers (id TEXT PRIMARY KEY, email TEXT NOT NULL)`
@@ -154,8 +153,9 @@ const Operation = Schema.TaggedUnion({
 })
 ```
 
-A module that declares a program imports from `@fgaudo/effect-tea-persistent/program`, which a browser can load
-too. The boundary imports `launch`, `Handle` and `TypesOf` from `@fgaudo/effect-tea-persistent`, and a test
+A module that declares a program imports from `@fgaudo/effect-tea-persistent/program`, which declares a program
+and runs none. A browser imports no program, since a program's module brings its runners: it imports a module of
+schemas that the program imports too, and the schemas of an id, a request id and an answer from `./program`. The boundary imports `launch`, `Handle` and `TypesOf` from `@fgaudo/effect-tea-persistent`, and a test
 imports `rehearse`, `accepted`, `rejected` and `projectionViolations` from `@fgaudo/effect-tea-persistent/testing`.
 Effect's SQL client and its schemas are `import { SqlClient, SqlSchema } from 'effect/sql'`.
 
@@ -332,7 +332,7 @@ server answers. So the states after `Riding` carry the email, and `work` keeps i
 
 ```ts
 // The email under way, in every state that holds it. The same value under the same key keeps the email running:
-// a state that dropped it while it runs would be a defect (decision 0005).
+// a state that dropped it while it runs would be a defect.
 const emailing = (ride: Ride, email: Email) =>
   email === 'Sending' ? { email: Operation.cases.EmailStart.make({ to: ride.email, bike: ride.bike }) } : noWork
 
@@ -566,7 +566,8 @@ the operation's incarnation has moved on. `advance` moves the rehearsal's time, 
 `pending('email')` gives the work under way under a key, with its `idempotencyKey`, and fails the test when there
 is none; `underWay('email')` gives null instead. `state` and `projection` are effects that read the entity, and
 `restart` is an effect that stands for the process dying: the email under way then delivers its
-`StartEmailUnsure`. A rehearsal starts from flags that `init` accepts, and dies on flags it rejects. A test of a
+`StartEmailUnsure`. A rehearsal starts from `start`, `{ flags, at }`, the flags and the time of the creation, as
+`examples/rental/scenarios.test.ts` declares it. It starts from flags that `init` accepts, and dies on flags it rejects. A test of a
 rejection calls `init` itself, `ride.init(flags, at)`, or creates the entity on the runtime.
 
 A rehearsal's `send` gives each message a new request id, unless the test names one. A second send under the same
@@ -609,7 +610,10 @@ is answered `Created`, whatever flags it carries.
 
 The runtime reads time from Effect's `Clock`. A test of a timer days away provides `TestClock.layer()` of
 `effect/testing/TestClock` beside the database, and moves the time with `TestClock.adjust({ days: 21 })`. A
-runner's `Effect.retry` waits on the same clock, so a test moves the time for a runner's retries too.
+runner's `Effect.retry` waits on the same clock, so a test moves the time for a runner's retries too. A reading that
+waits looks for other runtimes' steps every `look` of `launch`, a second by default, on the same clock. So a test
+that moves the time by days while a reading waits launches with a `look` as long as the move, as
+`launch({ look: { millis: 86_400_000 } })`, or the clock steps through a look for each second.
 
 The work a step starts runs on its own, after `create` or `send` has answered. A test waits for it with
 `runtime.settled`, which ends once nothing is under way:

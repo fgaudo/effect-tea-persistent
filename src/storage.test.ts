@@ -1,6 +1,6 @@
 /**
  * The storage writes what the machine says an event writes, and decides nothing but what only it sees: another
- * entity's keys (decision 0057). Here it is given rows by hand, and what it holds afterwards is read back.
+ * entity's keys. Here it is given rows by hand, and what it holds afterwards is read back.
  */
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { describe, expect, test } from 'bun:test'
@@ -108,10 +108,10 @@ const created = (rows: Partial<Machine.Written> = {}): Machine.Written =>
 
 /** A caller's request that created the entity, as the machine encodes it. */
 const creation = { _tag: 'Caller', id: 'creation' } as const
-/** A limit no reading of these tests reaches: a reading says how many rows it takes (decision 0141). */
+/** A limit no reading of these tests reaches: a reading says how many rows it takes. */
 const all = 1_000
 
-/** The request named `name` of the asker's work in `incarnation`, as the machine keys its reply (decision 0059). */
+/** The request named `name` of the asker's work in `incarnation`, as the machine keys its reply. */
 const asked = (name: string, incarnation: number) =>
   ({ _tag: 'Operation', entity: { name: 'Asker', id: 'a' }, key: { name: 'ask' }, incarnation, name }) as const
 
@@ -131,7 +131,7 @@ const internal = (message: string): Machine.EnvelopeRow => ({ message, key: { na
 /**
  * Runs `body` on a database of each of `dialects` whose tables are created, one after the other. A failure names the
  * dialect it failed on. The storage speaks both dialects, so a test runs on both unless it reads what only one
- * writes (decision 0157).
+ * writes.
  */
 const database = <A>(
   body: (sql: SqlClient.SqlClient) => Effect.Effect<A>,
@@ -162,7 +162,7 @@ test('a reply asked by work that no longer holds goes as it is stored, and one w
     })))
 
 // An answer no entity stores is kept by the rule of a reply: it goes as it is kept where the work that asked has
-// ended, and a creation's answer and a message's under one name keep a row each (decision 0253).
+// ended, and a creation's answer and a message's under one name keep a row each.
 test('an answer kept for work that no longer holds goes as it is kept, and a creation’s and a message’s are apart', () =>
   database((sql) =>
     Effect.gen(function*() {
@@ -185,7 +185,7 @@ test('an answer kept for work that no longer holds goes as it is kept, and a cre
 // A reply or an answer whose asker's step did not see it outlives its work, as two steps at once on a pool leave it.
 // The test takes the asker's key out by hand, as that step does without deleting the reply, and renews it to a
 // later incarnation, as a step that starts the work again does. `expire` deletes what the ended work was given, more
-// rows than a batch, and keeps what the work that holds was given (decision 0289).
+// rows than a batch, and keeps what the work that holds was given.
 test('expire deletes the replies and the answers kept for work that has ended, and keeps those of work that holds', () =>
   database((sql) =>
     Effect.gen(function*() {
@@ -213,8 +213,7 @@ test('expire deletes the replies and the answers kept for work that has ended, a
       expect(yield* sql`SELECT id FROM effecttea_answers`).toEqual([])
     }).pipe(Effect.orDie)))
 
-// A key without a parameter has none, which no parameter's JSON is: its row and its parameter's never meet
-// (decision 0136).
+// A key without a parameter has none, which no parameter's JSON is: its row and its parameter's never meet.
 test('a key is stored as its name and its parameter, apart from a key of the same name without one', () =>
   database((sql) =>
     Effect.gen(function*() {
@@ -262,7 +261,7 @@ test('a key is stored as its name and its parameter, apart from a key of the sam
       expect(Object.values(after?.keys ?? {}).map(({ key }) => key)).toEqual([plain, nothing, record])
     })))
 
-test('an operation given the digest of its idempotency key is loaded as delivered so (decision 0123)', () =>
+test('an operation given the digest of its idempotency key is loaded as delivered so', () =>
   database((sql) =>
     Effect.gen(function*() {
       const work = { _tag: 'Operation', operation: { _tag: 'Ask' } }
@@ -297,7 +296,7 @@ test('the work that ended takes the replies to its requests with it, and no othe
       )
       expect(yield* store.reply('r', asked('first', 1), 0)).toBeNull()
       expect(yield* store.reply('s', asked('other', 1), 0)).toBeNull()
-      // A key whose work is gone has no row, and the entity keeps the last incarnation it drew (decision 0132).
+      // A key whose work is gone has no row, and the entity keeps the last incarnation it drew.
       const loaded = yield* storage(asker, sql).load('a')
       expect(loaded?.keys).toEqual({})
       expect(loaded?.incarnations).toBe(1)
@@ -460,7 +459,7 @@ test('a state, a message and a projection that hold U+0000 are stored and read b
         .toEqual([[null, text], [text, text]])
     }).pipe(Effect.orDie)))
 
-describe('how long a caller’s reply is kept (decision 0125)', () => {
+describe('how long a caller’s reply is kept', () => {
   const caller = (id: string) => ({ _tag: 'Caller', id }) as const
   const until = (id: string, time: number | null): Machine.ReplyRow => ({
     request: Machine.requestKey(caller(id)),
@@ -521,7 +520,7 @@ describe('how long a caller’s reply is kept (decision 0125)', () => {
         expect(yield* storage(asker, sql).expire(600)).toBe(1)
       })))
 
-  // A batch is a transaction of its own, and the count is the sum of the batches (decision 0245).
+  // A batch is a transaction of its own, and the count is the sum of the batches.
   test('expire deletes past a batch, and counts every row', () =>
     database((sql) =>
       Effect.gen(function*() {
@@ -589,7 +588,7 @@ test('the state is written with the request that created the entity, and only wh
       })
     })))
 
-// A row is read through its table's schema, and nothing is filled in or cast (decision 0062).
+// A row is read through its table's schema, and nothing is filled in or cast.
 test('a row the runtime never writes fails the call that meets it, and is read as nothing else', () =>
   database((sql) =>
     Effect.gen(function*() {
@@ -725,7 +724,7 @@ test('the table refuses a timer’s time the waker would not read, on both diale
       expect((yield* store.due(0)).next).toBe(Number.MAX_SAFE_INTEGER)
     }).pipe(Effect.orDie)))
 
-// A request is read by the key of its table, whoever sent it and whatever version wrote its reply (decision 0065).
+// A request is read by the key of its table, whoever sent it and whatever version wrote its reply.
 test('a reply is read by the key of its table', () =>
   database((sql) =>
     Effect.gen(function*() {
@@ -739,7 +738,7 @@ test('a reply is read by the key of its table', () =>
     }).pipe(Effect.orDie), ['sqlite']))
 
 // The tables of an application may sit in the runtime's database, so every object the runtime makes is named with
-// `effecttea_`, SQLite's own excepted (decision 0218).
+// `effecttea_`, SQLite's own excepted.
 test('every table, index, trigger and function the runtime makes is named with effecttea_', () =>
   database((sql) =>
     Effect.gen(function*() {
@@ -759,8 +758,7 @@ test('every table, index, trigger and function the runtime makes is named with e
     }).pipe(Effect.orDie)))
 
 // Within an operator's transaction the migrations were a savepoint. On PostgreSQL its lock came after the caller's
-// snapshot, which a second launch could read without the history the first had committed: bug 51 of the roadmap
-// (decision 0279).
+// snapshot, which a second launch could read without the history the first had committed: bug 51 of the roadmap.
 test('createTables dies within a transaction of its client and makes nothing, and runs outside one', () =>
   onEach(['sqlite', 'pg'], (dialect) =>
     Effect.runPromise(
@@ -781,7 +779,7 @@ test('createTables dies within a transaction of its client and makes nothing, an
 /**
  * Runs `body` in one transaction, so that a setting made with `SET LOCAL` holds for each of its statements: a server
  * runs each statement outside a transaction on any connection of its pool. `createTables` dies there, so the tests
- * within one run `migrate`, the migrations it runs once it has checked (decision 0279).
+ * within one run `migrate`, the migrations it runs once it has checked.
  */
 const inOneTransaction = <A, E, R>(body: Effect.Effect<A, E, R>) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) => sql.withTransaction(body))
@@ -863,7 +861,7 @@ test('on PostgreSQL a launch dies where a schema further on the search_path hold
 
 // Under the default search_path, a schema of the role's name made after the tables moves `current_schema()` in front
 // of `public`. With the history named in `current_schema()`, the launch made new tables there, and the runtime read
-// them, empty, with no error: bug 41 of the roadmap (decision 0263).
+// them, empty, with no error: bug 41 of the roadmap.
 test('on PostgreSQL a schema of the role’s name made after the tables makes the launch die, with the entities kept', () =>
   Effect.runPromise(
     inOneTransaction(Effect.gen(function*() {
@@ -884,8 +882,7 @@ test('on PostgreSQL a schema of the role’s name made after the tables makes th
     })).pipe(Effect.provide(client('pg')), Effect.orDie),
   ))
 
-// `tablesMade` reads the tables a launch would read, so it dies where the launch dies, before it reads the history
-// (decisions 0247, 0263).
+// `tablesMade` reads the tables a launch would read, so it dies where the launch dies, before it reads the history.
 test('on PostgreSQL tablesMade dies where a schema further on the search_path holds the tables', () =>
   Effect.runPromise(
     inOneTransaction(Effect.gen(function*() {
@@ -899,7 +896,7 @@ test('on PostgreSQL tablesMade dies where a schema further on the search_path ho
   ))
 
 // Without the prefix, a launch took an application's `versions` for its own and gave it a column, and a rename moved
-// the rows of its `consumers` (decision 0198).
+// the rows of its `consumers`.
 test('a launch leaves alone the tables of an application named as the runtime once named its own', () =>
   database((sql) =>
     Effect.gen(function*() {
@@ -922,7 +919,7 @@ test('a launch leaves alone the tables of an application named as the runtime on
 
 // With `IF NOT EXISTS`, a launch took a table of the application under one of the runtime's names for its own. The
 // migration runs in one transaction, so the objects it made before the clash go with it. `Migrator` makes its own
-// table before the transaction, and records nothing in it (decision 0218).
+// table before the transaction, and records nothing in it.
 test('a launch on a database that holds a table named as one of the runtime’s dies, and leaves no object of its own', () =>
   onEach(['sqlite', 'pg'], (dialect) =>
     Effect.runPromise(
@@ -948,8 +945,7 @@ test('a launch on a database that holds a table named as one of the runtime’s 
     )))
 
 // A table and an index share one namespace on both dialects, so a table of the application under the name of any
-// table or index the first migration makes must make the launch die, and not only under `effecttea_answers`
-// (decision 0218).
+// table or index the first migration makes must make the launch die, and not only under `effecttea_answers`.
 test('a launch dies on a table of the application under the name of any table or index the runtime makes', () =>
   onEach(['sqlite', 'pg'], async (dialect) => {
     const relations = (sql: SqlClient.SqlClient) =>
@@ -972,7 +968,7 @@ test('a launch dies on a table of the application under the name of any table or
       }).pipe(Effect.provide(client(dialect)), Effect.orDie),
     )
     expect(made.length).toBeGreaterThan(10)
-    // `bun test` tries one name in four, from the first, within its budget, and a release every name (decision 0250).
+    // `bun test` tries one name in four, from the first, within its budget, and a release every name.
     for (const name of made.filter((_, at) => Bun.env['SCHEDULES'] === 'all' || at % 4 === 0)) {
       const died = await Effect.runPromise(
         Effect.gen(function*() {
@@ -988,13 +984,12 @@ test('a launch dies on a table of the application under the name of any table or
 
 // PostgreSQL compares text by the collation of its column, and the database's own may order by language. Every text
 // column the storage makes is `C`, which compares bytes as SQLite's `BINARY` does. PGlite's database is `C` itself,
-// so the order of the read model's ids is the same without the collation, and the test reads it off the columns
-// (decision 0157).
+// so the order of the read model's ids is the same without the collation, and the test reads it off the columns.
 test('on PostgreSQL every text column the storage makes compares bytes', () =>
   database((sql) =>
     Effect.gen(function*() {
       yield* storage(ranked, sql).indexed
-      // `effecttea_migrations` is made by `Migrator`, and nothing of the runtime compares its text (decision 0216).
+      // `effecttea_migrations` is made by `Migrator`, and nothing of the runtime compares its text.
       const columns = yield* sql<{ table_name: string; column_name: string; collation_name: string | null }>`
         SELECT table_name, column_name, collation_name FROM information_schema.columns
         WHERE table_schema = current_schema() AND data_type = 'text' AND table_name <> 'effecttea_migrations'
@@ -1004,7 +999,7 @@ test('on PostgreSQL every text column the storage makes compares bytes', () =>
     }).pipe(Effect.orDie), ['pg']))
 
 // PostgreSQL keeps the first 63 bytes of a name. Two indexes whose long names share their first bytes are two
-// indexes, each named by the hash of its whole name (decision 0157).
+// indexes, each named by the hash of its whole name.
 test('on PostgreSQL two long names of indexes that share their first bytes name two indexes', () =>
   database((sql) =>
     Effect.gen(function*() {
@@ -1022,7 +1017,7 @@ test('on PostgreSQL two long names of indexes that share their first bytes name 
 
 // PostgreSQL uses an index of an expression only where the statement writes the expression as the index does. The
 // test records the statements the storage runs, and reads the plan of each with scans of whole tables turned off: an
-// index that serves a page holds its order, so that no plan sorts (decision 0157).
+// index that serves a page holds its order, so that no plan sorts.
 test('on PostgreSQL a page and a reply are read by their indexes', () =>
   database((sql) =>
     Effect.gen(function*() {
@@ -1096,7 +1091,7 @@ test('a version reads through its migrations the work and the mailbox another ve
       const work = stored?.keys[Machine.keyText({ name: 'ask' })]?.work
       expect(work !== undefined && isTimer(work) ? work.message : null).toBe('rang (internal)')
       expect(stored?.mailbox.map(({ message }) => message)).toEqual(['hello (internal)', 'done (internal)'])
-      // A read gives the row through the projection's migrations, as a query does (decision 0121).
+      // A read gives the row through the projection's migrations, as a query does.
       expect(yield* after.projected('r')).toEqual({ step: 1, projection: 'start (projection)' })
     })))
 
@@ -1159,8 +1154,7 @@ test('reindex skips an entity that a step moved to another state since its readi
       expect((yield* store.query({ limit: all })).map(({ id, projection }) => [id, projection])).toEqual([['a', 'x'], ['b', 'y']])
     }).pipe(Effect.orDie)))
 
-// What the program computes of a row leaves that entity's row, and what the runtime throws fails the call
-// (decisions 0061, 0122).
+// What the program computes of a row leaves that entity's row, and what the runtime throws fails the call.
 test('reindex passes over a state a migration or the schema dies on, and fails on a text that is no JSON', () =>
   database((sql) =>
     Effect.gen(function*() {
@@ -1239,8 +1233,8 @@ test('a query pages past the last row it gave, through ties and nulls, in either
           }
         })
       // SQLite sorts null first, numbers before text, and the id breaks the ties: a descending order is the
-      // ascending one reversed, ids included (decision 0145). A criterion compares across types in the same
-      // order, so 'x' is `>= 1` (decision 0143).
+      // ascending one reversed, ids included. A criterion compares across types in the same
+      // order, so 'x' is `>= 1`.
       const orders = [
         [{}, ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']],
         [{ order: { index: 'rank' } }, ['b', 'e', 'c', 'f', 'a', 'd', 'g', 'h']],
@@ -1260,7 +1254,7 @@ test('a query pages past the last row it gave, through ties and nulls, in either
       })
     })))
 
-// The index holds the id after the value, so that each part of a page is a range of it (decision 0145).
+// The index holds the id after the value, so that each part of a page is a range of it.
 test('an index of the program holds the value and the id', () =>
   database((sql) =>
     Effect.gen(function*() {
@@ -1276,7 +1270,7 @@ test('an index of the program holds the value and the id', () =>
     }).pipe(Effect.orDie), ['sqlite']))
 
 // Under every schedule within one deviation, a step moves a row from the rows that tie with the cursor to the rows
-// past its value while a page reads them, and the page gives it once (decision 0145).
+// past its value while a page reads them, and the page gives it once.
 test('a cursor that holds no id, or no scalar of the index ordered by, is its caller’s defect', () =>
   database((sql) =>
     Effect.gen(function*() {
@@ -1297,7 +1291,7 @@ test('a cursor that holds no id, or no scalar of the index ordered by, is its ca
     })))
 
 // SQLite finds no row under `NaN`, where PostgreSQL holds it a number past every other, and PostgreSQL takes no
-// U+0000 in a parameter of text: each dialect would answer otherwise, so each is refused alike (decision 0207).
+// U+0000 in a parameter of text: each dialect would answer otherwise, so each is refused alike.
 test('a criterion or a cursor that is no scalar a query compares is its caller’s defect, on both dialects', () =>
   database((sql) =>
     Effect.gen(function*() {
@@ -1342,7 +1336,7 @@ test('a criterion or a cursor whose string is past the bound of a text that keys
     })))
 
 // `JSON.stringify` writes an integer beyond 2^53 with the fewest digits that read back as it, which SQLite reads as
-// another integer: without the exact digits, the page gives the row for ever, and a criterion misses it (decision 0146).
+// another integer: without the exact digits, the page gives the row for ever, and a criterion misses it.
 test('a query pages past, and finds by its value, a row whose index is an integer beyond 2^53', () =>
   database((sql) =>
     Effect.gen(function*() {
@@ -1390,7 +1384,7 @@ test('a step writes its row of the outbox only where the storage keeps the outbo
       expect(rows.map(({ id }) => id)).toEqual(['a'])
     }).pipe(Effect.orDie)))
 
-// `reindex` writes the indexes as a step does, so a row it writes again is found by its value (decision 0146).
+// `reindex` writes the indexes as a step does, so a row it writes again is found by its value.
 test('reindex writes an index that is an integer beyond 2^53 with its exact digits', () =>
   database((sql) =>
     Effect.gen(function*() {
@@ -1403,7 +1397,7 @@ test('reindex writes an index that is an integer beyond 2^53 with its exact digi
     }).pipe(Effect.orDie)))
 
 // An index is computed as `project` is, inside the guard of the program's code, so one that dies on a state leaves
-// that entity's row and names it, as a `project` that dies does (decision 0122).
+// that entity's row and names it, as a `project` that dies does.
 test('reindex passes over a state an index dies on, names it, and writes the rest', () =>
   database((sql) =>
     Effect.gen(function*() {
@@ -1498,7 +1492,7 @@ test('reindex passes over an entity whose new index PostgreSQL cannot hold, alik
 })
 
 // Each statement of a page takes what the ones before it left of the limit, and a row found carries null for an
-// index it lacks, as the query reads it (decisions 0143, 0145).
+// index it lacks, as the query reads it.
 test('a page gives at most its limit across its statements, and null for an index a row lacks', () =>
   database((sql) =>
     Effect.gen(function*() {
@@ -1532,7 +1526,7 @@ test('a row is written at the version that writes it, and read back as it was wr
       expect(yield* after.query({ limit: all })).toEqual([{ id: 'r', step: 1, projection: 'start', indexes: {} }])
     })))
 
-// The time an entity suspended is kept while it stays suspended, and read with what it died on (decision 0114).
+// The time an entity suspended is kept while it stays suspended, and read with what it died on.
 test('a suspended entity is listed with what it died on, its cause and since when, kept while it stays suspended', () =>
   database((sql) =>
     Effect.gen(function*() {
@@ -1579,7 +1573,7 @@ test('an entity suspended at a time before 1970 is loaded and listed', () =>
     })))
 
 // A wait is stored by the step that answered `Suspended`, listed while the run that sent holds, and deleted by the
-// step that takes the entity out of its suspension (decision 0265).
+// step that takes the entity out of its suspension.
 test('a suspended entity lists the stored waits whose run holds, and its resumption deletes them', () =>
   database((sql) =>
     Effect.gen(function*() {
@@ -1621,7 +1615,7 @@ test('a suspended entity lists the stored waits whose run holds, and its resumpt
  * so none of them repeats the order of the kinds that the tests above write out.
  */
 describe('readings over generated rows', () => {
-  /** Text a database holds: no U+0000 and no lone surrogate, which a row never holds (decisions 0157, 0206). */
+  /** Text a database holds: no U+0000 and no lone surrogate, which a row never holds. */
   const text = fc.string({ unit: fc.constantFrom('a', 'b', 'B', 'é', 'ß', '😀', '0', ' '), maxLength: 3 })
   const id = fc.string({ unit: fc.constantFrom('a', 'b', 'B', 'é', '😀', '0'), minLength: 1, maxLength: 3 })
   const number = fc.oneof(fc.integer({ min: -2, max: 2 }), fc.double({ noNaN: true, noDefaultInfinity: true }))

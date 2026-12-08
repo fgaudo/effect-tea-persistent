@@ -1,24 +1,24 @@
 /**
- * The check of the rules that the form of the code keeps (decisions 0164, 0192, 0241). It reads the text of every module
+ * The check of the rules that the form of the code keeps. It reads the text of every module
  * of `src/` and of its folders that is not a test, with its comments, strings, regular expressions and the text of its
  * templates taken out:
  * - every fork of Effect is given, as its effect, a call of `untransacted`, which takes out the transaction of the
- *   fiber that forks it (decision 0161), and `{ uninterruptible: false }` as its options, so that the scope stops
- *   the fiber wherever the fork stands (decision 0271);
+ *   fiber that forks it, and `{ uninterruptible: false }` as its options, so that the scope stops
+ *   the fiber wherever the fork stands;
  * - `src/program.ts`, which a browser imports for a program's schemas, reaches no module of Node or of Bun, through
- *   the modules of `src/` and of Effect that it imports (decision 0192), nor does `src/index.program.ts`, the entry
- *   a browser imports it through (decision 0193);
+ *   the modules of `src/` and of Effect that it imports, nor does `src/index.program.ts`, the entry
+ *   a browser imports it through;
  * - `src/index.ts`, the main entry, reaches through `src/` neither Effect's Cluster nor the modules of a test, which
- *   the entry `index.testing.ts` gives (decision 0193);
+ *   the entry `index.testing.ts` gives;
  * - a count, a name the module both raises and lowers, is raised in the acquisition and lowered in the release of one
- *   `Effect.acquireUseRelease`, whose raise no interruption splits from its lowering (decision 0163);
+ *   `Effect.acquireUseRelease`, whose raise no interruption splits from its lowering;
  * - a module of a group, a folder of `src/` beside a module of its name, is imported only by that module and by the
- *   files of the folder (decision 0241);
+ *   files of the folder;
  * - a module imports no file of the tests: a test, named `.test.ts`, or a file only tests import, named
- *   `<module>.test_<role>.ts`, which the other rules do not read (decision 0241);
- * - `bun test` runs no file only tests import, so no role ends in `_test` or `_spec` (decision 0254);
+ *   `<module>.test_<role>.ts`, which the other rules do not read;
+ * - `bun test` runs no file only tests import, so no role ends in `_test` or `_spec`;
  * - no statement deletes the row of an entity, which holds the count of its incarnations, so that an incarnation is
- *   never drawn again and a sweep reads a key gone as work that has ended (decision 0289).
+ *   never drawn again and a sweep reads a key gone as work that has ended.
  *
  * A fork that must keep the transaction is preceded by a line comment that says `Keeps the transaction:` and why,
  * and still passes the option, which no comment excuses. A
@@ -271,7 +271,7 @@ export const platformModulesReached = (
 /**
  * Each import in `files` that reaches a module of a group from outside it, as `file: specifier`. `files` maps each
  * path under `src/`, written with `/`, to its text. A group is a folder of `src/` beside a module of its name, as
- * `runtime/` beside `runtime.ts`, and is entered through that module alone (decision 0241).
+ * `runtime/` beside `runtime.ts`, and is entered through that module alone.
  */
 export const groupsCrossed = (files: ReadonlyMap<string, string>): ReadonlyArray<string> => {
   const groups = new Set(
@@ -294,7 +294,7 @@ export const groupsCrossed = (files: ReadonlyMap<string, string>): ReadonlyArray
   return found
 }
 
-/** Whether `file` is one of the tests: a test, or a file only tests import (decision 0241). */
+/** Whether `file` is one of the tests: a test, or a file only tests import. */
 export const ofTheTests = (file: string): boolean => /\.test(_\w+)?\.ts$/.test(file)
 
 /**
@@ -305,7 +305,7 @@ export const runByBunTest = (file: string): boolean => /(\.|_)(test|spec)\.(js|j
 
 /**
  * The files only tests import, named `<module>.test_<role>.ts`, that `bun test` runs as tests, since their role ends
- * in `_test` or `_spec` (decisions 0241, 0254).
+ * in `_test` or `_spec`.
  */
 export const sharedFilesRun = (files: ReadonlyArray<string>): ReadonlyArray<string> =>
   files.filter((file) => /\.test_\w+\.ts$/.test(file) && runByBunTest(file))
@@ -340,7 +340,7 @@ describe('the form of src', () => {
     expect(each(entitiesDeleted)).toEqual([])
   })
 
-  // `index.program.ts` is the entry a browser imports a program's module through (decision 0193).
+  // `index.program.ts` is the entry a browser imports a program's module through.
   test.each(['program.ts', 'index.program.ts'])('src/%s reaches no module of Node or of Bun, through src and Effect', (
     module,
   ) => {
@@ -371,7 +371,7 @@ describe('the form of src', () => {
     expect(found.filter((line) => !/: (node|bun)(:|$)/.test(line)).map((line) => relative(import.meta.dir, line)))
       .toEqual([])
   })
-  // A program writes its `work` with `Returned`, and only the runtime calls `isTimer` (decision 0193).
+  // A program writes its `work` with `Returned`, and only the runtime calls `isTimer`.
   test('the entry of a program gives the type Returned, and not isTimer', async () => {
     const empty: Returned<never, never> = []
     const entry: Readonly<Record<string, unknown>> = await import('./index.program.ts')
@@ -422,7 +422,7 @@ describe('the form of the examples', () => {
     expect(found).toEqual([])
   })
   // The README shows the quick start's files whole, so a change of the API that `bun test` finds in them fails here
-  // until the README shows it too (decision 0196).
+  // until the README shows it too.
   test("the README's quick start is the code of examples/quick-start, each file whole", () => {
     const read = (file: string) => readFileSync(join(import.meta.dir, '..', file), 'utf8').replaceAll('\r\n', '\n')
     const readme = read('README.md')
@@ -433,7 +433,7 @@ describe('the form of the examples', () => {
     expect(blocks).toEqual([read('examples/quick-start/hold.ts'), read('examples/quick-start/hold.test.ts')])
   })
   // The guide shows parts of the examples, so a change of the API that `bun test` finds in them fails here until the
-  // guide shows it too. A part is cut at an elision, and compared without indentation or blank lines (decision 0203).
+  // guide shows it too. A part is cut at an elision, and compared without indentation or blank lines.
   test("the guide's code is found in the examples, part by part", () => {
     const root = join(import.meta.dir, '..')
     const read = (file: string) => readFileSync(join(root, file), 'utf8').replaceAll('\r\n', '\n')
@@ -466,7 +466,7 @@ describe('the form of the examples', () => {
 
 /**
  * The keys the check of the workflow reads, at each level. A key not listed may make a job run nothing, or ignore
- * its failure, as `if`, `continue-on-error` or a matrix's `exclude` do, so the check refuses it (decision 0254).
+ * its failure, as `if`, `continue-on-error` or a matrix's `exclude` do, so the check refuses it.
  */
 const keysRead = {
   workflow: ['name', 'on', 'jobs'],
@@ -485,7 +485,7 @@ const conditions: Readonly<Record<string, string>> = {
 type Workflow = Readonly<Record<string, unknown>>
 
 /**
- * What the workflow `ci.yml` does not keep, given as parsed (decisions 0242, 0250, 0254). It runs on every push and
+ * What the workflow `ci.yml` does not keep, given as parsed. It runs on every push and
  * pull request, and by hand. The jobs `test` and `release` run `bun test` and `bun run test:release`, each divided by
  * its matrix into every shard. The jobs `spikes` and `postgres` run `bun run test:spikes` and
  * `bun run test:postgres`, and the job `release-postgres` runs `bun run test:postgres` too. The job `check` runs no
@@ -549,7 +549,7 @@ type Manifest = Readonly<Partial<Record<'dependencies' | 'devDependencies' | 'pe
 /**
  * The packages of Effect that a manifest gives at a version other than `effect`'s, as `name@range`. A move of Effect's
  * version moves `effect` and every `@effect/` package together, since a driver left behind keeps the premises of the
- * version the move leaves (decision 0254).
+ * version the move leaves.
  */
 export const effectPackagesApart = (manifest: Manifest): ReadonlyArray<string> => {
   const all = [manifest.peerDependencies, manifest.dependencies, manifest.devDependencies]
@@ -563,7 +563,7 @@ export const effectPackagesApart = (manifest: Manifest): ReadonlyArray<string> =
 /**
  * The files of the tests that reach `src/storage.test_databases.ts` through their imports and that `command`, a run
  * of `bun test`, does not run, given the text of each file by its path from the root. Such a file runs on PostgreSQL
- * on the CI's server only if the job of PostgreSQL runs it (decision 0254). A filter of `bun test` runs every file
+ * on the CI's server only if the job of PostgreSQL runs it. A filter of `bun test` runs every file
  * whose path holds it, and one that starts with `./` the file it names, as Bun's documentation says in
  * `node_modules/bun-types/docs/test/discovery.mdx`.
  */
@@ -593,7 +593,7 @@ const workflowOfTheRepository = () =>
 describe('the form of the workflow', () => {
   // The CI deals the files of `bun test` among jobs, and jobs of their own run the spikes, the tests on a clock that
   // is real and the tests on PostgreSQL. A key the check does not read may make a job run nothing or ignore its
-  // failure, so the check refuses it (decisions 0242, 0250, 0254).
+  // failure, so the check refuses it.
   test('every job of the workflow runs its tests, every shard of a division among them, with no key the check does not read', () => {
     expect(workflowRefused(workflowOfTheRepository())).toEqual([])
   })
@@ -642,7 +642,7 @@ describe('the form of the workflow', () => {
     expect(script.includes("'cluster/")).toBe(false)
   })
 
-  // `bun test` runs no spike, so a job of its own runs them (decision 0250).
+  // `bun test` runs no spike, so a job of its own runs them.
   test('the script the job of the spikes runs takes every spike, which bun test leaves out', () => {
     const root = join(import.meta.dir, '..')
     const scripts = (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> })

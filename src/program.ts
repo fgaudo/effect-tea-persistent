@@ -13,7 +13,7 @@ import type * as EffectTypes from 'effect/Types'
 
 /**
  * What `update` returns for an inbound message that does not apply in the state, and what a program's `init` returns
- * for flags it does not create an entity from, with no reason given (decision 0182).
+ * for flags it does not create an entity from, with no reason given.
  */
 export const reject: unique symbol = Symbol.for('@fgaudo/effect-tea-persistent/Rejected')
 
@@ -28,7 +28,7 @@ export interface RejectedWith<Reason> {
 
 /**
  * Rejects with `reason`. Its type parameter is `const`, so a reason keeps its literal type where nothing around the
- * call types it, as in a case of `Match.valueTags` (decision 0201).
+ * call types it, as in a case of `Match.valueTags`.
  */
 export const rejectWith = <const Reason>(reason: Reason): RejectedWith<Reason> => ({
   [RejectedWithTypeId]: RejectedWithTypeId,
@@ -65,17 +65,17 @@ export const defect = (reason: string): never => {
   throw new InvariantDefect({ reason })
 }
 
-/** A value JSON holds: what a schema encodes to, so that a runtime can write it (decisions 0030, 0098). */
+/** A value JSON holds: what a schema encodes to, so that a runtime can write it. */
 export type Json = Schema.Json
 
 /**
  * Whether a value is JSON as it is, so that `JSON.stringify` writes what is read back: the type `Json` admits
- * `NaN` and `Infinity`, which are written `null` (decision 0040).
+ * `NaN` and `Infinity`, which are written `null`.
  */
 const isJson = (value: unknown): boolean => {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return true
   if (typeof value === 'number') return Number.isFinite(value)
-  // `every` passes over the holes of a sparse array, which `JSON.stringify` writes as `null` (decision 0210).
+  // `every` passes over the holes of a sparse array, which `JSON.stringify` writes as `null`.
   if (Array.isArray(value)) return Array.from(value.keys(), (at) => at in value && isJson(value[at])).every(Boolean)
   return isPlainRecord(value) && Object.values(value).every(isJson)
 }
@@ -106,7 +106,7 @@ const encoders = new WeakMap<object, (value: unknown) => unknown>()
 
 /**
  * A value encoded by its schema, as a runtime writes it: one the schema refuses, or that encodes to what JSON
- * does not hold as it is, cannot be stored, and is a defect. `what` names it in the defect (decision 0040).
+ * does not hold as it is, cannot be stored, and is a defect. `what` names it in the defect.
  */
 export const encode = <A>(codec: Schema.Codec<A, Json>, value: A, what: string): Json => {
   let encoder = encoders.get(codec)
@@ -129,7 +129,7 @@ export const encode = <A>(codec: Schema.Codec<A, Json>, value: A, what: string):
  * A value as a caller reads it: encoded by its schema, written as JSON, read back and decoded, so `-0` is `0`. One
  * that does not encode is a defect, as `encode` says, and one its schema does not decode back throws the schema's
  * error. The rehearsal's projection, a rejection's reason and the projection `projectionViolations` checks are read
- * by it (decisions 0211, 0214, 0276).
+ * by it.
  */
 export const readBack = <A>(codec: Schema.Codec<A, Json>, value: A, what: string): A =>
   Schema.decodeUnknownSync(codec)(JSON.parse(JSON.stringify(encode(codec, value, what))))
@@ -137,8 +137,8 @@ export const readBack = <A>(codec: Schema.Codec<A, Json>, value: A, what: string
 /**
  * How the JSON one version of a program wrote is read by the next, by kind of stored value. Each kind is a pure
  * function from the JSON a version wrote to the JSON the one after it reads, and a kind left out is unchanged. It
- * works on the JSON, not on decoded values, because every schema encodes to what JSON holds (decision 0030): the
- * types and schemas of the version before do not live on in the code (decision 0036).
+ * works on the JSON, not on decoded values, because every schema encodes to what JSON holds: the
+ * types and schemas of the version before do not live on in the code.
  */
 export type Migration = Readonly<{
   /** Reads a stored state. */
@@ -158,7 +158,7 @@ export type Migrated = keyof Migration
 
 /**
  * What an index holds, and what a query compares it with: the scalars of JSON, which a store orders and
- * indexes. A time is its milliseconds, as a stored time is (decisions 0030, 0032).
+ * indexes. A time is its milliseconds, as a stored time is.
  */
 export type Scalar = string | number | boolean | null
 
@@ -169,7 +169,7 @@ export type Address = Readonly<{ name: string; id: string }>
  * A key of an entity's work, as the machine, the storage and the runtime hold it: the name the program declares,
  * and for a key that takes one, its parameter as the key's schema encodes it, with the fields of each object in
  * order. Two keys are one when their names are the same and their parameters encode alike. A key without a
- * parameter has no `parameter`, so nothing reads a key's text to tell the two kinds apart (decision 0136).
+ * parameter has no `parameter`, so nothing reads a key's text to tell the two kinds apart.
  */
 export type Key = Readonly<{ name: string; parameter?: Json }>
 
@@ -218,7 +218,7 @@ export type Meta<Sender> = Readonly<{
  * What an inbound message is answered. `Accepted` and `Rejected` are stored under the request, and a retry gets them
  * again.
  * `NotFound` is the runtime's, and is not: a caller's retry once the entity exists is applied. An operation's is kept
- * for its work, so a run after a crash is given it again (decision 0253). A caller outside may also get `Suspended`,
+ * for its work, so a run after a crash is given it again. A caller outside may also get `Suspended`,
  * not stored either; `send` never does, since it waits.
  */
 export type Reply<Reason> =
@@ -239,15 +239,14 @@ export type Update<State, Message, Sender, Reason> = (
 /**
  * The entity's program and id, the work's key and its incarnation: the same when a crash restarts the work, and
  * different for every other piece of work of every entity. An idempotent runner passes it on to a service outside,
- * readable as JSON, or as its digest when the runner is declared with `operation.digest` (decision 0123). Nothing
- * of the library reads it back, and a request to another entity is a value of its own (decision 0059).
+ * readable as JSON, or as its digest when the runner is declared with `operation.digest`. Nothing
+ * of the library reads it back, and a request to another entity is a value of its own.
  */
 export type IdempotencyKey = string & Brand.Brand<'IdempotencyKey'>
 
 /**
  * The idempotency key of the work under `key`. It holds the key's name, or for a key with a parameter the name and
- * the parameter's JSON, as JSON in place and not as a string of it: `["Order","o-1",["charge","line-7"],4]`
- * (decisions 0132, 0136).
+ * the parameter's JSON, as JSON in place and not as a string of it: `["Order","o-1",["charge","line-7"],4]`.
  */
 export const idempotencyKey = (entity: Address, key: Key, incarnation: number): IdempotencyKey =>
   JSON.stringify([
@@ -258,8 +257,8 @@ export const idempotencyKey = (entity: Address, key: Key, incarnation: number): 
   ]) as IdempotencyKey
 
 /**
- * How an operation runs, and what a crash does to it, declared for each kind of operation (decision 0011). It sees
- * the operation, never the state: what it uses is in the operation (decision 0018).
+ * How an operation runs, and what a crash does to it, declared for each kind of operation. It sees
+ * the operation, never the state: what it uses is in the operation.
  */
 export type Runner<Operation, Message, R> =
   /** Runs again with the same idempotency key, which it passes on: the world recognises it. */
@@ -268,7 +267,7 @@ export type Runner<Operation, Message, R> =
     /** Runs the operation, and ends with the internal message its entity is delivered. */
     run: (operation: Operation, key: IdempotencyKey) => Effect.Effect<Message, never, R>
   }>
-  /** Runs again as an idempotent one does, given the digest of its idempotency key (decision 0123). */
+  /** Runs again as an idempotent one does, given the digest of its idempotency key. */
   | Readonly<{
     delivery: 'IdempotentDigest'
     /** Runs the operation, and ends with the internal message its entity is delivered. */
@@ -290,7 +289,7 @@ export type Runner<Operation, Message, R> =
   }>
   /**
    * Acts on nothing: a state may drop it or change it while it runs, which interrupts it, and a crash runs it again.
-   * It sends to no entity and creates none, since a request is an act on the receiver (decision 0128).
+   * It sends to no entity and creates none, since a request is an act on the receiver.
    */
   | Readonly<{
     delivery: 'Droppable'
@@ -298,7 +297,7 @@ export type Runner<Operation, Message, R> =
     run: (operation: Operation) => Effect.Effect<Message, never, R>
   }>
 
-/** What a droppable runner's effect is checked against where its services `R` hold `Entities` (decision 0129). */
+/** What a droppable runner's effect is checked against where its services `R` hold `Entities`. */
 interface SendsToNoEntity {
   readonly 'a droppable operation sends to no entity, and creates none': unique symbol
 }
@@ -339,8 +338,8 @@ export const operation: {
     unknown: (operation: Operation) => Message,
   ) => Runner<Operation, Message, R>
   /**
-   * An operation that acts on nothing, which a state may drop or change while it runs (decision 0128). A runner
-   * whose services hold `Entities` does not compile, since a droppable operation sends to no entity (decision 0129).
+   * An operation that acts on nothing, which a state may drop or change while it runs. A runner
+   * whose services hold `Entities` does not compile, since a droppable operation sends to no entity.
    */
   readonly droppable: <Operation, Message, R>(
     run: (operation: Operation) => Effect.Effect<Message, never, WithoutEntities<R>>,
@@ -375,7 +374,7 @@ const TimerTypeId: unique symbol = Symbol.for('@fgaudo/effect-tea-persistent/Tim
 /** A timer, as `work` returns it under a key: data, which the runtime arms while the state holds it. */
 export interface Timer<Message> {
   readonly [TimerTypeId]: typeof TimerTypeId
-  /** When the timer fires, a whole millisecond (decision 0266). */
+  /** When the timer fires, a whole millisecond. */
   readonly at: DateTime.Utc
   /** The internal message the timer sends its entity when it fires. */
   readonly message: Message
@@ -383,10 +382,10 @@ export interface Timer<Message> {
 
 /**
  * A timer that sends `message` to its entity at `at`, a whole millisecond: a step whose work holds a timer due
- * between two milliseconds is a defect (decision 0266). `Message` is `const`, so that a message's tag stays its literal
+ * between two milliseconds is a defect. `Message` is `const`, so that a message's tag stays its literal
  * where nothing gives the call a type to infer from, as in a branch of `Match.valueTags`. `work` checks it against
  * the program's internal messages. `const` also makes an array a readonly tuple, which a mutable array of
- * `Schema.mutable` does not take, so a program with one writes `timer<Internal>(…)` (decision 0181).
+ * `Schema.mutable` does not take, so a program with one writes `timer<Internal>(…)`.
  */
 export const timer = <const Message>(at: DateTime.Utc, message: Message): Timer<Message> => ({
   [TimerTypeId]: TimerTypeId,
@@ -402,8 +401,8 @@ export type Piece<Operation, Message> = Operation | Timer<Message>
 
 /**
  * The work a state holds, by key. A program's keys are declared, so a state holds work under those and no
- * others (decision 0033). Under a key with a parameter, the work is a piece for each parameter, as pairs: two
- * parameters are the same when they encode alike, which a map does not compare by (decision 0132). A key whose
+ * others. Under a key with a parameter, the work is a piece for each parameter, as pairs: two
+ * parameters are the same when they encode alike, which a map does not compare by. A key whose
  * value is `undefined` holds no work, as a key left out does.
  */
 export type Work<Key extends string, Parameter, Operation, Message> = {
@@ -420,7 +419,7 @@ export type Returned<Operation, Message> =
 
 /**
  * How a program holds its keys: for each name, the schema of its parameter, or null for a key without one. A
- * declaration lists them, and `program` and `part` make this record of the list (decisions 0132, 0197).
+ * declaration lists them, and `program` and `part` make this record of the list.
  */
 export type Keys<Key extends string, Parameter> = {
   readonly [K in Key]: K extends keyof Parameter ? Schema.Codec<Parameter[K], Json> : null
@@ -439,7 +438,7 @@ export interface KeyWithParameter<Name extends string, Parameter> {
 
 /**
  * A key that takes a parameter, for the list of a declaration's keys: `keys: ['fee', key('charge', Schema.String)]`.
- * A key without one is its name alone (decision 0197).
+ * A key without one is its name alone.
  */
 export const key = <const Name extends string, Parameter>(
   name: Name,
@@ -461,7 +460,7 @@ type KeysOf<List extends DeclaredKeys> = {
 /**
  * What a list of keys must also be: nothing more where every name is a literal type. A list whose names widened to
  * `string`, as an array written outside the call without `as const` does, would make every key declared, so it does
- * not compile (decision 0199).
+ * not compile.
  */
 type LiteralNames<List extends DeclaredKeys> = string extends NameOf<List[number]>
   ? Readonly<{ 'each key is named by a literal: write the list in the call, or `as const`': never }>
@@ -481,42 +480,42 @@ export type Types = Readonly<{
   internal: unknown
   /** The operations a state may hold, as data: a union tagged by `_tag`, with its schema. */
   operation: Readonly<{ _tag: string }>
-  /** The names of the keys the work under way is held under: a program declares them all (decision 0033). */
+  /** The names of the keys the work under way is held under: a program declares them all. */
   key: string
-  /** The parameter of each key that takes one, by its name (decision 0132). */
+  /** The parameter of each key that takes one, by its name. */
   parameter: object
   rejection: unknown
   sender: unknown
   projection: unknown
-  /** The names of the indexes a query across the program's entities filters and orders by (decision 0032). */
+  /** The names of the indexes a query across the program's entities filters and orders by. */
   index: string
   services: unknown
 }>
 
 /**
  * The sender of a caller's request, as the program's schema types it. A program whose sender is `null` takes none,
- * and a request may leave it out (decision 0245).
+ * and a request may leave it out.
  */
 export type SenderOf<T extends Types> = [T['sender']] extends [null] ? Readonly<{ sender?: null }>
   : Readonly<{ sender: T['sender'] }>
 
 /**
  * The flags of a creation, as the program's schema writes them. A program whose flags are `null` takes none, and a
- * request may leave them out (decision 0245).
+ * request may leave them out.
  */
 export type FlagsOf<T extends Types> = [T['flags']] extends [null] ? Readonly<{ flags?: null }>
   : Readonly<{ flags: T['flags'] }>
 
 /**
  * The flags of a creation as the last argument of a call, left out where the program's flags are `null`: an
- * argument that may be left out comes last (decision 0245).
+ * argument that may be left out comes last.
  */
 export type Flagged<T extends Types> = [T['flags']] extends [null] ? [flags?: null] : [flags: T['flags']]
 
 
 /**
  * The columns a query reads the entities by: for each name of `T['index']`, a pure function from the
- * projection to a scalar. A program asked nothing across its entities declares none (decision 0032).
+ * projection to a scalar. A program asked nothing across its entities declares none.
  */
 export type Indexes<T extends Types> = {
   readonly [Name in T['index']]: (projection: T['projection']) => Scalar
@@ -552,7 +551,7 @@ export type Schemas<State, Flags, Inbound, Internal, Operation, Rejection, Sende
 declare const ReferenceTypes: unique symbol
 
 /**
- * A program as a sender names it: its name, with its types, and none of its code (decision 0183). `send` and `create`
+ * A program as a sender names it: its name, with its types, and none of its code. `send` and `create`
  * take a reference or the program, and reach the program the runtime deployed under the name.
  * `reference<typeof p>(name)` makes one where an `import type` of `p` brings only its types.
  */
@@ -566,14 +565,14 @@ export interface Reference<T extends Types, Name extends string = string> {
   readonly [ReferenceTypes]: EffectTypes.Invariant<T>
 }
 
-/** What a sender names a receiver by: the receiver's program, or a reference to it (decision 0183). */
+/** What a sender names a receiver by: the receiver's program, or a reference to it. */
 export type Receiver<T extends Types> = Program<T> | Reference<T>
 
 /**
  * A reference to the program `P` under its name, made without `P`'s code: `P` is `typeof p` of an `import type`. The
  * name is the type of `P`'s, so a name that is not the program's does not compile, where a send under it would
  * wait for ever for a deploy of that name. A program whose name is typed `string`, as one typed `Program<T>` by hand,
- * has no reference: no name could be checked against it, and a sender passes the program itself (decision 0183).
+ * has no reference: no name could be checked against it, and a sender passes the program itself.
  */
 export const reference = <P extends Program<any, string>>(
   name: LiteralName<P['name']>,
@@ -583,7 +582,7 @@ export const reference = <P extends Program<any, string>>(
 
 /**
  * The types of `P`, a program or a reference to one, which `Handle`, `Rehearsal` and `Published` take:
- * `Handle<TypesOf<typeof p>>`, and `TypesOf<typeof p>['inbound']` for its inbound messages (decision 0188). Any
+ * `Handle<TypesOf<typeof p>>`, and `TypesOf<typeof p>['inbound']` for its inbound messages. Any
  * other type gives `never`.
  */
 export type TypesOf<P> = P extends Program<infer T, string> ? T
@@ -609,8 +608,7 @@ export interface Program<T extends Types, Name extends string = string> {
   readonly name: Name
   /**
    * Every key the program's work is held under, with the schema of its parameter, or null for a key without one:
-   * the record `program` makes of the declaration's list (decision 0197). The machine checks `work` against them
-   * (decisions 0037, 0132), and a deploy that renames one is a change of the type (decision 0033).
+   * the record `program` makes of the declaration's list. The machine checks `work` against them, and a deploy that renames one is a change of the type.
    */
   readonly keys: Keys<T['key'], T['parameter']>
   /** The schemas the declaration gave, by their keys: `state`, `flags`, `inbound` and the others. */
@@ -626,7 +624,7 @@ export interface Program<T extends Types, Name extends string = string> {
   >
   /**
    * The first state, or a rejection of the flags: the entity is then not created, nothing is stored, and the creator
-   * is answered `Rejected` (decision 0182).
+   * is answered `Rejected`.
    */
   readonly init: (flags: T['flags'], at: DateTime.Utc) => T['state'] | Rejected<T['rejection']>
   /** The next state for an inbound or an internal message, or a rejection of the message. */
@@ -641,23 +639,23 @@ export interface Program<T extends Types, Name extends string = string> {
   readonly project: (state: T['state']) => T['projection']
   /**
    * What a query across the program's entities may filter and order by, each a pure function of the projection:
-   * the read model is the projection, and nothing is queried that a caller cannot read (decision 0032).
+   * the read model is the projection, and nothing is queried that a caller cannot read.
    */
   readonly indexes: Indexes<T>
   /**
    * How the versions before this one are read, in order: the first is the step from version 1 to version 2. A
-   * program whose schemas never changed declares none, and is version 1 (decision 0036).
+   * program whose schemas never changed declares none, and is version 1.
    */
   readonly migrations?: ReadonlyArray<Migration>
 }
 
-/** The version a program writes: a migration is the bump, so there is none to declare or to forget (decision 0036). */
+/** The version a program writes: a migration is the bump, so there is none to declare or to forget. */
 export const versionOf = (program: Pick<Program<Types>, 'migrations'>): number => (program.migrations?.length ?? 0) + 1
 
 /**
  * How the JSON a version wrote of one kind is read at the program's version: the migrations from `from` on, of
  * that kind, composed. A version the program does not have is not read at all — nothing of it can be decoded —
- * and this throws, which the runtime dies on (decision 0036).
+ * and this throws, which the runtime dies on.
  */
 export const migrationOf = <T extends Types>(
   program: Program<T>,
@@ -707,8 +705,8 @@ export const isText = (text: string): boolean => fits(JSON.stringify(text), keye
 /**
  * Why a string a caller gave as an id is no id, or `undefined` when it is one. An id is text a database holds, and
  * not empty: the waker and `reindex` page the entities from the empty string up, so an entity under the empty id
- * would never be woken nor indexed (decision 0179). The types do not hold a cast or a call from JavaScript, so a
- * value that is no string is refused too (decision 0053).
+ * would never be woken nor indexed. The types do not hold a cast or a call from JavaScript, so a
+ * value that is no string is refused too.
  */
 export const idFault = (id: unknown): string | undefined =>
   typeof id !== 'string' || !isText(id)
@@ -735,7 +733,7 @@ const isWord = (name: string) => /^[A-Za-z][A-Za-z0-9_]*$/.test(name)
  * Refuses a program that cannot run as it is written: an empty name, a name no database holds as it is, an index
  * whose name is not a word. It is pure, and
  * called where a program enters, before anything is stored or run: `deploy`, which a fix is too, and `rehearse`. A
- * program is never mutated, so the check holds for as long as the program runs (decisions 0052, 0054). A missing
+ * program is never mutated, so the check holds for as long as the program runs. A missing
  * runner is the machine's to find, where an operation is held.
  */
 export const checkProgram = <T extends Types>(program: Program<T>): void => {
@@ -743,7 +741,7 @@ export const checkProgram = <T extends Types>(program: Program<T>): void => {
     throw new InvariantDefect({ reason: `the program '${program.name}' ${reason}` })
   }
   if (program.name.length === 0) refuse('has an empty name')
-  // A name and a key's name are each stored as text of their own (decision 0157).
+  // A name and a key's name are each stored as text of their own.
   if (!isText(program.name)) refuse('has a name that is no text a database holds')
   for (const key of Object.keys(program.keys)) {
     if (!isText(key)) refuse(`has a key ${JSON.stringify(key)} whose name is no text a database holds`)
@@ -755,7 +753,7 @@ export const checkProgram = <T extends Types>(program: Program<T>): void => {
 
 /**
  * The runner of an operation, found by its tag, or `undefined` for a tag the program gives none for: the types
- * give one for every tag, and a cast does not (decision 0054).
+ * give one for every tag, and a cast does not.
  */
 export const runnerOf = <T extends Types>(
   program: Program<T>,
@@ -770,7 +768,7 @@ export const runnerOf = <T extends Types>(
 
 /**
  * The value of each index on a projection: what the machine checks and a runtime writes. An index that dies is
- * a defect, as a `project` that dies is (decision 0032).
+ * a defect, as a `project` that dies is.
  */
 export const indexesOf = <T extends Types>(
   program: Program<T>,
@@ -785,7 +783,7 @@ export const indexesOf = <T extends Types>(
 
 /**
  * A runner for each kind of operation, as a program declares it: the runner says which messages the operation
- * answers, and they are messages of the program's internal union (decision 0034).
+ * answers, and they are messages of the program's internal union.
  */
 type Declared<Operation extends Readonly<{ _tag: string }>, Internal> = {
   readonly [Tag in Operation['_tag']]: Runner<Extract<Operation, Readonly<{ _tag: Tag }>>, Internal, unknown>
@@ -806,7 +804,7 @@ const RaisedTypeId: unique symbol = Symbol.for('@fgaudo/effect-tea-persistent/Ra
 
 /**
  * A state with the events a child raised for its parent in the same step. An event is handled by the parent's
- * `onEvent` in the step that raised it, and nothing stores it (decision 0133).
+ * `onEvent` in the step that raised it, and nothing stores it.
  */
 export interface Raised<State, Event> {
   readonly [RaisedTypeId]: typeof RaisedTypeId
@@ -848,7 +846,7 @@ export const raise = <Event>(event: Event) => <State>(state: State): Raised<Stat
  * order. Taking a step's state by hand to make the next one would drop its events. It is dual, for `pipe`. It takes
  * the second step at once, so a chain of messages to children by id puts the children back once per message, a copy
  * of the record of children each time. A step that tells many children is written with `forEach`, over the ids or
- * over the steps already made, which puts them back once (decision 0240).
+ * over the steps already made, which puts them back once.
  */
 export const andThen: {
   <State, Event2 = never>(
@@ -866,7 +864,7 @@ export const andThen: {
 
 /**
  * A message to a child by id, as `children.<child>.update(id, message)` makes it, with what tells a run of such
- * messages to their children at once. `forEach` finds it on the step the handle returns (decision 0155).
+ * messages to their children at once. `forEach` finds it on the step the handle returns.
  */
 type Told = Readonly<{
   id: unknown
@@ -881,7 +879,7 @@ const toldOf = new WeakMap<(state: unknown) => unknown, Told>()
  * A step followed by one more for each item, in order, each made from the state the one before left: the
  * `andThen` of many, e.g. an order that cancels each of its lines. It is dual, for `pipe`. Messages to children of
  * one name by id, one after the other, put the children back in the parent's state once, and not once per child,
- * with the same step as a result (decision 0155).
+ * with the same step as a result.
  */
 export const forEach: {
   <Item, State, Event2 = never>(
@@ -929,7 +927,7 @@ declare const PartTypeId: unique symbol
 /**
  * A child, as a parent holds it: a state with its messages, operations and work, and no name, indexes or
  * migrations. The entity is the parent's, and so are its address, its row of the read model and the versions of its
- * state (decision 0133). A part with children of its own is a part too, so a tree is as deep as a program needs.
+ * state. A part with children of its own is a part too, so a tree is as deep as a program needs.
  */
 export interface Part<T extends PartTypes> {
   /** Only in the type, so that a parent reads the part's types back: no part has the property. */
@@ -949,7 +947,7 @@ export interface Part<T extends PartTypes> {
   }>
   /**
    * The child's first state. A part's `init` never rejects: its parent calls it, in its own `init` or `update`, and
-   * the parent decides there whether the child starts (decision 0182).
+   * the parent decides there whether the child starts.
    */
   readonly init: (flags: T['flags'], at: DateTime.Utc) => T['state']
   /**
@@ -989,7 +987,7 @@ export interface One<State, P> {
 
 /**
  * Children by id, as the entries an optic finds in the parent's state: every child there is listed once, and one
- * optic says both where a child is and which children are there (decision 0133). An id is compared by what its
+ * optic says both where a child is and which children are there. An id is compared by what its
  * schema encodes it to, as a key's parameter is.
  */
 export interface Each<State, Id, P> {
@@ -1115,20 +1113,20 @@ type TagOf<M> = M extends { readonly _tag: infer Tag } ? Tag : never
 /**
  * The names of `Tags` that a value of `Own` may carry as its `_tag`: a member's tag that is `string`, a template or
  * the name itself, and a member with no `_tag` of its type that a value tagged with the name still is, as `unknown`
- * or a record (decision 0270).
+ * or a record.
  */
 type TakenBy<Own, Tags extends string> = Own extends unknown
   ? (Tags & TagOf<Own>) | (Tags extends unknown ? Readonly<{ _tag: Tags }> extends Own ? Tags : never : never)
   : never
 
-/** The children whose operations' tags, `<child>.<tag>`, a value of `Own` may carry as its `_tag` (decision 0270). */
+/** The children whose operations' tags, `<child>.<tag>`, a value of `Own` may carry as its `_tag`. */
 type OperationsTakenBy<Own, C> = {
   [K in Names<C>]: [TakenBy<Own, `${K}.${string}`>] extends [never] ? never : K
 }[Names<C>]
 
 /**
  * What the compiler refuses of a parent: an own message, reason or operation whose `_tag` may be a child's, which
- * the composed schemas would refuse (decision 0270), and a child that reads a sender its parent does not have.
+ * the composed schemas would refuse, and a child that reads a sender its parent does not have.
  */
 type Checks<Own, Rejection, Operation, Sender, C> =
   & ([TakenBy<Own, Names<C>>] extends [never] ? unknown
@@ -1146,7 +1144,7 @@ type Checks<Own, Rejection, Operation, Sender, C> =
 
 /**
  * `work`, the own work: a child's is held while the child is there, under its keys. It may be left out exactly
- * where no key is declared, since a state then holds no work of its own (decision 0180).
+ * where no key is declared, since a state then holds no work of its own.
  */
 type WorkOf<State, Internal, Operation, Keys> = [keyof Keys] extends [never]
   ? Readonly<{ work?: (state: State) => Work<never, unknown, Operation, Internal> }>
@@ -1154,7 +1152,7 @@ type WorkOf<State, Internal, Operation, Keys> = [keyof Keys] extends [never]
 
 /**
  * `update`, for the own messages, and the external ones for a part: a child's messages are routed to the child. It
- * may be left out exactly where there is no own message, and leaves the state as it is then (decision 0202).
+ * may be left out exactly where there is no own message, and leaves the state as it is then.
  */
 type UpdateOf<State extends object, Message, Sender, Event, Rejection, C> = [Message] extends [never]
   ? Readonly<{ update?: OwnUpdate<State, Message, Sender, Event, Rejection, C> }>
@@ -1166,13 +1164,13 @@ type OwnUpdate<State extends object, Message, Sender, Event, Rejection, C> = (
   children: Handles<State, Event, C>,
 ) => (state: State) => Step<State, Event> | Rejected<Rejection>
 
-/** `operations`, a runner for each kind of operation: left out exactly where there is no kind (decision 0180). */
+/** `operations`, a runner for each kind of operation: left out exactly where there is no kind. */
 type OperationsOf<Operation, Operations> = [Operation] extends [never] ? Readonly<{ operations?: Operations }>
   : Readonly<{ operations: Operations }>
 
 /**
  * What a program and a part declare alike: their keys, children, and what they do. Each declares its own `init`,
- * since only a program's may reject (decision 0182).
+ * since only a program's may reject.
  */
 type Pieces<
   State extends object,
@@ -1191,9 +1189,9 @@ type Pieces<
   & Readonly<{
     /**
      * Every key `work` may return a piece under: its name, or `key` with the schema of its parameter. Work under any
-     * other key is a type error (decisions 0033, 0197). A list whose names are typed `string`, not literals, does not
-     * compile (decision 0199). A name listed twice is a defect where the program is declared. A declaration that
-     * leaves the list out declares no key (decision 0180).
+     * other key is a type error. A list whose names are typed `string`, not literals, does not
+     * compile. A name listed twice is a defect where the program is declared. A declaration that
+     * leaves the list out declares no key.
      */
     keys?: List & LiteralNames<List>
     /** The children, each placed with `child` or `each`: their messages, work and keys are the library's to route. */
@@ -1206,7 +1204,7 @@ type Pieces<
   & OnEventOf<State, Event, C>
   & Checks<Inbound | Internal | External, Rejection, Operation, Sender, C>
 
-/** The types of a composition: the own ones, and each child's, wrapped (decision 0133). */
+/** The types of a composition: the own ones, and each child's, wrapped. */
 type Composed<
   State extends object,
   Flags,
@@ -1274,8 +1272,7 @@ const fieldOf = (value: unknown, field: string): unknown =>
 
 /**
  * A name a composition gives a child's key, or a child's operation, is `<child>.<name>`. A parent whose own key,
- * operation or child is named with a `.` could share a name with a child's, so it is refused where it is declared
- * (decision 0133).
+ * operation or child is named with a `.` could share a name with a child's, so it is refused where it is declared.
  */
 const checkNames = (declaration: UntypedDeclaration, names: ReadonlyArray<string>): void => {
   const refuse = (what: string, name: string): never =>
@@ -1288,7 +1285,7 @@ const checkNames = (declaration: UntypedDeclaration, names: ReadonlyArray<string
 /**
  * The pieces of a program or a part, made of its own and its children's: the library routes each child's
  * messages, holds its work under its keys, lifts its runners and wraps its rejections, as effect-tea routes a
- * child's messages and lifts its commands (decision 0133). Every piece is pure, as the declaration's are.
+ * child's messages and lifts its commands. Every piece is pure, as the declaration's are.
  */
 const assemble = (
   schemas: UntypedPart['schemas'],
@@ -1312,7 +1309,7 @@ const assemble = (
   const isEach = (name: string) => childOf(name).kind === 'each'
   const at = ({ name, id }: Place) => (isEach(name) ? { id } : {})
   const wrap = (place: Place, message: unknown) => ({ _tag: place.name, ...at(place), message })
-  // Two ids are one when they encode alike, as two parameters of a key are (decision 0132).
+  // Two ids are one when they encode alike, as two parameters of a key are.
   const textOf = (name: string, id: unknown) =>
     JSON.stringify(ordered(encode(childOf(name).id!, id, `id of a child '${name}'`)))
   type Entries = ReadonlyArray<readonly [unknown, unknown]>
@@ -1399,7 +1396,7 @@ const assemble = (
   // the children changed are put back once, before the events a child raised are handled and at the end. A handler
   // may change any child, so the children are listed again after it. The step is the one the messages told one
   // after the other give, with a replacement of the record of children per run of messages that raise no event,
-  // and not per message (decision 0155).
+  // and not per message.
   const tellAll = (name: string, meta: Meta<unknown>) => (state: unknown, told: ReadonlyArray<Told>): unknown => {
     const { part } = childOf(name)
     let current = state
@@ -1471,7 +1468,7 @@ const assemble = (
       ? timer(work.at, wrap(place, work.message))
       : { _tag: `${place.name}.${String(fieldOf(work, '_tag'))}`, ...at(place), operation: work }
   // A child's work is held while the child is there: a child that leaves the state with an operation under way
-  // drops its key, which the machine finds a defect (decision 0005). A work that a cast lets through as no plain
+  // drops its key, which the machine finds a defect. A work that a cast lets through as no plain
   // record is given back as it is, since spreading it would make it a record of no work, and the machine refuses it.
   const work = (state: unknown): Readonly<Record<string, unknown>> => {
     const own: unknown = declaration.work(state)
@@ -1550,7 +1547,7 @@ const assemble = (
   }
   // A union takes the first member that fits, so a child's wrappers stand before the own schema, and the own schema
   // refuses a value tagged as a child's. An own schema as wide as `unknown` would otherwise take a child's wrapper and
-  // drop its fields, and an own value tagged with a child's name would be routed to the child (decision 0270).
+  // drop its fields, and an own value tagged with a child's name would be routed to the child.
   const isOperationOfChild = (tag: string) => names.some((name) => tag.startsWith(`${name}.`))
   const isChild = (tag: string) => names.includes(tag)
   const own = (schema: Schema.Codec<unknown, Json>, taken: (tag: string) => boolean, what: string) =>
@@ -1588,19 +1585,19 @@ const assemble = (
   }
 }
 
-/** The names of the indexes a program declares, or none where it leaves `indexes` out (decision 0180). */
+/** The names of the indexes a program declares, or none where it leaves `indexes` out. */
 type IndexNames<Indexes> = string extends keyof Indexes ? never : Extract<keyof Indexes, string>
 
 /**
  * The schemas as a program or a part declares them: the schema of the internal messages, the operations, the reasons
- * or the sender may be left out (decision 0180).
+ * or the sender may be left out.
  */
 type DeclaredSchemas = Readonly<Record<'state' | 'flags' | 'inbound' | 'projection', Schema.Codec<unknown, Json>>>
   & Partial<Readonly<Record<'internal' | 'operation' | 'rejection' | 'sender', Schema.Codec<unknown, Json>>>>
 
 /**
  * The schemas with each one left out in its place: `Schema.Never` for the internal messages, the operations and the
- * reasons, since a program without them has none to store (decision 0180). A part's sender left out stays out, since
+ * reasons, since a program without them has none to store. A part's sender left out stays out, since
  * a part then reads no sender. `??` and not `Struct.assign`: a schema given as `undefined` from JavaScript would
  * replace the default under `assign`.
  */
@@ -1619,7 +1616,7 @@ const filledProgramSchemas = <S extends DeclaredSchemas>(schemas: S) => ({
 
 /**
  * A declaration as it may be written: its keys a list, and with no keys, no runners, no work and no `update`, where
- * it has none (decisions 0180, 0197, 0202).
+ * it has none.
  */
 type LeftOut =
   & Omit<UntypedDeclaration, 'keys' | 'operations' | 'work' | 'update'>
@@ -1636,7 +1633,7 @@ const isKeyWithParameter = (entry: unknown): entry is KeyWithParameter<string, u
 
 /**
  * The record of a declaration's list of keys. A list may hold a name twice, which a record cannot, so a name listed
- * twice is refused where it is declared, with or without a parameter (decision 0197).
+ * twice is refused where it is declared, with or without a parameter.
  */
 const keysOf = (list: DeclaredKeys): UntypedDeclaration['keys'] => {
   const keys = new Map<string, Schema.Codec<unknown, Json> | null>()
@@ -1663,23 +1660,23 @@ const filledDeclaration = (declaration: LeftOut): UntypedDeclaration => ({
 
 /**
  * The one place a program is declared: its schemas, which give every type the program is written in, and then
- * what it does (decision 0035). An object literal typed `Program<T>` names each type twice, and holds neither
+ * what it does. An object literal typed `Program<T>` names each type twice, and holds neither
  * the keys `work` may use nor the messages an operation answers. Here each piece says its own type. The
  * schemas say what the state, the flags, the messages, the operations, the rejections, the senders and the
- * projection are. `keys` says the space of keys the work is held under (decision 0033). Each runner says which
- * messages its kind of operation answers, and which services it needs (decision 0034). `indexes` says what a
+ * projection are. `keys` says the space of keys the work is held under. Each runner says which
+ * messages its kind of operation answers, and which services it needs. `indexes` says what a
  * query filters and orders by. `children` says the parts the state holds, whose messages, work and keys the
- * library derives (decision 0133).
+ * library derives.
  */
 export const program = <
   State extends object,
   Flags,
   Inbound,
   // The projection is JSON: what `read`, a query and an index read is one shape, and a schema that
-  // decodes to what JSON does not hold, a `DateTime`, is refused here (decision 0139).
+  // decodes to what JSON does not hold, a `DateTime`, is refused here.
   Projection extends Json,
   // A schema left out gives its type nothing to infer from, so the type is its default, the type of the schema
-  // `filledSchemas` puts in its place (decision 0180).
+  // `filledSchemas` puts in its place.
   Internal = never,
   Operation extends Readonly<{ _tag: string }> = never,
   Rejection = never,
@@ -1699,9 +1696,9 @@ export const program = <
 <
   // No default for either: a type parameter is fixed to its default before a context-sensitive selector is typed,
   // and the selectors' parameters would be the default's. With none, a record left out is inferred as its
-  // constraint, whose keys are any string, and `IndexNames` reads that as none (decision 0180).
+  // constraint, whose keys are any string, and `IndexNames` reads that as none.
   Indexes extends Readonly<Record<string, (projection: Projection) => Scalar>>,
-  // The name is a type too, so that a reference made without the program's code is checked against it (decision 0183).
+  // The name is a type too, so that a reference made without the program's code is checked against it.
   const Name extends string,
   const List extends DeclaredKeys = [],
   Operations extends Declared<Operation, Internal> = Declared<Operation, Internal>,
@@ -1713,12 +1710,12 @@ export const program = <
       name: Name
       /**
        * The first state, from the flags and the time of the creation. It may reject the flags, as `update` rejects
-       * a message, with its own reasons: the entity is not created, and nothing is stored (decision 0182).
+       * a message, with its own reasons: the entity is not created, and nothing is stored.
        */
       init: (flags: Flags, at: DateTime.Utc) => State | Rejected<Rejection>
-      /** What a query filters and orders by: a program that leaves it out has no index (decision 0180). */
+      /** What a query filters and orders by: a program that leaves it out has no index. */
       indexes?: Indexes
-      /** How the versions before this one are read, in order: none for a first version (decision 0036). */
+      /** How the versions before this one are read, in order: none for a first version. */
       migrations?: ReadonlyArray<Migration>
     }>,
 ): Program<
@@ -1752,7 +1749,7 @@ export const program = <
 }
 
 /**
- * A part, declared as a program is, without a name, indexes or migrations, which are its parent's (decision 0133).
+ * A part, declared as a program is, without a name, indexes or migrations, which are its parent's.
  * Its schemas say what the program's say, and the sender it reads when it reads one. It may raise events for its
  * parent, and take external messages from it, whose schemas give their types: neither is stored, since a parent
  * handles them in the step.
@@ -1761,9 +1758,9 @@ export const part = <
   State extends object,
   Flags,
   Inbound,
-  // A part's projection is JSON, as a program's is, since the parent's projection holds it (decision 0139).
+  // A part's projection is JSON, as a program's is, since the parent's projection holds it.
   Projection extends Json,
-  // A schema left out is its default, as a program's is (decision 0180). A part reads no sender unless it says so.
+  // A schema left out is its default, as a program's is. A part reads no sender unless it says so.
   Internal = never,
   Operation extends Readonly<{ _tag: string }> = never,
   Rejection = never,
@@ -1811,8 +1808,8 @@ export const part = <
 /**
  * What creating an entity is answered. Only `Created` is stored, as the request that created the entity.
  * `Rejected` is the program's `init`'s, and is not stored: the entity does not exist, and a caller's retry runs `init`
- * again, as a message's `NotFound` is not stored (decision 0182). An operation's is kept for its work, so a run after
- * a crash is given it again (decision 0253).
+ * again, as a message's `NotFound` is not stored. An operation's is kept for its work, so a run after
+ * a crash is given it again.
  */
 export type Creation<Reason = never> =
   | Readonly<{ _tag: 'Created' }>
@@ -1876,7 +1873,7 @@ export const RequestId: Schema.Codec<string> = Schema.String.check(
 /**
  * The service through which an operation sends messages to other entities, as its own entity. The runtime
  * provides it to each run of an operation, filling in the request from that run: its entity, key and incarnation,
- * with the name the operation gives (decisions 0047, 0060).
+ * with the name the operation gives.
  */
 export class Entities extends Context.Service<Entities, {
   /** Sends an inbound message to another entity, as `send` does. */
@@ -1897,14 +1894,12 @@ export class Entities extends Context.Service<Entities, {
 
 /**
  * Sends an inbound message to another entity from an operation, and waits for the reply. The request is the run of
- * the operation and `name`, which names it among those the operation makes (decisions 0047, 0060). So a restarted
- * operation sends the same requests, and gets the stored replies, and the `NotFound` the run before it was given
- * (decision 0253). One that sends twice under the same name to the
- * same entity dies. While the receiver is suspended, it waits, and it sends again when the receiver crashes
- * (decision 0046). It sends again too when the receiver holds as many callers' messages as its bound, and is never
- * given `Full` (decision 0147). Once the operation's entity crashes, the run sends nothing: a send dies, and a send
+ * the operation and `name`, which names it among those the operation makes. So a restarted
+ * operation sends the same requests, and gets the stored replies, and the `NotFound` the run before it was given. One that sends twice under the same name to the
+ * same entity dies. While the receiver is suspended, it waits, and it sends again when the receiver crashes. It sends again too when the receiver holds as many callers' messages as its bound, and is never
+ * given `Full`. Once the operation's entity crashes, the run sends nothing: a send dies, and a send
  * that waits, in a finalizer or in a region held uninterruptible, ends with the defect. The next run of the entity
- * sends under the same request again (decision 0274).
+ * sends under the same request again.
  */
 export const send = <T extends Types>(
   program: Receiver<T>,
@@ -1916,11 +1911,9 @@ export const send = <T extends Types>(
 
 /**
  * Creates an entity from an operation, under the run of the operation and `name`, as `send` sends. A creation is
- * stored apart from messages, so the same operation may then send the entity a message under the same name
- * (decisions 0017, 0050, 0060). A restarted operation is given the rejection of `init` the run before it was given,
- * though the entity may exist since (decision 0253). The flags come last, and are left out where the program's flags
- * are `null` (decision 0245). Once the operation's entity crashes, the run creates nothing, as it sends nothing
- * (decision 0274).
+ * stored apart from messages, so the same operation may then send the entity a message under the same name. A restarted operation is given the rejection of `init` the run before it was given,
+ * though the entity may exist since. The flags come last, and are left out where the program's flags
+ * are `null`. Once the operation's entity crashes, the run creates nothing, as it sends nothing.
  */
 export const create = <T extends Types>(
   program: Receiver<T>,

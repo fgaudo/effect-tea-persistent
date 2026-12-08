@@ -1,5 +1,5 @@
 /**
- * What decision 0292 says of `Latch`, `Queue` and `Semaphore`, at `effect` 4.1.3: each wakes the fiber that waits on
+ * What the library relies on in `Latch`, `Queue` and `Semaphore`, at `effect` 4.1.3: each wakes the fiber that waits on
  * it by a task of the scheduler's dispatcher, and never on the stack of the fiber that opens, offers or releases. No
  * JSDoc of the three says it. `Deferred` and `Fiber.join` are run the same way, as a check that the spike sees an
  * inline resumption where one happens: both resume their waiter in the task of the fiber that completes them.

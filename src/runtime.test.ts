@@ -5,6 +5,7 @@
  */
 import { expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
+import * as DateTime from 'effect/DateTime'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -14,7 +15,7 @@ import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { first, type Operation, type T, toy } from './machine.test_histories.ts'
-import { type Address, program, reject } from './program.ts'
+import { type Address, noWork, program, reject, timer } from './program.ts'
 import { type Handle, launch, type Point } from './runtime.ts'
 import { onEach } from './storage.test_databases.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
@@ -76,6 +77,30 @@ test('fires a timer whose time passes while the waker reads what is due', () =>
     }),
     TestClock.layer(),
   )), 60_000)
+
+// A timer whose time passed before the step that armed it is due, so the waker fires it with no time passing.
+test('fires at once a timer armed at a time that has passed', () =>
+  run(Effect.scoped(Effect.gen(function*() {
+    const late = program({
+      state: Schema.TaggedUnion({ Waiting: {}, Fired: {} }),
+      flags: Schema.Null,
+      inbound: Schema.Never,
+      internal: Schema.TaggedStruct('Due', {}),
+      projection: Schema.Struct({ status: Schema.Literals(['Waiting', 'Fired']) }),
+    })({
+      name: 'Late',
+      keys: ['due'],
+      init: () => ({ _tag: 'Waiting' }),
+      update: () => () => ({ _tag: 'Fired' }),
+      work: (state) =>
+        state._tag === 'Waiting' ? { due: timer(DateTime.makeUnsafe(0), { _tag: 'Due' }) } : noWork,
+      project: (state) => ({ status: state._tag }),
+    })
+    const runtime = yield* launch()
+    const handle = yield* runtime.deploy(late)
+    yield* handle.create('l', { requestId: 'creation' })
+    expect(yield* handle.read('l', { after: 1 })).toMatchObject({ projection: { status: 'Fired' } })
+  }))), 60_000)
 
 /** A failure of the database, as a statement or a commit gives it. */
 const failure = new SqlError.SqlError({

@@ -1,7 +1,6 @@
 /**
  * The rental's boundary: what the application runs for a customer's request, between its HTTP handler and the
- * runtime. The handler authenticates the customer, and gives the identity it authenticated as the sender
- * (decision 0124).
+ * runtime. The handler authenticates the customer, and gives the identity it authenticated as the sender.
  */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
@@ -11,8 +10,7 @@ import type { Handle, TypesOf } from '@fgaudo/effect-tea-persistent'
 import type { ride } from './ride.ts'
 
 // A customer has no life of its own, so it is a row of the application's table, and no entity. The table lives in
-// the runtime's database, under a name that does not start with `effecttea_`, which the runtime keeps for its own
-// (decision 0218).
+// the runtime's database, under a name that does not start with `effecttea_`, which the runtime keeps for its own.
 export const createCustomers = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient
   yield* sql`CREATE TABLE IF NOT EXISTS customers (id TEXT PRIMARY KEY, email TEXT NOT NULL)`

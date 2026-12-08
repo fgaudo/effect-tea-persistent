@@ -10,7 +10,7 @@ import * as Schema from 'effect/Schema'
 import { type Origin, program, reference, reject, type Rejected, rejectWith } from '../program.ts'
 import type { booking } from './booking.ts'
 
-// The booking sends to the inventory, so each imports only the other's types (decision 0183).
+// The booking sends to the inventory, so each imports only the other's types.
 const Booking = reference<typeof booking>('Booking')
 
 const State = Schema.Struct({

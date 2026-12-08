@@ -1,7 +1,7 @@
 /**
  * The orders on the runtime, and the question the stored states could not answer: which of them nobody paid.
  * The read model is the projection, written in each step's transaction, and `unpaidUntil` is the index a query
- * reads it by (decision 0032).
+ * reads it by.
  */
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { expect, test } from 'bun:test'
@@ -15,7 +15,7 @@ import { Mailer, order, Payments, Warehouse } from './order.ts'
 import { statusReport } from './report.ts'
 
 const ada = { _tag: 'Customer', id: 'ada' } as const
-/** A limit no reading of this test reaches: a reading says how many rows it takes (decision 0141). */
+/** A limit no reading of this test reaches: a reading says how many rows it takes. */
 const all = 100
 
 /** The world the orders act on, which answers and records nothing: this test only reads states. */
