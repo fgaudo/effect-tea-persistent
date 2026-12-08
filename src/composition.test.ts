@@ -1000,3 +1000,19 @@ test("an own value tagged as a child's, which no wrapper takes, is refused by th
   expect(encodes(program.schemas.inbound, { _tag: 'Own' })).toEqual({ _tag: 'Own' })
   expect(encodes(program.schemas.operation, { _tag: 'Charge' })).toEqual({ _tag: 'Charge' })
 })
+
+// A version that adds a child reads what the version before stored. An own value stored under the child's name
+// fits no wrapper of the child, so its row is refused, and is not taken for the child's.
+test("a stored own value tagged as a child a new version adds is refused where it is read", () => {
+  const program = wide({
+    internal: Schema.Struct({ _tag: Schema.String }) as never,
+    operation: Schema.Struct({ _tag: Schema.String }) as never,
+    rejection: Schema.Struct({ _tag: Schema.String }) as never,
+  })
+  const decodes = (schema: unknown, value: unknown) =>
+    Schema.decodeUnknownSync(schema as Schema.Codec<unknown, unknown>)(value)
+  expect(() => decodes(program.schemas.internal, { _tag: 'Line' })).toThrow()
+  expect(() => decodes(program.schemas.operation, { _tag: 'Line.Charge' })).toThrow()
+  expect(() => decodes(program.schemas.rejection, { _tag: 'Line' })).toThrow()
+  expect(decodes(program.schemas.internal, { _tag: 'Own' })).toEqual({ _tag: 'Own' })
+})

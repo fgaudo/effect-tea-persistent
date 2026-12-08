@@ -44,8 +44,17 @@ const played = (acts: Parameters<typeof play>[0]) =>
     yield* watched(DateTime.makeUnsafe(0), watch, (world) =>
       Effect.gen(function*() {
         const entity = yield* world.create(toy(first, dies), 'history')
+        // After a new version the creator retries its creation, which changes nothing and is a transaction of the
+        // entity, as the runtime's target does. So the entity is activated by the new version, as the machine
+        // activates it at the deploy. Without the retry, an entity that holds no operation would meet the new version
+        // at its next transaction, as `docs/design.md` says under What a deploy may change.
         const deployed = (version: Version | null) =>
-          version === null ? Effect.void : unless(world.deploy(toy(version, dies)), undefined)
+          version === null ? Effect.void : Effect.gen(function*() {
+            const next = toy(version, dies)
+            yield* unless(world.deploy(next), undefined)
+            const handle = yield* world.handle(next)
+            yield* unless(handle.create('history', { requestId: 'creation' }), undefined)
+          })
         const startOf = (run: Operation) => {
           for (let at = starts.length - 1; at >= 0; at--) if (sameRun(starts[at]!.work, run)) return starts[at]
           return undefined

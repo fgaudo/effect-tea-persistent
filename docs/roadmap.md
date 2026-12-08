@@ -13,22 +13,6 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-10. **What a deploy may change of a program.** (Fable 5.2 · high) It depends on step 4. It is the rule of bugs 1 and
-    96. A table lists each piece a program declares and each way a deploy changes it, against an entity stored
-    or suspended, and against a browser that still holds the schemas of the version before. Each case has a test, or
-    a sentence that says why it holds. It is done when the table is in `docs/design.md` and the two bugs are
-    closed.
-    - A deploy activates only the entities with an operation, so a deploy that makes a stored timer an
-      operation starts it late. `docs/open-questions.md` asks it under Programs. The runtime's target of the
-      histories retries the creation after each deploy, so that the histories do not check it. A rehearsal's
-      `restart` and `deploy` step every entity, in `restart` of `src/rehearse.ts`, until this step decides.
-    - The screen of `examples/seat` dies on a reading its contract does not decode, and its page asks for a reload.
-      It is what a browser that holds the schemas of the version before meets today.
-    - The JSON of a key's parameter holds at most 256 bytes, which `keyBy` of `src/machine.ts` checks, since an
-      index of PostgreSQL bounds a key. A kind `parameter` of `Migration` meets the same bound.
-    - Since step 8 nothing stores an inbound message, the flags or a sender, and `Migration` has five kinds. A
-      deploy that changes one of those three schemas meets no stored row, and the table says so for each.
-
 11. **The release, experimental.** (Opus 5.5 · medium) It depends on steps 10 and 15, and on ten open bugs at
     most. It decides what `exports` names, writes the metadata of `package.json`, and packs the package into a
     project outside Bun that runs and typechecks it. It publishes nothing, since a release is the owner's.
@@ -53,7 +37,9 @@ come first, since no feature is built while more than ten bugs are open.
   reading that waits learns of another runtime's step by a look at an interval, `looking` of `src/runtime.ts`. On
   several machines most steps are another runner's, so the step decides whether a `LISTEN` of PostgreSQL ends the
   waits in place of the look. Of the review's six rules the runtime of one machine keeps the first, the third for a
-  request, and the fourth. It breaks the second where the storage does, and in no place of its own.
+  request, and the fourth. It breaks the second where the storage does, and in no place of its own. `design.md` leaves
+  it to the launcher that one version of a program runs on a database at a time, under What is left to you. A rolling
+  deploy breaks that rule, so this step lifts it or keeps it, with the question of `open-questions.md` under Running.
 - **Several databases.** It is not planned, and no step builds it until an application needs it. It stays possible
   while a step's transaction writes its own entity's rows alone, the second rule of the review's section Where it
   must be able to go.

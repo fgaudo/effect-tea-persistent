@@ -85,20 +85,23 @@ describe('a deploy', () => {
       }),
     )))
 
-  test('arms a deadline it moves again, as new work: the old one\'s firing is dropped', () =>
+  // The order holds no operation, so the new version meets it at its next transaction, as in the runtime: here the
+  // time of the deadline stored, where the activation arms the deadline moved and the old one's firing is dropped.
+  test('arms a deadline it moves again, as new work, at the entity\'s next transaction', () =>
     Effect.runPromise(rehearse(
       order,
       start,
       Effect.fnUntraced(function*(rehearsal) {
         const before = yield* rehearsal.pending('payment-deadline')
         yield* rehearsal.deploy(patient)
+        expect(yield* rehearsal.pending('payment-deadline')).toEqual(before)
+        expect(yield* rehearsal.fire(before)).toBe('Dropped')
         const after = yield* rehearsal.pending('payment-deadline')
         expect(after.incarnation).toBe(before.incarnation + 1)
         expect(isTimer(after.work) && isTimer(before.work) && DateTime.Equivalence(
           after.work.at,
           DateTime.add(before.work.at, { hours: 1 }),
         )).toBe(true)
-        expect(yield* rehearsal.fire(before)).toBe('Dropped')
         expect(yield* rehearsal.fire(after)).toBe('Delivered')
         expect(yield* rehearsal.state).toMatchObject({ _tag: 'Cancelled', reason: 'Unpaid' })
       }),
@@ -1842,9 +1845,9 @@ describe("the order of two entities' timers due at one time", () => {
     })
   })
 
-  // A restart steps every entity, as a new process does, and leaves a suspended one as it is: an email under way is
-  // told unsure, whichever entity was created first.
-  test('a restart after a caught defect activates every entity, whichever was created first', async () => {
+  // A restart steps every entity that holds an operation, as a new process does, and leaves a suspended one as it
+  // is: an email under way is told unsure, whichever entity was created first.
+  test('a restart after a caught defect activates every entity with an operation, whichever was created first', async () => {
     const breaking: Program<Order> = {
       ...order,
       update: (message, meta) => (state) =>
@@ -1914,18 +1917,19 @@ describe("the order of two entities' timers due at one time", () => {
   // way, as the runtime leaves an operation answered `Suspended` waiting for the receiver's resumption.
   test('a run whose receiver is suspended leaves its operation under way', async () => {
     type Inventory = typeof inventory extends Program<infer T> ? T : never
-    // A new version that dies on every stored state, so the deploy suspends the inventory at its activation.
+    // A new version that dies on every stored state. The inventory holds no operation, so the deploy leaves it, and
+    // its next transaction, the run's request, activates and suspends it.
     const unreadable: Program<Inventory> = { ...inventory, project: () => defect('the inventory cannot be read') }
     const read: Array<unknown> = []
     const exit = await Effect.runPromiseExit(rehearse.together(placedAt, Effect.fnUntraced(function*(world: World) {
       const seats = yield* world.create(inventory, 'concert-1', { capacity: 4 })
       const held = yield* world.create(booking, 'booking-1', { customer: 'ada', event: 'concert-1', seats: 2 })
-      read.push((yield* Effect.exit(world.deploy(unreadable)))._tag, (yield* seats.suspension)?.on._tag)
-      read.push((yield* Effect.exit(held.run('hold')))._tag)
+      read.push((yield* Effect.exit(world.deploy(unreadable)))._tag, yield* seats.suspension)
+      read.push((yield* Effect.exit(held.run('hold')))._tag, (yield* seats.suspension)?.on._tag)
       read.push((yield* held.state)._tag, (yield* held.underWay('hold')) !== null, yield* held.suspension)
     })))
     expect({ read, exit: exit._tag }).toEqual({
-      read: ['Failure', 'Activation', 'Failure', 'Holding', true, null],
+      read: ['Success', null, 'Failure', 'Activation', 'Holding', true, null],
       exit: 'Success',
     })
   })

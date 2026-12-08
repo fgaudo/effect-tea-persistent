@@ -191,17 +191,16 @@ roadmap that waits for it. No question waits today.
     suspension, and compares what `update` is given;
   - whether the runtime gives `update` the message decoded from what it stores, at the cost of a decoding for each
     message.
-- **Two versions of a program, or two releases of the library, on one database at once.** A runtime holds no
-  database, so a rolling deploy runs an older and a newer runtime on one database. `up` of `src/storage/held.ts` has
-  no migration from a version newer than the program's, so the older runtime cannot read an entity the newer one
-  stepped. A deploy that changes `update`, an index or `work` and adds no migration keeps its version, so two codes of
-  one version step the same entities, and a query by a new index misses the rows the older code wrote. An older
-  release of the library steps on tables a newer release migrated, since `tablesMade` makes `check` die there and a
-  launch does not. No test runs two versions at once. It would be decided by:
-  - whether `docs/design.md` excludes two versions at once on one database, or says what each runtime does;
+- **Two versions of a program, or two releases of the library, on one database at once.** `docs/design.md` leaves
+  it to the launcher that one version of a program runs on a database at a time, under What is left to you, and
+  nothing checks it. A runtime holds no database, so a rolling deploy runs an older and a newer runtime on one
+  database all the same. An older release of the library steps on tables a newer release migrated, since
+  `tablesMade` makes `check` die there and a launch does not. No test runs two versions at once. It would be decided
+  by:
   - a test of two runtimes of two versions on one file, of what the older one does at an entity the newer stepped;
-  - whether a launch records a digest of what a program writes beside its version;
-  - step 10 of the [roadmap](roadmap.md), which lists what a deploy may change.
+  - whether a launch records what it runs beside its version, so that an older process is refused;
+  - the step Several machines of the [roadmap](roadmap.md), which decides which version steps a row during a rolling
+    deploy.
 - **An operation's kept answer under two runs at once.** An answer no entity stores, a creation rejected or a
   `NotFound`, is kept for the operation that was given it, and a run after a crash is given it again. `send` and
   `create` of `src/runtime.ts` read the kept answer before they take the receiver's lock. Each runtime on a database
@@ -257,19 +256,14 @@ roadmap that waits for it. No question waits today.
 
 ## Programs
 
-- **When a deploy's new work starts on an entity that holds no operation.** A deploy activates the entities whose
-  state holds an operation, by `interrupted` of `src/storage/entities.ts`. Any other
-  entity is activated by the program deployed at its next transaction, which a stored timer gives at its time. So an
-  operation that a new version computes from a state that held only timers, or no work, starts late, or never on an
-  entity no caller touches. The machine activates every entity at the deploy. The histories found it on 2026-11-21: a
-  timer under `t` armed, then a deploy that makes `t` an operation, which does not run. The runtime's target of the
-  histories, in `src/runtime.histories.test.ts`, retries the creation after each deploy, so the histories do not check
-  it. Activating every entity with a stored timer at each deploy costs a transaction for each of them.
-  - Step 10 of the [roadmap](roadmap.md), which lists what a deploy may change, decides it.
-- **A deploy that changes a child's wrapper or the name of a key.** Bug 96 of [`bugs.md`](bugs.md) suspends an entity
-  whose key's parameter a deploy encodes otherwise. A deploy that changes the form of a child's wrapper, or the name
-  of a key with work under way, may fail the same way. Neither was run.
-  - Step 10 of the [roadmap](roadmap.md) decides both, since its table names the children and the keys.
+- **New work for the entities nothing touches.** An entity that holds no operation meets a new version at its next
+  transaction, as [`design.md`](design.md#what-a-deploy-may-change) says. So work that a new version adds to a stored
+  state never starts on an entity that holds no timer and that no one sends to. No call of a handle activates every
+  entity: `reindex` writes the read model alone. Activating each entity at every deploy would cost every launch a
+  transaction for each entity stored. It waits for a program whose new version gives such entities work. It would be
+  decided by:
+  - whether an operator's call activates every entity of a program once, as `reindex` writes every row;
+  - what that call costs beside the steps, for a program of many entities.
 - **A rehearsal in a browser.** The machine computes the digest of an idempotency key with `createHash` of
   `node:crypto`, in `src/machine.ts`, so the machine runs only where that module is. `rehearse` and the runtime both
   run on Bun, which implements it, and no rehearsal in a browser is planned.
@@ -289,12 +283,6 @@ roadmap that waits for it. No question waits today.
   send under the other run's key.
   - A test of a droppable runner that sends through an `Entities` kept in a variable would show what the runtime
     does, and whether the guide warns of it.
-- **A deploy that adds a child named like an own tag still stored.** A child's name is never a parent's own tag, but
-  the compiler sees one version alone. A version that adds a child named like an own message, reason or operation of
-  the version before reads the rows that version stored. Its composed schema then takes a stored own value as the
-  child's wrapper, or refuses it, and the entity fails to load. No test runs it. It would be decided by:
-  - a test that stores an own message under one version and reads it under a version with a child of its tag;
-  - step 10 of the [roadmap](roadmap.md), whose table would refuse the new version.
 - **A retry that outlives the process.** A failure the provider may recover from is retried inside the runner, with
   `Effect.retry` and a schedule that ends, under the same key. A crash starts that schedule again from its first
   attempt, and an operation that waits between tries holds its fiber. A retry over hours or days is written in the

@@ -86,6 +86,9 @@ The library checks nothing of the rules below. A rule that no type and no defect
   flags, messages, operations, timers and projections, and for what the library gives back. A new value is a new
   object. The library relies on the rule. A step whose next state is the same object stores nothing callers read,
   and an operation changed in place is never seen to change.
+- **One version of a program runs on a database at a time.** A deploy stops the processes of the version before. A
+  process activates an entity by its own program, and sees no other's. So an older one would suspend an entity whose
+  operation a newer one started, and would read no row of a version it does not have.
 
 ## Children
 
@@ -185,8 +188,8 @@ time that is no `DateTime`, is a defect. On the runtime a timer whose time has p
 **Work is compared by what is stored.** A kept key keeps its work if the operation encodes to the same JSON, or the
 timer's time and message encode alike. A timer that changes is armed again as new work, and a key whose kind changes
 is new work. After a crash or a deploy the runtime computes `work(state)` again and compares it with the stored work,
-so the same work keeps its incarnation and anything else starts anew. A new program that changes or drops an
-operation under way, delivers it otherwise, or bears another name is a defect.
+so the same work keeps its incarnation and anything else starts anew. What a new program may change of the work
+under way is under [What a deploy may change](#what-a-deploy-may-change), and one of another name is a defect.
 
 **A stream is no work**, since it dies with the process. The boundary sends each item as an inbound message, under a
 request id from its offset, and acknowledges it once `send` answers `Accepted` or `Rejected`, which store it. A source
@@ -281,12 +284,53 @@ an inbound message, the flags or a sender, since nothing stores them. The types 
 - **A row is migrated when it is read**, and decoded by the program's schema, so the machine sees one version. An
   event writes only what it changed, so a row is migrated at every read until it is written again. A deploy that
   changes the projection's schema or an index runs `reindex`.
-- **A migration may change an operation under way**, if the result is what the new `work` computes from the migrated
-  state. Anything else suspends the entity at its activation.
-- **A row of a version the program does not have** fails the call that meets it, and the process serves the rest.
 - **A program keeps every migration**, since a row is migrated only when written again, and a deployed migration is
   never changed. The migrations of `rejection` are kept while a reply of a version they read is stored. A test
   records cases of each migration, and `migrationViolations` checks them.
+
+### What a deploy may change
+
+A deploy is a new process, which runs a new version of a program on what the version before stored. **An entity meets
+the new version at its activation**: at the deploy where it holds an operation, at its next transaction where it
+holds none, and at its `resume` where it is suspended. So what a new version changes of an entity that holds no
+operation, as a timer it moves or work it adds, shows at the entity's next transaction: the time of a stored timer,
+or a message. An entity with no timer that no one sends to does not meet it. Activating every entity at each deploy
+would cost each launch a transaction for each entity stored. A rehearsal's `restart` and `deploy` activate the
+entities the runtime does. A defect at the activation suspends the entity as it was, and `check` gives it as
+`Activation` before the deploy. A browser holds the schemas of the version before until it loads again. The library
+stores nothing of a browser, so no migration stands between the two, and one schema reads what the other writes.
+
+| A deploy that changes                 | A stored entity                                                                                                                                                                                                                             | A browser of the version before                                                                                  |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `name`                                | stays under the old name, which every row of it holds. It waits for a deploy of that name, as its senders do                                                                                                                                | sees no name                                                                                                     |
+| `schemas.state`                       | is read by the migrations of `state`, then by the schema. A row they refuse fails each call that meets it, and `check` gives it as `Load`                                                                                                   | reads no state                                                                                                   |
+| `schemas.inbound`, `flags`, `sender`  | stores none of them. A retry under a used request id is given the stored reply, whatever it carries                                                                                                                                         | sends what the boundary decodes by the new schema, which reads what the old one writes, or refuses it            |
+| `schemas.internal`                    | has its timers' messages read by the migrations of `internal`, and its mailbox where it is suspended. A timer whose message then differs from the one `work` gives is armed anew                                                            | reads none                                                                                                       |
+| `schemas.operation`                   | has its operations under way read by the migrations of `operation`. One that is then not the one `work` derives is a defect                                                                                                                 | reads none                                                                                                       |
+| `schemas.rejection`                   | has the reasons of its stored replies read by the migrations of `rejection`                                                                                                                                                                 | decodes a reason by its own schema, so the new schema writes what the old one reads                              |
+| `schemas.projection`                  | has its row of the read model read by the migrations of `projection`, until a step or `reindex` writes it                                                                                                                                   | decodes a reading by its own schema. One it refuses stops the screen of `examples/seat`, which asks for a reload |
+| a key's name, or its parameter's JSON | holds another key. A timer or a droppable operation under the old key ends, and starts anew under the new one. Any other operation under way is dropped, a defect                                                                           | reads no key                                                                                                     |
+| `init`                                | is left as it is, since `init` runs for a new entity alone                                                                                                                                                                                  | sends flags the new `init` may reject                                                                            |
+| `update`, `onEvent`                   | steps by the new ones from then on, and keeps its stored replies. A suspended one is resumed by a version that handles the message it died on                                                                                               | sends a message the new `update` may reject, as any message that does not apply                                  |
+| `work`                                | has its stored work compared with the new work, by key. The same work keeps its incarnation, and new work starts. A timer or a droppable operation that changed starts anew. Any other operation under way that changed or left is a defect | reads no work                                                                                                    |
+| `operations`                          | runs an operation under way again by the new runner, as its stored delivery says. Another delivery, or no runner, is a defect. A droppable one delivered otherwise starts as new work, since its run acted on nothing                       | reads none                                                                                                       |
+| `project`                             | keeps its row of the read model until a step or `reindex` writes it. Its `step` stays, and no row of the outbox is written                                                                                                                  | reads the row of the version before until then                                                                   |
+| `indexes`                             | keeps the indexes of the version that wrote its row until a step or `reindex` writes it, so a query by a new index misses it                                                                                                                | reads no index                                                                                                   |
+| `children`                            | holds a child's keys, messages, operations and reasons as its own, under the child's name. A child added, removed, named or placed otherwise changes each as its row above says                                                             | sends and reads a child's values wrapped, as the rows above say                                                  |
+| `migrations`                          | is read by a migration added. A migration removed, or a deploy of a version before, leaves rows of a version the program does not have. Each fails the call that meets it, and the process serves the rest                                  | reads no version                                                                                                 |
+
+**No migration reads a stored key.** A key is its name and its parameter's JSON, which the idempotency key of a run
+and the requests the run sent are made of. A key read otherwise would run the operation again under another
+idempotency key, and ask the other entities again. A parameter whose type changes and whose JSON stays keeps its key.
+A version that keys an operation otherwise declares the new key beside the old one, and its state says which work is
+under which, until none is under the old.
+
+**A stored value that still decodes is read as the new version reads it.** So a tag given another meaning needs a
+migration, as an own message named like a child the new version adds. The composed schema refuses such a value where
+it fits no wrapper of the child. A case of the table is a test, or holds by the reason its cell gives. The tests are
+those of `a new program` and of `keys with a parameter` in [`src/machine.test.ts`](../src/machine.test.ts), of
+`a deploy` and `a retry after a deploy` in [`src/rehearse.test.ts`](../src/rehearse.test.ts), of
+[`src/check.test.ts`](../src/check.test.ts), and of the migrations in [`src/storage.test.ts`](../src/storage.test.ts).
 
 ### Checking a program before its deploy
 

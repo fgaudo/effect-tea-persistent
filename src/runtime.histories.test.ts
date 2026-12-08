@@ -88,8 +88,8 @@ const onRuntime = Effect.gen(function*() {
    * The process dies with whatever it runs, and a new one deploys `deployed`, or the version deployed. After a new
    * version the creator retries its creation, which changes nothing and is a transaction of the entity. So the
    * entity is activated by the new version, as the machine activates it at the deploy. Without the retry, an entity
-   * that holds only a timer would wait for the timer's time, which `docs/open-questions.md` asks about under
-   * Programs.
+   * that holds no operation would meet the new version at its next transaction, as `docs/design.md` says under
+   * What a deploy may change, and a history would read the work of the version before meanwhile.
    */
   const restart = (deployed: Version | null) =>
     Effect.gen(function*() {

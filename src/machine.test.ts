@@ -8,6 +8,7 @@ import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Equal from 'effect/Equal'
 import * as Schema from 'effect/Schema'
+import * as SchemaTransformation from 'effect/SchemaTransformation'
 import fc from 'fast-check'
 import * as Machine from './machine.ts'
 import {
@@ -1915,12 +1916,13 @@ describe('a new program', () => {
     const dropped = by(() => ({}))
     expect(dropped.machine.stored.suspension).toBeNull()
     expect(dropped.outputs.filter((output) => output._tag === 'Started')).toEqual([])
-    // A program that delivers it otherwise starts it as the delivery it now declares, in the same incarnation: the
-    // one stopped acted on nothing.
+    // A program that delivers it otherwise starts it as the delivery it now declares, as new work: the one stopped
+    // acted on nothing, and another delivery is another run.
     const delivered = deployed(machine, () => ({ charge: 'operation' }))
     expect(delivered.machine.stored.suspension).toBeNull()
-    expect(delivered.machine.stored.keys[Machine.keyText({ name: 'charge' })]).toMatchObject({ incarnation: 1, delivery: 'Idempotent' })
-    expect(delivered.outputs).toContainEqual(expect.objectContaining({ _tag: 'Started', key: { name: 'charge' }, incarnation: 1 }))
+    expect(delivered.machine.stored.keys[Machine.keyText({ name: 'charge' })]).toMatchObject({ incarnation: 2, delivery: 'Idempotent' })
+    expect(delivered.outputs).toContainEqual(expect.objectContaining({ _tag: 'Started', key: { name: 'charge' }, incarnation: 2 }))
+    expect(delivered.written?.ended).toEqual([{ key: { name: 'charge' }, incarnation: 1 }])
     // The other way is a defect: an operation delivered otherwise may have acted.
     const plain = checked((message) => message, () => ({ charge: 'operation' }))
     const declared = stepped(plain, { _tag: 'Restart' }, {
@@ -1932,8 +1934,8 @@ describe('a new program', () => {
     )
   })
 
-  // Bug 1 of docs/bugs.md: the incarnation kept is read as one run at most once, which may have acted.
-  test.failing('a droppable operation a new program delivers at most once starts, since it acted on nothing', () => {
+  // An incarnation kept would be read as a run at most once that may have acted, and its `unknown` recorded.
+  test('a droppable operation a new program delivers at most once starts, since it acted on nothing', () => {
     const machine = droppable((message) => message, () => ({ charge: 'operation' }))
     const base = tiny((message) => message, () => ({ charge: 'operation' }))
     const transition = stepped(machine, { _tag: 'Restart' }, {
@@ -1941,8 +1943,27 @@ describe('a new program', () => {
       operations: { Work: operation.atMostOnce(() => Effect.succeed('done'), () => '?') },
     })
     expect(transition.machine.stored.suspension).toBeNull()
-    expect(transition.outputs).toContainEqual(expect.objectContaining({ _tag: 'Started', key: { name: 'charge' } }))
+    expect(transition.outputs).toContainEqual(
+      expect.objectContaining({ _tag: 'Started', key: { name: 'charge' }, incarnation: 2 }),
+    )
     expect(transition.machine.stored.mailbox).toEqual([])
+    // The run of the new delivery may have acted: a crash after it records its `unknown`, and runs nothing.
+    const crashed = stepped(transition.machine, { _tag: 'Restart' })
+    expect(crashed.outputs).toEqual([{ _tag: 'Recorded', key: { name: 'charge' }, incarnation: 2 }])
+  })
+
+  test('a key it names otherwise is another key: a timer is armed anew, and an operation under way is dropped', () => {
+    const timed = checked((message) => message, () => ({ deadline: 'timer' }))
+    const armed = deployed(timed, () => ({ reminder: 'timer' }))
+    expect(armed.machine.stored.suspension).toBeNull()
+    expect(armed.written?.gone).toEqual([{ name: 'deadline' }])
+    expect(armed.outputs).toEqual([
+      expect.objectContaining({ _tag: 'Armed', key: { name: 'reminder' }, incarnation: 2 }),
+    ])
+    const charging = checked((message) => message, () => ({ charge: 'operation' }))
+    const dropped = deployed(charging, () => ({ work: 'operation' }))
+    expect(reasonOfSuspension(dropped)).toBe("the program dropped the operation under 'charge' before its completion")
+    expect(dropped.outputs.filter((output) => output._tag === 'Started')).toEqual([])
   })
 
   test('an at-most-once operation that is new work at an activation starts: it never ran', () => {
@@ -2645,11 +2666,12 @@ describe('keys with a parameter', () => {
     expect(flipped?.written?.keys).toEqual([])
   })
 
-  // Bug 96 of docs/bugs.md: no kind of `Migration` reads a stored parameter, so the stored key reads as dropped.
-  test.failing('a deploy whose key parameter encodes otherwise keeps the operation under way under its key', () => {
+  // A key is its name and its parameter as stored, which the idempotency key and the requests of a run are made of.
+  // So no migration reads a stored key, and a deploy that encodes a parameter otherwise holds other keys.
+  test('a deploy whose key parameter encodes otherwise drops the operation under way, and arms a timer anew', () => {
     const { machine } = run([send('+a')])
     // Version 2 declares the parameter of `charge` as a struct, and charges each line under `{ line }`.
-    const encoded = {
+    const charged = {
       ...lines,
       keys: { ...lines.keys, charge: Schema.Struct({ line: Schema.String }) },
       work: (state: L['state']) => ({
@@ -2657,9 +2679,46 @@ describe('keys with a parameter', () => {
         charge: state.lines.map((line) => [{ line }, { _tag: 'Charge', line }] as const),
       }),
     } as unknown as Program<L>
-    const deployed = Machine.step(encoded, machine, { _tag: 'Restart' })
-    expect(deployed.machine.stored.suspension).toBeNull()
-    expect(begun(deployed)).toContainEqual([{ name: 'charge', parameter: { line: 'a' } }, 1])
+    const dropped = Machine.step(charged, machine, { _tag: 'Restart' })
+    const cause = dropped.machine.stored.suspension?.cause
+    expect(cause instanceof InvariantDefect && cause.reason)
+      .toBe(`the program dropped the operation under '["charge","a"]' before its completion`)
+    expect(dropped.machine.stored).toEqual({ ...machine.stored, suspension: dropped.machine.stored.suspension })
+    expect(begun(dropped)).toEqual([])
+    // Version 2 declares the parameter of `ship`, which holds a timer, as the line alone.
+    const shipped = {
+      ...lines,
+      keys: { ...lines.keys, ship: Schema.String },
+      work: (state: L['state']) => ({
+        ...lines.work(state),
+        ship: state.lines.map((line) => [line, timer(at, 'ship')] as const),
+      }),
+    } as unknown as Program<L>
+    const armed = Machine.step(shipped, machine, { _tag: 'Restart' })
+    expect(armed.machine.stored.suspension).toBeNull()
+    expect(begun(armed)).toEqual([[charge, 1], [{ name: 'ship', parameter: 'a' }, 3]])
+    expect(armed.written?.gone).toEqual([ship])
+  })
+
+  test('a deploy that changes the type of a parameter and keeps its JSON keeps the work under its key', () => {
+    const { machine } = run([send('+a')])
+    // Version 2 reads the parameter of `charge` as a struct, and still writes it as the line's text.
+    const Line = Schema.String.pipe(Schema.decodeTo(
+      Schema.Struct({ line: Schema.String }),
+      SchemaTransformation.transform({ decode: (line) => ({ line }), encode: ({ line }) => line }),
+    ))
+    const typed = {
+      ...lines,
+      keys: { ...lines.keys, charge: Line },
+      work: (state: L['state']) => ({
+        ...lines.work(state),
+        charge: state.lines.map((line) => [{ line }, { _tag: 'Charge', line }] as const),
+      }),
+    } as unknown as Program<L>
+    const kept = Machine.step(typed, machine, { _tag: 'Restart' })
+    expect(kept.machine.stored.suspension).toBeNull()
+    expect(begun(kept)).toEqual([[charge, 1], [ship, 2]])
+    expect(kept.written).toBeNull()
   })
 
   test('a parameter its schema refuses, two that encode alike, or no list under such a key is a defect', () => {

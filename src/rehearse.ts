@@ -150,15 +150,19 @@ interface Acts<T extends Types> {
 /** A rehearsal of one entity, as `rehearse` gives it to the scenario: what the test does to the entity, and reads of it. */
 export interface Rehearsal<T extends Types> extends Acts<T> {
   /**
-   * The process dies after the last commit, and a new one steps the entity from what was stored. At-most-once
-   * operations under way deliver their `unknown` message instead of running again.
+   * The process dies after the last commit, and a new one runs the entity from what was stored. As in the runtime,
+   * it activates the entity at once where the entity holds an operation, and at its next transaction otherwise: an
+   * act of the test, or the time of a stored timer. At-most-once operations under way deliver their `unknown`
+   * message instead of running again.
    */
   readonly restart: Effect.Effect<void>
   /**
-   * A deploy: the process dies, and `program`, a new version, steps the entity from what was stored, as the
-   * runtime's activation does. A program that changes, drops or delivers otherwise an operation under way suspends
-   * the entity, and the deploy fails with `EntitySuspended`. A program that cannot run as written fails before the
-   * process dies, and one under another name fails as the activation's defect.
+   * A deploy: the process dies, and `program`, a new version, runs the entity from what was stored, as `restart`
+   * says. A program that changes or drops an operation under way, or delivers it otherwise, suspends the entity,
+   * and the deploy fails with `EntitySuspended`. What the new version changes of an entity that holds no operation
+   * shows at the entity's next transaction, so a test acts on the entity before it reads the new work. A program
+   * that cannot run as written fails before the process dies, and one under another name fails as the activation's
+   * defect.
    */
   readonly deploy: (program: Program<T>) => Effect.Effect<void>
   /**
@@ -223,11 +227,15 @@ export interface World {
    * A restart or a deploy interrupts one that still waits, as the death of the process does.
    */
   readonly handle: <T extends Types>(program: Program<T>) => Effect.Effect<Handle<T>>
-  /** The process dies after the last commit, and a new one steps every entity from what was stored. */
+  /**
+   * The process dies after the last commit, and a new one runs every entity from what was stored, as
+   * `Rehearsal.restart` says: it activates at once the entities that hold an operation.
+   */
   readonly restart: Effect.Effect<void>
   /**
-   * A deploy of a new version of a program: the process dies, and a new one steps every entity, those of the program
-   * by the new version. A program that cannot run as written fails the test before the process dies.
+   * A deploy of a new version of a program: the process dies, and a new one runs every entity, those of the program
+   * by the new version, as `Rehearsal.deploy` says. A program that cannot run as written fails the test before the
+   * process dies.
    */
   readonly deploy: <T extends Types>(program: Program<T>) => Effect.Effect<void>
   /** Time passes by `duration` for every entity of the world, as `Rehearsal.advance` says. */
@@ -370,10 +378,10 @@ const makeWorld = (sql: SqlClient.SqlClient, scope: Scope.Scope, at: DateTime.Ut
     process = drive(sql, scope, driver)
     deployments.clear()
     for (const program of programs.values()) deployments.set(program.name, yield* process.deploy(program))
-    // A new process steps each entity at its first transaction, which starts again the runs a crash stopped. The
-    // runtime steps only those with an operation, which step 10 of the roadmap decides.
+    // As a launch's deploy does, the new process steps the entities that hold an operation, which starts again the
+    // runs a crash stopped. Any other entity is activated at its next transaction, by a test's act or a timer's time.
     for (const d of deployments.values()) {
-      for (const id of yield* idsOf(d)) yield* process.step(d, id, () => Effect.void)
+      for (const id of yield* d.storage.interrupted) yield* process.step(d, id, () => Effect.void)
     }
   })
 

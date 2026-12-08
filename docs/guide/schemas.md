@@ -113,6 +113,18 @@ A timer has done nothing yet, so a timer the new `work` computes differently is 
 message waiting in the mailbox of a suspended entity is an internal message, read through its `internal`
 migration.
 
+**A key is its name and its parameter's JSON, and no migration reads one.** An operation's idempotency key is made
+of its key, so a key read otherwise would run the operation again under another idempotency key. A version that
+renames a key, or encodes its parameter otherwise, holds another key. A timer under the old key starts again under
+the new one, and an operation under way under the old key is dropped, which suspends the entity. A parameter whose
+type changes while its JSON stays keeps its key.
+
+**An entity meets the new version when it is activated.** A deploy activates at once the entities that hold an
+operation. Any other entity meets the new version at its next transaction: the time of a stored timer, or a message.
+So work that a new version adds to a stored state does not start on an entity that holds no timer and that no one
+sends to. A rehearsal's `deploy` does as the runtime does, so a test acts on the entity before it reads the new work.
+[`design.md`](../design.md#what-a-deploy-may-change) lists what a deploy may change of each piece of a program.
+
 ## Recording what a migration does
 
 **A program keeps every migration it ever had.** A row is migrated only when it is written again, so a bike that
@@ -160,6 +172,10 @@ what version 2 wrote.
 3. **A migration gives only what the old version knew**, and the projection's migration gives what `project` gives
    of the migrated state.
 4. **An operation under way, migrated, is the one the new `work` computes.** Anything else suspends the entity.
-5. **A program keeps every migration, and never changes one once deployed.** A test records cases of each, and
+5. **A key is its name and its parameter's JSON, and no migration reads one.** A key named or encoded otherwise is
+   another key.
+6. **An entity meets the new version when it is activated**: at the deploy where it holds an operation, and at its
+   next transaction otherwise.
+7. **A program keeps every migration, and never changes one once deployed.** A test records cases of each, and
    `migrationViolations` checks them.
-6. **A deploy is not undone by the version before.** A fault is fixed by the next version.
+8. **A deploy is not undone by the version before.** A fault is fixed by the next version.
