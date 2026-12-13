@@ -462,6 +462,7 @@ test('a query reads the read model by its indexes, and a reindex writes it again
       )
     expect(yield* over(once.handle)).toEqual([['b', 2], ['c', 3]])
     expect(yield* defect(once.handle.query({ limit: -1 }))).toBe('the limit is -1, which is no non-negative integer')
+    expect(yield* defect(once.handle.query(null as never))).toBe('the query is null, which is no object')
     yield* once.die
     // A new `project` reaches a row at its entity's next step, or at a reindex.
     const twice = yield* deployed(2)

@@ -908,10 +908,11 @@ const inspected = <T extends Types>(
 })
 
 /**
- * Runs `effect` on a query the caller gave, once it is an object whose limit is a non-negative integer. The types do
- * not hold a call from JavaScript, and a read of a field of no object would throw outside the effect.
+ * Runs `read` on a query the caller gave, once the query is an object whose limit is a non-negative integer. The
+ * types do not hold a call from JavaScript. `read` reads the query's fields as it is called, so it is called only
+ * after the check, inside the effect.
  */
-const asked = <T extends Types, A>(query: Query<T>, effect: Effect.Effect<A>): Effect.Effect<A> =>
+const asked = <T extends Types, A>(query: Query<T>, read: (query: Query<T>) => Effect.Effect<A>): Effect.Effect<A> =>
   Effect.suspend(() => {
     if (typeof query !== 'object' || query === null) {
       return Effect.die(new InvariantDefect({ reason: `the query is ${String(query)}, which is no object` }))
@@ -920,7 +921,7 @@ const asked = <T extends Types, A>(query: Query<T>, effect: Effect.Effect<A>): E
       const reason = `the limit is ${query.limit}, which is no non-negative integer`
       return Effect.die(new InvariantDefect({ reason }))
     }
-    return effect
+    return read(query)
   })
 
 /**
@@ -1049,7 +1050,7 @@ const handleOf = <T extends Types>(p: Process, d: Deployment<T>): Handle<T> => {
       })
       return checked(id, null, waited, p.sql)
     },
-    query: (query) => asked(query, d.storage.query(query)),
+    query: (query) => asked(query, d.storage.query),
     reindex: d.storage.reindex,
     expire: expiring(d),
     suspended: d.storage.suspended,
