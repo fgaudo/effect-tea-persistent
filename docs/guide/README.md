@@ -288,8 +288,8 @@ operations: {
 
 A runner is a function from the operation to an effect that ends with one of the program's internal messages. It
 asks for the services it needs, here a `Mailer`, declared by the application with `Context.Service`. It sees the
-operation, never the state, and no piece of a program is given its entity's id: `init` gets the flags and the time,
-`update` the message and its `meta`. A runner that must tell a service which entity it acts for finds the id in the
+operation, never the state. No piece of a program is given its entity's id, apart from the idempotency key a runner
+passes on to a service: `init` gets the flags and the time, `update` the message and its `meta`. A runner that must tell a service which entity it acts for finds the id in the
 operation, which the state holds, from flags that carry it.
 
 The runner's declaration says what a crash does to it, its **delivery**. An operation the process died during
