@@ -13,13 +13,7 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-21. **A full volume.** (Opus 5.5 · medium) It depends on ten open bugs at most. No spike sees the runtime on a full
-    volume since the consumers went. A step is one transaction, and a full volume can make SQLite end the transaction
-    in the middle of the step. Since Effect 4.2.0 a statement in a transaction that SQLite has ended fails with a
-    `SqlError` instead of running outside the transaction (`transactionEnded` in `effect/sql/SqlClient.ts`). It is done
-    when a spike fills a volume under a runtime, sees that error in the runtime's step, and sees that the step wrote
-    none of its rows.
-22. **Several machines, on Effect Cluster and PostgreSQL.** (Fable 5.2 · high) It depends on step 21, and it is why
+22. **Several machines, on Effect Cluster and PostgreSQL.** (Fable 5.2 · high) It depends on ten open bugs at most, and it is why
     Cluster was asked for. Before it begins, it reads the first run of the job `release-postgres` of `ci.yml`, which
     runs every case of `test:postgres` on a server and which only the owner starts. Where no run is there, its report
     says so. Cluster assigns the shards, and a shard's runner runs the operations of the shard's entities
