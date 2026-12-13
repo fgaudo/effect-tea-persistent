@@ -1,5 +1,5 @@
 /**
- * What the library relies on in a fork, at `effect` 4.1.3: a fiber yields to the others once it has run as many steps
+ * What the library relies on in a fork, at `effect` 4.2.1: a fiber yields to the others once it has run as many steps
  * as `Scheduler.MaxOpsBeforeYield` gives it, wherever that count falls. So a fiber forked by `forkIn` may run to its
  * end, finalizers included, before the step that forked it goes on: under some budgets it has, and under 2048 it has
  * not. The JSDoc of `forkIn` promises that the fork returns before the new fiber runs, and no turn after it. The
@@ -27,8 +27,7 @@ test('a forked fiber may end before its forker goes on, where the budget falls b
   for (let budget = 3; budget <= 20; budget++) {
     for (let steps = 0; steps < 20; steps++) if (await endedFirst(budget, steps)) ended.push(`${budget}/${steps}`)
   }
-  // Under 5 steps a turn is too short for the forked fiber to end in it.
-  expect(ended).toContain('5/0')
+  // Which budgets and counts of steps let it end first is a detail of a version: 4.2 moved them all.
   expect(ended.length).toBeGreaterThan(20)
   for (let steps = 0; steps < 20; steps++) expect(await endedFirst(2048, steps)).toBe(false)
 })

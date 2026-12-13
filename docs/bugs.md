@@ -11,7 +11,7 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 - The agent that fixes a bug chooses its fix by the values of [`AGENTS.md`](../AGENTS.md), and says the choice in a
   line of the commit.
 - A bug fixed leaves this file in the commit of its fix. A bug whose piece of the library goes leaves with it.
-- A bug found is added at the end, under the next number. The next number is 128.
+- A bug found is added at the end, under the next number. The next number is 129.
 
 ## The list
 
@@ -37,3 +37,9 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
   whether the hang comes, so no `test.failing` holds it. The fix finds the test, as by running the file under load
   with `--timeout` and its output on a file, and makes it end whatever the host's speed, as the test of `inspect`
   that waited on the real clock was made to by step 20.
+- **128. A run of `bun run test:postgres` on PGlite failed one test once, the first run after Effect moved to 4.2.1.**
+  On 2026-12-14 the run reported 1 fail of 216, right after `bun install` moved `@electric-sql/pglite` to 0.5.17.
+  Which test failed is not known, since only the tail of the output was kept. Three more runs of the script, and six
+  runs of `src/runtime.processes.test.ts` alone, where bug 125 fails, all passed. The host decides whether the failure
+  comes, so no `test.failing` holds it. The fix finds the test, as by running the script in a loop with its output on
+  a file, and then either joins it to bug 125 or makes it end the same way on any host.

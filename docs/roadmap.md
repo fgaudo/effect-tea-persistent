@@ -17,11 +17,14 @@ come first, since no feature is built while more than ten bugs are open.
     names, writes the metadata of `package.json`, and packs the package into a project outside Bun that runs and
     typechecks it. It publishes nothing, since a release is the owner's.
     - No spike sees the runtime on a full volume since the consumers went. A spike of it is owed before the release.
+      Since Effect 4.2.0, a statement in a transaction that SQLite has ended, as a full volume can end one, fails with
+      a `SqlError` instead of running outside the transaction (`transactionEnded` in `effect/sql/SqlClient.ts`). The
+      spike sees that error in the runtime's step.
     - `./testing` imports `@effect/sql-sqlite-node`, an optional peer dependency on `node:sqlite`. The project outside
       Bun runs a rehearsal on Node too, at a version that has `node:sqlite` without a flag.
     - The job `release-postgres` of `ci.yml` runs every case of `test:postgres` on a server, by hand. No run of it
       was seen before the owner's push, so the release reads its first run.
-    - The release declares `effect` as a peer at `~4.1.7`, the patch releases of the minor the tests ran on. The
+    - The release declares `effect` as a peer at `~4.2.1`, the patch releases of the minor the tests ran on. The
       owner chose it on 2026-12-13, over a caret, since `src/` imports `effect/sql` and `effect/encoding`, which
       Effect marks `@stability unstable`. `package.json` names `effect` among the dependencies of development alone
       today. The optional peer `@effect/sql-sqlite-node` takes the same range, since the two move together.

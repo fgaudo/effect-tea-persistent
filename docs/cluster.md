@@ -9,7 +9,11 @@ after the commit. 4.1.3, pinned on 2026-11-10, adds the retention of completed r
 decisions below, and changes nothing else this study says. 4.1.7, pinned on 2026-12-06, makes false nothing this study
 says. Its `saveReply` locks the request's row itself, and drops a reply whose request was deleted. A runner whose
 lock stays unhealthy unregisters, as said below. Its `clearReplies` takes an `expectedReplyId`, which resets a request
-only while its last reply is that one. Read from its source in `node_modules/effect/src/cluster`
+only while its last reply is that one. 4.2.1, pinned on 2026-12-14, makes false nothing this study says. Its storage
+and its shard lock are those of 4.1.7, and no fence closes #10058. Its reaper closes a race between a passivation and a
+request that arrives. Its `SqlMessageStorage` now says that rows are not to be deleted directly while a runner is
+live, which the runtime's deletion of Cluster's rows, below, is read against. Read from its source in
+`node_modules/effect/src/cluster`
 (and `HashRing.ts` beside it) and from `ai-docs/src/80_cluster`. It says what Cluster gives, what it leaves to the runtime, and which decisions
 it bears on. Nothing here is decided: the step of the [roadmap](roadmap.md) on several machines decides each finding,
 and the list [at the end](#what-it-bears-on) names what each bears on.
@@ -268,4 +272,4 @@ on several machines makes each again.
   runs only where the commit checks the shard, until Cluster has the fence
   [#10058](https://github.com/Effect-TS/effect/issues/10058) asks for.
 - **Unstable modules** — everything read here is `@stability unstable` in
-  `effect` 4.1.0, 4.1.1, 4.1.2, 4.1.3 and 4.1.7.
+  `effect` 4.1.0, 4.1.1, 4.1.2, 4.1.3, 4.1.7 and 4.2.1.
