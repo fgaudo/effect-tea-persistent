@@ -134,11 +134,11 @@ apply is rejected.
   the time after it, so a `keep` covers the time from the answer to the step of the last retry. No least `keep` is
   imposed, since a lock may be waited for longer than any. A `keep` of 0 stores no reply, and `'forever'` keeps it.
   A step that stores a reply deletes its entity's replies past their time, and `expire` those of the program.
-- **The sender is no part of the request.** It is given with each call, reaches `update` as `meta.from`, and is
-  never stored. The boundary that calls `create` and `send` authenticates the caller and gives its identity, which the
+- **The sender is no part of the request.** It is given with each call, reaches `update` as `meta.from`, and a
+  caller's is never stored. The boundary that calls `create` and `send` authenticates the caller and gives its identity, which the
   runtime trusts. No schema a browser shares holds a sender, so a caller cannot forge one. What a sender may do is
   domain, so a sender that may not is rejected. Another entity's operation is the sender `Entity`, with its name and
-  id, which the runtime fills in. A program whose sender is `null` takes none.
+  id, which the runtime fills in and stores with the request. A program whose sender is `null` takes none.
 
 **Internal** messages come from the entity's own work: an operation's completion, a timer's firing. The runtime
 delivers one only while its key is in `work(state)`, in the incarnation that sent it. So one where its key is absent

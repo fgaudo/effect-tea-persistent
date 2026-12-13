@@ -1,5 +1,5 @@
 /**
- * Transactions of the runtime of `transactional.ts` that overlap on a pool of PostgreSQL. Only a server holds them:
+ * Transactions of the runtime of `runtime.ts` that overlap on a pool of PostgreSQL. Only a server holds them:
  * SQLite and PGlite run one transaction at a time. So each test runs where `POSTGRES_URL` names a server, and is
  * skipped elsewhere. A test holds one transaction at its commit by the probe, and reads `pg_locks` to know that
  * another waits for a lock.

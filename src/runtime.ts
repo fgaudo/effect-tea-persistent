@@ -138,7 +138,7 @@ const remembered = 10_000
  *
  * A request is its request id alone, among the requests to one entity. The boundary makes a request id unique among
  * the callers of an entity, as a UUID is, or as an id a caller chose is once the boundary puts the caller's identity
- * before it. The sender is given with the call and reaches `update` as `meta.from`, and nothing stores it.
+ * before it. The sender is given with the call and reaches `update` as `meta.from`, and nothing stores a caller's.
  */
 export interface Handle<T extends Types> {
   /**

@@ -1,5 +1,5 @@
 /**
- * Entities that talk on the runtime of `transactional.ts`, which the histories of one entity do not reach: the
+ * Entities that talk on the runtime of `runtime.ts`, which the histories of one entity do not reach: the
  * booking and the inventory of `src/fixtures/`. An operation's request is sent in a transaction of the receiver,
  * on the sender's fiber, and a request with no reply yet is sent again after the retry. Each test runs on SQLite and
  * on PostgreSQL.

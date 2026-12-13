@@ -1,5 +1,5 @@
 /**
- * How a test of `transactional.ts` waits until the runtime has nothing left to do but wait for an answer or a time.
+ * How a test of `runtime.ts` waits until the runtime has nothing left to do but wait for an answer or a time.
  * The test runs under `quietly`, so every fiber runs on Effect's scheduler in its `sync` mode, which runs a task in a
  * microtask. SQLite and PGlite answer within microtasks, so the runtime's work ends within them, and a task of the
  * host's timers runs once they are all done. A server of PostgreSQL answers on the network, so on a pool the wait
@@ -48,5 +48,5 @@ export const clientOf = (dialect: Dialect): Layer.Layer<SqlClient.SqlClient> =>
     ? Layer.unwrap(Effect.map(database(server), (url) => pool(url, { minConnections: fixed, maxConnections: fixed })))
     : client(dialect)
 
-/** The dialects a test of `transactional.ts` runs on. PostgreSQL is PGlite, or the server `POSTGRES_URL` names. */
+/** The dialects a test of `runtime.ts` runs on. PostgreSQL is PGlite, or the server `POSTGRES_URL` names. */
 export const dialects: ReadonlyArray<Dialect> = ['sqlite', 'pg']

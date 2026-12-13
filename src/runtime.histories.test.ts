@@ -1,5 +1,5 @@
 /**
- * The histories of `machine.test_histories.ts`, played on the runtime of `transactional.ts` over SQLite and over
+ * The histories of `machine.test_histories.ts`, played on the runtime of `runtime.ts` over SQLite and over
  * PostgreSQL. Each history has a database of its own, the test's clock, and a process that a restart kills and
  * launches again on the same database. PostgreSQL is PGlite, or a pool of the server `POSTGRES_URL` names, and plays
  * fewer histories, since each makes a database.
