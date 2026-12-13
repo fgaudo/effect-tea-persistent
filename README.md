@@ -5,7 +5,7 @@ screens in the browser, this library runs long-lived entities on the server, and
 Entities are written as pure functions and stored in SQL. An order that waits for its payment, a
 booking held until a deadline and a subscription billed every month are each an entity. An entity is addressed by
 its id, and its state survives crashes, restarts and deploys. A program is written as effect-tea's are, on
-[Effect](https://effect.website) v4, and is tested without a database or a clock.
+[Effect](https://effect.website) v4, and is tested with no database to set up and no clock.
 
 **Experimental, and not published yet.** It runs on SQLite or PostgreSQL, with every step a transaction of the
 database. It is not for production while it depends on Effect's unstable modules ([status](#status)).
@@ -139,7 +139,7 @@ import { launch } from '@fgaudo/effect-tea-persistent'
 import { rehearse, rejected } from '@fgaudo/effect-tea-persistent/testing'
 import { hold } from './hold.ts'
 
-// Rehearsed, without a database or a clock: the timer fires because the test fires it.
+// Rehearsed, with no database to set up and no clock: the timer fires because the test fires it.
 test('a seat nobody confirms in time is released', () =>
   Effect.runPromise(rehearse(
     hold,
@@ -186,7 +186,7 @@ what the one before stored. This library writes it once, so that a program holds
 - **A program is read in one place.** `update`, `work` and `project` are pure functions over data, with
   nothing of storage, locks, retries or timers in them, and the scenarios read as the use case does, crashes
   included. Whoever writes a program can get only the use case wrong, and a type error or a failed scenario says
-  so without a database or a clock. What holds where the process may die is checked once, in the library.
+  so with no database to set up and no clock. What holds where the process may die is checked once, in the library.
 - **One model, in the browser and on the server.** A program is written as in effect-tea: who writes the Elm
   architecture for a screen writes it the same way for an order. The screen and the entity import one module of
   schemas, and the screen takes from `@fgaudo/effect-tea-persistent/program` the schemas of an id, a request id and

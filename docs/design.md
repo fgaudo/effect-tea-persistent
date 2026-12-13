@@ -66,9 +66,10 @@ flowchart LR
 
 A program is declared in one place, `program(schemas)(…)`. The schemas give every type, and the rest is inferred:
 the keys `work` may use, the messages each operation answers, the names a query orders by, the services the
-operations run in. A piece left out is empty: a schema left out is `Schema.Never`, the sender's `Schema.Null`, `keys`
-`[]`, and `operations` and `indexes` `{}`. `work` is left out only where no key is declared, `operations` only where
-there is no operation, and `update` only where there is no own message, so a program says what work it holds.
+operations run in. A piece left out is empty: an `internal`, `operation` or `rejection` schema is `Schema.Never`,
+the sender's `Schema.Null`, `keys` `[]`, and `operations` and `indexes` `{}`. `work` is left out only where no key
+is declared, `operations` only where there is no operation, and `update` only where there is no own message, so a
+program says what work it holds.
 
 Everything that leaves the process has a schema, and every schema encodes to JSON. An operation is data, as
 effect-tea's commands are, and its runner sees it, never the state. A state is an object. One state machine per
@@ -132,7 +133,7 @@ apply is rejected.
   request stepped after that time is new, and applied again. A retry waits for the entity's lock, and its step reads
   the time after it, so a `keep` covers the time from the answer to the step of the last retry. No least `keep` is
   imposed, since a lock may be waited for longer than any. A `keep` of 0 stores no reply, and `'forever'` keeps it.
-  A step deletes its entity's replies past their time, and `expire` those of the program.
+  A step that stores a reply deletes its entity's replies past their time, and `expire` those of the program.
 - **The sender is no part of the request.** It is given with each call, reaches `update` as `meta.from`, and is
   never stored. The boundary that calls `create` and `send` authenticates the caller and gives its identity, which the
   runtime trusts. No schema a browser shares holds a sender, so a caller cannot forge one. What a sender may do is
@@ -177,9 +178,9 @@ ends with an internal message, and expected failures become messages.
   that drops one still running is a defect. So is one that changes it, since a restart from the stored state would
   act with other parameters under the same idempotency key. The rule holds until `update` is given the message.
 - **A droppable operation**, `operation.droppable`, acts on nothing, as a computation or a read. A step may drop it
-  or change it while it runs: the runtime interrupts it without its finalizers, and a change starts it anew. It sends
-  to no entity, since a request acts on its receiver. A runner whose services hold `Entities` does not compile, and
-  one that escapes the type dies.
+  or change it while it runs: the runtime interrupts it and waits for none of its finalizers, and a change starts it
+  anew. It sends to no entity, since a request acts on its receiver. A runner whose services hold `Entities` does
+  not compile, and one that escapes the type dies.
 
 **A timer** delivers one internal message, and may be dropped in any state. `timer(at, message)` keeps the message's
 literal tag, which `work` checks. A timer is due at a whole millisecond, as stored, and one due between two, or at a
@@ -279,7 +280,8 @@ writer briefly. SQLite gives no room back, so a sweep bounds the file's growth a
 `migrations` reads the versions before, in order, and **the program's version is how many migrations it carries,
 plus one**. A migration is a record of pure functions **from the JSON a version wrote to the JSON the next reads**,
 by kind: `state`, `operation`, `internal`, `rejection` and `projection`. A kind left out is unchanged. Nothing reads
-an inbound message, the flags or a sender, since nothing stores them. The types of a version before do not live on.
+back an inbound message, the flags or a sender: only the outbox stores a message, and nothing reads it. The types of
+a version before do not live on.
 
 - **A row is migrated when it is read**, and decoded by the program's schema, so the machine sees one version. An
   event writes only what it changed, so a row is migrated at every read until it is written again. A deploy that
@@ -431,13 +433,14 @@ one before, makes no call while the projection stands, and misses no change. A c
 follows a hold so, over HTTP.
 
 The wait has no time limit. The caller's interruption ends it and leaves nothing, and the closing of the runtime's
-scope ends every wait. An `after` that is no non-negative integer is the caller's defect. So is a wait within a
-transaction of the runtime's client, which would hold the connection, and on SQLite the writer the awaited step needs.
-A step of the same runtime ends the wait as it commits. A step of another runtime, or a commit given as failed, ends
-it at the next look: every `look` of `launch`, `{ millis }`, 1 000 by default, plain SQL that reads the steps of the
-entities waited for, one statement per 256. A notice between processes would be a premise of each dialect. A wait
-holds no connection, transaction or lock, only a fiber and an entry in memory, so readings wait in any number beside
-a small pool, and none costs nothing. How many wait, and how long, is the boundary's to bound.
+scope ends every wait. An `after` that is no non-negative integer is the caller's defect. So is a reading with `after`
+within a transaction of the runtime's client, even one that needs no wait. A wait there would hold the connection,
+and on SQLite the writer the awaited step needs. A step of the same runtime ends the wait as it commits. A step of
+another runtime, or a commit given as failed, ends it at the next look: every `look` of `launch`, `{ millis }`, 1 000 by
+default, plain SQL that reads the steps of the entities waited for, one statement per 256. A notice between processes
+would be a premise of each dialect. A wait holds no connection, transaction or lock, only a fiber and an entry in
+memory, so readings wait in any number beside a small pool, and none costs nothing. How many wait, and how long, is the
+boundary's to bound.
 
 **A query** reads the rows of many entities. `indexes` gives pure functions from the projection to a scalar, which a
 query filters and orders by, so nothing is queried that a caller cannot read. An index that gives anything but null,
@@ -559,8 +562,9 @@ is the launcher's defect. A query finds and orders the same rows on both, for va
 ### Deployments
 
 A deployment's waker, sweep, look and operations stop when the runtime's scope closes. A deploy registers the
-program before it restarts the entities a crash interrupted, so a deploy whose caller gives up leaves the program
-whole. A process deploys a name once, so a new version, a fix included, is deployed by a new process.
+program and starts its waker, its look and its sweep in one region no interruption divides, before it restarts the
+entities a crash interrupted. So a deploy whose caller gives up leaves the program deployed whole, or not deployed.
+A process deploys a name once, so a new version, a fix included, is deployed by a new process.
 
 ### The public surface
 
@@ -572,7 +576,7 @@ notice. The package `@fgaudo/effect-tea-persistent` has three entries:
   boundary and a browser share, and nothing that runs a program or reaches a module of Node. A module that declares
   a program imports from it;
 - `./testing`, [`src/index.testing.ts`](../src/index.testing.ts), gives `rehearse`, `accepted`, `rejected`,
-  `projectionViolations`, `migrationViolations` and `digestOf`.
+  `EntitySuspended`, `projectionViolations`, `migrationViolations` and `digestOf`.
 
 A browser imports no program, since a program's module brings its runners and their services. It imports a module of
 the application's schemas, which imports `effect/Schema` alone and which the program imports too, and from `./program`
@@ -641,4 +645,5 @@ The machine's properties ([`src/machine.test.ts`](../src/machine.test.ts)) check
 rows before it to the rows after it, and the storage's tests that it writes them. The histories of
 [`src/machine.test_histories.ts`](../src/machine.test_histories.ts) are played on the machine, a rehearsal and the
 runtime. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts) kills a process at each line of
-[what survives a crash](#what-survives-a-crash), by the launch's `probe`. A test waits for `settled`.
+[what survives a crash](#what-survives-a-crash), by the launch's `probe`, and [one](../src/runtime.interruption.test.ts)
+interrupts a `send`, a `create` and a `deploy` at each of their yields in turn. A test waits for `settled`.

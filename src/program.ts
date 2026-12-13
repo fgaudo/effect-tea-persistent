@@ -58,7 +58,8 @@ export class InvariantDefect extends Data.TaggedError('InvariantDefect')<
 }
 
 /**
- * Thrown by `update` on a message that cannot arrive. It suspends the entity. An expression, so that it fits a
+ * Thrown by `update` on a message that cannot arrive. On an internal message it suspends the entity, and on an
+ * inbound one it fails the caller's request alone. An expression, so that it fits a
  * branch of a ternary or a `Match`; inside an operation, `Effect.die` is the way.
  */
 export const defect = (reason: string): never => {
@@ -1189,7 +1190,8 @@ type Pieces<
   & Readonly<{
     /**
      * Every key `work` may return a piece under: its name, or `key` with the schema of its parameter. Work under any
-     * other key is a type error. A list whose names are typed `string`, not literals, does not
+     * other key is refused: by the compiler where the state holds that key alone, and by the machine beside a
+     * declared one. A list whose names are typed `string`, not literals, does not
      * compile. A name listed twice is a defect where the program is declared. A declaration that
      * leaves the list out declares no key.
      */
@@ -1896,10 +1898,8 @@ export class Entities extends Context.Service<Entities, {
  * Sends an inbound message to another entity from an operation, and waits for the reply. The request is the run of
  * the operation and `name`, which names it among those the operation makes. So a restarted
  * operation sends the same requests, and gets the stored replies, and the `NotFound` the run before it was given. One that sends twice under the same name to the
- * same entity dies. While the receiver is suspended, it waits, and it sends again when the receiver crashes. It sends again too when the receiver holds as many callers' messages as its bound, and is never
- * given `Full`. Once the operation's entity crashes, the run sends nothing: a send dies, and a send
- * that waits, in a finalizer or in a region held uninterruptible, ends with the defect. The next run of the entity
- * sends under the same request again.
+ * same entity dies. While the receiver is suspended, it waits, and it sends again when the receiver's transaction fails in the
+ * database.
  */
 export const send = <T extends Types>(
   program: Receiver<T>,
@@ -1913,7 +1913,7 @@ export const send = <T extends Types>(
  * Creates an entity from an operation, under the run of the operation and `name`, as `send` sends. A creation is
  * stored apart from messages, so the same operation may then send the entity a message under the same name. A restarted operation is given the rejection of `init` the run before it was given,
  * though the entity may exist since. The flags come last, and are left out where the program's flags
- * are `null`. Once the operation's entity crashes, the run creates nothing, as it sends nothing.
+ * are `null`.
  */
 export const create = <T extends Types>(
   program: Receiver<T>,

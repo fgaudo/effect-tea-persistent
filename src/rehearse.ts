@@ -168,8 +168,7 @@ export interface Rehearsal<T extends Types> extends Acts<T> {
    * says. A program that changes or drops an operation under way, or delivers it otherwise, suspends the entity,
    * and the deploy fails with `EntitySuspended`. What the new version changes of an entity that holds no operation
    * shows at the entity's next transaction, so a test acts on the entity before it reads the new work. A program
-   * that cannot run as written fails before the process dies, and one under another name fails as the activation's
-   * defect.
+   * that cannot run as written, or one under another name, fails before the process dies.
    */
   readonly deploy: (program: Program<T>) => Effect.Effect<void>
   /**

@@ -385,19 +385,6 @@ promises of the documents. The rest is not decided, and is listed here.
   while `AGENTS.md` says that a dependency is never changed there. It would be decided by:
   - whether a patch of the compiler that only the typecheck runs counts as a change of a dependency;
   - whether the language service runs without the patch, and which of its rules this repository would keep.
-- **The mutations kept in the repository.** effect-tea keeps one mutation for each check an invariant rests on, in
-  `tools/mutations/mutations.ts`, with the tests that must fail under it. Its runner refuses a mutation whose text it
-  does not find exactly once, so a refactor shows which mutations to write again. This repository keeps no mutation
-  and no runner of them. So a test that stops holding its rule fails nothing, though `AGENTS.md` asks that a rule the
-  code keeps have a test that fails without it. On 2026-12-13 effect-tea keeps some 250 mutations, and its runner
-  checks with `--against` that each still changes the same code after a refactor. It weighed the move of its rehearsal
-  onto its engine with them: 22 of the rehearsal's 60 mutations took out a check that the engine then made alone, and
-  the engine's own mutation failed the same tests for 14 of the 15 tried. Step 18 of the [roadmap](roadmap.md) moves
-  code the same way, and only tests that pass unchanged say that it kept the rules. The runner this repository had
-  before the restart is `scripts/mutate.ts` at the tag `pre-restart`. It would be decided by:
-  - the count of step 19 of the roadmap, the sentences whose test did not hold them;
-  - whether the rules of `src/machine.ts` each keep a mutation, beside the test that fails under it;
-  - what a run of the whole list costs.
 - **The principles of an API.** effect-tea's `AGENTS.md` says that a function earns its place by doing what Effect
   alone cannot, that a type is Effect's or the library's and never half of each, and how a key of the library is
   named. This repository has no such rules for its three entries. It waits for the release, since the surface changes

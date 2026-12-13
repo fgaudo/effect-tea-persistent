@@ -540,7 +540,7 @@ projection, with no request in between. [`examples/seat`](../../examples/seat) f
 
 ## Rehearsing, then running
 
-A program is tested first without a database or a clock. `rehearse` runs one entity, and the test answers each
+A program is tested first with no database to set up and no clock. `rehearse` runs one entity, and the test answers each
 operation and fires each timer:
 
 ```ts
@@ -616,7 +616,7 @@ that moves the time by days while a reading waits launches with a `look` as long
 `launch({ look: { millis: 86_400_000 } })`, or the clock steps through a look for each second.
 
 The work a step starts runs on its own, after `create` or `send` has answered. A test waits for it with
-`runtime.settled`, which ends once nothing is under way:
+`runtime.settled`, which ends once no operation runs in the process and no stored timer is due:
 
 ```ts
 const first = yield* rent(rides)(request)

@@ -6,7 +6,7 @@ import { launch } from '@fgaudo/effect-tea-persistent'
 import { rehearse, rejected } from '@fgaudo/effect-tea-persistent/testing'
 import { hold } from './hold.ts'
 
-// Rehearsed, without a database or a clock: the timer fires because the test fires it.
+// Rehearsed, with no database to set up and no clock: the timer fires because the test fires it.
 test('a seat nobody confirms in time is released', () =>
   Effect.runPromise(rehearse(
     hold,

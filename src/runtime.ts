@@ -186,8 +186,8 @@ export interface Handle<T extends Types> {
   readonly query: (query: Query<T>) => Effect.Effect<ReadonlyArray<Found<T>>>
   /**
    * Writes the read model of every entity of the program again from its stored state, as `Handle.reindex` of the
-   * library does. A row is written only where the state it was computed from is still the one stored, so it takes no
-   * lock of an entity.
+   * library does. A row is written only where the state it was computed from is still the one stored, by a statement that
+   * locks the entity's row first.
    */
   readonly reindex: Effect.Effect<Reindexed>
   /**
@@ -978,12 +978,13 @@ const processOf = (
   stopped: false,
 })
 
-/** Deploys `program` in the process, with no waker and no sweep, once it is checked. */
+/** Deploys `program` in the process once it is checked, and starts the fibers `start` forks with it. */
 const deployed = <T extends Types>(
   p: Process,
   program: Program<T>,
   outbox: boolean,
   provide: Deployment<T>['provide'],
+  start: (d: Deployment<T>) => Effect.Effect<void> = () => Effect.void,
 ): Effect.Effect<Deployment<T>> =>
   Effect.gen(function*() {
     yield* Effect.sync(() => checkProgram(program))
@@ -1005,8 +1006,13 @@ const deployed = <T extends Types>(
       waited: Latch.makeUnsafe(),
     }
     yield* d.storage.indexed
-    p.deployments.set(program.name, d)
-    tell(p, 'resumed')
+    // A deployment and its fibers begin in one region, so a caller that gives up leaves both or neither, and a
+    // deploy refused as deployed already finds a whole deployment.
+    yield* Effect.uninterruptible(Effect.suspend(() => {
+      p.deployments.set(program.name, d)
+      tell(p, 'resumed')
+      return start(d)
+    }))
     return d
   })
 
@@ -1101,7 +1107,8 @@ export type Driven = ReturnType<typeof drive>
 
 /**
  * Launches the runtime on the client. It creates the tables of the storage, and holds no database: another runtime
- * may run on the same one. A retry or a look that is no positive integer of milliseconds is the launcher's defect.
+ * may run on the same one. A retry, a sweep or a look that is no positive integer of milliseconds is the launcher's
+ * defect.
  */
 export const launch = (options: Options = {}): Effect.Effect<Runtime, never, SqlClient.SqlClient | Scope.Scope> =>
   Effect.gen(function*() {
@@ -1129,13 +1136,20 @@ export const launch = (options: Options = {}): Effect.Effect<Runtime, never, Sql
     const deploy = <T extends Types>(program: Program<T>, options: Readonly<{ outbox?: boolean }> = {}) =>
       Effect.gen(function*() {
         const services = yield* Effect.context<Exclude<T['services'], Entities>>()
-        const d = yield* deployed(p, program, options.outbox === true, (operation) =>
-          Effect.provideContext(operation, services) as Effect.Effect<void>)
         // The deployment is whole before the restarts, so that a deploy whose restarts wait on the database, or whose
         // caller gives up, leaves the program deployed with its waker and its sweep.
-        yield* apart(p, waking(p, d))
-        yield* apart(p, looking(p, d))
-        if (sweep !== 'none') yield* apart(p, sweeping(d, sweep.millis))
+        const d = yield* deployed(
+          p,
+          program,
+          options.outbox === true,
+          (operation) => Effect.provideContext(operation, services) as Effect.Effect<void>,
+          (d) =>
+            Effect.gen(function*() {
+              yield* apart(p, waking(p, d))
+              yield* apart(p, looking(p, d))
+              if (sweep !== 'none') yield* apart(p, sweeping(d, sweep.millis))
+            }),
+        )
         // An operation a crash interrupted has no fiber in this process, so a transaction of its entity restarts it.
         yield* restarting(p, d)
         return handleOf(p, d)
