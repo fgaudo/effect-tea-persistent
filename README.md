@@ -59,7 +59,7 @@ table each time its projection changes, which another system reads with its own 
 ```mermaid
 flowchart LR
   caller -->|a message, with a request id| update
-  update -->|Accepted or Rejected| caller
+  update -->|its reply| caller
   update --> state([state, stored])
   state --> work[work, by key]
   work -->|operations| runners

@@ -384,6 +384,37 @@ describe('the form of src', () => {
     expect(found.filter((line) => !/: (node|bun)(:|$)/.test(line)).map((line) => relative(import.meta.dir, line)))
       .toEqual([])
   })
+  // The README promises that a change of `effect/sql` costs an update of the runtime, never of the pure core.
+  test.each(['program.ts', 'machine.ts'])('src/%s reaches no module of effect/sql, through src', (module) => {
+    const found = platformModulesReached(
+      join(import.meta.dir, module),
+      (file) => (file.startsWith(import.meta.dir) ? readFileSync(file, 'utf8') : ''),
+      (specifier, from) =>
+        /^(effect\/sql|@effect\/sql)\b/.test(specifier) ? specifier : Bun.resolveSync(specifier, join(from, '..')),
+    )
+    expect(found.filter((line) => !/: (node|bun)(:|$)/.test(line)).map((line) => relative(import.meta.dir, line)))
+      .toEqual([])
+  })
+  test('the main entry gives every value of the entry of a program, as it is', async () => {
+    const main: Readonly<Record<string, unknown>> = await import('./index.ts')
+    const ofProgram: Readonly<Record<string, unknown>> = await import('./index.program.ts')
+    expect(Object.keys(ofProgram)).toContain('program')
+    expect(Object.keys(ofProgram).filter((name) => main[name] !== ofProgram[name])).toEqual([])
+  })
+  test('the entry of the tests gives the values design.md lists, and no other', async () => {
+    const entry: Readonly<Record<string, unknown>> = await import('./index.testing.ts')
+    expect([...Object.keys(entry)].sort()).toEqual(
+      [
+        'EntitySuspended',
+        'accepted',
+        'digestOf',
+        'migrationViolations',
+        'projectionViolations',
+        'rehearse',
+        'rejected',
+      ],
+    )
+  })
   // A program writes its `work` with `Returned`, and only the runtime calls `isTimer`.
   test('the entry of a program gives the type Returned, and not isTimer', async () => {
     const empty: Returned<never, never> = []

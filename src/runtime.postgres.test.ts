@@ -1,0 +1,89 @@
+/**
+ * What the runtime does on PostgreSQL alone, on PGlite or on the server `POSTGRES_URL` names: the levels its
+ * transactions begin at, read inside each transaction, and a launch by a role that may only read and write rows. A
+ * client that records the level of every transaction it begins stands in for the database's log, so the levels are
+ * read on PGlite as on a server.
+ */
+import { expect, test } from 'bun:test'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Scope from 'effect/Scope'
+import { SqlClient } from 'effect/sql'
+import { check } from './check.ts'
+import { first, type T, toy } from './machine.test_histories.ts'
+import { type Handle, launch } from './runtime.ts'
+import { createTables } from './storage.ts'
+import { client, server } from './storage.test_databases.ts'
+import { quiet, quietly } from './runtime.test_shared.ts'
+
+/** `sql`, whose every transaction records its level in `levels` before its first statement. */
+const recording = (sql: SqlClient.SqlClient, levels: Array<string>): SqlClient.SqlClient =>
+  new Proxy(sql, {
+    get: (target, property, receiver) =>
+      property === 'withTransaction'
+        ? <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          target.withTransaction(Effect.andThen(
+            Effect.flatMap(
+              target<{ level: string }>`SELECT current_setting('transaction_isolation') AS level`,
+              ([row]) => Effect.sync(() => levels.push(row!.level)),
+            ),
+            effect,
+          ))
+        : Reflect.get(target, property, receiver),
+  })
+
+test('on PostgreSQL a step begins at READ COMMITTED, and a page, inspect, suspended and check at REPEATABLE READ', () =>
+  Effect.runPromise(Effect.gen(function*() {
+    const levels: Array<string> = []
+    const sql = recording(yield* SqlClient.SqlClient, levels)
+    const scope = yield* Scope.make()
+    const program = toy(first)
+    const handle: Handle<T> = yield* Effect.gen(function*() {
+      const runtime = yield* launch()
+      return yield* runtime.deploy(program)
+    }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.provideService(Scope.Scope, scope))
+    yield* handle.create('e', { requestId: 'creation' })
+    yield* quiet
+    const levelOf = <A, E>(effect: Effect.Effect<A, E>) =>
+      Effect.gen(function*() {
+        levels.length = 0
+        yield* effect
+        return [...new Set(levels)]
+      })
+    expect(yield* levelOf(handle.send('e', { _tag: 'Refuse', nonce: 'n' }, { requestId: 'r', keep: 'forever' })))
+      .toEqual(['read committed'])
+    yield* quiet
+    expect(yield* levelOf(handle.query({ limit: 10 }))).toEqual(['repeatable read'])
+    expect(yield* levelOf(handle.inspect('e'))).toEqual(['repeatable read'])
+    expect(yield* levelOf(handle.suspended)).toEqual(['repeatable read'])
+    expect(yield* levelOf(Effect.provideService(check(program, { limit: 10 }), SqlClient.SqlClient, sql)))
+      .toEqual(['repeatable read'])
+    yield* Scope.close(scope, Exit.void)
+  }).pipe(Effect.provide(client('pg')), quietly)))
+
+// PGlite holds one session, whose role a `SET ROLE` changes for every statement after it. On a server a pool would
+// need a login of the role, as the tests of `postgres.test.ts` make.
+test.skipIf(server !== undefined)(
+  'on PostgreSQL a role that may only read and write rows launches, deploys and steps once the owner made the tables',
+  () =>
+    Effect.runPromise(Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* createTables
+      yield* sql.unsafe('CREATE ROLE effecttea_rows NOLOGIN')
+      yield* sql.unsafe('GRANT USAGE ON SCHEMA public TO effecttea_rows')
+      yield* sql.unsafe('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO effecttea_rows')
+      yield* sql.unsafe('SET ROLE effecttea_rows')
+      const scope = yield* Scope.make()
+      const handle: Handle<T> = yield* Effect.gen(function*() {
+        const runtime = yield* launch()
+        return yield* runtime.deploy(toy(first))
+      }).pipe(Effect.provideService(Scope.Scope, scope))
+      expect(yield* handle.create('e', { requestId: 'creation' })).toMatchObject({ _tag: 'Created' })
+      expect(yield* handle.send('e', { _tag: 'Refuse', nonce: 'n' }, { requestId: 'r', keep: 'forever' }))
+        .toMatchObject({ _tag: 'Rejected' })
+      yield* quiet
+      // The role makes nothing: a table of its own is refused.
+      expect(Exit.isFailure(yield* Effect.exit(sql.unsafe('CREATE TABLE effecttea_probe (id int)')))).toBe(true)
+      yield* Scope.close(scope, Exit.void)
+    }).pipe(Effect.provide(client('pg')), quietly)),
+)

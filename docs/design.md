@@ -437,7 +437,7 @@ scope ends every wait. An `after` that is no non-negative integer is the caller'
 within a transaction of the runtime's client, even one that needs no wait. A wait there would hold the connection,
 and on SQLite the writer the awaited step needs. A step of the same runtime ends the wait as it commits. A step of
 another runtime, or a commit given as failed, ends it at the next look: every `look` of `launch`, `{ millis }`, 1 000 by
-default, plain SQL that reads the steps of the entities waited for, one statement per 256. A notice between processes
+default, plain SQL that reads the steps of the entities waited for. A notice between processes
 would be a premise of each dialect. A wait holds no connection, transaction or lock, only a fiber and an entry in
 memory, so readings wait in any number beside a small pool, and none costs nothing. How many wait, and how long, is the
 boundary's to bound.
@@ -494,7 +494,8 @@ Each act holds the world's lock, so acts from two fibers step one after the othe
 - **A request** with a request id keeps its reply for ever, so a retry gets it across restarts.
 - **A suspension** fails the act that caused it with `EntitySuspended`, and so does a send to a suspended entity.
 - **A world**, `rehearse.together`, runs several programs on one time and one database. `run(pending)` runs a runner
-  with `Entities` from the world, and `{ crash: true }` drops its message and restarts the world. A run asks for
+  with `Entities` from the world, and `{ crash: true }` drops its message and restarts the world. `sendFrom(message,
+  address)` delivers a message as an operation of the entity at `address` would, whether or not it exists. A run asks for
   every service of its program's runners. `world.handle(program)` gives the runtime's `Handle`, so a boundary runs
   against the world unchanged. [`examples/booking`](../examples/booking/scenarios.test.ts) rehearses one.
 
