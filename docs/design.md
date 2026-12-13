@@ -345,7 +345,7 @@ It counts the entities checked and failed, suspended or not, and gives the first
 migration or a schema dies on a row, or `Activation`, where the activation suspends, with the cause. What the runtime
 throws fails the call. The check reads a moment, by pages of ids. It dies where `effecttea_migrations` does not record
 exactly this release's migrations, and refuses a program as a deploy does. `limit` is a required non-negative
-integer, and 0 gives the counts alone. It leaves out the mailbox's first message and the read model.
+integer under 2^53, and 0 gives the counts alone. The failures of each kind come by id. It leaves out the mailbox's first message and the read model.
 
 ## Execution
 

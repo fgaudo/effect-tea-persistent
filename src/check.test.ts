@@ -346,9 +346,8 @@ describe('the check of a program', () => {
       expect(active.failed.map(({ id }) => id)).toEqual(['t-1', 't-2'])
       expect((yield* check(failing, { limit: 0 })).active).toEqual({ checked: 3, failing: 3, failed: [] })
       expect(yield* diesWith(check(failing, { limit: -1 })))
-        .toBe('the check is given a limit of -1, which is no non-negative integer')
-      // A limit is a non-negative integer a number holds exactly.
-      for (const limit of [1.5, Number.NaN, 2 ** 53]) {
+        .toBe('the check is given a limit of -1, which is no non-negative integer under 2^53')
+            for (const limit of [1.5, Number.NaN, 2 ** 53]) {
         expect(yield* diesWith(check(failing, { limit }))).toContain(`the check is given a limit of ${limit},`)
       }
       expect((yield* check(failing, { limit: Number.MAX_SAFE_INTEGER })).active.failing).toBe(3)

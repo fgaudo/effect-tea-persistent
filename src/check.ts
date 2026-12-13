@@ -27,7 +27,7 @@ export type CheckedEntities = Readonly<{
   checked: number
   /** How many of them the program would not run. */
   failing: number
-  /** The first `limit` of the failing ones, in the order they were read: by name, then by id. */
+  /** The first `limit` of the failing ones, by id. */
   failed: ReadonlyArray<CheckFailure>
 }>
 
@@ -57,8 +57,8 @@ export type Checked = Readonly<{
  * a moment: an entity created while it runs is read or not by its id, and an operation under way that ends before
  * the deploy fails nothing then.
  *
- * `limit`, a non-negative integer, is how many failures each kind gives at most. A program that cannot run as
- * written, a limit that is no non-negative integer, and tables a migration of another release made are the caller's
+ * `limit`, a non-negative integer under 2^53, is how many failures each kind gives at most. A program that cannot run as
+ * written, a limit that is no non-negative integer under 2^53, and tables a migration of another release made are the caller's
  * defect, as is what the runtime throws, a corrupted row included. The program's functions run on live data, and
  * must be pure, as they must anyway.
  */
@@ -71,7 +71,7 @@ export const check = <T extends Types>(
     yield* Effect.sync(() => checkProgram(program))
     const { limit } = options
     if (!(Number.isSafeInteger(limit) && limit >= 0)) {
-      const reason = `the check is given a limit of ${limit}, which is no non-negative integer`
+      const reason = `the check is given a limit of ${limit}, which is no non-negative integer under 2^53`
       return yield* Effect.die(new InvariantDefect({ reason }))
     }
     yield* tablesMade
