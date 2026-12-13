@@ -2212,6 +2212,55 @@ describe('who a request belongs to', () => {
     expect(seen).toEqual([...froms])
   })
 
+  /** An entity whose `update` records the meta of each message it is given. */
+  const telling = (work: (state: string) => TinyWork) => {
+    const seen: Array<Parameters<Program<Tiny>['update']>[1]> = []
+    const base = checked((message) => message, work)
+    const program: Program<Tiny> = {
+      ...base.program,
+      update: (message, meta) => () => {
+        seen.push(meta)
+        return { last: message }
+      },
+    }
+    return { machine: { ...base, program }, seen }
+  }
+
+  test("update is given Self as meta.from for the messages of the entity's own work", () => {
+    const { machine, seen } = telling((state) =>
+      state === 'start' ? { charge: 'operation' } : state === 'done' ? { deadline: 'timer' } : {}
+    )
+    const completed = handled(machine, { _tag: 'Complete', key: { name: 'charge' }, incarnation: 1, message: 'done' })
+    const incarnation = completed.machine.stored.keys[textOf('deadline')]?.incarnation ?? 0
+    handled(completed.machine, { _tag: 'Fire', key: { name: 'deadline' }, incarnation })
+    expect(seen.map((meta) => meta.from)).toEqual([{ _tag: 'Self' }, { _tag: 'Self' }])
+  })
+
+  // The time is read once, before update, so what update reads and what the step stores agree.
+  test("update is given the step's time as meta.at, which the step's reply is kept from", () => {
+    const { machine, seen } = telling((state) => (state === 'start' ? { charge: 'operation' } : {}))
+    const received = DateTime.makeUnsafe(5_000)
+    const reply = Machine.step(machine.program, machine, {
+      _tag: 'Receive',
+      request: by('r'),
+      from: { _tag: 'Caller', sender: null },
+      message: 'start',
+      reply: null,
+      at: received,
+      keep: 500,
+    })
+    expect(reply.written?.replies.map((stored) => stored.until)).toEqual([5_500])
+    const recorded = Machine.step(machine.program, reply.machine, {
+      _tag: 'Complete',
+      key: { name: 'charge' },
+      incarnation: 1,
+      message: 'done',
+    })
+    const handledAt = DateTime.makeUnsafe(7_000)
+    Machine.step(machine.program, recorded.machine, { _tag: 'Handle', at: handledAt })
+    expect(seen.map((meta) => DateTime.toEpochMillis(meta.at))).toEqual([5_000, 7_000])
+  })
+
   // So its reply goes once that work no longer holds, which only the storage sees of another entity.
   test("a reply to another entity's operation says which work asked, and a caller's says none", () => {
     const machine = checked((message) => message, () => ({}))
