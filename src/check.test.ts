@@ -17,9 +17,10 @@ import { join } from 'node:path'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { check } from './check.ts'
-import { defect, type Program } from './program.ts'
+import { defect, operation, type Program } from './program.ts'
 import { storage } from './storage.ts'
-import { all, database, hands, onBoth, process, program, ran, type T, tester } from './check.test_toy.ts'
+import * as Schema from 'effect/Schema'
+import { acts, all, database, hands, onBoth, process, program, ran, State, type T, tester } from './check.test_toy.ts'
 
 /** The cause a check dies with, as its message. */
 const diesWith = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -131,6 +132,61 @@ describe('the check of a program', () => {
       })
     })))
 
+  test('gives as Activation an operation under way that the new program changes, or delivers otherwise', () =>
+    database(Effect.gen(function*() {
+      const at = yield* DateTime.now
+      yield* process({}, (runtime) =>
+        Effect.gen(function*() {
+          const { layer } = yield* hands({ holds: true })
+          const toy = yield* Effect.provide(runtime.deploy(program), layer)
+          yield* ran(toy.create('t-1', { flags: { at }, requestId: 'c', sender: tester }))
+        }))
+      const changed: Program<T> = {
+        ...program,
+        work: (state) => ({ ...program.work(state), c: { _tag: 'C', key: 'a' } }),
+      }
+      expect((yield* check(changed, { limit: all })).active.failed).toEqual([{
+        id: 't-1',
+        on: 'Activation',
+        cause: expect.stringContaining("the program changed the operation under 'c' before its completion"),
+      }])
+      const otherwise: Program<T> = {
+        ...program,
+        operations: {
+          ...program.operations,
+          C: operation.atMostOnce(({ key }) => acts(key, null), ({ key }) => ({ _tag: 'Unknown', key })),
+        },
+      }
+      expect((yield* check(otherwise, { limit: all })).active.failed).toEqual([{
+        id: 't-1',
+        on: 'Activation',
+        cause: expect.stringContaining("the program changed how the operation under 'c' is delivered before its completion"),
+      }])
+    })))
+
+  test('gives as Activation an index that dies on the stored state', () =>
+    database(Effect.gen(function*() {
+      yield* settled
+      const indexing: Program<T> = { ...program, indexes: { wanted: () => defect('index dies') } }
+      const { active } = yield* check(indexing, { limit: all })
+      expect(active.failing).toBe(3)
+      expect(active.failed[0]).toEqual({ id: 't-1', on: 'Activation', cause: expect.stringContaining('index dies') })
+    })))
+
+  test('gives as Load a row the new schema of the state refuses', () =>
+    database(Effect.gen(function*() {
+      yield* settled
+      // The new schema refuses every nonce, and only 't-2' applied a message.
+      const refusing = Schema.Struct({ ...State.fields, applied: Schema.Array(Schema.Never) })
+      const strict: Program<T> = {
+        ...program,
+        schemas: { ...program.schemas, state: refusing as unknown as typeof program.schemas.state },
+      }
+      const { active } = yield* check(strict, { limit: all })
+      expect(active.checked).toBe(3)
+      expect(active.failed).toEqual([{ id: 't-2', on: 'Load', cause: expect.stringContaining('applied') }])
+    })))
+
   test('tells a row the migrations do not read from an activation that suspends', () =>
     database(Effect.gen(function*() {
       const at = yield* DateTime.now
@@ -187,6 +243,99 @@ describe('the check of a program', () => {
         }))
     })))
 
+  test('passes a suspended entity with a fix that dies on the message it died on, since it handles no message', () =>
+    database(Effect.gen(function*() {
+      const at = yield* DateTime.now
+      // The completion of 'a' is a defect, which suspends the entity on that message.
+      const dying: Program<T> = {
+        ...program,
+        update: (message, origin) =>
+          message._tag === 'Done' && message.key === 'a'
+            ? () => defect('dies on the completion of a')
+            : program.update(message, origin),
+      }
+      yield* process({}, (runtime) =>
+        Effect.gen(function*() {
+          const { layer } = yield* hands()
+          const toy = yield* Effect.provide(runtime.deploy(dying), layer)
+          yield* toy.create('t-1', { flags: { at }, requestId: 'c', sender: tester })
+          yield* runtime.settled
+          expect((yield* toy.suspended).map(({ id, on }) => ({ id, on }))).toEqual([{ id: 't-1', on: { _tag: 'Message' } }])
+        }))
+      expect(yield* check(dying, { limit: all })).toEqual({
+        active: { checked: 0, failing: 0, failed: [] },
+        suspended: { checked: 1, failing: 0, failed: [] },
+      })
+      // A resume by that program gets past the activation, and then dies on the message again.
+      yield* process({}, (runtime) =>
+        Effect.gen(function*() {
+          const { layer } = yield* hands()
+          const toy = yield* Effect.provide(runtime.deploy(dying), layer)
+          expect(yield* toy.resume('t-1')).toEqual({ _tag: 'Resumed' })
+          yield* runtime.settled
+          expect((yield* toy.suspended).map(({ id, on, cause }) => ({ id, on, cause }))).toEqual([{
+            id: 't-1',
+            on: { _tag: 'Message' },
+            cause: expect.stringContaining('dies on the completion of a'),
+          }])
+        }))
+    })))
+
+  test('reads past a page of ids, and gives the failures by id, and no entity of another program', () =>
+    database(Effect.gen(function*() {
+      const at = yield* DateTime.now
+      // More entities than a page holds, created against the order of their ids.
+      const ids = Array.from({ length: 300 }, (_, n) => `e-${String(n).padStart(3, '0')}`)
+      yield* process({}, (runtime) =>
+        Effect.gen(function*() {
+          const { layer } = yield* hands()
+          const toy = yield* Effect.provide(runtime.deploy(program), layer)
+          const other = yield* Effect.provide(runtime.deploy({ ...program, name: 'Other' }), layer)
+          for (const id of [...ids].reverse()) yield* toy.create(id, { flags: { at }, requestId: `c-${id}`, sender: tester })
+          yield* other.create('e-500', { flags: { at }, requestId: 'c', sender: tester })
+          yield* runtime.settled
+        }))
+      const failing: Program<T> = { ...program, project: () => defect('project dies') }
+      const { active } = yield* check(failing, { limit: all })
+      expect(active.checked).toBe(300)
+      expect(active.failing).toBe(300)
+      expect(active.failed.map(({ id }) => id)).toEqual(ids)
+    })))
+
+  test('writes no row of any table, and runs no runner', () =>
+    database(Effect.gen(function*() {
+      const at = yield* DateTime.now
+      yield* settled
+      yield* process({}, (runtime) =>
+        Effect.gen(function*() {
+          // An operation under way, which an activation would run again.
+          const { layer } = yield* hands({ holds: true })
+          const toy = yield* Effect.provide(runtime.deploy(program), layer)
+          yield* ran(toy.create('t-4', { flags: { at }, requestId: 'c', sender: tester }))
+        }))
+      const sql = yield* SqlClient.SqlClient
+      const tables = [
+        'effecttea_entities',
+        'effecttea_entity_keys',
+        'effecttea_mailbox',
+        'effecttea_projections',
+        'effecttea_outbox',
+        'effecttea_replies',
+        'effecttea_answers',
+        'effecttea_waiting',
+        'effecttea_migrations',
+      ]
+      const rows = Effect.forEach(tables, (table) =>
+        Effect.map(sql.unsafe(`SELECT * FROM ${table}`), (found) => found.map((row) => JSON.stringify(row)).sort()))
+      const before = yield* rows
+      expect(before.flat().length).toBeGreaterThan(0)
+      const { acted, layer } = yield* hands()
+      const failing: Program<T> = { ...program, project: () => defect('project dies') }
+      for (const checked of [program, failing]) yield* Effect.provide(check(checked, { limit: all }), layer)
+      expect(acted).toEqual([])
+      expect(yield* rows).toEqual(before)
+    })))
+
   test('gives at most the limit of failures, and counts them all', () =>
     database(Effect.gen(function*() {
       yield* settled
@@ -198,6 +347,11 @@ describe('the check of a program', () => {
       expect((yield* check(failing, { limit: 0 })).active).toEqual({ checked: 3, failing: 3, failed: [] })
       expect(yield* diesWith(check(failing, { limit: -1 })))
         .toBe('the check is given a limit of -1, which is no non-negative integer')
+      // A limit is a non-negative integer a number holds exactly.
+      for (const limit of [1.5, Number.NaN, 2 ** 53]) {
+        expect(yield* diesWith(check(failing, { limit }))).toContain(`the check is given a limit of ${limit},`)
+      }
+      expect((yield* check(failing, { limit: Number.MAX_SAFE_INTEGER })).active.failing).toBe(3)
     })))
 
   test('dies on what the runtime throws: a row that is no JSON, and tables another release made', () =>
