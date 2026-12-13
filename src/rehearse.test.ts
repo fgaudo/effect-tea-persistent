@@ -5,6 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
+import * as Deferred from 'effect/Deferred'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -16,11 +17,13 @@ import * as SchemaTransformation from 'effect/SchemaTransformation'
 import fc from 'fast-check'
 import { booking } from './fixtures/booking.ts'
 import { inventory } from './fixtures/inventory.ts'
-import { order, type Sender } from './fixtures/order.ts'
+import { Mailer, order, Payments, type Sender, Warehouse } from './fixtures/order.ts'
+import { digestOf } from './machine.ts'
 import {
   create,
   defect,
   type Entities,
+  type IdempotencyKey,
   InvariantDefect,
   type Json,
   isTimer,
@@ -122,6 +125,36 @@ describe('a deploy', () => {
       .toBe("the program changed the operation under 'charge' before its completion")
   })
 
+  test('that drops a charge under way, or delivers it otherwise, is a defect, which fails the scenario', async () => {
+    const forgetful: typeof order = {
+      ...order,
+      work: (state) => {
+        const { charge: _, ...rest } = order.work(state)
+        return rest
+      },
+    }
+    const charge = { ...order.operations.Charge, delivery: 'Idempotent' }
+    const plain = { ...order, operations: { ...order.operations, Charge: charge } } as typeof order
+    const reasons: Array<unknown> = []
+    for (const next of [forgetful, plain]) {
+      const exit = await Effect.runPromiseExit(rehearse(
+        order,
+        start,
+        Effect.fnUntraced(function*(rehearsal) {
+          yield* rehearsal.send({ _tag: 'PayRequested', payment: 'card-1' }, { sender: ada })
+          yield* rehearsal.deploy(next)
+        }),
+      ))
+      const cause = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
+      const reason = cause instanceof EntitySuspended ? cause.reason : null
+      reasons.push(reason instanceof InvariantDefect ? reason.reason : reason)
+    }
+    expect(reasons).toEqual([
+      "the program dropped the operation under 'charge' before its completion",
+      "the program changed how the operation under 'charge' is delivered before its completion",
+    ])
+  })
+
   // The program is not the machine's: what follows a deploy is the deployed program's, its schemas too.
   test('runs what follows it by the program deployed, whose schemas a message is checked by', async () => {
     const strict: typeof order = {
@@ -206,6 +239,41 @@ describe('a rehearsal', () => {
         expect((yield* rehearsal.pending('payment-deadline')).work).toBeDefined()
       }),
     )))
+
+  test('dies on flags init rejects, before its scenario runs', async () => {
+    const ran: Array<string> = []
+    const closed = { ...inventory, init: () => rejectWith('SalesClosed' as const) }
+    const exit = await Effect.runPromiseExit(rehearse(
+      closed,
+      { flags: { capacity: 4 }, at: placedAt },
+      () => Effect.sync(() => void ran.push('ran')),
+    ))
+    expect(Exit.isFailure(exit) && Cause.squash(exit.cause))
+      .toBe("the init of Inventory rejected the flags of 'rehearsal'")
+    expect(ran).toEqual([])
+  })
+
+  // Order's charge is declared with `operation.digest`, and its deadline is a timer, which no runner is given.
+  test("gives the digest its runner is given for operation.digest, and a timer's readable key", () => {
+    const given: Array<string> = []
+    const payments = Layer.mock(Payments, {
+      charge: ({ idempotencyKey }) => Effect.sync(() => (given.push(idempotencyKey), 'ch-1')),
+    })
+    return Effect.runPromise(rehearse.together(
+      placedAt,
+      Effect.fnUntraced(function*(world) {
+        const placed = yield* world.create(order, 'order-1', start.flags)
+        const deadline = yield* placed.pending('payment-deadline')
+        expect(String(deadline.idempotencyKey)).toBe(`["Order","order-1","payment-deadline",${deadline.incarnation}]`)
+        yield* placed.send({ _tag: 'PayRequested', payment: 'card-1' }, { sender: ada })
+        const charge = yield* placed.pending('charge')
+        const readable = `["Order","order-1","charge",${charge.incarnation}]` as IdempotencyKey
+        expect(charge.idempotencyKey).toBe(digestOf(readable))
+        expect(yield* placed.run(charge)).toBe('Delivered')
+        expect(given).toEqual([charge.idempotencyKey])
+      }),
+    ).pipe(Effect.provide([payments, Layer.mock(Warehouse, {}), Layer.mock(Mailer, {})])))
+  })
 
   // Time stands at the start's time, and moves to a timer's when it fires: a message after it is handled at the
   // latest time the scenario reached, never at the start's again.
@@ -566,13 +634,22 @@ describe("a defect on a caller's message", () => {
       expect(yield* rehearsal.state).toEqual({ count: 2, rang: true })
     }))))
 
-  test('fails a send to a suspended entity with EntitySuspended, and the resumption applies nothing of it', () =>
+  test('fails the act that suspends and a send after it with the cause, and resuming applies nothing of the send', () =>
     Effect.runPromise(rehearse(deaf, { at: placedAt }, Effect.fnUntraced(function*(rehearsal) {
       const fired = yield* Effect.exit(rehearsal.advance('1 hour'))
-      expect(Exit.isFailure(fired) && Cause.squash(fired.cause)).toBeInstanceOf(EntitySuspended)
-      expect(yield* rehearsal.suspension).toMatchObject({ on: { _tag: 'Message' } })
+      const suspended = Exit.isFailure(fired) ? Cause.squash(fired.cause) : null
+      expect(suspended).toBeInstanceOf(EntitySuspended)
+      // The act that suspended the entity gives the cause itself, and a send after it the text an operator reads.
+      const live = suspended instanceof EntitySuspended ? suspended : null
+      expect(live?.entity).toEqual({ name: 'Meter', id: 'rehearsal' })
+      expect(live?.reason instanceof InvariantDefect && live.reason.reason).toBe('the bell breaks')
+      const suspension = yield* rehearsal.suspension
+      expect(suspension).toMatchObject({ on: { _tag: 'Message' } })
       const sent = yield* Effect.exit(rehearsal.send(ping))
-      expect(Exit.isFailure(sent) && Cause.squash(sent.cause)).toBeInstanceOf(EntitySuspended)
+      const refused = Exit.isFailure(sent) ? Cause.squash(sent.cause) : null
+      expect(refused).toBeInstanceOf(EntitySuspended)
+      expect(refused instanceof EntitySuspended && refused.reason).toBe(suspension?.cause)
+      expect(suspension?.cause).toContain('the bell breaks')
       yield* rehearsal.deploy(meter)
       expect(yield* rehearsal.resume).toEqual({ _tag: 'Resumed' })
       expect(yield* rehearsal.suspension).toBeNull()
@@ -695,6 +772,56 @@ describe('a world', () => {
       }),
     ))
     expect(reasonOf(exit)).toBe("the droppable operation under 'hold' sent to Inventory 'concert-1'")
+  })
+
+  // The runtime interrupts a droppable operation a step drops, and a rehearsal interrupts no run: the test runs it.
+  test('runs to its end a droppable operation a step drops while it runs, and drops its message', () => {
+    const steps: Array<string> = []
+    const looked = Deferred.makeUnsafe<void>()
+    const answered = Deferred.makeUnsafe<void>()
+    const lookup = declare({
+      state: Schema.Struct({ wanted: Schema.Boolean, found: Schema.NullOr(Schema.String) }),
+      flags: Schema.Null,
+      inbound: Schema.TaggedStruct('Forget', {}),
+      internal: Schema.TaggedStruct('Found', { value: Schema.String }),
+      operation: Schema.TaggedStruct('Look', {}),
+      rejection: Schema.Never,
+      projection: Schema.Boolean,
+    })({
+      name: 'Lookup',
+      keys: ['look'],
+      init: () => ({ wanted: true, found: null }),
+      update: (message) => (state) =>
+        message._tag === 'Forget' ? { ...state, wanted: false } : { ...state, found: message.value },
+      work: (state) => state.wanted && state.found === null ? { look: { _tag: 'Look' } as const } : {},
+      operations: {
+        Look: operation.droppable(() =>
+          Effect.gen(function*() {
+            steps.push('looking')
+            yield* Deferred.succeed(looked, undefined)
+            yield* Deferred.await(answered)
+            steps.push('found')
+            return { _tag: 'Found', value: 'x' } as const
+          }).pipe(Effect.onInterrupt(() => Effect.sync(() => void steps.push('interrupted'))))
+        ),
+      },
+      project: (state) => state.wanted,
+      indexes: {},
+    })
+    return Effect.runPromise(rehearse.together(
+      at,
+      Effect.fnUntraced(function*(world) {
+        const member = yield* world.create(lookup, 'lookup-1')
+        const running = yield* Effect.forkChild(member.run('look'))
+        yield* Deferred.await(looked)
+        yield* member.send({ _tag: 'Forget' })
+        expect(yield* member.underWay('look')).toBeNull()
+        yield* Deferred.succeed(answered, undefined)
+        expect(yield* Fiber.join(running)).toBe('Dropped')
+        expect(steps).toEqual(['looking', 'found'])
+        expect(yield* member.state).toEqual({ wanted: false, found: null })
+      }),
+    ))
   })
 
   // A rehearsal refuses the ids the runtime refuses.
@@ -1063,7 +1190,7 @@ describe("a world's handle", () => {
     )))
 
   // A reading that waits is no act, so it holds no act's lock while the act it waits for runs.
-  test('answers a reading that waits by the act that changes the projection, and the death of the process interrupts one', () =>
+  test('answers a reading that waits by the act that changes the projection, and a restart or a deploy interrupts one', () =>
     Effect.runPromise(rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
@@ -1079,6 +1206,11 @@ describe("a world's handle", () => {
         yield* world.restart
         const exit = yield* Fiber.await(waiting)
         expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+        const deployed = yield* Effect.forkChild(seats.read('concert-1', { after: 2 }))
+        yield* Effect.yieldNow
+        yield* world.deploy({ ...inventory })
+        const ended = yield* Fiber.await(deployed)
+        expect(Exit.isFailure(ended) && Cause.hasInterruptsOnly(ended.cause)).toBe(true)
       }),
     )))
 })
@@ -1181,6 +1313,7 @@ describe('a rehearsal by a key', () => {
           "the work under 'payment-deadline' is a timer: it fires",
         )
         expect(failure(yield* Effect.exit(rehearsal.fire('charge')))).toBe("no work is under way under 'charge'")
+        expect(failure(yield* Effect.exit(rehearsal.pending('charge')))).toBe("no work is under way under 'charge'")
         // @ts-expect-error a key without a parameter takes none
         const _extra = () => rehearsal.fire('payment-deadline', 'x')
         expect(yield* rehearsal.fire('payment-deadline')).toBe('Delivered')
@@ -1328,6 +1461,42 @@ describe('time that passes', () => {
       }),
     )))
 
+  // The JSON of `["slot","A"]` comes before that of `["slot","a"]`, though a comparison of the locale puts `a` first.
+  test('fires two timers of an entity due at one time by the JSON of their key and its parameter', () => {
+    const slots = declare({
+      state: Schema.Struct({ armed: Schema.Array(Schema.String), seen: Schema.Array(Schema.String) }),
+      flags: Schema.Null,
+      inbound: Schema.TaggedStruct('Arm', { slot: Schema.String }),
+      internal: Schema.TaggedStruct('Rang', { slot: Schema.String }),
+      operation: Schema.Never,
+      rejection: Schema.Never,
+      projection: Schema.Int,
+    })({
+      name: 'Slots',
+      keys: [key('slot', Schema.String)],
+      init: () => ({ armed: [], seen: [] }),
+      update: (message) => (state) =>
+        message._tag === 'Arm'
+          ? { ...state, armed: [...state.armed, message.slot] }
+          : { armed: state.armed.filter((slot) => slot !== message.slot), seen: [...state.seen, message.slot] },
+      work: (state) => ({
+        slot: state.armed.map((slot) => [slot, timer(hours(1), { _tag: 'Rang', slot } as const)] as const),
+      }),
+      operations: {},
+      project: (state) => state.seen.length,
+      indexes: {},
+    })
+    return Effect.runPromise(rehearse(
+      slots,
+      { at: placedAt },
+      Effect.fnUntraced(function*(rehearsal) {
+        for (const slot of ['b', 'a', 'A']) yield* rehearsal.send({ _tag: 'Arm', slot })
+        yield* rehearsal.advance('1 hour')
+        expect((yield* rehearsal.state).seen).toEqual(['A', 'a', 'b'])
+      }),
+    ))
+  })
+
   test('fires a timer due before the time already reached when it passes', () =>
     Effect.runPromise(rehearse(
       meter('Meter'),
@@ -1439,6 +1608,21 @@ describe('time that passes', () => {
         expect((yield* one.state).seen.slice(1)).toEqual([seenAs('Ping', hours(1.5))])
         yield* world.advance('1 hour')
         expect((yield* one.state).seen.slice(2)).toEqual([seenAs('a', hours(2))])
+      }),
+    )))
+
+  // Time never moves back, so a timer seen at its own time fired before the later one.
+  test("fires another entity's timer due earlier on the way to a member's own", () =>
+    Effect.runPromise(rehearse.together(
+      placedAt,
+      Effect.fnUntraced(function*(world) {
+        const one = yield* world.create(meter('One'), 'one', {})
+        const other = yield* world.create(meter('Other'), 'other', {})
+        yield* other.send({ _tag: 'Arm', key: 'a', at: hours(1), every: null, next: null }, { sender: tester })
+        yield* one.send({ _tag: 'Arm', key: 'a', at: hours(2), every: null, next: null }, { sender: tester })
+        expect(yield* one.fire('a')).toBe('Delivered')
+        expect((yield* other.state).seen.slice(1)).toEqual([seenAs('a', hours(1))])
+        expect((yield* one.state).seen.slice(1)).toEqual([seenAs('a', hours(2))])
       }),
     )))
 

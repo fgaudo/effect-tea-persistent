@@ -85,6 +85,20 @@ describe('migrationViolations', () => {
     expect(migrationViolations(counter(dropped), [cases[0]!]).map(({ _tag }) => _tag)).toEqual(['Failed'])
   })
 
+  // The case from version 2 meets the migration that dies, and the case from version 1 meets it after its own.
+  test('a case whose migration, or a migration after it, dies fails with the reason it dies of', () => {
+    const dying = [migrations[0]!, {
+      state: () => {
+        throw new Error('the label is lost')
+      },
+    }]
+    const reason = expect.stringContaining('the label is lost')
+    expect(migrationViolations(counter(dying), cases)).toEqual([
+      { _tag: 'Failed', example: cases[0]!, reason },
+      { _tag: 'Failed', example: cases[1]!, reason },
+    ])
+  })
+
   test('a migration of a kind no case records is unrecorded, and a case from no migration is unknown', () => {
     const unknown: MigrationCase = { from: 3, of: 'state', written: {}, read: {} }
     const none: MigrationCase = { from: 0, of: 'state', written: {}, read: {} }
@@ -141,6 +155,37 @@ describe('projectionViolations', () => {
   test('passes over a kind that allows does not hold, though Object.prototype has a field of its name', () => {
     const check = projectionViolations(order, { CancelRequested: (projection) => projection.canCancel })
     expect(check(told, [{ message: { _tag: '__proto__' } as never, sender: ada }], at)).toEqual([])
+  })
+
+  test('sends each candidate to update as a caller at the time given, from its sender', () => {
+    const seen: Array<unknown> = []
+    const desk = declareProgram({
+      state: Schema.Struct({}),
+      flags: Schema.Null,
+      inbound: Schema.TaggedStruct('Act', {}),
+      internal: Schema.Never,
+      operation: Schema.Never,
+      rejection: Schema.Never,
+      sender: Schema.TaggedStruct('Clerk', { id: Schema.String }),
+      projection: Schema.Boolean,
+    })({
+      name: 'Desk',
+      keys: [],
+      init: () => ({}),
+      update: (_message, meta) => (state) => {
+        seen.push(meta)
+        return state
+      },
+      work: () => noWork,
+      operations: {},
+      project: () => true,
+      indexes: {},
+    })
+    const clerk = { _tag: 'Clerk', id: 'cy' } as const
+    const later = DateTime.add(at, { hours: 1 })
+    const check = projectionViolations(desk, { Act: () => true })
+    expect(check({}, [{ message: { _tag: 'Act' }, sender: clerk }], later)).toEqual([])
+    expect(seen).toEqual([{ at: later, from: { _tag: 'Caller', sender: clerk } }])
   })
 })
 
