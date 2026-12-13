@@ -64,8 +64,10 @@ come first, since no feature is built while more than ten bugs are open.
       Bun runs a rehearsal on Node too, at a version that has `node:sqlite` without a flag.
     - The job `release-postgres` of `ci.yml` runs every case of `test:postgres` on a server, by hand. No run of it
       was seen before the owner's push, so the release reads its first run.
-    - It waits for the owner's answer on the range of Effect that the release declares, under For the owner of
-      [`open-questions.md`](open-questions.md).
+    - The release declares `effect` as a peer at `~4.1.7`, the patch releases of the minor the tests ran on. The
+      owner chose it on 2026-12-13, over a caret, since `src/` imports `effect/sql` and `effect/encoding`, which
+      Effect marks `@stability unstable`. `package.json` names `effect` among the dependencies of development alone
+      today. The optional peer `@effect/sql-sqlite-node` takes the same range, since the two move together.
 
 ## Later
 

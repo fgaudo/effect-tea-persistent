@@ -9,16 +9,7 @@ sentence of [`design.md`](design.md) or a step of the roadmap decides it.
 
 What only the owner decides, as [`AGENTS.md`](../AGENTS.md) lists under Deciding. A question gives the agent's choice
 first, what each answer changes for a user of the library, and whether it can be undone. It names the step of the
-roadmap that waits for it.
-
-- **The range of Effect that the release declares.** The agent's choice is `effect` as a peer at `~4.1.7`, the
-  patch releases of the minor the tests ran on. `package.json` names `effect` among the dependencies of development
-  alone, so a package released as it stands would declare none. `src/` imports `effect/sql` and `effect/encoding`,
-  which Effect marks `@stability unstable`. effect-tea imports stable modules alone, and took a caret, `^4.1.6`, on
-  2026-11-26. An exact version makes an application use that one release of Effect, or install two. A tilde takes
-  each patch of 4.1. A caret takes each minor of 4, and a minor that changes an unstable module then breaks an
-  application where it launches. A later release widens a range with no break, and narrows one only by a breaking
-  change. Step 11 of the [roadmap](roadmap.md) writes the range, and waits for the answer.
+roadmap that waits for it. No question waits today.
 
 ## Storage and reading
 
