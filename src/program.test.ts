@@ -10,11 +10,13 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Match from 'effect/Match'
+import * as Optic from 'effect/Optic'
 import * as Schema from 'effect/Schema'
 import fc from 'fast-check'
 import {
   Answer,
   checkProgram,
+  child,
   Creation,
   Id,
   RequestId,
@@ -30,6 +32,7 @@ import {
   program,
   reference,
   reject,
+  type Rejected,
   type RejectedWith,
   rejectWith,
   send,
@@ -39,7 +42,9 @@ import {
   key,
   type Migration,
 } from './program.ts'
+import type { check } from './check.ts'
 import type { Rehearsal } from './rehearse.ts'
+import type { Handle, Runtime } from './runtime.ts'
 import type { Query } from './storage.ts'
 
 test('a time encoded to its milliseconds is a codec of a program, and one declared as a DateTime is not', () => {
@@ -132,6 +137,56 @@ test('a projection is JSON: a schema that decodes to a DateTime is refused where
   // @ts-expect-error a part's projection is JSON too, since the parent's projection holds it
   const decodedPart = part({ ...schemas, projection: Schema.Struct({ until: Schema.DateTimeUtcFromMillis }) })
   expect([json, ofPart, decoded, decodedPart]).toHaveLength(4)
+})
+
+test('every schema of a program encodes to what JSON holds, and one that encodes to a DateTime does not compile', () => {
+  const Instant = Schema.DateTimeUtc
+  const json = program({ ...schemas, state: Schema.Struct({ at: Schema.DateTimeUtcFromMillis }) })
+  // @ts-expect-error a state is stored with each step, so it encodes to JSON
+  const state = program({ ...schemas, state: Schema.Struct({ at: Instant }) })
+  // @ts-expect-error flags arrive from a caller, so they encode to JSON
+  const flags = program({ ...schemas, flags: Instant })
+  // @ts-expect-error an inbound message arrives from a caller, so it encodes to JSON
+  const inbound = program({ ...schemas, inbound: Instant })
+  // @ts-expect-error an internal message is stored in the mailbox and with a timer, so it encodes to JSON
+  const internal = program({ ...schemas, internal: Instant })
+  // @ts-expect-error an operation is stored with the state that holds it, so it encodes to JSON
+  const operation = program({ ...schemas, operation: Schema.TaggedStruct('Charge', { at: Instant }) })
+  // @ts-expect-error a reason is stored with its reply, so it encodes to JSON
+  const rejection = program({ ...schemas, rejection: Instant })
+  // @ts-expect-error a sender is given by a boundary, as JSON a schema types
+  const sender = program({ ...schemas, sender: Instant })
+  expect([json, state, flags, inbound, internal, operation, rejection, sender]).toHaveLength(8)
+})
+
+test("a program's and a part's state, flags, inbound and projection schemas are required", () => {
+  const { state, flags, inbound, projection, ...others } = schemas
+  // @ts-expect-error a program says what its state is
+  const stateless = program({ flags, inbound, projection, ...others })
+  // @ts-expect-error a program says what its flags are, `Schema.Null` where it takes none
+  const flagless = program({ state, inbound, projection, ...others })
+  // @ts-expect-error a program says what its callers send, `Schema.Never` where they send nothing
+  const inboundless = program({ state, flags, projection, ...others })
+  // @ts-expect-error a program says what its callers read
+  const projectionless = program({ state, flags, inbound, ...others })
+  // @ts-expect-error a part says what its state is, as a program does
+  const statelessPart = part({ flags, inbound, projection, ...others })
+  // @ts-expect-error a part says what its flags are
+  const flaglessPart = part({ state, inbound, projection, ...others })
+  // @ts-expect-error a part says what its inbound messages are
+  const inboundlessPart = part({ state, flags, projection, ...others })
+  // @ts-expect-error a part says what its parent reads of it
+  const projectionlessPart = part({ state, flags, inbound, ...others })
+  expect([
+    stateless,
+    flagless,
+    inboundless,
+    projectionless,
+    statelessPart,
+    flaglessPart,
+    inboundlessPart,
+    projectionlessPart,
+  ]).toHaveLength(8)
 })
 
 test('a state is an object: a program whose state is a string does not compile', () => {
@@ -743,4 +798,247 @@ test('an id and a request id decode only what a handle takes from a caller', () 
   expect(isRequestId('')).toBe(true)
   expect(isId('seat-12')).toBe(true)
   expect(isRequestId('screen-1/0')).toBe(true)
+})
+
+test("an update with no return type widens a case's tag to a string, and does not compile", () => {
+  const State = Schema.Union([Schema.TaggedStruct('Open', {}), Schema.TaggedStruct('Closed', {})])
+  type State = typeof State.Type
+  const declare = program({
+    state: State,
+    flags: Schema.Null,
+    inbound: Schema.Union([Schema.TaggedStruct('OpenRequested', {}), Schema.TaggedStruct('CloseRequested', {})]),
+    projection: Schema.Null,
+  })
+  const pieces = { name: 'Doors', init: (): State => ({ _tag: 'Closed' }), project: () => null } as const
+  const typed = declare({
+    ...pieces,
+    update: (message) => (state) =>
+      Match.value(message).pipe(
+        Match.withReturnType<State | Rejected>(),
+        Match.tagsExhaustive({
+          OpenRequested: () => state._tag === 'Open' ? reject : { _tag: 'Open' },
+          CloseRequested: () => state._tag === 'Closed' ? reject : { _tag: 'Closed' },
+        }),
+      ),
+  })
+  const untyped = declare({
+    ...pieces,
+    update: (message) => (state) =>
+      // @ts-expect-error each case's `{ _tag: 'Open' }` widens to a string tag, which no state has
+      Match.value(message).pipe(
+        Match.tagsExhaustive({
+          OpenRequested: () => state._tag === 'Open' ? reject : { _tag: 'Open' },
+          CloseRequested: () => state._tag === 'Closed' ? reject : { _tag: 'Closed' },
+        }),
+      ),
+  })
+  expect([typed, untyped]).toHaveLength(2)
+})
+
+// A runner that must tell a service which entity it acts for finds the id in the operation, which the state holds.
+test("a runner is given the operation and never the state, and no piece is given its entity's id", () => {
+  const pieces = {
+    name: 'Charges',
+    keys: ['charge'],
+    init: () => ({ charging: true }),
+    update: () => () => ({ charging: false }),
+    work: ({ charging }: { charging: boolean }) => (charging ? { charge } : noWork),
+    operations: { Charge: operation(() => Effect.succeed('Charged' as const)) },
+    project: () => null,
+  } as const
+  const whole = program(schemas)(pieces)
+  const idempotent = program(schemas)({
+    ...pieces,
+    operations: {
+      // @ts-expect-error an idempotent runner is given the operation and its idempotency key alone
+      Charge: operation((_charge, _key, _state: { charging: boolean }) => Effect.succeed('Charged' as const)),
+    },
+  })
+  const atLeastOnce = program(schemas)({
+    ...pieces,
+    operations: {
+      // @ts-expect-error a runner of any other delivery is given the operation alone
+      Charge: operation.atLeastOnce((_charge, _state: { charging: boolean }) => Effect.succeed('Charged' as const)),
+    },
+  })
+  const initById = program(schemas)({
+    ...pieces,
+    // @ts-expect-error `init` is given the flags and the time alone: no id, and no sender
+    init: (_flags, _at, _id: string) => ({ charging: true }),
+  })
+  const updateById = program(schemas)({
+    ...pieces,
+    // @ts-expect-error `update` is given the message and its meta alone
+    update: (_message, _meta, _id: string) => () => ({ charging: false }),
+  })
+  const metaById = program(schemas)({
+    ...pieces,
+    // @ts-expect-error the meta says when and from whom, and holds no id of the entity
+    update: (_message, meta) => () => ({ charging: meta.id === 'charge-1' }),
+  })
+  expect([whole, idempotent, atLeastOnce, initById, updateById, metaById]).toHaveLength(6)
+})
+
+test('update gives a state or a rejection, and never sends', () => {
+  const pieces = {
+    name: 'Charges',
+    init: () => ({ charging: true }),
+    project: () => null,
+  } as const
+  const charges = program({ ...schemas, internal: Schema.Never, operation: Schema.Never })({
+    ...pieces,
+    update: () => () => ({ charging: false }),
+  })
+  const sending = program({ ...schemas, internal: Schema.Never, operation: Schema.Never })({
+    ...pieces,
+    // @ts-expect-error a send is an effect, which only a runner runs, so a step never waits on another entity
+    update: () => () => send(charges, 'charge-2', 'Charge', 'charge'),
+  })
+  expect([charges, sending]).toHaveLength(2)
+})
+
+test('a part takes no name, indexes or migrations, which are its parent\'s', () => {
+  const pieces = {
+    keys: ['charge'],
+    init: () => ({ charging: true }),
+    update: () => () => ({ charging: false }),
+    work: ({ charging }: { charging: boolean }) => (charging ? { charge } : noWork),
+    operations: { Charge: operation(() => Effect.succeed('Charged' as const)) },
+    project: () => null,
+  } as const
+  const whole = part(schemas)(pieces)
+  // @ts-expect-error a part has no name: it is stored under its parent's
+  const named = part(schemas)({ ...pieces, name: 'Charges' })
+  // @ts-expect-error a part has no index: a query reads the parent's projection
+  const indexed = part(schemas)({ ...pieces, indexes: { charging: () => true } })
+  // @ts-expect-error a part has no migration: its versions are its parent's
+  const migrated = part(schemas)({ ...pieces, migrations: [] })
+  expect([whole, named, indexed, migrated]).toHaveLength(4)
+})
+
+test("a caller sends no child's external message: the types leave it out, and the inbound schema refuses one cast", () => {
+  const Latch = Schema.Struct({ open: Schema.Boolean })
+  const latch = part({
+    state: Latch,
+    flags: Schema.Null,
+    inbound: Schema.TaggedStruct('Close', {}),
+    external: Schema.TaggedStruct('Lock', {}),
+    projection: Schema.Boolean,
+  })({
+    init: () => ({ open: true }),
+    update: () => () => ({ open: false }),
+    project: ({ open }) => open,
+  })
+  const Door = Schema.Struct({ latch: Latch })
+  const door = program({ state: Door, flags: Schema.Null, inbound: Schema.Never, projection: Schema.Boolean })({
+    name: 'Door',
+    children: { Latch: child(latch, { at: Optic.id<typeof Door.Type>().key('latch') }) },
+    init: (flags, at) => ({ latch: latch.init(flags, at) }),
+    project: (state, children) => children.Latch(state),
+  })
+  type Inbound = TypesOf<typeof door>['inbound']
+  const close: Inbound = { _tag: 'Latch', message: { _tag: 'Close' } }
+  // @ts-expect-error an external message is the parent's to send, and no inbound message of the program
+  const lock: Inbound = { _tag: 'Latch', message: { _tag: 'Lock' } }
+  const decode = Schema.decodeUnknownSync(door.schemas.inbound as Schema.Codec<unknown, unknown>)
+  const encodes = (message: unknown) => () => encode(door.schemas.inbound as Schema.Codec<unknown, Json>, message, 'message')
+  expect(decode(close)).toEqual(close)
+  expect(encodes(close)).not.toThrow()
+  expect(() => decode(lock)).toThrow()
+  expect(encodes(lock)).toThrow()
+})
+
+// Nothing here runs: each call is typed against a handle, a runtime or a check that the test never makes.
+test('a call passes what the program declares: flags and a sender that are not null, a keep to send, and a limit', () => {
+  class Rates extends Context.Service<Rates, { readonly rate: Effect.Effect<number> }>()('test/Rates') {}
+  const hall = program({
+    state: Schema.Struct({ seats: Schema.Int }),
+    flags: Schema.Struct({ seats: Schema.Int }),
+    inbound: Schema.Literal('Sell'),
+    internal: Schema.Literal('Rated'),
+    operation: Schema.TaggedStruct('Rate', {}),
+    sender: Schema.TaggedStruct('Clerk', { id: Schema.String }),
+    projection: Schema.Int,
+  })({
+    name: 'Hall',
+    keys: ['rate'],
+    init: ({ seats }) => ({ seats }),
+    update: () => (state) => state,
+    work: () => ({ rate: { _tag: 'Rate' } }) as const,
+    operations: { Rate: operation(() => Effect.as(Effect.service(Rates), 'Rated' as const)) },
+    project: ({ seats }) => seats,
+  })
+  const charges = program(schemas)({
+    name: 'Charges',
+    keys: ['charge'],
+    init: () => ({ charging: true }),
+    update: () => () => ({ charging: false }),
+    work: ({ charging }) => (charging ? { charge } : noWork),
+    operations: { Charge: operation(() => Effect.as(send(hall, 'hall-1', 'Sell', 'sell'), 'Charged' as const)) },
+    project: () => null,
+  })
+  const clerk = { _tag: 'Clerk', id: 'ann' } as const
+  const calls = (handle: Handle<TypesOf<typeof hall>>) => [
+    handle.create('hall-1', { requestId: 'r-1', flags: { seats: 3 }, sender: clerk }),
+    // @ts-expect-error the program's flags are not null, so a creation passes them
+    handle.create('hall-1', { requestId: 'r-1', sender: clerk }),
+    // @ts-expect-error the program's sender is not null, so a creation passes one
+    handle.create('hall-1', { requestId: 'r-1', flags: { seats: 3 } }),
+    handle.send('hall-1', 'Sell', { requestId: 'r-2', keep: 'forever', sender: clerk }),
+    // @ts-expect-error the program's sender is not null, so a send passes one
+    handle.send('hall-1', 'Sell', { requestId: 'r-2', keep: 'forever' }),
+    // @ts-expect-error a send says how long its reply is kept
+    handle.send('hall-1', 'Sell', { requestId: 'r-2', sender: clerk }),
+    handle.read('hall-1', { after: 0 }),
+    // @ts-expect-error a reading takes no sender: the boundary decides who reads
+    handle.read('hall-1', { sender: clerk }),
+    handle.query({ limit: 10 }),
+    // @ts-expect-error a query is a page, and says how many rows at most
+    handle.query({}),
+  ]
+  // A program whose flags and sender are null takes neither.
+  const bare = (handle: Handle<TypesOf<typeof charges>>) => [
+    handle.create('charge-1', { requestId: 'r-1' }),
+    handle.send('charge-1', 'Charge', { requestId: 'r-2', keep: { millis: 0 } }),
+  ]
+  const fromAnOperation = [
+    create(hall, 'hall-2', 'hall', { seats: 3 }),
+    // @ts-expect-error an operation's creation passes the flags too, where they are not null
+    create(hall, 'hall-2', 'hall'),
+    create(charges, 'charge-2', 'charge'),
+  ]
+  const checks = (run: typeof check) => [
+    run(hall, { limit: 0 }),
+    // @ts-expect-error a check says how many failures it gives at most
+    run(hall, {}),
+  ]
+  // A deploy needs the services of the program's runners, and not `Entities`, which the runtime gives each run.
+  const deploys = (runtime: Runtime) => {
+    const rated = runtime.deploy(hall)
+    const provided: Effect.Effect<unknown> = Effect.provideService(rated, Rates, { rate: Effect.succeed(1) })
+    // @ts-expect-error the runner of `Rate` needs `Rates`, which nothing provides
+    const unprovided: Effect.Effect<unknown> = rated
+    const sending: Effect.Effect<unknown> = runtime.deploy(charges)
+    return [provided, unprovided, sending]
+  }
+  expect([calls, bare, fromAnOperation, checks, deploys]).toHaveLength(5)
+})
+
+test("a handle has no call that drops a message, so a suspended entity's message waits for a fix", () => {
+  const doors = program({ ...schemas, internal: Schema.Never, operation: Schema.Never })({
+    name: 'Doors',
+    init: () => ({ charging: true }),
+    update: () => () => ({ charging: false }),
+    project: () => null,
+  })
+  type Calls = keyof Handle<TypesOf<typeof doors>>
+  const only: [Calls] extends
+    ['create' | 'send' | 'read' | 'query' | 'reindex' | 'expire' | 'suspended' | 'inspect' | 'resume'] ? true : false =
+      true
+  const resumes = (handle: Handle<TypesOf<typeof doors>>) => [
+    handle.resume('door-1'),
+    // @ts-expect-error a resumption takes the id alone, and steps the message the entity died on
+    handle.resume('door-1', { drop: true }),
+  ]
+  expect([only, resumes]).toHaveLength(2)
 })
