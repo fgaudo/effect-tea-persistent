@@ -1,0 +1,290 @@
+/**
+ * What `launch` takes: the defaults of its `retry`, `look` and `sweep`, the warnings its fibers log, what the closing
+ * of its scope stops, the bound of the entities a process remembers activating, and the dialects it speaks. Each
+ * test runs under the test's clock, so that only a move of the clock lets the runtime's fibers wake.
+ */
+import { expect, test } from 'bun:test'
+import * as Cause from 'effect/Cause'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Fiber from 'effect/Fiber'
+import * as Logger from 'effect/Logger'
+import * as Schema from 'effect/Schema'
+import * as Scope from 'effect/Scope'
+import { SqlClient, SqlError, Statement } from 'effect/sql'
+import { TestClock } from 'effect/testing'
+import { first as firstToy, type T, toy } from './machine.test_histories.ts'
+import { InvariantDefect, program, reject, timer } from './program.ts'
+import { type Handle, launch, type Point } from './runtime.ts'
+import { first } from './runtime.test_note.ts'
+import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
+import { client, onEach } from './storage.test_databases.ts'
+
+const keep = 'forever' as const
+
+/** The warnings logged while a test runs, each its message and the cause it was logged with. */
+const warnings: Array<Readonly<{ message: string; cause: string }>> = []
+
+/** A logger that keeps the warnings, so that a test reads what the runtime's fibers logged. */
+const kept = Logger.make(({ logLevel, message, cause }) => {
+  if (logLevel !== 'Warn') return
+  const parts = Array.isArray(message) ? message : [message]
+  const texts = parts.filter((part): part is string => typeof part === 'string')
+  const causes = parts.filter(Cause.isCause)
+  warnings.push({ message: texts.join(' '), cause: [cause, ...causes].map((held) => Cause.pretty(held)).join('\n') })
+})
+
+const run = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>) =>
+  onEach(dialects, (dialect) =>
+    Effect.runPromise(
+      Effect.scoped(Effect.orDie(Effect.suspend(() => {
+        warnings.length = 0
+        return body
+      }))).pipe(Effect.provide([clientOf(dialect), TestClock.layer(), Logger.layer([kept])]), quietly),
+    ))
+
+/** A failure of the database, as a statement or a commit gives it. */
+const failure = new SqlError.SqlError({
+  reason: new SqlError.UnknownError({ cause: null, message: 'the statement failed' }),
+})
+
+/** A probe that fails the commit of the next transaction once `armed.now` is set, and only that one. */
+const failingOnce = () => {
+  const armed = { now: false }
+  const probe = (point: Point) =>
+    Effect.suspend(() => {
+      if (point !== 'BeforeCommit' || !armed.now) return Effect.void
+      armed.now = false
+      return Effect.die(failure)
+    })
+  return { armed, probe }
+}
+
+/** The tags of the internal messages the toy's entity `id` was given. */
+const seenBy = (handle: Handle<T>, id: string) =>
+  Effect.map(handle.read(id), (read) => read?.projection.seen.map(({ tag }) => tag) ?? [])
+
+// The completion of an operation is a transaction only the operation's fiber holds, so its failure is tried again.
+test('a transaction that fails in the database logs a warning, and is tried again after 50 milliseconds by default', () =>
+  run(Effect.gen(function*() {
+    const { armed, probe } = failingOnce()
+    const runtime = yield* launch({ probe })
+    const handle = yield* runtime.deploy(toy(firstToy, (operation) =>
+      operation.key === 'd'
+        ? Effect.sync(() => {
+          armed.now = true
+          return { _tag: 'Done', run: operation, then: 'End' } as const
+        })
+        : Effect.never))
+    yield* handle.create('e', { requestId: 'creation' })
+    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'n' }, { requestId: 'r', keep })
+    yield* quiet
+    expect(armed.now).toBe(false)
+    expect(yield* seenBy(handle, 'e')).toEqual([])
+    expect(warnings.map(({ message }) => message)).toEqual([
+      'a transaction failed in the database; it is tried again after the retry',
+    ])
+    expect(warnings[0]?.cause).toContain('the statement failed')
+    yield* TestClock.adjust(49)
+    yield* quiet
+    expect(yield* seenBy(handle, 'e')).toEqual([])
+    yield* TestClock.adjust(1)
+    yield* quiet
+    expect(yield* seenBy(handle, 'e')).toEqual(['Done'])
+  })))
+
+// A caller holds its own call, so the caller is given the failure and chooses whether to send again.
+test('a caller’s call whose transaction fails in the database is not tried again, and the caller is given the failure', () =>
+  run(Effect.gen(function*() {
+    const { armed, probe } = failingOnce()
+    const runtime = yield* launch({ probe })
+    const handle = yield* runtime.deploy(toy(firstToy, () => Effect.never))
+    yield* handle.create('e', { requestId: 'creation' })
+    armed.now = true
+    const exit = yield* Effect.exit(handle.send('e', { _tag: 'Start', key: 'b', nonce: 'n' }, { requestId: 'r', keep }))
+    expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBe(failure)
+    yield* TestClock.adjust('1 hour')
+    yield* quiet
+    expect((yield* handle.read('e'))?.projection.applied).toEqual([])
+    expect(warnings).toEqual([])
+  })))
+
+test('a step of another runtime ends a wait at the look 1 000 milliseconds after, by default, and not before', () =>
+  run(Effect.gen(function*() {
+    const notes = yield* (yield* launch()).deploy(first)
+    const others = yield* (yield* launch()).deploy(first)
+    yield* notes.create('n', { requestId: 'c' })
+    const waiting = yield* Effect.forkChild(notes.read('n', { after: 1 }))
+    yield* quiet
+    yield* others.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'r', keep })
+    yield* TestClock.adjust(999)
+    yield* quiet
+    expect(waiting.pollUnsafe()).toBeUndefined()
+    yield* TestClock.adjust(1)
+    expect(yield* Fiber.join(waiting)).toEqual({ step: 2, projection: 'b' })
+  })))
+
+const Replies = Schema.Array(Schema.Struct({ kept: Schema.Number }))
+
+/** How many replies to callers are stored. */
+const repliesKept = Effect.gen(function*() {
+  const sql = yield* SqlClient.SqlClient
+  const rows = yield* Effect.flatMap(
+    sql`SELECT CAST(count(*) AS INTEGER) AS kept FROM effecttea_replies`,
+    Schema.decodeUnknownEffect(Replies),
+  )
+  return rows[0]?.kept ?? 0
+}).pipe(Effect.orDie)
+
+test('the sweep runs 300 000 milliseconds after the deploy by default, and none runs before', () =>
+  run(Effect.gen(function*() {
+    const runtime = yield* launch()
+    // The deploy comes later than the launch, so a first sweep timed from the launch would run early.
+    yield* TestClock.adjust(100_000)
+    const notes = yield* runtime.deploy(first)
+    yield* notes.create('n', { requestId: 'c' })
+    yield* notes.send('n', { _tag: 'Refuse' }, { requestId: 'r', keep: { millis: 10 } })
+    expect(yield* repliesKept).toBe(1)
+    yield* TestClock.adjust(299_999)
+    yield* quiet
+    expect(yield* repliesKept).toBe(1)
+    yield* TestClock.adjust(1)
+    yield* quiet
+    expect(yield* repliesKept).toBe(0)
+  })))
+
+test('a sweep that fails logs a warning with its cause, and the next one runs at the next interval', () =>
+  run(Effect.gen(function*() {
+    const armed = { now: true }
+    const failing: Statement.Transformer = (statement) =>
+      Effect.suspend(() => {
+        if (!armed.now || !statement.compile()[0].includes('DELETE FROM effecttea_replies')) {
+          return Effect.succeed(statement)
+        }
+        armed.now = false
+        return Effect.die(failure)
+      })
+    const runtime = yield* launch({ sweep: { millis: 100 } })
+    const notes = yield* runtime.deploy(first).pipe(Effect.provideService(Statement.CurrentTransformer, failing))
+    yield* notes.create('n', { requestId: 'c' })
+    yield* notes.send('n', { _tag: 'Refuse' }, { requestId: 'r', keep: { millis: 10 } })
+    yield* TestClock.adjust(100)
+    yield* quiet
+    expect(armed.now).toBe(false)
+    expect(yield* repliesKept).toBe(1)
+    expect(warnings.map(({ message }) => message)).toEqual(['a sweep failed; the next one runs at the next interval'])
+    expect(warnings[0]?.cause).toContain('the statement failed')
+    yield* TestClock.adjust(100)
+    yield* quiet
+    expect(yield* repliesKept).toBe(0)
+  })))
+
+// Every fiber of a deployment reads or writes the database, so a closed runtime that ran any would run a statement.
+test('the closing of the scope stops the waker, the sweep, the look and the operations', () =>
+  run(Effect.gen(function*() {
+    let statements = 0
+    const counting: Statement.Transformer = (statement) => Effect.sync(() => (statements++, statement))
+    let interrupted = 0
+    const scope = yield* Scope.make()
+    const options = { sweep: { millis: 100 }, look: { millis: 100 } }
+    const runtime = yield* Effect.provideService(launch(options), Scope.Scope, scope)
+    const runner = () => Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++))
+    const handle = yield* runtime.deploy(toy(firstToy, runner)).pipe(
+      Effect.provideService(Scope.Scope, scope),
+      Effect.provideService(Statement.CurrentTransformer, counting),
+    )
+    // The creation starts the run under `b`, which waits for ever.
+    yield* handle.create('e', { requestId: 'creation' })
+    yield* handle.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't', keep: { millis: 10 } })
+    const waiting = yield* Effect.forkChild(handle.read('e', { after: 1_000 }))
+    // While the runtime runs, its timer fires, its sweep deletes and its look reads, each at its time.
+    yield* TestClock.adjust(100)
+    yield* quiet
+    expect(yield* seenBy(handle, 'e')).toContain('Rang')
+    expect(statements).toBeGreaterThan(0)
+    yield* Scope.close(scope, Exit.void)
+    yield* quiet
+    expect(interrupted).toBe(1)
+    expect(Exit.isFailure(yield* Fiber.await(waiting))).toBe(true)
+    const before = yield* seenBy(handle, 'e')
+    statements = 0
+    yield* TestClock.adjust('1 hour')
+    yield* quiet
+    expect(statements).toBe(0)
+    expect(yield* seenBy(handle, 'e')).toEqual(before)
+  })))
+
+/**
+ * A program whose entity holds a timer far ahead, and rejects every message, so that a message stores nothing of its
+ * entity but its reply.
+ */
+const far = program({
+  state: Schema.Struct({}),
+  flags: Schema.Null,
+  inbound: Schema.TaggedStruct('Ping', {}),
+  internal: Schema.TaggedStruct('Due', {}),
+  projection: Schema.Null,
+})({
+  name: 'Far',
+  keys: ['due'],
+  init: () => ({}),
+  update: () => () => reject,
+  work: () => ({ due: timer(DateTime.makeUnsafe(2 ** 50), { _tag: 'Due' }) }),
+  project: () => null,
+})
+
+/** The ids of the entities of `Far` whose timer is stored. */
+const armedOf = Effect.gen(function*() {
+  const sql = yield* SqlClient.SqlClient
+  const rows = yield* sql<{ id: string }>`SELECT id FROM effecttea_entity_keys WHERE name = 'Far' ORDER BY id`
+  return rows.map(({ id }) => id)
+}).pipe(Effect.orDie)
+
+// A process forgets an entity it activated once 10 000 others were stepped after it. A forgotten entity is activated
+// again at its next transaction, which arms anew the timer its program gives and no row stores. The bound is the
+// process's, which no dialect changes, and 10 001 creations take seconds on PGlite, so the test runs on SQLite.
+test('a process remembers the last 10 000 entities it stepped, and activates again one it forgot', () =>
+  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const runtime = yield* launch({ sweep: 'none' })
+    const handle = yield* runtime.deploy(far)
+    yield* handle.create('a', { requestId: 'c' })
+    yield* handle.create('b', { requestId: 'c' })
+    for (let other = 0; other < 9_999; other++) yield* handle.create(`o${other}`, { requestId: 'c' })
+    // The process remembers `b` and the 9 999 after it, and has forgotten `a`. The step of `b` comes first, since the
+    // step of `a` makes the process forget the oldest it remembers.
+    yield* Effect.orDie(sql`DELETE FROM effecttea_entity_keys WHERE name = 'Far' AND id IN ('a', 'b')`)
+    for (const id of ['b', 'a']) {
+      expect(yield* handle.send(id, { _tag: 'Ping' }, { requestId: 'p', keep }))
+        .toEqual({ _tag: 'Rejected', reason: null })
+    }
+    expect((yield* armedOf).filter((id) => id === 'a' || id === 'b')).toEqual(['a'])
+  })).pipe(Effect.provide([client('sqlite'), TestClock.layer()]), quietly)), 120_000)
+
+/** The client of the database `sql` holds, which says it speaks MySQL. */
+const speakingMysql = (sql: SqlClient.SqlClient): SqlClient.SqlClient =>
+  new Proxy(sql, {
+    get: (target, property, receiver) =>
+      property === 'onDialect'
+        ? (cases: Readonly<{ mysql: () => unknown }>) => cases.mysql()
+        : Reflect.get(target, property, receiver),
+  })
+
+test('a launch on a client of a dialect the storage does not speak is the launcher’s defect, and makes no table', () =>
+  onEach(dialects, (dialect) =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      const exit = yield* Effect.exit(Effect.provideService(launch(), SqlClient.SqlClient, speakingMysql(sql)))
+      const died = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
+      expect(died instanceof InvariantDefect ? died.reason : died)
+        .toBe('the storage speaks SQLite and PostgreSQL, and the client speaks mysql')
+      const tables = yield* Effect.orDie(sql.onDialect({
+        sqlite: () => sql<{ name: string }>`SELECT name FROM sqlite_master WHERE name LIKE 'effecttea%'`,
+        pg: () => sql<{ name: string }>`SELECT tablename AS name FROM pg_tables WHERE tablename LIKE 'effecttea%'`,
+        mysql: () => Effect.succeed([]),
+        mssql: () => Effect.succeed([]),
+        clickhouse: () => Effect.succeed([]),
+      }))
+      expect(tables).toEqual([])
+    })).pipe(Effect.provide(clientOf(dialect))))))
