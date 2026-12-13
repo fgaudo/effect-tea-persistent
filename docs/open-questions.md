@@ -9,7 +9,16 @@ sentence of [`design.md`](design.md) or a step of the roadmap decides it.
 
 What only the owner decides, as [`AGENTS.md`](../AGENTS.md) lists under Deciding. A question gives the agent's choice
 first, what each answer changes for a user of the library, and whether it can be undone. It names the step of the
-roadmap that waits for it. No question waits today.
+roadmap that waits for it.
+
+- **The range of Effect that the release declares.** The agent's choice is `effect` as a peer at `~4.1.7`, the
+  patch releases of the minor the tests ran on. `package.json` names `effect` among the dependencies of development
+  alone, so a package released as it stands would declare none. `src/` imports `effect/sql` and `effect/encoding`,
+  which Effect marks `@stability unstable`. effect-tea imports stable modules alone, and took a caret, `^4.1.6`, on
+  2026-11-26. An exact version makes an application use that one release of Effect, or install two. A tilde takes
+  each patch of 4.1. A caret takes each minor of 4, and a minor that changes an unstable module then breaks an
+  application where it launches. A later release widens a range with no break, and narrows one only by a breaking
+  change. Step 11 of the [roadmap](roadmap.md) writes the range, and waits for the answer.
 
 ## Storage and reading
 
@@ -351,7 +360,9 @@ roadmap that waits for it. No question waits today.
 
 A reading of effect-tea (`github.com/fgaudo/effect-tea`) on 2026-11-17 compared its tooling and its process with this
 repository's. The site, the skill `guide-reader` and the names of the files of the tests came from effect-tea already.
-The rest is not decided, and is listed here.
+A second reading on 2026-12-13, of effect-tea at its commit `17a4139`, after its 0.12.0, compared its engine and its
+testing tools too. Steps 18 and 19 of the [roadmap](roadmap.md) take what it found for a rehearsal and for the
+promises of the documents. The rest is not decided, and is listed here.
 
 - **A lint of the deprecated APIs.** effect-tea fails `bun run lint` on any API marked `@deprecated`, by Oxlint's
   type-aware rule `typescript/no-deprecated`. This repository runs `tsc` alone, so a deprecation that a new release of
@@ -370,7 +381,8 @@ The rest is not decided, and is listed here.
 - **The procedures of `AGENTS.md` as skills.** effect-tea keeps in `AGENTS.md` the rules that every change keeps, and
   each procedure in a skill read before its task: a change of the API, of an example, a move of Effect, a release.
   This `AGENTS.md` holds the move of Effect's version and the procedure of a reader's check beside the rules of every
-  change, and every session loads it whole. It would be decided by:
+  change, and every session loads it whole. On 2026-12-13 effect-tea keeps eight skills, and this `AGENTS.md` holds
+  172 of its 180 lines. It would be decided by:
   - which paragraphs of `AGENTS.md` only one kind of task reads;
   - whether a check of `src/form.test.ts` reads a paragraph that would move.
 - **Effect's language service in the typecheck.** effect-tea typechecks with `@effect/tsgo`, which reports an effect
@@ -386,7 +398,13 @@ The rest is not decided, and is listed here.
   `tools/mutations/mutations.ts`, with the tests that must fail under it. Its runner refuses a mutation whose text it
   does not find exactly once, so a refactor shows which mutations to write again. This repository keeps no mutation
   and no runner of them. So a test that stops holding its rule fails nothing, though `AGENTS.md` asks that a rule the
-  code keeps have a test that fails without it. It would be decided by:
+  code keeps have a test that fails without it. On 2026-12-13 effect-tea keeps some 250 mutations, and its runner
+  checks with `--against` that each still changes the same code after a refactor. It weighed the move of its rehearsal
+  onto its engine with them: 22 of the rehearsal's 60 mutations took out a check that the engine then made alone, and
+  the engine's own mutation failed the same tests for 14 of the 15 tried. Step 18 of the [roadmap](roadmap.md) moves
+  code the same way, and only tests that pass unchanged say that it kept the rules. The runner this repository had
+  before the restart is `scripts/mutate.ts` at the tag `pre-restart`. It would be decided by:
+  - the count of step 19 of the roadmap, the sentences whose test did not hold them;
   - whether the rules of `src/machine.ts` each keep a mutation, beside the test that fails under it;
   - what a run of the whole list costs.
 - **The principles of an API.** effect-tea's `AGENTS.md` says that a function earns its place by doing what Effect
@@ -394,6 +412,18 @@ The rest is not decided, and is listed here.
   named. This repository has no such rules for its three entries. It waits for the release, since the surface changes
   then. It would be decided by:
   - a reading of the three entries against those rules, before the surface is published.
+- **A report of the API.** effect-tea's `bun run api` writes what each entry exports to a file of `api/`, with
+  `@microsoft/api-extractor`, so that a commit shows a change of the surface that no one meant. Here the site's build
+  fails on an export with no doc comment, and nothing shows an export added, removed or typed otherwise. The report
+  would cost a dependency of development, which the owner decides. It would be decided by:
+  - whether a test of `src/form.test.ts` that lists the names each entry exports holds enough, with no dependency;
+  - a change of a type of the surface that such a list misses, after the release.
+- **Advice on a bug that a program can go on from.** effect-tea's guide advises, under Rejections and defects, that a
+  branch for such a bug returns the state with a command that reports the bug, and throws nothing. Here a defect on
+  an internal message suspends the entity until an operator resumes it, so the choice weighs more than in a browser.
+  The guide's third rule says only that an internal message that cannot arrive is a defect. It would be decided by:
+  - a program whose `update` meets such a branch, as a completion that carries a value the program did not expect;
+  - whether its state can hold the fact, as a status the projection shows or an operation that reports it.
 - **The tests on Node.** effect-tea runs its tests on Node too, through a shim of `bun:test`, since browsers run V8.
   This repository tests on Bun alone. `./testing` imports `@effect/sql-sqlite-node`, an optional peer dependency, and
   step 11 of the [roadmap](roadmap.md) runs a rehearsal on Node in a project outside Bun. It would be decided by:
