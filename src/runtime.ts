@@ -104,8 +104,9 @@ export type Point = 'Recorded' | 'BeforeCommit' | 'AfterCommit'
 /** What a launch takes. */
 export interface Options {
   /**
-   * How long an operation waits before it sends again to a receiver that has no reply yet: a positive integer of
-   * milliseconds, 50 by default. A receiver resumed in this process ends the wait sooner.
+   * How long the runtime waits before it tries again an operation's send to a receiver that has no reply yet, and a
+   * transaction that failed in the database: a positive integer of milliseconds, 50 by default. A receiver resumed in
+   * this process ends the wait of a send sooner.
    */
   readonly retry?: Readonly<{ millis: number }>
   /**

@@ -11,7 +11,7 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 - The agent that fixes a bug chooses its fix by the values of [`AGENTS.md`](../AGENTS.md), and says the choice in a
   line of the commit.
 - A bug fixed leaves this file in the commit of its fix. A bug whose piece of the library goes leaves with it.
-- A bug found is added at the end, under the next number. The next number is 126.
+- A bug found is added at the end, under the next number. The next number is 127.
 
 ## The list
 
@@ -22,3 +22,11 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
   fails by the host, so no `test.failing` holds it. The fix makes the two processes overlap by construction, as a
   first process that waits for the second one's first reply before each of its sends, or asserts the count of the
   desk alone and leaves the turns to a spike.
+- **126. The waker dies on a due timer of a row no migration reads, and no timer of its program fires again.** A
+  process that runs a version before, or one that dropped a migration, fires the due timers of its program by id. The
+  fire of an entity whose row a version the program does not have wrote dies in `load`, and `waking` catches only the
+  failures of the database. So the defect ends the deployment's waker, nothing is logged, and no timer of the program
+  fires again in the process, though `docs/design.md` says the process serves the rest. The `test.failing` `a due
+  timer of a row of a version the program does not have stops no other timer of the program` of
+  `src/runtime.versions.test.ts` holds it. A fix that catches the defect in `waking` would read the row again every
+  `retry` for ever, so the fix decides first how the waker passes over such a row.

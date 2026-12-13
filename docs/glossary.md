@@ -5,8 +5,8 @@ so.
 
 - **Activation.** The runtime reads an entity's state, incarnations and stored work, computes `work(state)`,
   compares it with the stored work, starts its operations and arms its timers. An entity is activated in its first
-  transaction of a launch, and again once the process forgets it, since the process remembers the last 10,000 it
-  activated. A deploy makes that transaction at once for an entity that holds an operation.
+  transaction of a launch, and again once the process forgets it, since the process remembers the last 10,000
+  entities it stepped. A deploy makes that transaction at once for an entity that holds an operation.
 - **Boundary.** The code that calls a deployment's `create`, `send` and `read` for a caller: it authenticates the
   caller, gives the sender, and makes each request id unique among the callers of an entity. The runtime trusts the
   sender the boundary gives, and `read` takes none.

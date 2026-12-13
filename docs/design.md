@@ -319,7 +319,7 @@ stores nothing of a browser, so no migration stands between the two, and one sch
 | `project`                             | keeps its row of the read model until a step or `reindex` writes it. Its `step` stays, and no row of the outbox is written                                                                                                                  | reads the row of the version before until then                                                                   |
 | `indexes`                             | keeps the indexes of the version that wrote its row until a step or `reindex` writes it, so a query by a new index misses it                                                                                                                | reads no index                                                                                                   |
 | `children`                            | holds a child's keys, messages, operations and reasons as its own, under the child's name. A child added, removed, named or placed otherwise changes each as its row above says                                                             | sends and reads a child's values wrapped, as the rows above say                                                  |
-| `migrations`                          | is read by a migration added. A migration removed, or a deploy of a version before, leaves rows of a version the program does not have. Each fails the call that meets it, and the process serves the rest                                  | reads no version                                                                                                 |
+| `migrations`                          | is read by a migration added. A migration removed, or a deploy of a version before, leaves rows of a version the program does not have. Each fails the call that meets it, and the process serves the rest, save the timers of bug 126. A deploy that must restart such an entity dies, and its process serves no call of the program | reads no version                                                                                                 |
 
 **No migration reads a stored key.** A key is its name and its parameter's JSON, which the idempotency key of a run
 and the requests the run sent are made of. A key read otherwise would run the operation again under another
@@ -352,7 +352,7 @@ integer under 2^53, and 0 gives the counts alone. The failures of each kind come
 - **An event is one transaction.** It locks the entity, reads the time and the entity, steps the machine, handles the
   mailbox until it is empty or the entity is suspended, and commits. The time is read after the lock.
 - **Activation** reads the stored work, computes `work(state)`, compares them, starts the operations and arms the
-  timers. It happens in an entity's first transaction of the process, which remembers its last 10,000 activations,
+  timers. It happens in an entity's first transaction of the process, which remembers the last 10,000 entities it stepped,
   and in a transaction of an entity whose stored operation has no fiber here, as after a crash. A deploy activates
   the entities with an operation stored, and the rest at their next transaction.
 - **A message** is handled in the transaction that records it: `meta.at`, `update`, the checks of `work`, `project`
@@ -432,15 +432,14 @@ one before, makes no call while the projection stands, and misses no change. A c
 `after`. A reading gives the projection that stands, and the outbox holds each one. [`examples/seat`](../examples/seat)
 follows a hold so, over HTTP.
 
-The wait has no time limit. The caller's interruption ends it and leaves nothing, and the closing of the runtime's
-scope ends every wait. An `after` that is no non-negative integer is the caller's defect. So is a reading with `after`
-within a transaction of the runtime's client, even one that needs no wait. A wait there would hold the connection,
-and on SQLite the writer the awaited step needs. A step of the same runtime ends the wait as it commits. A step of
-another runtime, or a commit given as failed, ends it at the next look: every `look` of `launch`, `{ millis }`, 1 000 by
-default, plain SQL that reads the steps of the entities waited for. A notice between processes
-would be a premise of each dialect. A wait holds no connection, transaction or lock, only a fiber and an entry in
-memory, so readings wait in any number beside a small pool, and none costs nothing. How many wait, and how long, is the
-boundary's to bound.
+The wait has no time limit. The caller's interruption ends it and leaves nothing, and the closing of the runtime's scope
+ends every wait. An `after` that is no non-negative integer is the caller's defect. So is a reading with `after` within
+a transaction of the runtime's client, even one that needs no wait. A wait there would hold the connection, and on
+SQLite the writer the awaited step needs. A step of the same runtime ends the wait as it commits. A step of another
+runtime, or a commit given as failed, ends it at the next look: every `look` of `launch`, `{ millis }`, 1 000 by
+default, plain SQL that reads the steps of the entities waited for. A notice between processes would be a premise of
+each dialect. A wait holds no connection, transaction or lock, only a fiber and an entry in memory, so readings wait in
+any number beside a small pool, and none costs nothing. How many wait, and how long, is the boundary's to bound.
 
 **A query** reads the rows of many entities. `indexes` gives pure functions from the projection to a scalar, which a
 query filters and orders by, so nothing is queried that a caller cannot read. An index that gives anything but null,
@@ -546,8 +545,8 @@ is the launcher's defect. A query finds and orders the same rows on both, for va
   transaction of its client, where its own would be a savepoint after the caller's snapshot.
 - **Failures.** A transaction that fails in the database, as a deadlock, is tried again after the launch's `retry`,
   by whoever owns it: a sender, an operation's fiber, the waker, a deploy. Each is logged as a warning. A commit given
-  as failed may have committed, and its event tried again is ignored. A caller's transaction is not tried again, and
-  the caller is given the failure.
+  as failed may have committed, and its event tried again is ignored. The transaction of a caller's call is not tried
+  again, and the caller is given the failure.
 - **Integers** come from a driver as a number or a bigint, and are read as numbers up to 2^53.
 - **Texts.** An id, a request id, a name, a key's name, the name an operation sends under and a string an index holds
   have no U+0000, which PostgreSQL holds in no text, and no lone surrogate, which no database gives back. The JSON of
