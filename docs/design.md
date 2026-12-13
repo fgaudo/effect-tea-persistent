@@ -227,7 +227,7 @@ An operation sends to another entity with `send(receiver, id, message, name)`, a
 - **A receiver that cannot answer is waited for.** A suspended receiver is waited for until its resumption, and a
   program not deployed until its deploy. The run sends again every `retry` of the launch, 50 ms by default, and
   sooner where the resumption or the deploy is in its own process. A receiver's transaction that fails is sent again.
-- **A receiver's defect is the run's.** The run dies of it unless its runner handles it, and the sender suspends.
+- **A receiver's defect is the run's.** The run dies of it, and its entity suspends, unless its runner handles the defect.
 
 A receiver is named by its program or by a reference, `reference<typeof inventory>('Inventory')`, which an
 `import type` makes with no code. The compiler checks the name, and the runtime reads only the name, so two programs
@@ -384,8 +384,8 @@ Anything else thrown while an event is applied is the runtime's: the event rolls
 
 **A defect on an inbound message fails its request alone.** It is `update` dying on the message, a next state that
 `work`, `project`, an index or a schema dies on, or a step that drops an operation under way. Nothing is stored, and
-the entity runs on. The sender is given the defect: a caller's `send` dies, and an operation's `send` dies and
-suspends its sender. A retry after a fix is applied. The entity is not suspended, since a caller's message is stored
+the entity runs on. The sender is given the defect: a caller's `send` dies, and an operation's `send` dies, which
+suspends its sender unless its runner handles the defect. A retry after a fix is applied. The entity is not suspended, since a caller's message is stored
 nowhere, so the entity holds nothing to die on again, and one caller must not stop every other caller and timer.
 
 **A defect in the entity's own work suspends the entity.** It is a defect on an internal message, in an operation, or
