@@ -122,12 +122,16 @@ test('a resumption between the answer Suspended and the wait of the hold ends th
     yield* die
   })))
 
-test('a hold whose inventory another process resumes sends again at the retry, and is answered', () =>
+/**
+ * A hold to an inventory another process resumes, in a process launched with `options`, which sends the hold again
+ * after `millis` and not before.
+ */
+const resumedElsewhere = (millis: number, options?: Options) =>
   run(Effect.gen(function*() {
-    const retry = { millis: 100 }
+    const retry = { millis }
     const broken = { now: true }
     yield* gigBefore
-    const first = yield* launched({ retry })
+    const first = yield* launched(options)
     const inventories = yield* first.deploy(breakable(broken))
     const bookings = yield* first.deploy(booking)
     yield* bookings.create('b1', b1)
@@ -147,7 +151,13 @@ test('a hold whose inventory another process resumes sends again at the retry, a
     expect(yield* availableIn(inventories.read('gig'))).toBe(7)
     yield* second.die
     yield* first.die
-  })))
+  }))
+
+test('a hold whose inventory another process resumes sends again at the retry, and is answered', () =>
+  resumedElsewhere(100, { retry: { millis: 100 } }))
+
+test('a hold whose inventory another process resumes sends again at the retry of 50 ms by default', () =>
+  resumedElsewhere(50))
 
 test('a hold whose inventory is not deployed yet is answered once the inventory is deployed', () =>
   run(Effect.gen(function*() {
@@ -296,6 +306,28 @@ test('an operation whose receiver dies on its message suspends its sender, and t
 const hold = (seats: number) => ({ _tag: 'HoldRequested', seats }) as const
 
 type Hold = Readonly<{ event: string; seats: number }>
+
+test('an operation that catches its receiver\'s defect completes, and neither entity is suspended', () =>
+  run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const careful = operation.atLeastOnce((op: Hold) =>
+      send(superstitious, op.event, hold(op.seats), 'hold').pipe(
+        Effect.as({ _tag: 'SeatsHeld' } as const),
+        Effect.catchDefect(() => Effect.succeed({ _tag: 'SeatsUnavailable', reason: 'SoldOut' } as const)),
+      )
+    )
+    const { deploy, die } = yield* launched(hour)
+    const inventories = yield* deploy(superstitious)
+    const bookings = yield* deploy({ ...booking, operations: { ...booking.operations, Hold: careful } })
+    yield* inventories.create('gig', gig)
+    yield* bookings.create('b13', { ...b1, requestId: 'c-b13', flags: { ...b1.flags, seats: 13 } })
+    yield* quiet
+    expect(yield* statusOf(bookings.read('b13'))).toBe('Cancelled')
+    expect(yield* storage(booking, sql).suspended).toEqual([])
+    expect(yield* storage(inventory, sql).suspended).toEqual([])
+    expect(yield* availableIn(inventories.read('gig'))).toBe(10)
+    yield* die
+  })))
 
 /** A hold that sends `times` holds under the name `hold`, and reports the seats held. */
 const sending = (times: number) => (op: Hold) =>
