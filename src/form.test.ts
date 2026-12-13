@@ -952,3 +952,16 @@ describe('the check of the form', () => {
     expect(countsSplit(text)).toEqual([])
   })
 })
+
+// The library deletes no row of the outbox: a reader deletes the rows it handled, so a sweep must leave them.
+test('no statement of src deletes or truncates a row of the outbox', () => {
+  const outboxDeleted = (text: string) =>
+    [...text.matchAll(/\b(?:DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+effecttea_outbox\b/giu)].map((match) =>
+      `${lineOf(text, match.index)}: ${match[0].replace(/\s+/gu, ' ')}`
+    )
+  const text = ['sql`DELETE FROM effecttea_outbox WHERE name = ${name}`', 'sql`delete from', '  effecttea_outbox`']
+    .join('\n')
+  expect(outboxDeleted(text)).toEqual(['1: DELETE FROM effecttea_outbox', '2: delete from effecttea_outbox'])
+  expect(modules).toContain('storage/entities.ts')
+  expect(each(outboxDeleted)).toEqual([])
+})

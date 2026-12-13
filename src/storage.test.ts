@@ -1091,8 +1091,11 @@ test('a version reads through its migrations the work and the mailbox another ve
       const work = stored?.keys[Machine.keyText({ name: 'ask' })]?.work
       expect(work !== undefined && isTimer(work) ? work.message : null).toBe('rang (internal)')
       expect(stored?.mailbox.map(({ message }) => message)).toEqual(['hello (internal)', 'done (internal)'])
+      expect(stored?.state).toEqual({ last: 'migrated' })
       // A read gives the row through the projection's migrations, as a query does.
       expect(yield* after.projected('r')).toEqual({ step: 1, projection: 'start (projection)' })
+      expect(yield* after.query({ limit: all }))
+        .toEqual([{ id: 'r', step: 1, projection: 'start (projection)', indexes: {} }])
     })))
 
 test('reindex skips an entity that a step wrote since, though its state has the same text at another version', () =>
@@ -1705,6 +1708,20 @@ describe('readings over generated rows', () => {
         expect(yield* both('=', '<>')).toEqual(sorted)
       })), 120_000)
 
+  test('two criteria find the rows that each finds, in the order of a query', () =>
+    property(
+      fc.tuple(rows, criterion, criterion),
+      (store, [entries, left, right]) =>
+        Effect.gen(function*() {
+          yield* write(store, entries)
+          const ids = (where: ReadonlyArray<Criterion<Ranked>>) =>
+            Effect.map(store.query({ where, order: { index: 'rank' }, limit: all }), (rows) => rows.map(({ id }) => id))
+          const either = yield* ids([right])
+          expect(yield* ids([left, right])).toEqual((yield* ids([left])).filter((id) => either.includes(id)))
+        }),
+      [[[['a', 1], ['b', 2], ['c', 3]], { index: 'rank', is: '>', value: 1 }, { index: 'rank', is: '<', value: 3 }]],
+    ), 120_000)
+
   test('numbers are ordered as numbers and text by its bytes of UTF-8, the id breaking ties', () =>
     property(
       fc.oneof(
@@ -1725,3 +1742,47 @@ describe('readings over generated rows', () => {
         }),
     ), 120_000)
 })
+
+// A step writes the state whole, and the runtime refuses no state for its size: the program splits a large one.
+test('a state and a projection of several megabytes are stored and read back, on both dialects', () =>
+  database((sql) =>
+    Effect.gen(function*() {
+      const large = lettersOf(5_000_000, 11)
+      const store = storage(receiver, sql)
+      const shown = { projection: large, indexes: {} }
+      yield* store.write('r', created({ entity: { state: { last: large }, creation }, shown }), 0)
+      expect((yield* store.load('r'))?.state.last).toBe(large)
+      expect((yield* store.projected('r'))?.projection).toBe(large)
+    })))
+
+// A reader of the outbox deletes by its key, and the library adds no index a reader would pay for at each step.
+test('the outbox is keyed by name, id and step, with no other index, and its integers are BIGINT on PostgreSQL', () =>
+  database((sql) =>
+    Effect.gen(function*() {
+      if (dialectOf(sql) === 'sqlite') {
+        const indexes = yield* sql<{ name: string; origin: string }>`
+          SELECT name, origin FROM pragma_index_list('effecttea_outbox')
+        `
+        expect(indexes.map(({ origin }) => origin)).toEqual(['pk'])
+        const keyed = yield* sql<{ name: string }>`
+          SELECT name FROM pragma_index_info(${indexes[0]?.name ?? ''}) ORDER BY seqno
+        `
+        expect(keyed.map(({ name }) => name)).toEqual(['name', 'id', 'step'])
+        return
+      }
+      const indexes = yield* sql<{ indexdef: string }>`
+        SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'effecttea_outbox'
+      `
+      expect(indexes.map(({ indexdef }) => indexdef.replace(/^.* USING btree /u, ''))).toEqual(['(name, id, step)'])
+      const types = yield* sql<{ column_name: string; data_type: string }>`
+        SELECT column_name, data_type FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'effecttea_outbox'
+          AND column_name IN ('step', 'version', 'written_at')
+        ORDER BY column_name
+      `
+      expect(types.map(({ column_name, data_type }) => [column_name, data_type])).toEqual([
+        ['step', 'bigint'],
+        ['version', 'bigint'],
+        ['written_at', 'bigint'],
+      ])
+    }).pipe(Effect.orDie)))
