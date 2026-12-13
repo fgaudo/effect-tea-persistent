@@ -11,6 +11,7 @@ import * as Optic from 'effect/Optic'
 import * as Schema from 'effect/Schema'
 import fc from 'fast-check'
 import { accepted, rehearse } from './rehearse.ts'
+import { projectionViolations } from './testing.ts'
 import {
   andThen,
   child,
@@ -437,6 +438,18 @@ test("a child's reason reaches the caller wrapped, with the child's id", () => {
   expect(order.schemas.rejection).toBeDefined()
 })
 
+test("projectionViolations takes a child's messages under the child's name, and gives its predicate the wrapped message", () => {
+  const state = after({ _tag: 'LineAdded', id: 'a' })
+  const check = projectionViolations(order, {
+    Line: (projection, message) => message.message._tag === 'Added' && projection.lines > 0,
+  })
+  const added = (id: string) =>
+    ({ message: { _tag: 'Line', id, message: { _tag: 'Added', quantity: 1 } }, sender: null }) as const
+  expect(check(state, [added('a'), added('b')], at)).toEqual([{ _tag: 'Rejected', ...added('b') }])
+  // @ts-expect-error a child's own tag is no key of its parent's messages
+  expect(projectionViolations(order, { Added: () => true })).toBeFunction()
+})
+
 test("a child by id's keys take its id, and its id beside the key's own parameter", () => {
   const state = after(
     { _tag: 'LineAdded', id: 'a' },
@@ -594,6 +607,54 @@ test('a program whose child raises events and that handles none does not compile
       },
     )
   expect(declaration).toBeFunction()
+})
+
+test('a program whose children raise no events needs no onEvent, and its onEvent handles the children that raise', () => {
+  const Quiet = Schema.Struct({ n: Schema.Int })
+  const silent = part({
+    state: Quiet,
+    flags: Schema.Null,
+    inbound: Schema.TaggedStruct('Bump', {}),
+    internal: Schema.Never,
+    operation: Schema.Never,
+    rejection: Schema.Never,
+    projection: Schema.Int,
+  })({
+    keys: [],
+    init: () => ({ n: 0 }),
+    update: () => (state) => ({ n: state.n + 1 }),
+    work: () => noWork,
+    operations: {},
+    project: (state) => state.n,
+  })
+  const Both = Schema.Struct({ lines: Schema.Record(Schema.String, LineState), quiet: Quiet })
+  type Both = typeof Both.Type
+  const own = { state: Both, flags: Schema.Null, inbound: Schema.Never, projection: Schema.Null }
+  const quiet = child(silent, { at: Optic.id<Both>().key('quiet') })
+  const init = () => ({ lines: {}, quiet: { n: 0 } })
+  const alone = program(own)({ name: 'Alone', keys: [], children: { Quiet: quiet }, init, project: () => null })
+  const children = {
+    Line: each(line, { id: Schema.String, at: Optic.id<Both>().key('lines').compose(Optic.entries()) }),
+    Quiet: quiet,
+  }
+  const both = program(own)({
+    name: 'Both',
+    keys: [],
+    children,
+    init,
+    project: () => null,
+    onEvent: { Line: () => (state) => state },
+  })
+  const deaf = () =>
+    // @ts-expect-error the handlers are those of the children that raise
+    program(own)({ name: 'Deaf', keys: [], children, init, project: () => null, onEvent: {} })
+  expect(deaf).toBeFunction()
+  for (const parent of [alone, both]) {
+    expect(parent.update({ _tag: 'Quiet', message: { _tag: 'Bump' } }, meta as never)(init())).toEqual({
+      lines: {},
+      quiet: { n: 1 },
+    })
+  }
 })
 
 test("a child's operation runs as the parent's, and its answer reaches the child", () =>
