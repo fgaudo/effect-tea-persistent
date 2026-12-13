@@ -2,16 +2,15 @@
  * A rehearsal runs the runtime's own step, `drive` of `runtime.ts`, on a database of SQLite in memory of its own. The
  * test holds the clock and answers the operations: the process forks no operation and fires no timer by itself. So a
  * rehearsal stores and reads back what the runtime does, through the migrations, and answers what the runtime
- * answers.
+ * answers. It runs an operation, fires a timer and restarts the entities by the runtime's own functions, and chooses
+ * only when. It steps no machine and writes no storage itself.
  */
 import { SqliteClient } from '@effect/sql-sqlite-node'
-import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
 import * as Scope from 'effect/Scope'
 import * as Semaphore from 'effect/Semaphore'
@@ -36,11 +35,19 @@ import {
   type Receiver,
   type Request,
   requestIdFault,
-  runnerOf,
   type SenderOf,
   type Types,
 } from './program.ts'
-import { type Deployment, type Driven, drive, type Driver, type Handle, type Operated, Unanswered } from './runtime.ts'
+import {
+  type Deployment,
+  type Driven,
+  drive,
+  type Driver,
+  ended,
+  type Handle,
+  type Operated,
+  Unanswered,
+} from './runtime.ts'
 import { createTables, type Suspended } from './storage.ts'
 
 /** The reply `Accepted`, to compare with. */
@@ -358,17 +365,6 @@ const makeWorld = (sql: SqlClient.SqlClient, scope: Scope.Scope, at: DateTime.Ut
       fallen.splice(0, fallen.length, ...others)
     })
 
-  /** Every id of a program's entities, by id. */
-  const idsOf = (d: Deployment<any>) =>
-    Effect.gen(function*() {
-      const ids: Array<string> = []
-      while (true) {
-        const page = yield* d.storage.entities(ids.at(-1) ?? '')
-        if (page.length === 0) return ids
-        ids.push(...page.map(({ id }) => id))
-      }
-    })
-
   const machineOf = <T extends Types>(d: Deployment<T>, id: string) =>
     Effect.map(d.storage.load(id), (stored) =>
       stored === null ? null : process.machine({ name: d.program.name, id }, stored))
@@ -378,62 +374,56 @@ const makeWorld = (sql: SqlClient.SqlClient, scope: Scope.Scope, at: DateTime.Ut
     process = drive(sql, scope, driver)
     deployments.clear()
     for (const program of programs.values()) deployments.set(program.name, yield* process.deploy(program))
-    // As a launch's deploy does, the new process steps the entities that hold an operation, which starts again the
-    // runs a crash stopped. Any other entity is activated at its next transaction, by a test's act or a timer's time.
-    for (const d of deployments.values()) {
-      for (const id of yield* d.storage.interrupted) yield* process.step(d, id, () => Effect.void)
-    }
+    // The new process steps the entities that hold an operation, as a launch's deploy does. Any other entity is
+    // activated at its next transaction, by a test's act or a timer's time.
+    for (const d of deployments.values()) yield* process.restart(d)
   })
 
   /**
-   * Fires the timers of the world due by `until`, in the order of their times, and moves the time to `until`. Given
-   * `stop`, it ends once that timer fires, at its time, with whether it was delivered. At one time, a key fires again
-   * only with a due time later than the one it last fired with, or the test fails: a key armed again at a due time
-   * not later would fire for ever.
+   * Fires the timers of the world due by `until`, in the order of their times, and moves the time to `until`. The
+   * timers due by the time reached fire at it, as the waker fires them: by `storage.due`, each entity's in the
+   * machine's order. Given `stop`, it ends once that timer fires, at its time, with whether it was delivered. At one
+   * time, a key fires again only with a due time later than the one it last fired with, or the test fails: a key
+   * armed again at a due time not later would fire for ever.
    */
   const fireBy = (until: number, stop?: Readonly<{ entity: Address; pending: Pending }>) =>
     Effect.gen(function*() {
-      let instant = now
       const fired = new Map<string, DateTime.Utc>()
       while (true) {
-        // The timer due earliest. Of two due at one time the one read first fires first, an order no test rests on.
-        let next: Readonly<{ d: Deployment<any>; id: string; due: Machine.Due }> | undefined
+        let any = false
+        let next: number | null = null
         for (const d of deployments.values()) {
-          for (const id of yield* idsOf(d)) {
-            const machine = yield* machineOf(d, id)
-            const due = machine === null ? undefined : Machine.nextTimer(machine, DateTime.makeUnsafe(until))
-            if (due !== undefined && (next === undefined || DateTime.isLessThan(due.at, next.due.at))) {
-              next = { d, id, due }
+          const due = yield* d.storage.due(now)
+          if (due.next !== null && (next === null || due.next < next)) next = due.next
+          for (const id of due.ready) {
+            let timer: Machine.Due | undefined
+            while ((timer = yield* process.fire(d, id)) !== undefined) {
+              any = true
+              const which = JSON.stringify([d.program.name, id, Machine.keyText(timer.key)])
+              const last = fired.get(which)
+              if (last !== undefined && !DateTime.isGreaterThan(timer.at, last)) {
+                return yield* Effect.die(
+                  `the timer under '${Machine.shownKey(timer.key)}' of ${d.program.name} '${id}' fires again at ` +
+                    `${DateTime.formatIso(DateTime.makeUnsafe(now))}, due at ${DateTime.formatIso(timer.at)}, no ` +
+                    `later than its last firing's ${DateTime.formatIso(last)}, and time would never pass`,
+                )
+              }
+              fired.set(which, timer.at)
+              if (
+                stop !== undefined && stop.entity.name === d.program.name && stop.entity.id === id &&
+                Machine.keyText(stop.pending.key) === Machine.keyText(timer.key) &&
+                stop.pending.incarnation === timer.incarnation
+              ) return 'Delivered' as const
             }
           }
         }
-        if (next === undefined) {
+        if (any) continue
+        if (next === null || next > until) {
           now = Math.max(now, until)
           return 'Dropped' as const
         }
-        const { d, id, due } = next
-        const firesAt = Math.max(now, millisOf(due.at))
-        if (firesAt !== instant) {
-          instant = firesAt
-          fired.clear()
-        }
-        const which = JSON.stringify([d.program.name, id, Machine.keyText(due.key)])
-        const last = fired.get(which)
-        if (last !== undefined && !DateTime.isGreaterThan(due.at, last)) {
-          return yield* Effect.die(
-            `the timer under '${Machine.shownKey(due.key)}' of ${d.program.name} '${id}' fires again at ` +
-              `${DateTime.formatIso(DateTime.makeUnsafe(firesAt))}, due at ${DateTime.formatIso(due.at)}, no later ` +
-              `than its last firing's ${DateTime.formatIso(last)}, and time would never pass`,
-          )
-        }
-        fired.set(which, due.at)
-        now = firesAt
-        const event = { _tag: 'Fire', key: due.key, incarnation: due.incarnation } as const
-        const outputs = yield* process.step(d, id, (tx) => applied(tx, event))
-        if (
-          stop !== undefined && stop.entity.name === d.program.name && stop.entity.id === id &&
-          Machine.keyText(stop.pending.key) === Machine.keyText(due.key) && stop.pending.incarnation === due.incarnation
-        ) return outcome(stop.pending)(outputs)
+        now = next
+        fired.clear()
       }
     })
 
@@ -517,13 +507,12 @@ const makeWorld = (sql: SqlClient.SqlClient, scope: Scope.Scope, at: DateTime.Ut
         )
       })
 
-    /** Completes the operation of `pending` with `message`, and the process forgets the run. */
-    const complete = (pending: Pending, message: T['internal']) =>
+    /** Steps the end of the operation of `pending`, its completion or its death, and the process forgets the run. */
+    const complete = (pending: Pending, event: Machine.Event<T>) =>
       Effect.gen(function*() {
         const { key, incarnation } = pending
         const { before, outputs } = yield* process.step(d(), id, (tx) => {
           const before = tx.machine?.stored.keys[Machine.keyText(key)]?.work
-          const event = { _tag: 'Complete', key, incarnation, message } as const
           return Effect.map(applied(tx, event), (outputs) => ({ before, outputs }))
         })
         process.release(address, key, incarnation)
@@ -548,7 +537,7 @@ const makeWorld = (sql: SqlClient.SqlClient, scope: Scope.Scope, at: DateTime.Ut
       Effect.flatMap(machine, (held) =>
         kindOf(held, pending) === 'Timer'
           ? Effect.die(`the work under '${Machine.shownKey(pending.key)}' is a timer: it fires`)
-          : complete(pending, message))
+          : complete(pending, { _tag: 'Complete', key: pending.key, incarnation: pending.incarnation, message }))
 
     const fire = (pending: Pending) =>
       Effect.flatMap(machine, (held): Effect.Effect<'Delivered' | 'Dropped'> => {
@@ -568,38 +557,20 @@ const makeWorld = (sql: SqlClient.SqlClient, scope: Scope.Scope, at: DateTime.Ut
     const run = (pending: Pending, options?: Readonly<{ crash: true }>) =>
       Effect.gen(function*() {
         const { key, incarnation } = pending
-        const prepared = yield* act(Effect.flatMap(machine, (held) => {
+        const started = yield* act(Effect.flatMap(machine, (held) => {
           if (kindOf(held, pending) !== 'Operation') {
             return invariant(`no operation is running under '${Machine.shownKey(key)}' in incarnation ${incarnation}`)
           }
           const operation = held.stored.keys[Machine.keyText(key)]?.work as T['operation']
-          // The work was admitted when it was stored, so the program has a runner for it.
-          const runner = runnerOf(program(), operation)!
           const idempotencyKey = Machine.idempotencyKeyOf(held, key, incarnation)
-          return Effect.succeed({ operation, runner, idempotencyKey })
+          return Effect.succeed({ key, incarnation, operation, idempotencyKey })
         }))
-        const { operation, runner, idempotencyKey } = prepared
-        const running = runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'
-          ? runner.run(operation, idempotencyKey)
-          : runner.run(operation)
-        const entities = timedEntities(process.entities(address, key, incarnation, runner.delivery === 'Droppable'))
         // The runner runs outside the lock, so its sends step their receivers one transaction at a time.
-        const exit = yield* Effect.exit(Effect.provideService(running, Entities, entities))
-        return yield* act(Effect.suspend((): Effect.Effect<'Delivered' | 'Dropped' | void> => {
-          if (Exit.isSuccess(exit)) return options?.crash === true ? restart : complete(pending, exit.value)
-          // A receiver with no reply yet fails the run, which the runtime would send again: no step records it.
-          const squashed = Cause.squash(exit.cause)
-          if (squashed instanceof Unanswered) return Effect.failCause(exit.cause)
-          // The rehearsal interrupts no run, so a run that ends interrupted dies, as in the runtime.
-          const cause = Cause.hasInterruptsOnly(exit.cause)
-            ? new Error(`the operation under '${Machine.shownKey(key)}' ended interrupted, and neither completed nor died`)
-            : squashed
-          const event = { _tag: 'Die', key, incarnation, cause } as const
-          return Effect.andThen(
-            process.step(d(), id, (tx) => applied(tx, event)),
-            Effect.sync(() => process.release(address, key, incarnation)),
-          )
-        }))
+        const sending = (droppable: boolean) => timedEntities(process.entities(address, key, incarnation, droppable))
+        const exit = yield* Effect.exit(ended(program(), started, sending))
+        // A run that died of `Unanswered` fails here, and no step records it: the runtime would send again.
+        return yield* act(Effect.flatMap(exit, (event): Effect.Effect<'Delivered' | 'Dropped' | void> =>
+          options?.crash === true && event._tag === 'Complete' ? restart : complete(pending, event)))
       })
 
     /**

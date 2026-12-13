@@ -480,6 +480,8 @@ migrations, which `migrationViolations` checks against their recorded cases; and
 
 **`rehearse`** runs a scenario on the runtime's own step, over SQLite in memory through `@effect/sql-sqlite-node`, an
 optional peer that only `./testing` imports. It stores and answers what the runtime does, through the migrations.
+It runs an operation, fires a timer and restarts the entities by the runtime's own functions, and chooses only when.
+It steps no machine and writes no storage itself, as a test of `src/form.test.ts` checks, so it is no second runtime.
 Nothing happens by itself: the test sends, answers an operation, fires a timer, advances time, restarts and deploys.
 Each act holds the world's lock, so acts from two fibers step one after the other.
 

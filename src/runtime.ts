@@ -230,7 +230,7 @@ export interface Runtime {
  */
 export interface Driver {
   /** A run a committed step stored, which the process holds as under way, with no fiber. */
-  readonly started: (entity: Address, started: Extract<Machine.Output<Types>, Readonly<{ _tag: 'Started' }>>) => void
+  readonly started: (entity: Address, started: Started<Types>) => void
   /** A committed step suspended the entity with `cause`. */
   readonly suspended: (entity: Address, cause: unknown) => void
   /** The deployment of a program that a run sends to and the process does not run, or a defect. */
@@ -485,46 +485,60 @@ const inEntity = <T extends Types, A>(
     }))
   })
 
+type Started<T extends Types> = Extract<Machine.Output<T>, Readonly<{ _tag: 'Started' }>>
+
 /**
- * The fiber of one run of an operation. It runs the operation with the program's services, and then steps its
- * completion or its death in a transaction of the entity. A run the runtime interrupts, as its step dropped it or as
- * the process stops, records nothing, since its fiber ends before that transaction. A run that ends interrupted by
- * itself dies, since it neither completed nor died, and a run left stored with no fiber would be restarted as after a
- * crash.
+ * One run of the operation `started`, and the event the run ends with: `Complete` with its message, or `Die` with its
+ * cause. The runner is given the idempotency key its delivery asks for, and `entities` of its delivery to send with.
+ * A run that ends interrupted by itself dies, since it neither completed nor died, and a run left stored with no
+ * fiber would be restarted as after a crash. A run of a driven process that dies of `Unanswered` gives no event, and
+ * dies of it. A launched process and a rehearsal both run an operation by this function, and only step its event.
+ */
+export const ended = <T extends Types>(
+  program: Program<T>,
+  started: Omit<Started<T>, '_tag'>,
+  entities: (droppable: boolean) => Entities['Service'],
+): Effect.Effect<Machine.Event<T>, never, Exclude<T['services'], Entities>> => {
+  const { key, incarnation, operation } = started
+  const runner = runnerOf(program, operation)
+  if (runner === undefined) return Effect.die(new Error(`no runner for the operation under '${Machine.shownKey(key)}'`))
+  const ran = runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'
+    ? runner.run(operation, started.idempotencyKey)
+    : runner.run(operation)
+  const sent = Effect.provideService(ran, Entities, entities(runner.delivery === 'Droppable'))
+  return Effect.flatMap(Effect.exit(sent), (exit): Effect.Effect<Machine.Event<T>> => {
+    if (Exit.isSuccess(exit)) return Effect.succeed({ _tag: 'Complete', key, incarnation, message: exit.value })
+    const squashed = Cause.squash(exit.cause)
+    if (squashed instanceof Unanswered) return Effect.failCause(exit.cause)
+    // An interruption from outside ends this fiber before it gets here, since Effect skips the handler of
+    // `Effect.exit` in a fiber that is interrupted and interruptible. So an interruption here is the operation's own.
+    const cause = Cause.hasInterruptsOnly(exit.cause)
+      ? new Error(`the operation under '${Machine.shownKey(key)}' ended interrupted, and neither completed nor died`)
+      : squashed
+    return Effect.succeed({ _tag: 'Die', key, incarnation, cause })
+  })
+}
+
+/**
+ * The fiber of one run of an operation. It runs the operation with the program's services, and then steps the event
+ * the run ended with in a transaction of the entity. A run the runtime interrupts, as its step dropped it or as the
+ * process stops, records nothing, since its fiber ends before that transaction.
  */
 const operating = <T extends Types>(
   p: Process,
   d: Deployment<T>,
   id: string,
-  started: Extract<Machine.Output<T>, Readonly<{ _tag: 'Started' }>>,
+  started: Started<T>,
 ): Effect.Effect<void> => {
   const entity: Address = { name: d.program.name, id }
-  const { key, incarnation, operation } = started
-  const runner = runnerOf(d.program, operation)
-  if (runner === undefined) return Effect.die(new Error(`no runner for the operation under '${Machine.shownKey(key)}'`))
-  const ran = runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'
-    ? runner.run(operation, started.idempotencyKey)
-    : runner.run(operation)
-  const sending = entitiesOf(p, entity, key, incarnation, runner.delivery === 'Droppable')
-  const run = under(key, incarnation)
+  const { key, incarnation } = started
   const recorded = Effect.flatMap(
-    Effect.exit(Effect.provideService(ran, Entities, sending)),
-    (exit): Effect.Effect<unknown> => {
-      if (Exit.isSuccess(exit)) {
-        const completed = { _tag: 'Complete', key, incarnation, message: exit.value } as const
-        return persisting(p, inEntity(p, d, id, (tx) => tx.apply(completed)))
-      }
-      // An interruption from outside ends this fiber before it gets here, since Effect skips the handler of
-      // `Effect.exit` in a fiber that is interrupted and interruptible. So an interruption here is the operation's own.
-      const cause = Cause.hasInterruptsOnly(exit.cause)
-        ? new Error(`the operation under '${Machine.shownKey(key)}' ended interrupted, and neither completed nor died`)
-        : Cause.squash(exit.cause)
-      return persisting(p, inEntity(p, d, id, (tx) => tx.apply({ _tag: 'Die', key, incarnation, cause })))
-    },
+    ended(d.program, started, (droppable) => entitiesOf(p, entity, key, incarnation, droppable)),
+    (event) => persisting(p, inEntity(p, d, id, (tx) => tx.apply(event))),
   )
   return d.provide(Effect.asVoid(recorded) as Effect.Effect<void, never, T['services']>).pipe(
     Effect.ensuring(Effect.sync(() => {
-      release(p, addressOf(entity), run)
+      release(p, addressOf(entity), under(key, incarnation))
       tell(p, 'changed')
     })),
   )
@@ -796,6 +810,28 @@ const entitiesOf = (p: Process, entity: Address, key: Key, incarnation: number, 
 }
 
 /**
+ * Fires the next timer of the entity `id` due by the transaction's time, in a transaction of the entity, and gives
+ * the timer it fired, or undefined for none. The timers are read inside the transaction, so a timer a step dropped
+ * since the storage read it as due fires nothing. The waker and a rehearsal both fire a timer by this function.
+ */
+const firing = <T extends Types>(p: Process, d: Deployment<T>, id: string): Effect.Effect<Machine.Due | undefined> =>
+  inEntity(p, d, id, (tx) =>
+    Effect.gen(function*() {
+      const next = tx.machine === null ? undefined : Machine.nextTimer(tx.machine, tx.now)
+      if (next !== undefined) yield* tx.apply({ _tag: 'Fire', key: next.key, incarnation: next.incarnation })
+      return next
+    }))
+
+/**
+ * Steps each entity of a program whose state holds an operation, which runs again the operations a crash
+ * interrupted: what a deploy does once its program is deployed, and a rehearsal's restart. The restarts are the
+ * runtime's own transactions, tried again while they fail in the database.
+ */
+const restarting = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<void> =>
+  Effect.flatMap(persisting(p, d.storage.interrupted), (ids) =>
+    Effect.forEach(ids, (id) => persisting(p, inEntity(p, d, id, () => Effect.void)), { discard: true }))
+
+/**
  * Fires the stored timers of a program's entities: the one fiber of a deployment that waits on time. It reads the
  * entities with a timer due, fires each timer in a transaction of its entity, and sleeps until the earliest time
  * stored, or until a step arms a timer before that time.
@@ -819,18 +855,9 @@ const waking = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<ne
     let fired = 0
     for (const id of due.ready) {
       // A fire that fails in the database fires nothing, and its timer is read again as one due and not fired.
-      const fire = Effect.catchCauseIf(
-        inEntity(p, d, id, (tx) =>
-          Effect.gen(function*() {
-            const next = tx.machine === null ? undefined : Machine.nextTimer(tx.machine, tx.now)
-            if (next === undefined) return false
-            yield* tx.apply({ _tag: 'Fire', key: next.key, incarnation: next.incarnation })
-            return true
-          })),
-        failedInDatabase,
-        (cause) => Effect.as(retried(cause), false),
-      )
-      while (yield* fire) fired++
+      const fire = Effect.catchCauseIf(firing(p, d, id), failedInDatabase, (cause) =>
+        Effect.as(retried(cause), undefined))
+      while ((yield* fire) !== undefined) fired++
     }
     tell(p, 'changed')
     if (fired > 0) return
@@ -1042,6 +1069,10 @@ export const drive = (sql: SqlClient.SqlClient, scope: Scope.Scope, driver: Driv
     /** One transaction of the entity `id`, as every event of the runtime runs. */
     step: <T extends Types, A>(d: Deployment<T>, id: string, body: (tx: Transaction<T>) => Effect.Effect<A>) =>
       inEntity(p, d, id, body),
+    /** Fires the entity's next timer due by the time, as the waker does, and gives it, or undefined for none. */
+    fire: <T extends Types>(d: Deployment<T>, id: string) => firing(p, d, id),
+    /** Steps the entities whose state holds an operation, as a deploy does. */
+    restart: <T extends Types>(d: Deployment<T>) => restarting(p, d),
     send: <T extends Types>(
       d: Deployment<T>,
       id: string,
@@ -1106,10 +1137,7 @@ export const launch = (options: Options = {}): Effect.Effect<Runtime, never, Sql
         yield* apart(p, looking(p, d))
         if (sweep !== 'none') yield* apart(p, sweeping(d, sweep.millis))
         // An operation a crash interrupted has no fiber in this process, so a transaction of its entity restarts it.
-        // The restarts are the runtime's own transactions, tried again while they fail in the database.
-        for (const id of yield* persisting(p, d.storage.interrupted)) {
-          yield* persisting(p, inEntity(p, d, id, () => Effect.void))
-        }
+        yield* restarting(p, d)
         return handleOf(p, d)
       })
 

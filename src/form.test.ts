@@ -202,6 +202,14 @@ export const entitiesDeleted = (text: string): ReadonlyArray<string> =>
     `${lineOf(text, match.index)}: ${match[0].replace(/\s+/gu, ' ')}`
   )
 
+/**
+ * The lines of `text` that step the machine or write a storage, outside comments and strings. A rehearsal calls the
+ * runtime's functions for these, as effect-tea's lint keeps its testing tools from its core's transitions.
+ */
+export const stepsOwn = (text: string): ReadonlyArray<string> =>
+  [...codeOf(text).matchAll(/\bMachine\.(?:step|start)\b|\bstorage\.(?:lock|write|keepAnswer|indexed|reindex|expire)\b/gu)]
+    .map((match) => `${lineOf(text, match.index)}: ${match[0]}`)
+
 /** The raises and lowerings of a count in `text` that no `Effect.acquireUseRelease` pairs and none says why. */
 export const countsSplit = (text: string): ReadonlyArray<string> => {
   const code = codeOf(text)
@@ -338,6 +346,11 @@ describe('the form of src', () => {
   test('no statement of src deletes the row of an entity', () => {
     expect(modules).toContain('storage/entities.ts')
     expect(each(entitiesDeleted)).toEqual([])
+  })
+
+  // A rehearsal that stepped the machine itself would be a second runtime, which the tests of the runtime miss.
+  test('src/rehearse.ts steps no machine and writes no storage, and leaves both to the runtime', () => {
+    expect(stepsOwn(readFileSync(join(import.meta.dir, 'rehearse.ts'), 'utf8'))).toEqual([])
   })
 
   // `index.program.ts` is the entry a browser imports a program's module through.
@@ -881,6 +894,17 @@ describe('the check of the form', () => {
       'yield* sql`DELETE FROM effecttea_entities_old`',
     ].join('\n')
     expect(entitiesDeleted(text)).toEqual(['2: delete from effecttea_entities', '4: TRUNCATE TABLE effecttea_entities'])
+  })
+
+  test('a step of the machine and a write of a storage are found, and a read or a comment passes', () => {
+    const text = [
+      'const moved = Machine.step(program, machine, event)',
+      '// Machine.start is the runtime\'s, and d.storage.write too.',
+      'yield* d().storage.write(id, written, at)',
+      'yield* d.storage.due(now)',
+      "const said = 'Machine.start'",
+    ].join('\n')
+    expect(stepsOwn(text)).toEqual(['1: Machine.step', '3: storage.write'])
   })
 
   test('a count paired by one acquireUseRelease, one that says why, and a name only raised pass', () => {
