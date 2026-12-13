@@ -404,9 +404,9 @@ promises of the documents. The rest is not decided, and is listed here.
   - whether its state can hold the fact, as a status the projection shows or an operation that reports it.
 - **The tests on Node.** effect-tea runs its tests on Node too, through a shim of `bun:test`, since browsers run V8.
   This repository tests on Bun alone. `./testing` imports `@effect/sql-sqlite-node`, an optional peer dependency, and
-  step 11 of the [roadmap](roadmap.md) runs a rehearsal on Node in a project outside Bun. It would be decided by:
+  the release, parked in the [roadmap](roadmap.md), runs a rehearsal on Node in a project outside Bun. It would be decided by:
   - whether a deployment runs the runtime on Node, or a browser loads more than a module of schemas;
-  - whether the run of step 11 is a job of the CI, or the tests of `src/` run on Node too.
+  - whether the release's run on Node is a job of the CI, or the tests of `src/` run on Node too.
 - **Three slow tests of timers.** On the maintainer's Windows machine, `fires a timer whose time passes while the
   waker reads what is due` of `src/runtime.test.ts`, `changes nothing a test reads of the entities` of
   `src/rehearse.test.ts`, and `a subscription is charged at its creation, and again when its stored renewal comes

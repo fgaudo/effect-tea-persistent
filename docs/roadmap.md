@@ -13,40 +13,33 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-11. **The release, experimental.** (Opus 5.5 · medium) It depends on ten open bugs at most. It decides what `exports`
-    names, writes the metadata of `package.json`, and packs the package into a project outside Bun that runs and
-    typechecks it. It publishes nothing, since a release is the owner's.
-    - No spike sees the runtime on a full volume since the consumers went. A spike of it is owed before the release.
-      Since Effect 4.2.0, a statement in a transaction that SQLite has ended, as a full volume can end one, fails with
-      a `SqlError` instead of running outside the transaction (`transactionEnded` in `effect/sql/SqlClient.ts`). The
-      spike sees that error in the runtime's step.
-    - `./testing` imports `@effect/sql-sqlite-node`, an optional peer dependency on `node:sqlite`. The project outside
-      Bun runs a rehearsal on Node too, at a version that has `node:sqlite` without a flag.
-    - The job `release-postgres` of `ci.yml` runs every case of `test:postgres` on a server, by hand. No run of it
-      was seen before the owner's push, so the release reads its first run.
-    - The release declares `effect` as a peer at `~4.2.1`, the patch releases of the minor the tests ran on. The
-      owner chose it on 2026-12-13, over a caret, since `src/` imports `effect/sql` and `effect/encoding`, which
-      Effect marks `@stability unstable`. `package.json` names `effect` among the dependencies of development alone
-      today. The optional peer `@effect/sql-sqlite-node` takes the same range, since the two move together.
+21. **A full volume.** (Opus 5.5 · medium) It depends on ten open bugs at most. No spike sees the runtime on a full
+    volume since the consumers went. A step is one transaction, and a full volume can make SQLite end the transaction
+    in the middle of the step. Since Effect 4.2.0 a statement in a transaction that SQLite has ended fails with a
+    `SqlError` instead of running outside the transaction (`transactionEnded` in `effect/sql/SqlClient.ts`). It is done
+    when a spike fills a volume under a runtime, sees that error in the runtime's step, and sees that the step wrote
+    none of its rows.
+22. **Several machines, on Effect Cluster and PostgreSQL.** (Fable 5.2 · high) It depends on step 21, and it is why
+    Cluster was asked for. Before it begins, it reads the first run of the job `release-postgres` of `ci.yml`, which
+    runs every case of `test:postgres` on a server and which only the owner starts. Where no run is there, its report
+    says so. Cluster assigns the shards, and a shard's runner runs the operations of the shard's entities
+    and fires their timers. The step's own transaction is the fence, so the step waits for no change of Cluster. Nothing
+    of the library's is persisted in Cluster, and no statement of the library reads Cluster's tables. The step decides
+    three things: how an operation that acts at most once is claimed, which version of a program steps a row during a
+    rolling deploy, and whether a request is routed to the shard's runner or stepped where it arrives. A planned stop
+    comes back with it. It begins from [`cluster.md`](cluster.md), and from how the runtime learned its shards before the
+    restart, at the tag `pre-restart`: a singleton per shard, whose start is a shard gained and whose finalizer a shard
+    lost. It is done when two runners on two
+    connections of the CI's server pass the histories of step 3, with a runner killed and a shard moved during them. A
+    reading that waits learns of another runtime's step by a look at an interval, `looking` of `src/runtime.ts`. On
+    several machines most steps are another runner's, so the step decides whether a `LISTEN` of PostgreSQL ends the
+    waits in place of the look. Of the review's six rules the runtime of one machine keeps the first, the third for a
+    request, and the fourth. It breaks the second where the storage does, and in no place of its own. `design.md` leaves
+    it to the launcher that one version of a program runs on a database at a time, under What is left to you. A rolling
+    deploy breaks that rule, so this step lifts it or keeps it, with the question of `open-questions.md` under Running.
 
 ## Later
 
-- **Several machines, on Effect Cluster and PostgreSQL.** (Fable 5.2 · high) It depends on the release, and it is why
-  Cluster was asked for. Cluster assigns the shards, and a shard's runner runs the operations of the shard's entities
-  and fires their timers. The step's own transaction is the fence, so the step waits for no change of Cluster. Nothing
-  of the library's is persisted in Cluster, and no statement of the library reads Cluster's tables. The step decides
-  three things: how an operation that acts at most once is claimed, which version of a program steps a row during a
-  rolling deploy, and whether a request is routed to the shard's runner or stepped where it arrives. A planned stop
-  comes back with it. It begins from [`cluster.md`](cluster.md), and from how the runtime learned its shards before the
-  restart, at the tag `pre-restart`: a singleton per shard, whose start is a shard gained and whose finalizer a shard
-  lost. It is done when two runners on two
-  connections of the CI's server pass the histories of step 3, with a runner killed and a shard moved during them. A
-  reading that waits learns of another runtime's step by a look at an interval, `looking` of `src/runtime.ts`. On
-  several machines most steps are another runner's, so the step decides whether a `LISTEN` of PostgreSQL ends the
-  waits in place of the look. Of the review's six rules the runtime of one machine keeps the first, the third for a
-  request, and the fourth. It breaks the second where the storage does, and in no place of its own. `design.md` leaves
-  it to the launcher that one version of a program runs on a database at a time, under What is left to you. A rolling
-  deploy breaks that rule, so this step lifts it or keeps it, with the question of `open-questions.md` under Running.
 - **Several databases.** It is not planned, and no step builds it until an application needs it. It stays possible
   while a step's transaction writes its own entity's rows alone, the second rule of the review's section Where it
   must be able to go.
@@ -61,4 +54,11 @@ once what it waits for holds.
 - **`count`, `sum` and `countBy`.** They wait for a question an application cannot ask of the table of projections.
 - **Renames.** They wait for a user that renames a program.
 - **The planned stop.** It comes back with several machines.
+- **The release.** The owner chose on 2026-12-14 to release nothing while `src/` imports `effect/sql` and
+  `effect/encoding`, which Effect marks `@stability unstable`. A minor of Effect may change them, so no user could
+  count on the library. The release comes back as a step once Effect marks both stable. That step decides what
+  `exports` names, writes the metadata of `package.json`, and packs the package into a project outside Bun that runs
+  and typechecks it. The project runs a rehearsal on Node too, at a version that has `node:sqlite` without a flag,
+  since `./testing` imports the optional peer `@effect/sql-sqlite-node`. The owner chose on 2026-12-13 to declare
+  `effect` as a peer at `~4.2.1`, over a caret, for the same unstable modules, so the range is read again then.
 - **The spans and the metrics.** They wait for the release.
