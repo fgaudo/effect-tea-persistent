@@ -144,7 +144,7 @@ export const readBack = <A>(codec: Schema.Codec<A, Json>, value: A, what: string
 export type Migration = Readonly<{
   /** Reads a stored state. */
   state?: (json: Json) => Json
-  /** Reads an internal message waiting in the mailbox of a suspended entity. */
+  /** Reads a stored internal message: a timer's, and one waiting in the mailbox of a suspended entity. */
   internal?: (json: Json) => Json
   /** Reads an operation stored as work under way. */
   operation?: (json: Json) => Json
