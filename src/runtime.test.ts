@@ -6,6 +6,7 @@
  */
 import { expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
 import * as DateTime from 'effect/DateTime'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
@@ -20,8 +21,10 @@ import {
   type Address,
   defect as dies,
   Id,
+  InvariantDefect,
   isTimer,
   noWork,
+  operation,
   program,
   type Program,
   reject,
@@ -911,18 +914,22 @@ test('of two resumptions of one entity at once, one resumes it and the other fin
     yield* fixed.die
   })))
 
+// The clock is the test's, so that the timer under `t` rings at no time of a slow host, which would arm it anew.
 test('inspect gives the work under way the oldest first', () =>
-  run(Effect.gen(function*() {
-    const { handle, die } = yield* processOn
-    const keep = 'forever' as const
-    yield* handle.create('e', { requestId: 'creation' })
-    yield* handle.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't', keep })
-    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'd' }, { requestId: 'd', keep })
-    yield* quiet
-    const work = (yield* handle.inspect('e'))?.work ?? []
-    expect(work.map(({ key }) => key.name)).toEqual(['b', 't', 'd'])
-    yield* die
-  })))
+  run(Effect.provide(
+    Effect.gen(function*() {
+      const { handle, die } = yield* processOn
+      const keep = 'forever' as const
+      yield* handle.create('e', { requestId: 'creation' })
+      yield* handle.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't', keep })
+      yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'd' }, { requestId: 'd', keep })
+      yield* quiet
+      const work = (yield* handle.inspect('e'))?.work ?? []
+      expect(work.map(({ key }) => key.name)).toEqual(['b', 't', 'd'])
+      yield* die
+    }),
+    TestClock.layer(),
+  )))
 
 // The second process runs a version whose state is read through a migration, and whose work under `t` is an
 // operation where the first's is a timer. An activation there would start the operation, and a step does.
@@ -1014,6 +1021,233 @@ test('settled ends while a timer is armed for later and no operation runs', () =
       yield* quiet
       expect(settling.pollUnsafe()).toBeDefined()
       expect((yield* handle.inspect('e'))?.work.map(({ key, work }) => [key.name, isTimer(work) ? 'Timer' : work._tag])).toEqual([['t', 'Timer']])
+      yield* die
+    }),
+    TestClock.layer(),
+  )))
+
+const Twice = Schema.Literals(['a', 'b'])
+
+/**
+ * Two operations that act at most once, under `a` and `b`, which wait for ever. The state records the time of each
+ * step that handles an unknown, which ends the operation's work. Where `breaks`, the unknown of `b` is a defect.
+ */
+const twice = (breaks: boolean) => program({
+  state: Schema.Struct({ left: Schema.Array(Twice), at: Schema.Array(Schema.Number) }),
+  flags: Schema.Null,
+  inbound: Schema.TaggedStruct('Ping', {}),
+  internal: Schema.TaggedStruct('Unknown', { key: Twice }),
+  operation: Schema.TaggedStruct('Run', { key: Twice }),
+  projection: Schema.Array(Schema.Number),
+})({
+  name: 'Twice',
+  keys: ['a', 'b'],
+  init: () => ({ left: ['a', 'b'], at: [] }),
+  update: (message, { at }) => (state) =>
+    message._tag === 'Ping'
+      ? reject
+      : breaks && message.key === 'b'
+      ? dies('b')
+      : { left: state.left.filter((key) => key !== message.key), at: [...state.at, DateTime.toEpochMillis(at)] },
+  work: (state) => Object.fromEntries(state.left.map((key) => [key, { _tag: 'Run', key } as const])),
+  operations: { Run: operation.atMostOnce(() => Effect.never, ({ key }) => ({ _tag: 'Unknown', key }) as const) },
+  project: (state) => state.at,
+})
+
+/**
+ * The deploy of `twice(breaks)` on a clock that moves one millisecond at each reading, after a process that created
+ * the entity `e` died. The deploy finds both operations with no fiber, and records and handles both unknowns in one
+ * transaction. It gives the times the state recorded, and the time of the suspension, or null for none.
+ */
+const restartedOnAMovingClock = (breaks: boolean) =>
+  Effect.gen(function*() {
+    const one = yield* processWith(twice(breaks))
+    yield* one.handle.create('e', { requestId: 'c' })
+    yield* quiet
+    yield* one.die
+    let millis = 1_000
+    const tick = () => millis++
+    const real = yield* Clock.Clock
+    const moving: Clock.Clock = {
+      currentTimeMillisUnsafe: tick,
+      currentTimeMillis: Effect.sync(tick),
+      currentTimeNanosUnsafe: () => BigInt(tick()) * 1_000_000n,
+      currentTimeNanos: Effect.sync(() => BigInt(tick()) * 1_000_000n),
+      monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(),
+      monotonicTimeNanos: real.monotonicTimeNanos,
+      sleep: (duration) => real.sleep(duration),
+    }
+    const two = yield* Effect.provideService(processWith(twice(breaks)), Clock.Clock, moving)
+    const at = (yield* two.handle.read('e'))?.projection ?? []
+    const since = (yield* two.handle.suspended)[0]?.since
+    yield* two.die
+    return { at, since: since === undefined ? null : DateTime.toEpochMillis(since) }
+  })
+
+// The time is read once, after the lock. A transaction that read it again for each message of the mailbox, or for
+// what it writes, would give two times to one transaction, which no clock of the tests shows unless it moves.
+test('every message a transaction handles is given the time the transaction read', () =>
+  run(Effect.gen(function*() {
+    const { at, since } = yield* restartedOnAMovingClock(false)
+    expect(at.length).toBe(2)
+    expect(at[0]).toBe(at[1])
+    expect(since).toBeNull()
+  })))
+
+test('a transaction that suspends its entity stores the time the transaction read as the time of the suspension', () =>
+  run(Effect.gen(function*() {
+    const { at, since } = yield* restartedOnAMovingClock(true)
+    expect(at.length).toBe(1)
+    expect(since).toBe(at[0]!)
+  })))
+
+// On PostgreSQL a transaction waits for the lock of its entity while another transaction holds it, and SQLite holds
+// one transaction at a time. The time is read once the lock is held, so the step is at the time the transaction holds
+// the entity. The test moves the clock while the lock is taken, as a wait for it would.
+test('a step is at the time its transaction holds the lock of its entity, after the wait for it', () =>
+  onEach(['pg'], (dialect) =>
+    Effect.runPromise(Effect.gen(function*() {
+      const armed = { now: false }
+      const waiting: Statement.Transformer = (statement) =>
+        Effect.suspend(() => {
+          if (!armed.now || !statement.compile()[0].includes('pg_advisory_xact_lock')) return Effect.succeed(statement)
+          armed.now = false
+          return Effect.as(TestClock.adjust(10), statement)
+        })
+      const { handle, die } = yield* processWith(toy(first, () => Effect.never))
+      yield* handle.create('e', { requestId: 'creation' })
+      armed.now = true
+      yield* handle.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't', keep: 'forever' })
+        .pipe(Effect.provideService(Statement.CurrentTransformer, waiting))
+      expect(armed.now).toBe(false)
+      // The timer under `t` is due 10 milliseconds after the step that armed it.
+      expect((yield* handle.read('e'))?.projection.due).toBe(20)
+      yield* die
+    }).pipe(Effect.provide([clientOf(dialect), TestClock.layer()]), quietly))))
+
+/** An alarm that rings at the time a caller sets, in milliseconds. */
+const alarm = program({
+  state: Schema.Struct({ at: Schema.NullOr(Schema.Int), rang: Schema.Boolean }),
+  flags: Schema.Null,
+  inbound: Schema.TaggedStruct('Set', { at: Schema.Int }),
+  internal: Schema.TaggedStruct('Rang', {}),
+  projection: Schema.Boolean,
+})({
+  name: 'Alarm',
+  keys: ['bell'],
+  init: () => ({ at: null, rang: false }),
+  update: (message) => (state) => message._tag === 'Set' ? { ...state, at: message.at } : { ...state, rang: true },
+  work: (state) =>
+    state.at === null || state.rang ? noWork : { bell: timer(DateTime.makeUnsafe(state.at), { _tag: 'Rang' }) },
+  project: (state) => state.rang,
+})
+
+// The waker sleeps until the earliest time stored, and a step that arms a timer before that time pokes it.
+test('a timer armed before the time the waker sleeps until rings at its own time', () =>
+  run(Effect.provide(
+    Effect.gen(function*() {
+      const { handle, die } = yield* processWith(alarm)
+      const keep = 'forever' as const
+      for (const [id, at] of [['late', 1_000], ['early', 10]] as const) {
+        yield* handle.create(id, { requestId: 'c' })
+        yield* handle.send(id, { _tag: 'Set', at }, { requestId: 's', keep })
+        yield* quiet
+      }
+      yield* TestClock.adjust(10)
+      yield* quiet
+      expect([(yield* handle.read('early'))?.projection, (yield* handle.read('late'))?.projection]).toEqual([true, false])
+      yield* die
+    }),
+    TestClock.layer(),
+  )))
+
+test('flags that do not encode are the caller’s defect, at an entity that exists too', () =>
+  run(Effect.gen(function*() {
+    const { handle, die } = yield* processWith(tally(1))
+    expect(yield* handle.create('a', { requestId: 'c', flags: { count: 1 } })).toEqual({ _tag: 'Created' })
+    const exit = yield* Effect.exit(handle.create('a', { requestId: 'd', flags: { count: 1.5 } }))
+    expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause)).toBe(true)
+    yield* die
+  })))
+
+test('a deploy of a program the check refuses is the launcher’s defect, and deploys nothing', () =>
+  run(Effect.gen(function*() {
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
+    const exit = yield* Effect.exit(Effect.provideService(runtime.deploy({ ...ledger, name: '' }), Scope.Scope, scope))
+    const died = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
+    expect(died instanceof InvariantDefect ? died.reason : died).toBe("the program '' has an empty name")
+    yield* Scope.close(scope, Exit.void)
+  })))
+
+// A transaction claims the runs it stores before its commit, so a commit that fails gives them back.
+test('a transaction that fails before its commit leaves no run claimed, and settled ends', () =>
+  run(Effect.gen(function*() {
+    const armed = { now: true }
+    const scope = yield* Scope.make()
+    const probe = (point: Point) =>
+      Effect.suspend(() => {
+        if (point !== 'BeforeCommit' || !armed.now) return Effect.void
+        armed.now = false
+        return Effect.die(failure)
+      })
+    const runtime = yield* Effect.provideService(launch({ probe }), Scope.Scope, scope)
+    const handle = yield* Effect.provideService(runtime.deploy(toy(first, () => Effect.never)), Scope.Scope, scope)
+    // The creation stores the run under `b`, and its commit fails.
+    expect(Exit.isFailure(yield* Effect.exit(handle.create('e', { requestId: 'creation' })))).toBe(true)
+    expect(yield* handle.read('e')).toBeNull()
+    const settling = yield* Effect.forkChild(runtime.settled)
+    yield* quiet
+    expect(settling.pollUnsafe()).toBeDefined()
+    yield* Scope.close(scope, Exit.void)
+  })))
+
+test('a droppable operation a step drops is interrupted', () =>
+  run(Effect.gen(function*() {
+    let interrupted = 0
+    const runner: Runner = (run) =>
+      run.key === 'd' ? Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++)) : Effect.never
+    const { handle, die } = yield* processWith(toy(first, runner))
+    const keep = 'forever' as const
+    yield* handle.create('e', { requestId: 'creation' })
+    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start', keep })
+    yield* quiet
+    expect(interrupted).toBe(0)
+    yield* handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop', keep })
+    yield* quiet
+    expect(interrupted).toBe(1)
+    yield* die
+  })))
+
+/** Two timers, one due at 10 milliseconds and one an hour later, each of which records its ring. */
+const chime = program({
+  state: Schema.Struct({ rang: Schema.Array(Schema.String) }),
+  flags: Schema.Null,
+  inbound: Schema.TaggedStruct('Ping', {}),
+  internal: Schema.TaggedStruct('Rang', { key: Schema.String }),
+  projection: Schema.Array(Schema.String),
+})({
+  name: 'Chime',
+  keys: ['soon', 'late'],
+  init: () => ({ rang: [] }),
+  update: (message) => (state) => message._tag === 'Ping' ? reject : { rang: [...state.rang, message.key] },
+  work: (state) =>
+    Object.fromEntries(([['soon', 10], ['late', 3_600_010]] as const).filter(([key]) => !state.rang.includes(key)).map((
+      [key, at],
+    ) => [key, timer(DateTime.makeUnsafe(at), { _tag: 'Rang', key })])),
+  project: (state) => state.rang,
+})
+
+// The waker fires an entity's timers one transaction at a time, each due by that transaction's time.
+test('a timer due later than the time of the transaction that fires its entity is not fired', () =>
+  run(Effect.provide(
+    Effect.gen(function*() {
+      const { handle, die } = yield* processWith(chime)
+      yield* handle.create('c', { requestId: 'c' })
+      yield* quiet
+      yield* TestClock.adjust(10)
+      yield* quiet
+      expect((yield* handle.read('c'))?.projection).toEqual(['soon'])
       yield* die
     }),
     TestClock.layer(),

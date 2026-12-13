@@ -11,7 +11,7 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 - The agent that fixes a bug chooses its fix by the values of [`AGENTS.md`](../AGENTS.md), and says the choice in a
   line of the commit.
 - A bug fixed leaves this file in the commit of its fix. A bug whose piece of the library goes leaves with it.
-- A bug found is added at the end, under the next number. The next number is 127.
+- A bug found is added at the end, under the next number. The next number is 128.
 
 ## The list
 
@@ -30,3 +30,10 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
   timer of a row of a version the program does not have stops no other timer of the program` of
   `src/runtime.versions.test.ts` holds it. A fix that catches the defect in `waking` would read the row again every
   `retry` for ever, so the fix decides first how the waker passes over such a row.
+- **127. A run of `src/runtime.test.ts` hung past five minutes once, under the load of eleven other runs.** On
+  2026-12-13 `bun run mutations --discover` ran each file of the tests in twelve copies at once, and the file hung
+  under a mutation that changes nothing it sees, though the same file under the same mutation passes alone in a
+  minute. Which test hung is not known, since a process killed loses what it printed into a pipe. The host decides
+  whether the hang comes, so no `test.failing` holds it. The fix finds the test, as by running the file under load
+  with `--timeout` and its output on a file, and makes it end whatever the host's speed, as the test of `inspect`
+  that waited on the real clock was made to by step 20.

@@ -1,0 +1,1312 @@
+/**
+ * One mutation for each check of `src/machine.ts`, and for each region, lock and fork of `src/runtime.ts`, that a rule
+ * of `docs/design.md` rests on, each with the tests that must fail under it. `scripts/mutate.ts` applies them one at a
+ * time.
+ */
+export type Mutation = Readonly<{
+  /** The check the mutation takes out, as what the code does without it. */
+  name: string
+  /** The file it changes, from the root of the repository. */
+  file: string
+  /** What it replaces, which the file must hold exactly once, and with what. */
+  from: string
+  to: string
+  /** The tests that must fail under it, by file and by name as `bun test` prints it. */
+  killedBy: ReadonlyArray<readonly [file: string, name: string]>
+}>
+
+const machine = 'src/machine.ts'
+const runtime = 'src/runtime.ts'
+
+export const mutations: ReadonlyArray<Mutation> = [
+  // The checks of a key.
+  {
+    name: 'a parameter of a key past keyedBytes is admitted',
+    file: machine,
+    from: 'if (!fits(JSON.stringify(encoded), keyedBytes)) {',
+    to: 'if (false) {',
+    killedBy: [
+      ['src/machine.test.ts', 'keys with a parameter > a parameter its schema refuses, two that encode alike, or no list under such a key is a defect'],
+    ],
+  },
+  {
+    name: 'keyOf takes a key the program does not declare',
+    file: machine,
+    from: "if (!Object.hasOwn(keys, name)) throw new Error(`the program '${program.name}' declares no key",
+    to: "if (false) throw new Error(`the program '${program.name}' declares no key",
+    killedBy: [
+      ['src/machine.test.ts', 'what a check of the machine refuses or keeps > keyOf refuses a key the program does not declare'],
+    ],
+  },
+  // The checks of a piece of work.
+  {
+    name: 'a timer due at no time is admitted',
+    file: machine,
+    from: 'if (!DateTime.isDateTime(work.at)) broken(',
+    to: 'if (false) broken(',
+    killedBy: [
+      ['src/machine.test.ts', 'what the program throws > a timer a cast lets through with no time, or a time that is no DateTime, is a defect'],
+    ],
+  },
+  {
+    name: 'a timer due between two milliseconds is admitted',
+    file: machine,
+    from: 'if (!Number.isInteger(DateTime.toEpochMillis(work.at))) {',
+    to: 'if (false) {',
+    killedBy: [
+      ['src/machine.test.ts', 'what the program throws > a timer due at no whole millisecond is a defect'],
+    ],
+  },
+  {
+    name: 'work with no tag is admitted',
+    file: machine,
+    from: "if (typeof tag !== 'string') broken(",
+    to: 'if (false) broken(',
+    killedBy: [
+      ['src/machine.test.ts', 'what the program throws > what a cast lets through as work that is none is a defect'],
+      ['src/machine.test.ts', 'keys with a parameter > a parameter its schema refuses, two that encode alike, or no list under such a key is a defect'],
+    ],
+  },
+  {
+    name: 'an operation with no runner is admitted',
+    file: machine,
+    from: 'if (runnerOf(program, work as T[\'operation\']) === undefined) {',
+    to: 'if (false) {',
+    killedBy: [
+      ['src/machine.test.ts', 'the runners a program gives > a first state that holds one stores nothing'],
+      ['src/machine.test.ts', 'the runners a program gives > a deploy with no runner for an operation under way leaves the entity as it was'],
+    ],
+  },
+  // The checks of the work a state holds.
+  {
+    name: 'work that gives no record is admitted',
+    file: machine,
+    from: "if (!isPlainRecord(work)) return broken('work gave no record')",
+    to: '',
+    killedBy: [
+      ['src/machine.test.ts', 'what the program throws > what a cast lets through as a record of work that is none is a defect'],
+    ],
+  },
+  {
+    name: 'work under a key the program does not declare is admitted',
+    file: machine,
+    from: "    if (!Object.hasOwn(keys, name)) {\n      broken(`the state holds work under '${name}'",
+    to: "    if (false) {\n      broken(`the state holds work under '${name}'",
+    killedBy: [
+      ['src/machine.test.ts', 'the keys a program declares > a first state that holds one stores nothing'],
+      ['src/machine.test.ts', 'the keys a program declares > a key it does not declare is a defect even where it holds no work'],
+    ],
+  },
+  {
+    name: 'a key whose work is undefined holds work',
+    file: machine,
+    from: '    if (returned === undefined) continue\n',
+    to: '',
+    killedBy: [
+      ['src/machine.test.ts', 'keys with a parameter > a parameter is compared by its JSON: one that encodes alike keeps its work'],
+      ['src/machine.test.ts', 'keys with a parameter > a name that reads as the JSON of a key with a parameter is a key of its own'],
+    ],
+  },
+  {
+    name: 'a key with a parameter is given no list',
+    file: machine,
+    from: 'if (!Array.isArray(returned)) broken(',
+    to: 'if (false) broken(',
+    killedBy: [
+      ['src/machine.test.ts', 'keys with a parameter > a parameter its schema refuses, two that encode alike, or no list under such a key is a defect'],
+    ],
+  },
+  {
+    name: 'an entry of a list is no pair',
+    file: machine,
+    from: 'if (!Array.isArray(entry) || entry.length !== 2) {',
+    to: 'if (false) {',
+    killedBy: [
+      ['src/machine.test.ts', 'keys with a parameter > a parameter its schema refuses, two that encode alike, or no list under such a key is a defect'],
+    ],
+  },
+  {
+    name: 'two pieces of work under parameters that encode alike are admitted',
+    file: machine,
+    from: 'if (Object.hasOwn(held, text)) broken(',
+    to: 'if (false) broken(',
+    killedBy: [
+      ['src/machine.test.ts', 'keys with a parameter > a parameter its schema refuses, two that encode alike, or no list under such a key is a defect'],
+    ],
+  },
+  // What a step checks before it is stored.
+  {
+    name: 'two values that encode alike in another order give other texts',
+    file: machine,
+    from: 'Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))',
+    to: 'value',
+    killedBy: [
+      ['src/machine.test.ts', 'what a check of the machine refuses or keeps > two pieces of work whose JSON holds the same fields in another order are the same work'],
+    ],
+  },
+  {
+    name: 'an index that is no scalar is admitted',
+    file: machine,
+    from: "if (value !== null && typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {",
+    to: 'if (false) {',
+    killedBy: [
+      ['src/machine.test.ts', 'what a runtime writes > a state whose projection or work does not encode to JSON is a defect, and is not stored'],
+    ],
+  },
+  {
+    name: 'an index that is a number JSON does not hold is admitted',
+    file: machine,
+    from: "if (typeof value === 'number' && !Number.isFinite(value)) {",
+    to: 'if (false) {',
+    killedBy: [
+      ['src/machine.test.ts', 'what a runtime writes > a state whose projection or work does not encode to JSON is a defect, and is not stored'],
+    ],
+  },
+  {
+    name: 'an index that is a string a database does not hold is admitted',
+    file: machine,
+    from: "if (typeof value === 'string' && !isText(value)) {",
+    to: 'if (false) {',
+    killedBy: [
+      ['src/machine.test.ts', 'what a runtime writes > a state whose projection or work does not encode to JSON is a defect, and is not stored'],
+      ['src/storage.test.ts', 'reindex passes over an entity whose new index PostgreSQL cannot hold, alike on both dialects'],
+    ],
+  },
+  {
+    name: 'a step does not check its projection',
+    file: machine,
+    from: '  shownOf(program, state)\n  encodeOnce',
+    to: '  encodeOnce',
+    killedBy: [
+      ['src/machine.test.ts', 'what a runtime writes > a state whose projection or work does not encode to JSON is a defect, and is not stored'],
+      ['src/machine.test.ts', 'the checks of a step > a deploy whose program dies on the stored state suspends the entity on the activation, as it was'],
+    ],
+  },
+  {
+    name: 'a step does not check that its state encodes',
+    file: machine,
+    from: "  encodeOnce(program.schemas.state, state, 'state')\n",
+    to: '',
+    killedBy: [
+      ['src/machine.test.ts', 'what a runtime writes > a state its own schema refuses is a defect, and is not stored'],
+    ],
+  },
+  {
+    name: 'a step does not check that its work encodes',
+    file: machine,
+    from: '  for (const { key, work: held } of Object.values(work)) encodeWork(program, key, held)\n',
+    to: '',
+    killedBy: [
+      ['src/machine.test.ts', 'what a runtime writes > a first state that does not encode stores nothing'],
+      ['src/machine.test.ts', 'what a runtime writes > a state whose projection or work does not encode to JSON is a defect, and is not stored'],
+    ],
+  },
+  {
+    name: 'a rejection gives its reason as update returned it',
+    file: machine,
+    from: "reason === null ? null : byProgram(() => readBack(codec, reason, 'reason of the rejection'))",
+    to: 'reason',
+    killedBy: [
+      ['src/machine.test.ts', 'what the program throws > a reason is given as a caller reads it from its JSON, -0 as 0'],
+      ['src/machine.test.ts', 'what the program throws > flags init rejects create nothing, and the creator is given the reason'],
+    ],
+  },
+  // The keys and their incarnations.
+  {
+    name: 'an operation delivered otherwise keeps its incarnation',
+    file: machine,
+    from: 'Object.hasOwn(previous, text) && held.delivery === delivery &&',
+    to: 'Object.hasOwn(previous, text) &&',
+    killedBy: [
+      ['src/machine.test.ts', 'a new program > changing how an operation under way is delivered is a defect'],
+      ['src/machine.test.ts', 'a new program > a droppable operation under way may be changed or dropped by a new program'],
+    ],
+  },
+  {
+    name: 'a key that does not change is written again',
+    file: machine,
+    from: '    renewed[text] = same\n      ? held\n',
+    to: '    renewed[text] = false\n      ? held\n',
+    killedBy: [
+      ['src/machine.test.ts', 'keys with a parameter > a parameter is compared by its JSON: one that encodes alike keeps its work'],
+      ['src/machine.test.ts', 'keys with a parameter > a deploy that changes the type of a parameter and keeps its JSON keeps the work under its key'],
+    ],
+  },
+  // An activation.
+  {
+    name: 'a program of another name activates the entity',
+    file: machine,
+    from: 'if (program.name !== stored.name) {',
+    to: 'if (false) {',
+    killedBy: [
+      ['src/machine.test.ts', 'a new program > a program of another name is a defect, even brought while the entity is suspended'],
+    ],
+  },
+  {
+    name: 'a new program may not drop a droppable operation',
+    file: machine,
+    from: "if (isTimer(was) || delivery === 'Droppable') continue",
+    to: 'if (isTimer(was)) continue',
+    killedBy: [
+      ['src/machine.test.ts', 'a new program > a droppable operation under way may be changed or dropped by a new program'],
+      ['src/machine.test.ts', 'a new program > a droppable operation a new program delivers at most once starts, since it acted on nothing'],
+    ],
+  },
+  {
+    name: 'a new program may change an operation before its completion',
+    file: machine,
+    from: '    if (!isSame(program, key, was, next)) {\n      broken(',
+    to: '    if (false) {\n      broken(',
+    killedBy: [
+      ['src/machine.test.ts', 'a new program > an entity it suspended is resumed by a program that keeps the operation'],
+      ['src/machine.test.ts', 'a new program > changing or dropping an operation under way is a defect, and the entity stays as it was'],
+    ],
+  },
+  {
+    name: 'a new program may deliver an operation otherwise before its completion',
+    file: machine,
+    from: 'if (keys[text]?.delivery !== delivery) {',
+    to: 'if (false) {',
+    killedBy: [
+      ['src/machine.test.ts', 'a new program > changing how an operation under way is delivered is a defect'],
+      ['src/machine.test.ts', 'a new program > a droppable operation under way may be changed or dropped by a new program'],
+    ],
+  },
+  {
+    name: 'a suspended entity starts its work at an activation',
+    file: machine,
+    from: "  if (machine.stored.suspension !== null) return { machine: { ...machine, running: {} }, outputs: [] }\n",
+    to: '',
+    killedBy: [
+      ['src/machine.test.ts', 'a new program > an entity it suspended is resumed by a program that keeps the operation'],
+      ['src/machine.test.ts', 'a suspended entity > stays as it was through the deploy of a fix, and is resumed by the program deployed'],
+    ],
+  },
+  {
+    name: 'work whose message is queued starts again',
+    file: machine,
+    from: '      if (isQueued(stored, key, incarnation)) continue\n',
+    to: '',
+    killedBy: [
+      ['src/machine.test.ts', 'a fix > a fixed program gets the entity past the firing it died on'],
+      ['src/machine.test.ts', 'a fix > a fixed program gets the entity past the completion it died on'],
+    ],
+  },
+  {
+    name: 'a resumption starts again an operation still running',
+    file: machine,
+    from: "if (started && runner !== null && kept?.kind === 'Operation' && kept.incarnation === incarnation) {",
+    to: 'if (false) {',
+    killedBy: [
+      ['src/machine.test.ts', 'what a suspension stops > an operation under way when the entity suspends runs to its end, and is kept at the resumption'],
+      ['src/machine.test.ts', 'what a suspension stops > an operation that dies while the entity is suspended leaves the suspension as it is, and runs again once resumed'],
+    ],
+  },
+  {
+    name: 'an at-most-once operation that may have run runs again',
+    file: machine,
+    from: "if (started && mayHaveRun && runner?.delivery === 'AtMostOnce') {",
+    to: 'if (false) {',
+    killedBy: [
+      ['src/machine.test.ts', 'what a runtime writes > an unknown that does not encode suspends the entity on the activation'],
+      ['src/machine.test.ts', 'what a runtime writes > an unknown that dies at an activation suspends the entity on the activation'],
+    ],
+  },
+  {
+    name: 'an at-most-once operation that is new work is recorded unknown',
+    file: machine,
+    from: "if (started && mayHaveRun && runner?.delivery === 'AtMostOnce') {",
+    to: "if (mayHaveRun && runner?.delivery === 'AtMostOnce') {",
+    killedBy: [
+      ['src/machine.test.ts', 'a new program > an at-most-once operation that is new work at an activation starts: it never ran'],
+      ['src/machine.test.ts', 'a new program > a droppable operation a new program delivers at most once starts, since it acted on nothing'],
+    ],
+  },
+  {
+    name: 'a creation records unknown its at-most-once operations',
+    file: machine,
+    from: 'activate(program, created, created, false)',
+    to: 'activate(program, created, created, true)',
+    killedBy: [
+      ['src/runtime.test.ts', 'a timer read as due does not fire once its entity suspends before the fire'],
+      ['src/runtime.test.ts', 'a message the program dies on fails its request alone, and the entity runs on'],
+    ],
+  },
+  {
+    name: 'an unknown that does not encode is stored',
+    file: machine,
+    from: "        encodeBy(program.schemas.internal, message, `unknown of the operation under '${shownKey(key)}'`)\n",
+    to: '',
+    killedBy: [
+      ['src/machine.test.ts', 'what a runtime writes > an unknown that does not encode suspends the entity on the activation'],
+    ],
+  },
+  {
+    name: 'a defect of an activation of a suspended entity forgets what suspended it',
+    file: machine,
+    from: "on: before.stored.suspension?.on ?? { _tag: 'Activation' }",
+    to: "on: { _tag: 'Activation' }",
+    killedBy: [
+      ['src/machine.test.ts', 'a suspended entity > stays suspended when the fixed program dies on its state'],
+    ],
+  },
+  // A creation.
+  {
+    name: 'flags that do not encode create the entity',
+    file: machine,
+    from: "    encodeOnce(program.schemas.flags, flags, 'value of the flags')\n",
+    to: '',
+    killedBy: [
+      ['src/machine.test.ts', 'what the program throws > flags init rejects create nothing, and the creator is given the reason'],
+      ['src/machine.test.ts', 'what a runtime writes > flags a refinement of their schema refuses never reach init, and store nothing'],
+    ],
+  },
+  {
+    name: 'a suspension keeps the timers armed',
+    file: machine,
+    from: "running: Records.filter(machine.running, (held) => held.kind === 'Operation'),",
+    to: 'running: machine.running,',
+    killedBy: [
+      ['src/machine.test.ts', 'the choice of an entity\'s next timer > is no timer of a suspended entity'],
+      ['src/machine.test.ts', 'what a suspension stops > an operation under way when the entity suspends runs to its end, and is kept at the resumption'],
+    ],
+  },
+  // A message that arrives.
+  {
+    name: 'a request with a stored reply is handled again',
+    file: machine,
+    from: "  if (reply !== null) return { machine, outputs: [{ _tag: 'Replied', request, reply }] }\n",
+    to: '',
+    killedBy: [
+      ['src/machine.test.ts', 'a suspended entity > gives the replies it stored, and answers anything else Suspended'],
+      ['src/machine.test.ts', 'who a request belongs to > a message is answered the reply it is given, and handled when it is given none'],
+    ],
+  },
+  {
+    name: 'a suspended entity handles an inbound message',
+    file: machine,
+    from: "  if (machine.stored.suspension !== null) {\n    return { machine, outputs: [{ _tag: 'Replied', request, reply: { _tag: 'Suspended' } }] }\n  }\n",
+    to: '',
+    killedBy: [
+      ['src/machine.test.ts', 'a suspended entity > gives the replies it stored, and answers anything else Suspended'],
+      ['src/machine.test.ts', 'an inbound message > is answered Suspended by a suspended entity, which leaves its mailbox as it was'],
+    ],
+  },
+  {
+    name: "another entity's reply is kept for a time",
+    file: machine,
+    from: "event.keep === undefined || request._tag !== 'Caller'",
+    to: 'event.keep === undefined',
+    killedBy: [
+      ['src/machine.test.ts', 'how long a reply is kept > another entity\'s reply has no time, whatever keep it is given: it goes with the work that asked'],
+    ],
+  },
+  // A completion and a firing.
+  {
+    name: 'a message of work of another kind is recorded',
+    file: machine,
+    from: 'if (running === undefined || running.kind !== kind || running.incarnation !== incarnation || work === undefined) {',
+    to: 'if (running === undefined || running.incarnation !== incarnation || work === undefined) {',
+    killedBy: [
+      ['src/machine.test.ts', 'what an event writes > it says which work ended, so that the replies to its requests go with it'],
+      ['src/machine.test.ts', 'what an event writes > a step that changes the state writes the row a query reads, and only such a step'],
+    ],
+  },
+  {
+    name: 'a message of another incarnation is recorded',
+    file: machine,
+    from: 'if (running === undefined || running.kind !== kind || running.incarnation !== incarnation || work === undefined) {',
+    to: 'if (running === undefined || running.kind !== kind || work === undefined) {',
+    killedBy: [
+      ['src/machine.test.ts', 'keys with a parameter > a key that leaves loses its row, and comes back in an incarnation no run of it had'],
+    ],
+  },
+  {
+    name: "an operation's message that does not encode is recorded",
+    file: machine,
+    from: "      encodeBy(program.schemas.internal, recorded, `message of the operation under '${shownKey(key)}'`)\n",
+    to: '',
+    killedBy: [
+      ['src/machine.test.ts', 'what a runtime writes > an operation whose message does not encode suspends the entity on the operation'],
+    ],
+  },
+  // A step.
+  {
+    name: 'a message of work no longer under way is handled',
+    file: machine,
+    from: '  if (!holds(stored, head.key, head.incarnation)) {',
+    to: '  if (false) {',
+    killedBy: [
+      ['src/machine.test.ts', 'what a check of the machine refuses or keeps > a queued message of a timer a step dropped since is dropped, and given to no update'],
+    ],
+  },
+  {
+    name: 'a suspended entity handles its mailbox',
+    file: machine,
+    from: 'if (stored.suspension !== null || head === undefined) return { machine, outputs: [] }',
+    to: 'if (head === undefined) return { machine, outputs: [] }',
+    killedBy: [
+      ['src/machine.test.ts', 'what a suspension stops > an operation under way when the entity suspends runs to its end, and is kept at the resumption'],
+      ['src/machine.test.ts', 'what an event writes > a step publishes what callers read when it changes, with the message it handled, and nothing else does'],
+    ],
+  },
+  {
+    name: 'update may reject an internal message',
+    file: machine,
+    from: "      if (taken._tag === 'Internal') {\n        return broken(",
+    to: '      if (false) {\n        return broken(',
+    killedBy: [
+      ['src/machine.test.ts', 'the checks of a step > an operation\'s completion that update rejects is a defect'],
+    ],
+  },
+  {
+    name: 'the work whose message is handled is not done',
+    file: machine,
+    from: "    if (taken._tag === 'Internal') delete previous[keyText(taken.key)]\n",
+    to: '',
+    killedBy: [
+      ['src/machine.test.ts', 'a fix > a fixed program gets the entity past the completion it died on'],
+      ['src/machine.test.ts', 'a new program > returning a key whose work was delivered starts new work, under a new key'],
+    ],
+  },
+  {
+    name: 'a step may drop or change an operation before its completion',
+    file: machine,
+    from: "if (!isTimer(work) && stored.keys[text]?.delivery !== 'Droppable') {",
+    to: 'if (false) {',
+    killedBy: [
+      ['src/machine.test.ts', 'the checks of a step > a step that drops an operation before its completion is a defect'],
+      ['src/machine.test.ts', 'the checks of a step > a step that changes an operation before its completion is a defect'],
+    ],
+  },
+  {
+    name: 'a step may not drop a droppable operation',
+    file: machine,
+    from: "if (!isTimer(work) && stored.keys[text]?.delivery !== 'Droppable') {",
+    to: 'if (!isTimer(work)) {',
+    killedBy: [
+      ['src/machine.test.ts', 'the checks of a step > a step may change a droppable operation, which starts again as new work'],
+      ['src/machine.test.ts', 'the checks of a step > a step may drop a droppable operation, which is disarmed, and its late completion is dropped'],
+    ],
+  },
+  {
+    name: 'work a step dropped is not disarmed',
+    file: machine,
+    from: "        outputs.push({ _tag: 'Disarmed', key, incarnation: armed.incarnation })\n",
+    to: '',
+    killedBy: [
+      ['src/machine.test.ts', 'the checks of a step > a step may drop a timer, which is disarmed'],
+      ['src/machine.test.ts', 'the checks of a step > a key whose timer becomes an operation is new work'],
+    ],
+  },
+  {
+    name: 'a defect on an inbound message suspends the entity',
+    file: machine,
+    from: "    return taken._tag === 'Inbound'\n      ? { machine, outputs: [{ _tag: 'Failed'",
+    to: "    return false\n      ? { machine, outputs: [{ _tag: 'Failed'",
+    killedBy: [
+      ['src/machine.test.ts', 'what the program throws > a timer due at no whole millisecond is a defect'],
+      ['src/machine.test.ts', 'what the program throws > what a cast lets through as work that is none is a defect'],
+    ],
+  },
+  // A resumption, and an operation that dies.
+  {
+    name: 'an entity that is not suspended is resumed',
+    file: machine,
+    from: '  if (machine.stored.suspension === null) return { machine, outputs: [] }\n  return activate(',
+    to: '  return activate(',
+    killedBy: [
+      ['src/machine.test.ts', 'what a check of the machine refuses or keeps > a resumption of an entity that is not suspended does nothing, and arms no timer again'],
+    ],
+  },
+  {
+    name: 'a second defect replaces the cause of a suspension',
+    file: machine,
+    from: 'machine.stored.suspension === null ? suspend(machine, suspension) : { machine, outputs: [] }',
+    to: 'suspend(machine, suspension)',
+    killedBy: [
+      ['src/machine.test.ts', 'what a suspension stops > an operation that dies while the entity is suspended leaves the suspension as it is, and runs again once resumed'],
+    ],
+  },
+  {
+    name: 'a cause is stored with a lone surrogate or a U+0000',
+    file: machine,
+    from: "    .replace(/\\u0000|\\p{Cs}/gu, (unheld) => `\\\\u${unheld.charCodeAt(0).toString(16).padStart(4, '0')}`)\n",
+    to: '\n',
+    killedBy: [
+      ['src/machine.test.ts', 'what the program throws > the cause a suspension writes is text a database holds, with each character none holds escaped'],
+    ],
+  },
+  // What a step writes.
+  {
+    name: 'a reply kept for no time is written',
+    file: machine,
+    from: "handled?._tag === 'Inbound' && handled.keep !== 0",
+    to: "handled?._tag === 'Inbound'",
+    killedBy: [
+      ['src/machine.test.ts', 'how long a reply is kept > a keep of 0 stores no reply: an acceptance writes no reply row, and a rejection that changes nothing writes nothing'],
+    ],
+  },
+  {
+    name: "a caller's reply is kept from the epoch",
+    file: machine,
+    from: 'DateTime.toEpochMillis(at) + handled.keep',
+    to: 'handled.keep',
+    killedBy: [
+      ['src/machine.test.ts', 'who a request belongs to > update is given the step\'s time as meta.at, which the step\'s reply is kept from'],
+      ['src/machine.test.ts', 'how long a reply is kept > a caller\'s reply is kept for its keep from the step that answers it, and for ever without one'],
+    ],
+  },
+  {
+    name: 'a step whose projection did not change is published',
+    file: machine,
+    from: 'shownOf(program, before.state).text !== row.text',
+    to: 'true',
+    killedBy: [
+      ['src/machine.test.ts', 'what an event writes > a step publishes what callers read when it changes, with the message it handled, and nothing else does'],
+      ['examples/booking/runtime.test.ts', 'a booking holds its seats in the inventory, and confirms them'],
+    ],
+  },
+  {
+    name: 'the head of the mailbox is never taken',
+    file: machine,
+    from: 'after.mailbox[0] !== was[0] ? 1 : 0',
+    to: '0',
+    killedBy: [
+      ['src/machine.test.ts', 'keys with a parameter > a deploy that changes the type of a parameter and keeps its JSON keeps the work under its key'],
+      ['src/machine.test.ts', 'what an event writes > applied to the rows before the event, it gives the rows after it, and nothing when nothing changed'],
+    ],
+  },
+  {
+    name: 'work that ended keeps the replies to its requests',
+    file: machine,
+    from: '    if (holds(after, held.key, held.incarnation)) continue\n    ended.push(',
+    to: '    if (true) continue\n    ended.push(',
+    killedBy: [
+      ['src/machine.test.ts', 'a new program > a droppable operation under way may be changed or dropped by a new program'],
+      ['src/machine.test.ts', 'what an event writes > it says which work ended, so that the replies to its requests go with it'],
+    ],
+  },
+  {
+    name: 'a resumption deletes no wait',
+    file: machine,
+    from: 'woken: before !== null && before.suspension !== null && after.suspension === null,',
+    to: 'woken: false,',
+    killedBy: [
+      ['src/machine.test.ts', 'the operations a suspended entity answers > an operation answered Suspended is written as a wait, a caller is not, and the resumption wakes them'],
+      ['src/runtime.talk.test.ts', 'a resumption between the answer Suspended and the wait of the hold ends the wait'],
+    ],
+  },
+  {
+    name: 'a rejection stores no reply',
+    file: machine,
+    from: 'waits.length === 0 && answered === null',
+    to: 'waits.length === 0',
+    killedBy: [
+      ['src/machine.test.ts', 'how long a reply is kept > a rejection stores its reply, though it leaves the state as it was'],
+      ['src/machine.test.ts', 'what an event writes > a step writes the reply it answers the message it handles, and no other event writes one'],
+    ],
+  },
+  {
+    name: 'an operation answered Suspended stores no wait',
+    file: machine,
+    from: ": [{ asked, name: output.request.name }]",
+    to: ': []',
+    killedBy: [
+      ['src/machine.test.ts', 'the operations a suspended entity answers > an operation answered Suspended is written as a wait, a caller is not, and the resumption wakes them'],
+    ],
+  },
+  // The other events.
+  {
+    name: 'a retry of the request that created the entity is answered AlreadyExists',
+    file: machine,
+    from: "requestKey(request) === requestKey(machine.stored.creation)\n        ? { _tag: 'Created' }",
+    to: "false\n        ? { _tag: 'Created' }",
+    killedBy: [
+      ['src/machine.test.ts', 'creation > a creation is answered apart from a message under the same request id'],
+      ['src/machine.test.ts', 'a suspended entity > gives the replies it stored, and answers anything else Suspended'],
+    ],
+  },
+  {
+    name: 'an operation of another incarnation dies',
+    file: machine,
+    from: "running?.kind === 'Operation' && running.incarnation === incarnation\n",
+    to: "running?.kind === 'Operation'\n",
+    killedBy: [
+      ['src/machine.test.ts', 'what a check of the machine refuses or keeps > the death of an operation of another incarnation suspends nothing'],
+    ],
+  },
+  {
+    name: 'a restart keeps the operations running',
+    file: machine,
+    from: 'const restarted = { ...machine, running: {} }',
+    to: 'const restarted = machine',
+    killedBy: [
+      ['src/machine.test.ts', 'a new program > restarts an operation it keeps equal under the same key'],
+      ['src/machine.test.ts', 'a new program > keeps an operation that differs only by what its schema does not store'],
+    ],
+  },
+  // The timers.
+  {
+    name: 'a timer fires before its time',
+    file: machine,
+    from: '    if (DateTime.isGreaterThan(at, until)) continue\n',
+    to: '',
+    killedBy: [
+      ['src/machine.test.ts', 'the choice of an entity\'s next timer > is the timer due earliest, and none due later than the time'],
+      ['src/rehearse.test.ts', 'time that passes > fires two timers that arm each other later, each at its time'],
+    ],
+  },
+  {
+    name: 'of two timers due at one time the last key fires first',
+    file: machine,
+    from: '(DateTime.Equivalence(at, next.at) && text < nextText)',
+    to: '(DateTime.Equivalence(at, next.at) && text > nextText)',
+    killedBy: [
+      ['src/machine.test.ts', 'the choice of an entity\'s next timer > orders a timer armed again by its key'],
+      ['src/machine.test.ts', 'the choice of an entity\'s next timer > is, of the timers due at one time, the one whose key comes first, whatever the order of the stored work'],
+    ],
+  },
+  {
+    name: 'a runner of IdempotentDigest is given the readable key',
+    file: machine,
+    from: "return delivery === 'IdempotentDigest' ? digestOf(readable) : readable",
+    to: 'return readable',
+    killedBy: [
+      ['src/machine.test.ts', 'a new program > an operation declared with its digest is started with the digest of its idempotency key'],
+      ['src/rehearse.test.ts', 'a rehearsal > gives the digest its runner is given for operation.digest, and a timer\'s readable key'],
+    ],
+  },
+
+  // The transaction of an event.
+  {
+    name: 'a transaction takes no lock',
+    file: runtime,
+    from: '      yield* d.storage.lock(id)\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.test.ts', 'a step is at the time its transaction holds the lock of its entity, after the wait for it'],
+    ],
+  },
+  {
+    name: 'the time is read before the lock',
+    file: runtime,
+    from: '      yield* d.storage.lock(id)\n      const now = yield* DateTime.now\n',
+    to: '      const now = yield* DateTime.now\n      yield* d.storage.lock(id)\n',
+    killedBy: [
+      ['src/runtime.test.ts', 'a step is at the time its transaction holds the lock of its entity, after the wait for it'],
+    ],
+  },
+  {
+    name: 'each message of a transaction is handled at a time read again',
+    file: runtime,
+    from: "{ _tag: 'Handle', at: now }",
+    to: "{ _tag: 'Handle', at: yield* DateTime.now }",
+    killedBy: [
+      ['src/runtime.test.ts', 'every message a transaction handles is given the time the transaction read'],
+    ],
+  },
+  {
+    name: 'a suspension is stamped with a time read again',
+    file: runtime,
+    from: 'yield* d.storage.write(id, moved.written, millis)',
+    to: 'yield* d.storage.write(id, moved.written, DateTime.toEpochMillis(yield* DateTime.now))',
+    killedBy: [
+      ['src/runtime.test.ts', 'a transaction that suspends its entity stores the time the transaction read as the time of the suspension'],
+    ],
+  },
+  {
+    name: 'an operation with no fiber in the process is not restarted',
+    file: runtime,
+    from: '(held?.lost === true || unseen)',
+    to: '(unseen)',
+    killedBy: [
+      ['src/runtime.test.ts', 'an operation whose process died runs again at the next step of a process that remembers its entity'],
+    ],
+  },
+  {
+    name: 'an entity the process does not remember is not restarted',
+    file: runtime,
+    from: '(held?.lost === true || unseen)',
+    to: '(held?.lost === true)',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'a resumption between the answer Suspended and the wait of the hold ends the wait'],
+      ['src/runtime.talk.test.ts', 'a hold whose inventory another process resumes sends again at the retry, and is answered'],
+    ],
+  },
+  {
+    name: 'the runs a transaction stored are not claimed before the commit',
+    file: runtime,
+    from: '        runs.set(run, null)\n        claimed.push(run)\n',
+    to: '        claimed.push(run)\n',
+    killedBy: [
+      ['src/runtime.test.ts', 'a timer read as due does not fire once its entity suspends before the fire'],
+      ['src/runtime.test.ts', 'a message the program dies on fails its request alone, and the entity runs on'],
+    ],
+  },
+  {
+    name: 'a transaction that fails keeps the runs it claimed',
+    file: runtime,
+    from: '.pipe(Effect.onError(() => unclaim), Effect.orDie)',
+    to: '.pipe(Effect.orDie)',
+    killedBy: [
+      ['src/runtime.test.ts', 'a transaction that fails before its commit leaves no run claimed, and settled ends'],
+    ],
+  },
+  {
+    name: 'an interruption divides the commit from the start of its work',
+    file: runtime,
+    from: 'return Effect.uninterruptible(Effect.gen(function*() {\n      const result = yield* transaction(',
+    to: 'return (Effect.gen(function*() {\n      const result = yield* transaction(',
+    killedBy: [
+      ['src/runtime.interruption.test.ts', 'a send whose caller gives up anywhere applies its message once, by the end of its retry'],
+      ['src/runtime.interruption.test.ts', 'a deploy whose caller gives up anywhere leaves the program deployed whole, or not at all'],
+    ],
+  },
+  {
+    name: "a fork keeps the transaction of the caller's fiber",
+    file: runtime,
+    from: 'Effect.forkIn(untransacted(p.sql, effect), p.scope,',
+    to: 'Effect.forkIn(effect, p.scope,',
+    killedBy: [
+      ['src/form.test.ts', 'the form of src > every fork of src runs without the transaction of the fiber that forks it, and can be interrupted'],
+    ],
+  },
+  {
+    name: "a fork in the commit's region cannot be interrupted",
+    file: runtime,
+    from: '{ uninterruptible: false }',
+    to: '{ uninterruptible: true }',
+    killedBy: [
+      ['src/runtime.versions.test.ts', 'read gives the defect of a migration that dies on the row'],
+      ['src/runtime.talk.test.ts', 'a timer whose fire fails in the database fires at the retry'],
+    ],
+  },
+  {
+    name: 'a droppable operation the step dropped runs on',
+    file: runtime,
+    from: '          if (fiber !== null) yield* apart(p, Fiber.interrupt(fiber))\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.test.ts', 'a droppable operation a step drops is interrupted'],
+    ],
+  },
+  {
+    name: 'a timer armed before the time the waker sleeps until does not poke it',
+    file: runtime,
+    from: 'if (d.next === null || at < d.next) yield* Queue.offer(d.poke, undefined)',
+    to: 'if (d.next === null) yield* Queue.offer(d.poke, undefined)',
+    killedBy: [
+      ['src/runtime.test.ts', 'a timer armed before the time the waker sleeps until rings at its own time'],
+    ],
+  },
+  {
+    name: 'a resumption ends the wait of no sender',
+    file: runtime,
+    from: "      if (woken) tell(p, 'resumed')\n",
+    to: '',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'a resumption between the answer Suspended and the wait of the hold ends the wait'],
+      ['src/runtime.talk.test.ts', 'a hold the suspended inventory has no reply to is answered once an operator resumes the inventory'],
+    ],
+  },
+  {
+    name: 'a step that publishes ends the wait of no reading',
+    file: runtime,
+    from: '      if (published) wake(d, id)\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.test.ts', 'a reindex ends no wait, at once or at the next look'],
+      ['src/runtime.read.test.ts', 'a reading after no step waits for the creation of its entity'],
+    ],
+  },
+  // An operation's run.
+  {
+    name: 'an operation that interrupts itself gives no event',
+    file: runtime,
+    from: 'if (squashed instanceof Unanswered) return Effect.failCause(exit.cause)',
+    to: 'if (squashed instanceof Unanswered || Cause.hasInterruptsOnly(exit.cause)) return Effect.failCause(exit.cause)',
+    killedBy: [
+      ['src/runtime.test.ts', 'an operation that ends interrupted, which no step dropped, suspends its entity'],
+      ['src/rehearse.test.ts', 'a failure a scenario catches > of an operation\'s defect suspends its entity, as in the runtime'],
+    ],
+  },
+  {
+    name: 'a run that ended is not forgotten',
+    file: runtime,
+    from: '      release(p, addressOf(entity), under(key, incarnation))\n      tell(p, \'changed\')',
+    to: "      tell(p, 'changed')",
+    killedBy: [
+      ['src/runtime.test.ts', 'settled ends while a timer is armed for later and no operation runs'],
+      ['src/runtime.children.test.ts', 'two ids of a child that encode alike are one child, and its work is held under one key'],
+    ],
+  },
+  {
+    name: "an operation's end that fails in the database is lost",
+    file: runtime,
+    from: '(event) => persisting(p, inEntity(p, d, id, (tx) => tx.apply(event))),',
+    to: '(event) => inEntity(p, d, id, (tx) => tx.apply(event)),',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'an operation whose end fails in the database is recorded at the retry'],
+      ['src/runtime.launch.test.ts', 'a transaction that fails in the database logs a warning, and is tried again after 50 milliseconds by default'],
+    ],
+  },
+  // The readings that wait.
+  {
+    name: 'a reading waits past the closing of the scope',
+    file: runtime,
+    from: '      if (p.stopped) return Effect.interrupt\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.read.test.ts', 'the closing of the scope the runtime was launched in interrupts a reading that waits, and one begun after'],
+    ],
+  },
+  {
+    name: 'a reading after a step is given that step',
+    file: runtime,
+    from: 'read !== null && read.step > after ?',
+    to: 'read !== null && read.step >= after ?',
+    killedBy: [
+      ['src/runtime.test.ts', 'a reindex ends no wait, at once or at the next look'],
+      ['src/runtime.test.ts', 'fires at once a timer armed at a time that has passed'],
+    ],
+  },
+  {
+    name: 'a reading that ends stays enlisted',
+    file: runtime,
+    from: '        waiters?.delete(waiter)\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.read.test.ts', 'nothing looks at the database, nor sleeps, while no reading waits, and a reading interrupted leaves none'],
+    ],
+  },
+  {
+    name: 'the look goes on once no reading waits',
+    file: runtime,
+    from: '        if (d.waits.size === 0) Latch.closeUnsafe(d.waited)\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.read.test.ts', 'nothing looks at the database, nor sleeps, while no reading waits, and a reading interrupted leaves none'],
+    ],
+  },
+  {
+    name: 'a step of another runtime ends no wait',
+    file: runtime,
+    from: '      for (const { id, step } of found) wake(d, id, step)\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.read.test.ts', 'a step of another runtime ends the wait at the next look, and not before'],
+      ['src/runtime.read.test.ts', 'a look that fails in the database ends no wait, and the next look ends it'],
+    ],
+  },
+  {
+    name: 'a look that fails in the database ends the look',
+    file: runtime,
+    from: "        (cause) => Effect.as(retried(cause, 'a reading of the steps waited for'), []),",
+    to: "        (cause) => Effect.die(cause),",
+    killedBy: [
+      ['src/runtime.read.test.ts', 'a look that fails in the database ends no wait, and the next look ends it'],
+    ],
+  },
+  {
+    name: 'the closing of the scope interrupts no reading',
+    file: runtime,
+    from: '      for (const waiter of waiters) Deferred.doneUnsafe(waiter.woken, Effect.interrupt)\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'the closing of the scope stops the waker, the sweep, the look and the operations'],
+      ['src/runtime.read.test.ts', 'the closing of the scope the runtime was launched in interrupts a reading that waits, and one begun after'],
+    ],
+  },
+  // A request.
+  {
+    name: 'an inbound message that does not encode reaches the entity',
+    file: runtime,
+    from: "    yield* Effect.sync(() => encode(d.program.schemas.inbound, message, 'inbound message'))\n",
+    to: '',
+    killedBy: [
+      ['examples/cart/scenarios.test.ts', 'cart > an article added with no unit, or a negative one, is refused, and adds no line'],
+      ['src/rehearse.test.ts', 'a deploy > runs what follows it by the program deployed, whose schemas a message is checked by'],
+    ],
+  },
+  {
+    name: 'an operation is not given again the NotFound of a run before',
+    file: runtime,
+    from: "      if (kept?._tag === 'NotFound') return kept\n",
+    to: '',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'a hold run again after a crash is given the NotFound of its first run, though the inventory exists since'],
+      ['src/rehearse.test.ts', 'a world > answers a run after a crash as the first, where init rejected its creation or its message found no entity'],
+    ],
+  },
+  {
+    name: "an operation's NotFound is not kept",
+    file: runtime,
+    from: "          if (request._tag === 'Operation') yield* d.storage.keepAnswer(id, 'Message', request, none)\n",
+    to: '',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'a hold run again after a crash is given the NotFound of its first run, though the inventory exists since'],
+      ['src/rehearse.test.ts', 'a world > answers a run after a crash as the first, where init rejected its creation or its message found no entity'],
+    ],
+  },
+  {
+    name: 'flags that do not encode reach the entity',
+    file: runtime,
+    from: "    yield* Effect.sync(() => encode(d.program.schemas.flags, flags, 'value of the flags'))\n",
+    to: '',
+    killedBy: [
+      ['src/runtime.test.ts', 'flags that do not encode are the caller’s defect, at an entity that exists too'],
+    ],
+  },
+  {
+    name: 'an operation is not given again the rejection of a creation before',
+    file: runtime,
+    from: "      if (kept?._tag === 'Rejected') return kept\n",
+    to: '',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'a hold run again after a crash is given the rejection of its first creation, though another made it since'],
+      ['src/rehearse.test.ts', 'a world > answers a run after a crash as the first, where init rejected its creation or its message found no entity'],
+    ],
+  },
+  {
+    name: "an operation's rejected creation is not kept",
+    file: runtime,
+    from: "            if (request._tag === 'Operation') yield* d.storage.keepAnswer(id, 'Create', request, started.reply)\n",
+    to: '',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'a hold run again after a crash is given the rejection of its first creation, though another made it since'],
+      ['src/rehearse.test.ts', 'a world > answers a run after a crash as the first, where init rejected its creation or its message found no entity'],
+    ],
+  },
+  // What an operation sends with.
+  {
+    name: 'a droppable operation may send',
+    file: runtime,
+    from: '      if (droppable) refuse(',
+    to: '      if (false) refuse(',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'a droppable operation that sends dies, and suspends its entity'],
+      ['src/rehearse.test.ts', 'a world > fails a run of a droppable operation that sends'],
+    ],
+  },
+  {
+    name: 'an operation sends to an id a database does not hold',
+    file: runtime,
+    from: '      if (fault !== undefined) refuse(fault)\n',
+    to: '',
+    killedBy: [
+      ['src/rehearse.test.ts', 'a world > fails a creation and a send under an id that is empty'],
+    ],
+  },
+  {
+    name: 'an operation sends under a name a database does not hold',
+    file: runtime,
+    from: '      if (!isText(name)) {\n        refuse(',
+    to: '      if (false) {\n        refuse(',
+    killedBy: [
+      ['src/rehearse.test.ts', 'a failure a scenario catches > of an operation\'s defect suspends its entity, as in the runtime'],
+    ],
+  },
+  {
+    name: 'an operation sends twice under one name',
+    file: runtime,
+    from: '      if (used.has(to)) refuse(',
+    to: '      if (false) refuse(',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'an operation that sends twice under a name to an entity dies at the second, and suspends its entity'],
+      ['examples/booking/runtime.test.ts', 'an operation that creates twice under one name is suspended'],
+    ],
+  },
+  {
+    name: 'a resumption between the answer and the wait is missed',
+    file: runtime,
+    from: 'Effect.race(Deferred.await(resumed), Effect.sleep(`${p.retry} millis`))',
+    to: 'Effect.race(Deferred.await(p.resumed), Effect.sleep(`${p.retry} millis`))',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'a resumption between the answer Suspended and the wait of the hold ends the wait'],
+    ],
+  },
+  {
+    name: 'a send that fails in the database ends the run',
+    file: runtime,
+    from: ': Effect.catchCauseIf(attempt(d), failedInDatabase, (cause) => Effect.as(retried(cause), null))',
+    to: ': attempt(d)',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'a hold whose transaction of the inventory fails in the database sends again at the retry, unsuspended'],
+    ],
+  },
+  // The timers, the restarts and the sweep.
+  {
+    name: 'a fire fires a timer due after the time of its transaction',
+    file: runtime,
+    from: 'Machine.nextTimer(tx.machine, tx.now)',
+    to: 'Machine.nextTimer(tx.machine, DateTime.add(tx.now, { days: 1 }))',
+    killedBy: [
+      ['src/runtime.test.ts', 'a timer due later than the time of the transaction that fires its entity is not fired'],
+    ],
+  },
+  {
+    name: 'a restart that fails in the database is not tried again',
+    file: runtime,
+    from: '(id) => persisting(p, inEntity(p, d, id, () => Effect.void))',
+    to: '(id) => inEntity(p, d, id, () => Effect.void)',
+    killedBy: [
+      ['src/runtime.test.ts', 'a deploy whose restart of an interrupted entity fails in the database restarts it at the retry'],
+    ],
+  },
+  {
+    name: 'the waker keeps the time it slept until while it reads',
+    file: runtime,
+    from: '    d.next = null\n    const now = yield* DateTime.now\n',
+    to: '    const now = yield* DateTime.now\n',
+    killedBy: [
+      ['src/runtime.test.ts', 'fires a timer that a step arms while the waker reads what is due'],
+    ],
+  },
+  {
+    name: 'a reading of the due timers that fails ends the waker',
+    file: runtime,
+    from: "      (cause) => Effect.as(retried(cause, 'a reading of the due timers'), null),",
+    to: '      (cause) => Effect.die(cause),',
+    killedBy: [
+      ['src/runtime.test.ts', 'a reading of what is due that fails in the database is read again at the retry'],
+    ],
+  },
+  {
+    name: 'a fire that fails in the database ends the waker',
+    file: runtime,
+    from: 'const fire = Effect.catchCauseIf(firing(p, d, id), failedInDatabase, (cause) =>\n        Effect.as(retried(cause), undefined))',
+    to: 'const fire = firing(p, d, id)',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'a timer whose fire fails in the database fires at the retry'],
+    ],
+  },
+  {
+    name: 'the waker sleeps on the time it read before the reading',
+    file: runtime,
+    from: 'const after = DateTime.toEpochMillis(yield* DateTime.now)',
+    to: 'const after = DateTime.toEpochMillis(now)',
+    killedBy: [
+      ['src/runtime.test.ts', 'fires a timer whose time passes while the waker reads what is due'],
+      ['src/runtime.launch.test.ts', 'the closing of the scope stops the waker, the sweep, the look and the operations'],
+    ],
+  },
+  {
+    name: 'a timer due that did not fire is read again at once',
+    file: runtime,
+    from: '    const wait = due.ready.length > 0\n      ? p.retry\n',
+    to: '    const wait = due.ready.length > 0\n      ? 0\n',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'a timer whose fire fails in the database fires at the retry'],
+    ],
+  },
+  {
+    name: 'a sweep that fails ends the sweeps',
+    file: runtime,
+    from: "        : Effect.logWarning('a sweep failed; the next one runs at the next interval', cause).pipe(",
+    to: "        : Effect.die(cause).pipe(",
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'a sweep that fails logs a warning with its cause, and the next one runs at the next interval'],
+    ],
+  },
+  // The checks of a call.
+  {
+    name: 'a query that is no object is read',
+    file: runtime,
+    from: "    if (typeof query !== 'object' || query === null) {",
+    to: '    if (false) {',
+    killedBy: [
+      ['src/runtime.test.ts', 'a query reads the read model by its indexes, and a reindex writes it again with the program deployed'],
+    ],
+  },
+  {
+    name: 'a limit that is no non-negative integer is read',
+    file: runtime,
+    from: '    if (!Number.isSafeInteger(query.limit) || query.limit < 0) {',
+    to: '    if (false) {',
+    killedBy: [
+      ['src/runtime.test.ts', 'a call refused runs no statement, so it reads and stores nothing'],
+      ['src/runtime.test.ts', 'a query reads the read model by its indexes, and a reindex writes it again with the program deployed'],
+    ],
+  },
+  {
+    name: 'an id a database does not hold is stepped',
+    file: runtime,
+    from: 'const reason = idFault(id) ?? (requestId',
+    to: 'const reason = (requestId',
+    killedBy: [
+      ['src/runtime.test.ts', 'a call refused runs no statement, so it reads and stores nothing'],
+      ['src/runtime.test.ts', 'Id and RequestId take what the handle takes, case for case, and a request id may be empty'],
+    ],
+  },
+  {
+    name: 'a request id a database does not hold is stepped',
+    file: runtime,
+    from: '(requestId === null ? undefined : requestIdFault(requestId)) ??',
+    to: '(undefined) ??',
+    killedBy: [
+      ['src/runtime.test.ts', 'a call refused runs no statement, so it reads and stores nothing'],
+      ['src/runtime.test.ts', 'Id and RequestId take what the handle takes, case for case, and a request id may be empty'],
+    ],
+  },
+  {
+    name: 'a call within a transaction of the client steps the entity',
+    file: runtime,
+    from: "(Option.isSome(open) ? 'the call runs within a transaction of the client of the runtime' : undefined)",
+    to: '(undefined)',
+    killedBy: [
+      ['src/runtime.test.ts', 'an id, a request id or a time to keep a reply that is no such value is the caller’s defect'],
+      ['src/runtime.read.test.ts', 'an after that is no non-negative integer, or a reading that waits within a transaction, is the caller’s defect'],
+    ],
+  },
+  {
+    name: 'a keep that is no non-negative integer is taken',
+    file: runtime,
+    from: '  if (isMillis(millis, 0)) return millis\n',
+    to: '  return millis as number\n',
+    killedBy: [
+      ['src/runtime.test.ts', 'a call refused runs no statement, so it reads and stores nothing'],
+      ['src/runtime.test.ts', 'an id, a request id or a time to keep a reply that is no such value is the caller’s defect'],
+    ],
+  },
+  {
+    name: 'a reading after no non-negative integer waits',
+    file: runtime,
+    from: 'if (Number.isSafeInteger(after) && after >= 0) return awaited(p, d, id, after)',
+    to: 'return awaited(p, d, id, after)',
+    killedBy: [
+      ['src/runtime.read.test.ts', 'an after that is no non-negative integer, or a reading that waits within a transaction, is the caller’s defect'],
+    ],
+  },
+  // A deploy and a launch.
+  {
+    name: 'a program is deployed unchecked',
+    file: runtime,
+    from: '    yield* Effect.sync(() => checkProgram(program))\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.test.ts', 'a deploy of a program the check refuses is the launcher’s defect, and deploys nothing'],
+    ],
+  },
+  {
+    name: 'a deploy within a transaction of the client is taken',
+    file: runtime,
+    from: '    if (Option.isSome(yield* Effect.serviceOption(p.sql.transactionService))) {',
+    to: '    if (false) {',
+    killedBy: [
+      ['src/runtime.test.ts', 'an id, a request id or a time to keep a reply that is no such value is the caller’s defect'],
+    ],
+  },
+  {
+    name: 'a program is deployed twice',
+    file: runtime,
+    from: '    if (p.deployments.has(program.name)) {',
+    to: '    if (false) {',
+    killedBy: [
+      ['src/runtime.interruption.test.ts', 'a deploy whose caller gives up anywhere leaves the program deployed whole, or not at all'],
+    ],
+  },
+  {
+    name: 'an interruption divides a deployment from its fibers',
+    file: runtime,
+    from: '    yield* Effect.uninterruptible(Effect.suspend(() => {\n      p.deployments.set(',
+    to: '    yield* (Effect.suspend(() => {\n      p.deployments.set(',
+    killedBy: [
+      ['src/runtime.interruption.test.ts', 'a deploy whose caller gives up anywhere leaves the program deployed whole, or not at all'],
+    ],
+  },
+  {
+    name: 'a deploy ends the wait of no sender',
+    file: runtime,
+    from: "      p.deployments.set(program.name, d)\n      tell(p, 'resumed')\n",
+    to: '      p.deployments.set(program.name, d)\n',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'a hold whose inventory is not deployed yet is answered once the inventory is deployed'],
+    ],
+  },
+  {
+    name: 'a retry that is no positive integer is taken',
+    file: runtime,
+    from: '    if (!isMillis(retry, 1)) {',
+    to: '    if (false) {',
+    killedBy: [
+      ['src/runtime.test.ts', 'a retry, a sweep or a look that is no positive integer of milliseconds is the launcher’s defect'],
+    ],
+  },
+  {
+    name: 'a sweep that is neither none nor a positive integer is taken',
+    file: runtime,
+    from: "if (sweep !== 'none' && !(typeof sweep === 'object' && sweep !== null && isMillis(sweep.millis, 1))) {",
+    to: 'if (false) {',
+    killedBy: [
+      ['src/runtime.test.ts', 'a retry, a sweep or a look that is no positive integer of milliseconds is the launcher’s defect'],
+    ],
+  },
+  {
+    name: 'a look that is no positive integer is taken',
+    file: runtime,
+    from: '    if (!isMillis(look, 1)) {',
+    to: '    if (false) {',
+    killedBy: [
+      ['src/runtime.test.ts', 'a retry, a sweep or a look that is no positive integer of milliseconds is the launcher’s defect'],
+    ],
+  },
+  {
+    name: 'the closing of the scope halts nothing',
+    file: runtime,
+    from: '    yield* Effect.addFinalizer(() => Effect.sync(() => halt(p)))\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'the closing of the scope stops the waker, the sweep, the look and the operations'],
+      ['src/runtime.read.test.ts', 'the closing of the scope the runtime was launched in interrupts a reading that waits, and one begun after'],
+    ],
+  },
+  {
+    name: 'a deploy restarts nothing',
+    file: runtime,
+    from: '        yield* restarting(p, d)\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.test.ts', 'a deploy whose restart of an interrupted entity fails in the database restarts it at the retry'],
+      ['src/runtime.test.ts', 'a deploy whose reading of the interrupted entities waits for the retry fires a due timer meanwhile'],
+    ],
+  },
+  {
+    name: 'settled ends while an operation runs',
+    file: runtime,
+    from: '      if (p.operations.size > 0) return false\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.children.test.ts', 'two ids of a child that encode alike are one child, and its work is held under one key'],
+      ['src/runtime.crash.test.ts', 'after the commit, before the work it started: the work starts, or is not known if at most once'],
+    ],
+  },
+  {
+    name: 'settled ends while a timer is due',
+    file: runtime,
+    from: '        if ((yield* d.storage.due(now)).ready.length > 0) return false\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.crash.test.ts', 'after a timer fired, before its message is handled: the timer fires again from the state'],
+      ['src/runtime.children.test.ts', 'a migration of internal reads a child\'s message as it is stored, wrapped under the child\'s name'],
+    ],
+  },
+  {
+    name: 'a suspended entity arms its timers',
+    file: runtime,
+    from: "      if (stored.suspension === null) running[text] = { kind: 'Timer', incarnation }",
+    to: "      running[text] = { kind: 'Timer', incarnation }",
+    killedBy: [
+      ['src/rehearse.test.ts', 'the order of two entities\' timers due at one time > with a defect among them, suspends the broken entity alone, whichever was created first'],
+    ],
+  },
+  {
+    name: 'the process remembers every entity it activated',
+    file: runtime,
+    from: '  if (p.activated.size <= remembered) return\n',
+    to: '  return\n',
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'a process remembers the last 10 000 entities it stepped, and activates again one it forgot'],
+    ],
+  },
+]

@@ -14,7 +14,9 @@ bun run links
 ```
 
 `bun test` runs fewer histories and fewer cases of the property tests than a release, and runs no spike.
-`bun run test:spikes` runs the spikes. `bun run test:parallel` runs the same tests in eight processes at once, for a
+`bun run test:spikes` runs the spikes. `bun run mutations` takes out, one at a time, each check that
+[`scripts/mutations.ts`](scripts/mutations.ts) lists, and fails where a test that the mutation names passes without
+the check. `bun run test:parallel` runs the same tests in eight processes at once, for a
 quicker run while a change is under way. A commit passes `bun test`. `bun run test:release` runs every history and
 case, and a step of the roadmap that changes the runtime passes it. [`AGENTS.md`](AGENTS.md) says when each one is
 run.
@@ -53,7 +55,7 @@ bun run build
 - [`docs/cluster.md`](docs/cluster.md): a study of Effect Cluster as the runtime meets it, with what each move of
   Effect's version changed in it.
 - [`spikes/`](spikes): tests of what a dependency does when it runs, at the version pinned.
-- [`scripts/`](scripts): the link checker, and the tools of a move of Effect's version.
+- [`scripts/`](scripts): the link checker, the runner of the mutations, and the tools of a move of Effect's version.
 - [`site/`](site): the build of the site. The README is its home page, the guide, the concepts, the design and the
   glossary are its pages, each example is a page of its README and its files, and the reference is made of the doc comments of
   the three entries of `src/`.

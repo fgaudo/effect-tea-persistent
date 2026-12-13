@@ -702,10 +702,10 @@ const deliveryOf = <T extends Types>(program: Program<T>, work: Piece<T['operati
   isTimer(work) ? undefined : runnerOf(program, work)?.delivery
 
 /**
- * The keys once the state holds `next`, as `program` delivers it: what is the same as in `previous`, delivered the
- * same way, keeps its incarnation, and anything else is new work, which draws the next incarnation of the entity's
- * counter. A key that `next` leaves has no row. A key that does not change is the same object, so that only the keys
- * that changed are written.
+ * The keys once the state holds `next`, as `program` delivers it: what is the same as in `previous`, the stored work
+ * less any that is done, delivered the same way, keeps its run, and anything else is new work, which draws the next
+ * incarnation of the entity's counter. A key that `next` leaves has no row. A key that does not change is the same
+ * object, so that only the keys that changed are written.
  */
 const renew = <T extends Types>(
   program: Program<T>,
@@ -717,19 +717,13 @@ const renew = <T extends Types>(
   let incarnations = stored.incarnations
   for (const [text, { key, work }] of Object.entries(next)) {
     const held = stored.keys[text]
-    const was = previous[text]?.work
     const delivery = deliveryOf(program, work)
     // An operation delivered otherwise is another run. Only a droppable one reaches here so, which acted on nothing.
-    const same = held !== undefined && was !== undefined && held.delivery === delivery &&
-      isSame(program, key, was, work)
-    renewed[text] = same && held.work === was
+    const same = held !== undefined && Object.hasOwn(previous, text) && held.delivery === delivery &&
+      isSame(program, key, held.work, work)
+    renewed[text] = same
       ? held
-      : {
-        key,
-        incarnation: same ? held.incarnation : ++incarnations,
-        work,
-        ...(delivery === undefined ? {} : { delivery }),
-      }
+      : { key, incarnation: ++incarnations, work, ...(delivery === undefined ? {} : { delivery }) }
   }
   return { keys: renewed, incarnations }
 }

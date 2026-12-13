@@ -18,7 +18,8 @@
     "test:release": "SCHEDULES=all bun test",
     "test:spikes": "bun test '--path-ignore-patterns=node_modules/**' ./spikes",
     "test:postgres": "bun test '--path-ignore-patterns=node_modules/**' src/check.test.ts src/storage.test.ts src/postgres.test.ts src/fixtures.property.test.ts src/runtime",
-    "links": "bun scripts/check-links.ts"
+    "links": "bun scripts/check-links.ts",
+    "mutations": "bun scripts/mutate.ts"
   },
   "peerDependencies": {
     "@effect/sql-sqlite-node": "4.1.7"

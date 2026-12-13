@@ -29,6 +29,8 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, posix, relative, sep } from 'node:path'
+import { refusals } from '../scripts/mutate.ts'
+import { mutations } from '../scripts/mutations.ts'
 import type { Returned } from './index.program.ts'
 
 /** `text` with what is not code as spaces: comments, strings, regular expressions, and the text of templates. */
@@ -449,6 +451,12 @@ describe('the form of src', () => {
         .map((specifier) => `${file}: ${specifier}`)
     )
     expect(found).toEqual([])
+  })
+
+  // A change that rewrites a text a mutation replaces would leave the check it takes out unchecked.
+  test('every mutation finds its text once in its file, and names a test', () => {
+    expect(mutations.length).toBeGreaterThan(0)
+    expect(refusals(mutations)).toEqual([])
   })
 })
 

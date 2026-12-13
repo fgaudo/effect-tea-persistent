@@ -2853,3 +2853,54 @@ describe("a run after a crash that sends another message under an operation's re
     expect(again.machine.stored.state).toEqual({ last: 'one' })
   })
 })
+
+describe('what a check of the machine refuses or keeps', () => {
+  const entity = () => checked((message) => message, () => ({ charge: 'operation', reminder: 'timer' }))
+
+  test('keyOf refuses a key the program does not declare', () => {
+    expect(() => Machine.keyOf(entity().program, 'nothing')).toThrow("the program 'Tiny' declares no key 'nothing'")
+  })
+
+  // A schema writes the fields of a struct in its own order, and those of a record in the value's.
+  test('two pieces of work whose JSON holds the same fields in another order are the same work', () => {
+    const base = entity().program
+    const tagged = {
+      ...base,
+      schemas: {
+        ...base.schemas,
+        operation: Schema.TaggedStruct('Work', { size: Schema.Number, tags: Schema.Record(Schema.String, Schema.Number) }),
+      },
+    } as unknown as Program<Tiny>
+    const work = (tags: Readonly<Record<string, number>>) => ({ _tag: 'Work', size: 1, tags }) as unknown as Tiny['operation']
+    expect(Machine.isSame(tagged, { name: 'charge' }, work({ a: 1, b: 2 }), work({ b: 2, a: 1 }))).toBe(true)
+    expect(Machine.isSame(tagged, { name: 'charge' }, work({ a: 1, b: 2 }), work({ a: 1, b: 3 }))).toBe(false)
+  })
+
+  test('a resumption of an entity that is not suspended does nothing, and arms no timer again', () => {
+    const before = entity()
+    const resumed = stepped(before, { _tag: 'Resume' })
+    expect(resumed.outputs).toEqual([])
+    expect(resumed.written).toBeNull()
+  })
+
+  // A message that arrives is handled ahead of the mailbox, so it may drop a timer whose message is queued.
+  test('a queued message of a timer a step dropped since is dropped, and given to no update', () => {
+    const entity = checked((message) => message, (state) => state === 'drop' ? {} : { reminder: 'timer' })
+    const incarnation = entity.stored.keys['["reminder"]']!.incarnation
+    const fired = stepped(entity, { _tag: 'Fire', key: { name: 'reminder' }, incarnation }).machine
+    expect(fired.stored.mailbox).toHaveLength(1)
+    const dropped = stepped(fired, { _tag: 'Receive', request: by('drop'), message: 'drop' }).machine
+    const handled = stepped(dropped, { _tag: 'Handle', at })
+    expect(handled.outputs).toEqual([{ _tag: 'Dropped', key: { name: 'reminder' }, incarnation }])
+    expect(handled.machine.stored.state).toEqual({ last: 'drop' })
+    expect(handled.machine.stored.mailbox).toEqual([])
+  })
+
+  test('the death of an operation of another incarnation suspends nothing', () => {
+    const before = entity()
+    const incarnation = before.stored.keys['["charge"]']!.incarnation
+    const died = stepped(before, { _tag: 'Die', key: { name: 'charge' }, incarnation: incarnation + 10, cause: 'late' })
+    expect(died.outputs).toEqual([])
+    expect(died.machine.stored.suspension).toBeNull()
+  })
+})

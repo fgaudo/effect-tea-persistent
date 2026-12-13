@@ -71,7 +71,9 @@ its third agent or fails its third review, or when every open step waits for the
 - **One specification, kept true.** `docs/design.md` says what holds. A commit that changes a behaviour changes its
   sentence in the same commit. Why a rule holds is a sentence beside the rule. There are no notes beside it.
 - **A rule the code keeps has a test that fails without it.** A fact about a dependency that a rule rests on has a
-  spike.
+  spike. Each check of `src/machine.ts`, and each region, lock and fork of `src/runtime.ts` that a rule rests on, has
+  a mutation in `scripts/mutations.ts` with the tests that fail under it. A commit that changes either file passes
+  `bun run mutations`, and mends in the list a text it moved, as a test of `src/form.test.ts` checks.
 - **Removing comes first.** A change asks what it can take out before it asks what to add. An edge case is refused
   where it enters, before it is given a mechanism. One job has one mechanism.
 - **Budgets.** The runtime and the storage, without tests, stay under 3,000 lines together. `AGENTS.md` stays under
