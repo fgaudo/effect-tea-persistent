@@ -347,7 +347,7 @@ const remember = (p: Process, address: string) => {
  * the entity it fires may have suspended since. A stored operation runs where this process holds its fiber. `lost`
  * says whether a stored operation has no fiber in this process, as after a crash. Work whose message waits in the
  * mailbox needs no check of its own. Each transaction handles the mailbox until it is empty or the entity is
- * suspended, and a suspended entity arms no timer and is not restarted.
+ * suspended, and a suspended entity arms no timer and starts nothing at a restart.
  */
 const runningOf = <T extends Types>(p: Process, address: string, stored: Machine.Stored<T>) => {
   const runs = p.operations.get(address)
@@ -383,10 +383,10 @@ export interface Transaction<T extends Types> {
  * One transaction of the entity `id`, and then what the process does for what the transaction stored. The
  * transaction takes the entity's lock as it begins, reads the time and the entity, runs `body` and commits. The time
  * is read after the lock, so that a transaction that waited for another steps at the time it holds the entity. An
- * entity that is not suspended is restarted first where one of its operations has no fiber in this process, which
- * runs the operation again as after a crash. It is restarted too where it has no operation here and the process does
- * not remember activating it: the restart then checks the stored work against the program deployed, and writes
- * nothing where the two agree.
+ * entity is restarted first where one of its operations has no fiber in this process, which runs the operation
+ * again as after a crash. It is restarted too where it has no operation here and the process does not remember
+ * activating it: the restart then checks the stored work against the program deployed, and writes nothing where the
+ * two agree. The restart of a suspended entity starts nothing, as the machine's `activate` says.
  */
 const inEntity = <T extends Types, A>(
   p: Process,
@@ -434,7 +434,7 @@ const inEntity = <T extends Types, A>(
         created: (started) => Effect.asVoid(write(started)),
       }
       const unseen = !p.operations.has(address) && !p.activated.has(address)
-      if (stored !== null && stored.suspension === null && (held?.lost === true || unseen)) {
+      if (stored !== null && (held?.lost === true || unseen)) {
         yield* tx.apply({ _tag: 'Restart' })
       }
       const result = yield* body(tx)
@@ -546,8 +546,7 @@ const operating = <T extends Types>(
 }
 
 /** Whether `cause` is a statement or a commit that failed, which the storage gives as a defect of `SqlError`. */
-const failedInDatabase = (cause: Cause.Cause<never>) =>
-  !Cause.hasInterrupts(cause) && SqlError.isSqlError(Cause.squash(cause))
+const failedInDatabase = (cause: Cause.Cause<never>) => SqlError.isSqlError(Cause.squash(cause))
 
 /** Logs a transaction, or another reading, that failed in the database and is tried again, with its cause. */
 const retried = (cause: Cause.Cause<never>, what = 'a transaction') =>

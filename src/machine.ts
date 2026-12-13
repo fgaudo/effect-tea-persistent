@@ -683,7 +683,7 @@ export const nextTimer = <T extends Types>(machine: Machine<T>, until: DateTime.
   let nextText = ''
   for (const [text, held] of Object.entries(machine.stored.keys)) {
     const running = machine.running[text]
-    if (running?.kind !== 'Timer' || running.incarnation !== held.incarnation || !isTimer(held.work)) continue
+    if (running?.kind !== 'Timer' || !isTimer(held.work)) continue
     const { at } = held.work
     if (DateTime.isGreaterThan(at, until)) continue
     const first = next === undefined || DateTime.isLessThan(at, next.at) ||
@@ -796,18 +796,18 @@ const reconcile = <T extends Types>(program: Program<T>, stored: Stored<T>): Sto
  * An at-most-once operation that may have run before may have acted, so its `unknown` is recorded instead of
  * running it again. `mayHaveRun` says so after a crash or a suspension, and never at a creation. One that is new
  * work at this activation never ran, and starts: its incarnation is one the stored work did not hold. A suspended
- * entity starts nothing: a deploy of a fix leaves it as it is. A defect leaves the entity as it was
- * before the event, `before`, suspended on what suspended it, or on the activation. The defect is the program's on
- * the stored state, or an `unknown` that dies or does not encode.
+ * entity starts nothing: a deploy of a fix leaves it as it is. A defect leaves the entity as it was before the
+ * event, suspended on `on`: what suspended it for a resumption, the activation otherwise. The defect is the
+ * program's on the stored state, or an `unknown` that dies or does not encode.
  *
  * A passivation is a `Restart` the runtime chooses, with an empty mailbox and only timers under way: activating
  * again arms the same timers, in the same incarnations, which the stored work holds while it is unloaded.
  */
 const activate = <T extends Types>(
   program: Program<T>,
-  before: Machine<T>,
   machine: Machine<T>,
   mayHaveRun: boolean,
+  on: Suspension['on'],
 ): Moved<T> => {
   if (machine.stored.suspension !== null) return { machine: { ...machine, running: {} }, outputs: [] }
   try {
@@ -838,7 +838,7 @@ const activate = <T extends Types>(
     return { machine: { ...machine, stored: { ...stored, mailbox }, running }, outputs }
   } catch (thrown) {
     const cause = defectOf(thrown)
-    return suspend(before, { cause, on: before.stored.suspension?.on ?? { _tag: 'Activation' } })
+    return suspend(machine, { cause, on })
   }
 }
 
@@ -891,7 +891,7 @@ export const start = <T extends Types>(
     suspension: null,
   }
   const created: Machine<T> = { stored, running: {} }
-  const { machine, outputs } = activate(program, created, created, false)
+  const { machine, outputs } = activate(program, created, false, { _tag: 'Activation' })
   const reply: Output<T> = { _tag: 'CreationReplied', request, reply: { _tag: 'Created' } }
   // A new entity always writes its row.
   const writing = writes(program, null, machine.stored, null, null)
@@ -1078,8 +1078,9 @@ const take = <T extends Types>(
  * index dies on the stored state, or that changes an operation under way, leaves it suspended, with that cause.
  */
 const resume = <T extends Types>(program: Program<T>, machine: Machine<T>): Moved<T> => {
-  if (machine.stored.suspension === null) return { machine, outputs: [] }
-  return activate(program, machine, { ...machine, stored: { ...machine.stored, suspension: null } }, true)
+  const { suspension } = machine.stored
+  if (suspension === null) return { machine, outputs: [] }
+  return activate(program, { ...machine, stored: { ...machine.stored, suspension: null } }, true, suspension.on)
 }
 
 /**
@@ -1280,8 +1281,7 @@ const move = <T extends Types>(program: Program<T>, machine: Machine<T>, event: 
     }
     case 'Restart': {
       // The process died, and its operations with it: none is kept running.
-      const restarted = { ...machine, running: {} }
-      return activate(program, restarted, restarted, true)
+      return activate(program, { ...machine, running: {} }, true, { _tag: 'Activation' })
     }
     case 'Resume':
       return resume(program, machine)

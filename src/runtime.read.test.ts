@@ -170,6 +170,28 @@ test('nothing looks at the database, nor sleeps, while no reading waits, and a r
     expect([looks, sleeps]).toEqual([2, 3])
   })))
 
+// A look reads the entity at the step the reading waits past. A look that ended that wait would read the projection
+// again at each look, and wait again.
+test('a look that finds the entity at the step a reading waits past leaves the wait, and reads nothing more', () =>
+  run(Effect.gen(function*() {
+    let readings = 0
+    const counting: Statement.Transformer = (statement) =>
+      Effect.sync(() => {
+        if (statement.compile()[0].includes('SELECT id, projection, indexes, version, step FROM')) readings++
+        return statement
+      })
+    const notes = yield* (yield* launch({ look: { millis: 500 }, sweep: 'none' })).deploy(first)
+    yield* notes.create('n', { requestId: 'c' })
+    const waiting = yield* Effect.forkChild(
+      Effect.provideService(notes.read('n', { after: 1 }), Statement.CurrentTransformer, counting),
+    )
+    yield* quiet
+    for (let look = 0; look < 3; look++) yield* Effect.andThen(TestClock.adjust(500), quiet)
+    expect(waiting.pollUnsafe()).toBeUndefined()
+    expect(readings).toBe(1)
+    yield* Fiber.interrupt(waiting)
+  })))
+
 test('a look that fails in the database ends no wait, and the next look ends it', () =>
   run(Effect.gen(function*() {
     const failing = { now: true }

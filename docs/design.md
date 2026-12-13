@@ -630,9 +630,9 @@ transaction stores are claimed in the process before the commit, so a transactio
 does not restart them. Every fork runs outside the caller's transaction, and is interruptible by the runtime's scope.
 
 The process's bookkeeping is plain values, changed in one synchronous step and never across a yield. A sender's wait,
-and a reading's, enlists its signal before it reads, so a step that commits in between ends the wait. One
+a reading's and `settled`'s take their signal before they read, so a step that commits in between ends the wait. One
 `Effect.acquireUseRelease` enlists and delists a reading, so an interruption leaves nothing. The look waits on a latch
-that the first reading opens and the last closes.
+that the first reading opens and the last closes, and wakes a reading only past its step, so a wait costs one read.
 
 The waker sleeps by `Effect.sleep`, then reads the clock and the due timers again, so a clock set back fires nothing
 early. Every timer armed while it reads wakes it again, since on a pool another entity's step may commit after its

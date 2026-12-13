@@ -12,6 +12,7 @@ import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError, Statement } from 'effect/sql'
@@ -96,24 +97,25 @@ test('fires a timer whose time passes while the waker reads what is due', () =>
     TestClock.layer(),
   )), 60_000)
 
+/** A program whose entity arms a timer at a time long passed, and is `Fired` once the timer fires. */
+const late = program({
+  state: Schema.TaggedUnion({ Waiting: {}, Fired: {} }),
+  flags: Schema.Null,
+  inbound: Schema.Never,
+  internal: Schema.TaggedStruct('Due', {}),
+  projection: Schema.Struct({ status: Schema.Literals(['Waiting', 'Fired']) }),
+})({
+  name: 'Late',
+  keys: ['due'],
+  init: () => ({ _tag: 'Waiting' }),
+  update: () => () => ({ _tag: 'Fired' }),
+  work: (state) => state._tag === 'Waiting' ? { due: timer(DateTime.makeUnsafe(0), { _tag: 'Due' }) } : noWork,
+  project: (state) => ({ status: state._tag }),
+})
+
 // A timer whose time passed before the step that armed it is due, so the waker fires it with no time passing.
 test('fires at once a timer armed at a time that has passed', () =>
   run(Effect.scoped(Effect.gen(function*() {
-    const late = program({
-      state: Schema.TaggedUnion({ Waiting: {}, Fired: {} }),
-      flags: Schema.Null,
-      inbound: Schema.Never,
-      internal: Schema.TaggedStruct('Due', {}),
-      projection: Schema.Struct({ status: Schema.Literals(['Waiting', 'Fired']) }),
-    })({
-      name: 'Late',
-      keys: ['due'],
-      init: () => ({ _tag: 'Waiting' }),
-      update: () => () => ({ _tag: 'Fired' }),
-      work: (state) =>
-        state._tag === 'Waiting' ? { due: timer(DateTime.makeUnsafe(0), { _tag: 'Due' }) } : noWork,
-      project: (state) => ({ status: state._tag }),
-    })
     const runtime = yield* launch()
     const handle = yield* runtime.deploy(late)
     yield* handle.create('l', { requestId: 'creation' })
@@ -1010,6 +1012,44 @@ test('Id and RequestId take what the handle takes, case for case, and a request 
     }
     yield* die
   })))
+
+// The waker waits in its reading of what is due until `settled` has read the due entities, and then fires the timer,
+// telling `settled` as it fires and at its next round, and sleeps with nothing armed. `settled` read the timer as
+// due, and waits. A `settled` that took its signal after its look would wait for a signal no one gives.
+test('settled ends when the waker fires a timer while settled reads what is due', () =>
+  run(Effect.scoped(Effect.gen(function*() {
+    const blocked = yield* Deferred.make<void>()
+    const go = yield* Deferred.make<void>()
+    const armed = { waker: false, settled: true }
+    const holding: Statement.Transformer = (statement) =>
+      Effect.suspend(() => {
+        if (!armed.waker || !statement.compile()[0].includes('due <=')) return Effect.succeed(statement)
+        armed.waker = false
+        return Effect.as(Effect.andThen(Deferred.succeed(blocked, undefined), Deferred.await(go)), statement)
+      })
+    const runtime = yield* launch({ sweep: 'none' })
+    const handle = yield* runtime.deploy(late).pipe(Effect.provideService(Statement.CurrentTransformer, holding))
+    yield* quiet
+    armed.waker = true
+    yield* handle.create('l', { requestId: 'creation' })
+    yield* Deferred.await(blocked)
+    // The first statement of `settled`'s reading found the entity due, and the second waits for the fire.
+    const firing: Statement.Transformer = (statement) =>
+      Effect.suspend(() => {
+        if (!armed.settled || !statement.compile()[0].includes('MIN(due)')) return Effect.succeed(statement)
+        armed.settled = false
+        const fired = Effect.andThen(Deferred.succeed(go, undefined), handle.read('l', { after: 1 })).pipe(
+          Effect.provideService(Statement.CurrentTransformer, undefined),
+        )
+        return Effect.as(Effect.andThen(fired, Effect.sleep('200 millis')), statement)
+      })
+    const settled = yield* runtime.settled.pipe(
+      Effect.provideService(Statement.CurrentTransformer, firing),
+      Effect.timeoutOption('5 seconds'),
+    )
+    expect(armed.settled).toBe(false)
+    expect(Option.isSome(settled)).toBe(true)
+  }))), 60_000)
 
 test('settled ends while a timer is armed for later and no operation runs', () =>
   run(Effect.provide(

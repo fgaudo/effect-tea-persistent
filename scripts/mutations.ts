@@ -325,8 +325,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a creation records unknown its at-most-once operations',
     file: machine,
-    from: 'activate(program, created, created, false)',
-    to: 'activate(program, created, created, true)',
+    from: "activate(program, created, false, { _tag: 'Activation' })",
+    to: "activate(program, created, true, { _tag: 'Activation' })",
     killedBy: [
       ['src/runtime.test.ts', 'a timer read as due does not fire once its entity suspends before the fire'],
       ['src/runtime.test.ts', 'a message the program dies on fails its request alone, and the entity runs on'],
@@ -344,8 +344,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a defect of an activation of a suspended entity forgets what suspended it',
     file: machine,
-    from: "on: before.stored.suspension?.on ?? { _tag: 'Activation' }",
-    to: "on: { _tag: 'Activation' }",
+    from: "  return activate(program, { ...machine, stored: { ...machine.stored, suspension: null } }, true, suspension.on)",
+    to: "  return activate(program, { ...machine, stored: { ...machine.stored, suspension: null } }, true, { _tag: 'Activation' })",
     killedBy: [
       ['src/machine.test.ts', 'a suspended entity > stays suspended when the fixed program dies on its state'],
     ],
@@ -513,8 +513,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an entity that is not suspended is resumed',
     file: machine,
-    from: '  if (machine.stored.suspension === null) return { machine, outputs: [] }\n  return activate(',
-    to: '  return activate(',
+    from: '  if (suspension === null) return { machine, outputs: [] }\n',
+    to: "  if (suspension === null) return activate(program, machine, true, { _tag: 'Activation' })\n",
     killedBy: [
       ['src/machine.test.ts', 'what a check of the machine refuses or keeps > a resumption of an entity that is not suspended does nothing, and arms no timer again'],
     ],
@@ -639,8 +639,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a restart keeps the operations running',
     file: machine,
-    from: 'const restarted = { ...machine, running: {} }',
-    to: 'const restarted = machine',
+    from: "return activate(program, { ...machine, running: {} }, true, { _tag: 'Activation' })",
+    to: "return activate(program, machine, true, { _tag: 'Activation' })",
     killedBy: [
       ['src/machine.test.ts', 'a new program > restarts an operation it keeps equal under the same key'],
       ['src/machine.test.ts', 'a new program > keeps an operation that differs only by what its schema does not store'],
@@ -897,6 +897,15 @@ export const mutations: ReadonlyArray<Mutation> = [
     killedBy: [
       ['src/runtime.read.test.ts', 'a step of another runtime ends the wait at the next look, and not before'],
       ['src/runtime.read.test.ts', 'a look that fails in the database ends no wait, and the next look ends it'],
+    ],
+  },
+  {
+    name: 'a look ends the wait of a reading at the step it waits past',
+    file: runtime,
+    from: '    if (step === undefined || waiter.after < step) Deferred.doneUnsafe(waiter.woken, Effect.void)',
+    to: '    Deferred.doneUnsafe(waiter.woken, Effect.void)',
+    killedBy: [
+      ['src/runtime.read.test.ts', 'a look that finds the entity at the step a reading waits past leaves the wait, and reads nothing more'],
     ],
   },
   {
@@ -1269,6 +1278,15 @@ export const mutations: ReadonlyArray<Mutation> = [
     killedBy: [
       ['src/runtime.test.ts', 'a deploy whose restart of an interrupted entity fails in the database restarts it at the retry'],
       ['src/runtime.test.ts', 'a deploy whose reading of the interrupted entities waits for the retry fires a due timer meanwhile'],
+    ],
+  },
+  {
+    name: 'settled takes its signal after its look',
+    file: runtime,
+    from: '      const next = p.changed\n      return Effect.flatMap(quiet, (is) => is ? Effect.void : Effect.flatMap(Deferred.await(next), () => settled))',
+    to: '      return Effect.flatMap(quiet, (is) => is ? Effect.void : Effect.flatMap(Deferred.await(p.changed), () => settled))',
+    killedBy: [
+      ['src/runtime.test.ts', 'settled ends when the waker fires a timer while settled reads what is due'],
     ],
   },
   {

@@ -13,16 +13,6 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-21. **The guards no behaviour tells apart.** (Opus 5.5 · medium) It depends on no step. Step 20 found checks whose
-    mutation changes nothing a caller, a runner or the storage sees, and left them out of `scripts/mutations.ts`.
-    The parameter `before` of `activate` in `src/machine.ts` is always `machine` but for its suspension, which
-    `suspend` writes again. `nextTimer` compares a timer's incarnation in `running` with the stored one, and the
-    machine never lets the two differ. In `src/runtime.ts`, `inEntity` restarts no suspended entity, a restart of
-    which starts nothing. `failedInDatabase` refuses a cause with an interruption, which `persisting` never sees in a
-    fiber still running. `wake` ends a wait only past its step, and a wait ended at its step reads once more and waits
-    again. `settled` takes its signal before its look, and the waker tells it again at each round. Each is removed,
-    or a test is written that tells it apart, with its mutation. It is done when each is gone or has a mutation that a
-    test it names kills.
 11. **The release, experimental.** (Opus 5.5 · medium) It depends on ten open bugs at most. It decides what `exports`
     names, writes the metadata of `package.json`, and packs the package into a project outside Bun that runs and
     typechecks it. It publishes nothing, since a release is the owner's.
