@@ -53,31 +53,43 @@ const declarations: ReadonlyArray<Declaration> = [
   // Run when the effect succeeds, fails or is interrupted: the finalizers of the runtime's forks.
   ['effect', 'Effect.ts', 'ensuring', 'stable'],
   ['effect', 'Effect.ts', 'onExit', 'stable'],
-  // Interrupt the effect when the time runs out, and the loser: an idle entity's wait, the tests.
+  // Interrupt the effect when the time runs out, and the loser, whose sides start interruptible even inside an
+  // uninterruptible region: an idle entity's wait, an operation's `send` that a crash ends, the tests.
   ['effect', 'Effect.ts', 'timeoutOption', 'stable'],
   ['effect', 'Effect.ts', 'raceFirst', 'stable'],
   // Runs its finalizers uninterruptibly, so a fiber that closes a scope waits for them; and a child closes with its
   // parent: a deployment's scope.
   ['effect', 'Scope.ts', 'close', 'stable'],
   ['effect', 'Scope.ts', 'fork', 'stable'],
-  // The default scheduler keeps the order of the tasks of one priority.
+  // The default scheduler keeps the order of the tasks of one priority, and gives a fiber 2048 steps before it yields.
   ['effect', 'Scheduler.ts', 'MixedScheduler', 'stable'],
+  ['effect', 'Scheduler.ts', 'MaxOpsBeforeYield', 'stable'],
   // Reads the `Clock` service, which a test moves ahead of the sleeps.
   ['effect', 'DateTime.ts', 'now', 'stable'],
   // What an interrupted take leaves in the queue.
   ['effect', 'Queue.ts', 'take', 'undocumented'],
-  // That a fiber forked inside `uninterruptible` is interruptible, and that a joiner interrupted leaves it running. The
-  // second is said on effect.website, Fibers, Lifetime of Child Fibers, which is not the JSDoc (`AGENTS.md`): a
-  // promise added to the JSDoc of `forkIn` is what to look for.
-  ['effect', 'Effect.ts', 'uninterruptible', 'undocumented'],
+  // An interruption inside `uninterruptible` waits for the region's end. A fiber forked inside the region is
+  // interruptible, and its scope stops it. A joiner interrupted leaves the joined fiber running.
+  ['effect', 'Effect.ts', 'uninterruptible', 'stable'],
+  ['effect', 'Effect.ts', 'forkDetach', 'stable'],
+  ['effect', 'Fiber.ts', 'join', 'stable'],
+  // An interruption of the fiber from outside skips what follows `exit`, and `interrupt` is a failure that `exit`
+  // holds: `operating` in `src/runtime.ts`.
+  ['effect', 'Effect.ts', 'exit', 'stable'],
+  ['effect', 'Effect.ts', 'interrupt', 'stable'],
+  // When a forked fiber runs beside its forker's next step. Their JSDoc promises the interruptibility above, and that
+  // the fork returns before the new fiber runs, but no turn after it: `spikes/effect-fork-yields.test.ts`.
   ['effect', 'Effect.ts', 'forkChild', 'undocumented'],
   ['effect', 'Effect.ts', 'forkIn', 'undocumented'],
-  ['effect', 'Effect.ts', 'forkDetach', 'undocumented'],
-  ['effect', 'Fiber.ts', 'join', 'undocumented'],
-  // When, and on which stack, a waiter resumes.
+  // When, and on which stack, a waiter resumes: `spikes/effect-primitives-wake-by-a-task.test.ts`.
   ['effect', 'Deferred.ts', 'await', 'undocumented'],
   ['effect', 'Deferred.ts', 'succeed', 'undocumented'],
   ['effect', 'Effect.ts', 'callback', 'undocumented'],
+  ['effect', 'Latch.ts', 'open', 'undocumented'],
+  ['effect', 'Queue.ts', 'offer', 'undocumented'],
+  ['effect', 'Semaphore.ts', 'release', 'undocumented'],
+  // Sets a sleep longer than the host's longest timer as timers of at most that length, one after the other.
+  ['effect', 'Effect.ts', 'sleep', 'undocumented'],
   // That a fiber forked before the clock moves is given one turn.
   ['effect', 'testing/TestClock.ts', 'adjust', 'undocumented'],
   // Rolls back when its effect fails or is interrupted, which its docs do not say when.

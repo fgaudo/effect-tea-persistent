@@ -1,8 +1,9 @@
 /**
  * What the library relies on in a fork, at `effect` 4.1.3: a fiber yields to the others once it has run as many steps
- * as `Scheduler.MaxOpsBeforeYield` gives it, 2048 by default (documented in `Scheduler.ts`), wherever that count
- * falls. So a fiber forked by `forkIn` may run to its end, finalizers included, before the step that forked it
- * goes on: under some budgets it has, and under the default it has not.
+ * as `Scheduler.MaxOpsBeforeYield` gives it, wherever that count falls. So a fiber forked by `forkIn` may run to its
+ * end, finalizers included, before the step that forked it goes on: under some budgets it has, and under 2048 it has
+ * not. The JSDoc of `forkIn` promises that the fork returns before the new fiber runs, and no turn after it. The
+ * default budget of 2048 is promised by the JSDoc of `MaxOpsBeforeYield`, so no test here checks it.
  */
 import { expect, test } from 'bun:test'
 import * as Effect from 'effect/Effect'
@@ -31,8 +32,3 @@ test('a forked fiber may end before its forker goes on, where the budget falls b
   expect(ended.length).toBeGreaterThan(20)
   for (let steps = 0; steps < 20; steps++) expect(await endedFirst(2048, steps)).toBe(false)
 })
-
-test('the default budget is 2048 steps', () =>
-  Effect.runPromise(Effect.gen(function*() {
-    expect(yield* Scheduler.MaxOpsBeforeYield).toBe(2048)
-  })))
