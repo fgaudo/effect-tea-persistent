@@ -137,21 +137,53 @@ const repliesKept = Effect.gen(function*() {
   return rows[0]?.kept ?? 0
 }).pipe(Effect.orDie)
 
-test('the sweep runs 300 000 milliseconds after the deploy by default, and none runs before', () =>
+/** How many rows the outbox holds. */
+const published = Effect.gen(function*() {
+  const sql = yield* SqlClient.SqlClient
+  const rows = yield* Effect.flatMap(
+    sql`SELECT CAST(count(*) AS INTEGER) AS kept FROM effecttea_outbox`,
+    Schema.decodeUnknownEffect(Replies),
+  )
+  return rows[0]?.kept ?? 0
+}).pipe(Effect.orDie)
+
+test('the sweep runs 300 000 milliseconds after the deploy by default, none runs before, and it keeps the outbox', () =>
   run(Effect.gen(function*() {
     const runtime = yield* launch()
     // The deploy comes later than the launch, so a first sweep timed from the launch would run early.
     yield* TestClock.adjust(100_000)
-    const notes = yield* runtime.deploy(first)
+    const notes = yield* runtime.deploy(first, { outbox: true })
     yield* notes.create('n', { requestId: 'c' })
+    yield* notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 's', keep: { millis: 10 } })
     yield* notes.send('n', { _tag: 'Refuse' }, { requestId: 'r', keep: { millis: 10 } })
-    expect(yield* repliesKept).toBe(1)
+    expect([yield* repliesKept, yield* published]).toEqual([2, 2])
     yield* TestClock.adjust(299_999)
     yield* quiet
-    expect(yield* repliesKept).toBe(1)
+    expect([yield* repliesKept, yield* published]).toEqual([2, 2])
     yield* TestClock.adjust(1)
     yield* quiet
-    expect(yield* repliesKept).toBe(0)
+    expect([yield* repliesKept, yield* published]).toEqual([0, 2])
+  })))
+
+// The row of the outbox is written in the step's transaction, so a step that does not commit leaves none.
+test('a step whose transaction dies before its commit writes no row of the outbox, and its retry writes one', () =>
+  run(Effect.gen(function*() {
+    const armed = { now: false }
+    const probe = (point: Point) =>
+      Effect.suspend(() => {
+        if (point !== 'BeforeCommit' || !armed.now) return Effect.void
+        armed.now = false
+        return Effect.die(new Error('the process dies'))
+      })
+    const runtime = yield* launch({ probe })
+    const notes = yield* runtime.deploy(first, { outbox: true })
+    yield* notes.create('n', { requestId: 'c' })
+    armed.now = true
+    const exit = yield* Effect.exit(notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 's', keep }))
+    expect(Exit.isFailure(exit) && String(Cause.squash(exit.cause))).toBe('Error: the process dies')
+    expect([yield* published, yield* repliesKept]).toEqual([1, 0])
+    expect(yield* notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 's', keep })).toEqual({ _tag: 'Accepted' })
+    expect(yield* published).toBe(2)
   })))
 
 test('a sweep that fails logs a warning with its cause, and the next one runs at the next interval', () =>
