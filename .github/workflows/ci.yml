@@ -20,9 +20,9 @@ jobs:
       - run: bun run links
       - run: bun install --frozen-lockfile
         working-directory: site
-      # TypeDoc 0.28.20 needs minimatch 10, and the fix of this advisory is in minimatch 11 alone. The site's globs
-      # are its own configuration. Remove the ignore once TypeDoc depends on a minimatch with the fix.
-      - run: bun audit --ignore=GHSA-g3hv-75wg-m249
+      # TypeDoc 0.28.20 needs minimatch 10, and the fixes of these two advisories are in minimatch 11 alone. The
+      # site's globs are its own configuration. Remove the ignores once TypeDoc depends on a minimatch with the fixes.
+      - run: bun audit --ignore=GHSA-g3hv-75wg-m249 --ignore=GHSA-c859-jr93-m5j4
         working-directory: site
       # The build fails on a warning of TypeDoc by itself.
       - run: bun run build
