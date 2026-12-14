@@ -516,7 +516,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
         WHERE name = ${name} AND due IS NOT NULL AND due <= ${now} AND id > ${after} AND id NOT IN ${onHold}
         ORDER BY id LIMIT ${batch}
       `)).map(({ id }) => id)
-      const [earliest] = yield* rows('effecttea_entity_keys', Rows.earliest)(sql`
+      const [earliest] = ready.length === batch ? [] : yield* rows('effecttea_entity_keys', Rows.earliest)(sql`
         SELECT MIN(due) AS at FROM effecttea_entity_keys
         WHERE name = ${name} AND due > ${now} AND id NOT IN ${onHold}
       `)

@@ -11,7 +11,7 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 - The agent that fixes a bug chooses its fix by the values of [`AGENTS.md`](../AGENTS.md), and says the choice in a
   line of the commit.
 - A bug fixed leaves this file in the commit of its fix. A bug whose piece of the library goes leaves with it.
-- A bug found is added at the end, under the next number. The next number is 129.
+- A bug found is added at the end, under the next number. The next number is 130.
 
 ## The list
 
@@ -35,3 +35,9 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
   runs of `src/runtime.processes.test.ts` alone, where bug 125 fails, all passed. The host decides whether the failure
   comes, so no `test.failing` holds it. The fix finds the test, as by running the script in a loop with its output on
   a file, and then either joins it to bug 125 or makes it end the same way on any host.
+- **129. A run of five files of the tests reported 1 fail and 1 error once, on 2026-12-14.** The run was `bun test`
+  of `src/runtime.versions.test.ts`, `src/runtime.test.ts`, `src/form.test.ts`, `src/rehearse.test.ts` and
+  `src/storage.test.ts`, after the waker learned to pass over an entity whose fire died. Which test failed is not
+  known, since only the summary was kept, and five more runs of the same files passed. The host decides whether the
+  failure comes, so no `test.failing` holds it. The fix finds the test, as by running the files in a loop with their
+  output on a file, and then either joins it to another bug or makes it end the same way on any host.

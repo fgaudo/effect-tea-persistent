@@ -221,7 +221,7 @@ export interface Runtime {
     program: Program<T>,
     options?: Readonly<{ outbox?: boolean }>,
   ) => Effect.Effect<Handle<T>, never, Exclude<T['services'], Entities>>
-  /** Ends once no operation runs in this process and no stored timer is due. */
+  /** Ends once no operation runs in this process and no stored timer is due, save one the waker passed over. */
   readonly settled: Effect.Effect<void>
 }
 
@@ -258,7 +258,7 @@ export interface Deployment<T extends Types> {
    * due and fires it, and where it waits for a poke alone, so that every timer armed then pokes it.
    */
   next: number | null
-  /** The entities whose fire died, as on a row no migration reads, which the waker passes over until another deploy. */
+  /** The entities whose fire died, as on a row no migration reads, which the waker passes over in this process. */
   readonly passed: Set<string>
   /** The readings that wait, by entity: each with the step it waits past, and the signal that ends its wait. */
   readonly waits: Map<string, Set<Waiter>>
@@ -870,8 +870,8 @@ const waking = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<ne
     const passed = d.passed.size
     for (const id of due.ready) {
       // A fire that fails in the database fires nothing, and its timer is read again as one due and not fired. A
-      // fire that dies otherwise is logged once, and its entity passed over until another deploy, since nothing this
-      // deployment does changes what its program reads of a row. Its timers are kept, and the waker serves the rest.
+      // fire that dies otherwise, on what the program reads of a row, is logged once and passed over in this process.
+      // No test holds the guard of an interruption: the fire's region is uninterruptible, and the closing waits for it.
       const fire = firing(p, d, id).pipe(
         Effect.catchCauseIf(failedInDatabase, (cause) => Effect.as(retried(cause), undefined)),
         Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause), (cause) => {

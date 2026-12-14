@@ -13,11 +13,11 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-24. **The tests the host decides.** (Opus 5.5 · medium) It depends on nothing, and fixes bugs 125, 127 and 128 of
-    [`bugs.md`](bugs.md). Bugs 127 and 128 first find their test, by a run in a loop under load with the output on a
-    file. Each test then passes or fails the same on any host: two processes overlap by construction, and a wait is
-    on the test's clock or on a signal, never on the host's speed. A failure that is a bug of the library becomes a
-    test that fails without its fix. It is done when the three bugs leave their file, and twenty runs of
+24. **The tests the host decides.** (Opus 5.5 · medium) It depends on nothing, and fixes bugs 125, 127, 128 and 129 of
+    [`bugs.md`](bugs.md). Bugs 127, 128 and 129 first find their test, by a run in a loop under load with the output on
+    a file. Each test then passes or fails the same on any host: two processes overlap by construction, and a wait is on
+    the test's clock or on a signal, never on the host's speed. A failure that is a bug of the library becomes a test
+    that fails without its fix. It is done when the four bugs leave their file, and twenty runs of
     `bun run test:parallel` and of `bun run test:postgres` in a row pass on this machine.
 22. **Several machines, on Effect Cluster and PostgreSQL.** (Fable 5.2 · high) It depends on step 24, and it is why
     Cluster was asked for. Before it begins, it reads the first run of the job `release-postgres` of `ci.yml`, which
@@ -37,6 +37,8 @@ come first, since no feature is built while more than ten bugs are open.
     request, and the fourth. It breaks the second where the storage does, and in no place of its own. `design.md` leaves
     it to the launcher that one version of a program runs on a database at a time, under What is left to you. A rolling
     deploy breaks that rule, so this step lifts it or keeps it, with the question of `open-questions.md` under Running.
+    The waker's entities passed over rest on the rule too: a fire that died in a migration may not die once a runner
+    of another version rewrites the row, and the process reads that entity again only at its next deploy.
 
 ## Later
 

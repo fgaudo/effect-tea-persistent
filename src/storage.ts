@@ -84,8 +84,8 @@ export interface Storage<T extends Types> {
    */
   readonly interrupted: Effect.Effect<ReadonlyArray<string>>
   /**
-   * The stored timers: at most `batch` entities with a timer due by `now`, by id, past the id `after`, and the
-   * earliest time past `now`. A suspended entity is left out, since no timer of its fires.
+   * The stored timers: at most `batch` entities with a timer due by `now`, by id, past the id `after`, and on the
+   * last page the earliest time past `now`, or null. A suspended entity is left out, since no timer of its fires.
    */
   readonly due: (now: number, after?: string) => Effect.Effect<Due>
   /**

@@ -119,8 +119,8 @@ so.
 - **Sender.** Who sent an inbound message, as the program's schema types it, read in `update` as `meta.from`. A
   caller's sender is the identity the boundary authenticated, given with each call. Nothing stores it, and it is no
   part of a request.
-- **Settled.** The runtime's wait until no operation runs in the process and no stored timer is due, which the
-  tests use.
+- **Settled.** The runtime's wait until no operation runs in the process and no stored timer is due, save one the
+  waker passed over because its fire died, which the tests use.
 - **Spike.** A test in [`spikes/`](../spikes) that shows what a dependency does at the pinned version.
 - **State.** The one truth of an entity, an object, stored after each step. Everything durable is derived from it.
 - **Step.** `update` applied to one message: the next state, checked, and stored in one transaction that locks the
