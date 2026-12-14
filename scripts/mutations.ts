@@ -1084,8 +1084,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a fire that fails in the database ends the waker',
     file: runtime,
-    from: 'const fire = Effect.catchCauseIf(firing(p, d, id), failedInDatabase, (cause) =>\n        Effect.as(retried(cause), undefined))',
-    to: 'const fire = firing(p, d, id)',
+    from: '        Effect.catchCauseIf(failedInDatabase, (cause) => Effect.as(retried(cause), undefined)),\n',
+    to: '',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a timer whose fire fails in the database fires at the retry'],
     ],
@@ -1107,6 +1107,52 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: '    const wait = due.ready.length > 0\n      ? 0\n',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a timer whose fire fails in the database fires at the retry'],
+    ],
+  },
+  {
+    name: 'a fire that dies ends the waker',
+    file: runtime,
+    from: '(cause) => !Cause.hasInterrupts(cause), (cause) => {',
+    to: '() => false, (cause) => {',
+    killedBy: [
+      ['src/runtime.versions.test.ts', 'a due timer of a row of a version the program does not have waits for a deploy that reads it, and the rest fire'],
+    ],
+  },
+  {
+    name: 'the waker fires again an entity it passed over',
+    file: runtime,
+    from: 'const ready = due.ready.filter((id) => !d.passed.has(id))',
+    to: 'const ready = due.ready',
+    killedBy: [
+      ['src/runtime.versions.test.ts', 'the waker reads a row whose fire died once in a deploy, however often it wakes, and settled ends'],
+    ],
+  },
+  {
+    name: 'settled waits on an entity the waker passed over',
+    file: runtime,
+    from: 'if ((yield* dueOf(d, now)).ready.length > 0) return false',
+    to: 'if ((yield* d.storage.due(now)).ready.length > 0) return false',
+    killedBy: [
+      ['src/runtime.versions.test.ts', 'the waker reads a row whose fire died once in a deploy, however often it wakes, and settled ends'],
+    ],
+  },
+  {
+    name: 'a page of entities passed over holds back the rest',
+    file: runtime,
+    from: 'if (ready.length > 0 || due.ready.length < batch) return { ready, next: due.next }',
+    to: 'return { ready, next: due.next }',
+    killedBy: [
+      ['src/runtime.versions.test.ts', 'more entities passed over than a page of the due timers hold back no other timer'],
+    ],
+  },
+  {
+    name: 'a round that passed an entity over waits for the retry',
+    file: runtime,
+    from: 'if (fired > 0 || d.passed.size > passed) return',
+    to: 'if (fired > 0) return',
+    killedBy: [
+      ['src/runtime.versions.test.ts', 'a due timer of a row of a version the program does not have waits for a deploy that reads it, and the rest fire'],
+      ['src/runtime.versions.test.ts', 'more entities passed over than a page of the due timers hold back no other timer'],
     ],
   },
   {
@@ -1302,7 +1348,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'settled ends while a timer is due',
     file: runtime,
-    from: '        if ((yield* d.storage.due(now)).ready.length > 0) return false\n',
+    from: '        if ((yield* dueOf(d, now)).ready.length > 0) return false\n',
     to: '',
     killedBy: [
       ['src/runtime.crash.test.ts', 'after a timer fired, before its message is handled: the timer fires again from the state'],

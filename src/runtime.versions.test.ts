@@ -8,6 +8,7 @@ import * as Cause from 'effect/Cause'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
+import * as Logger from 'effect/Logger'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import type { SqlClient } from 'effect/sql'
@@ -15,14 +16,28 @@ import { TestClock } from 'effect/testing'
 import { type IdempotencyKey, type Json, type Migration, noWork, operation, program, timer } from './program.ts'
 import { launch, type Runtime } from './runtime.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
+import { batch } from './storage.ts'
 import { onEach } from './storage.test_databases.ts'
 
 const keep = 'forever' as const
 
+/** The messages of the errors logged while a test runs. */
+const errors: Array<string> = []
+
+/** A logger that keeps the messages of the errors, so that a test reads what the runtime's fibers logged. */
+const kept = Logger.make(({ logLevel, message }) => {
+  if (logLevel !== 'Error') return
+  const parts = Array.isArray(message) ? message : [message]
+  errors.push(parts.filter((part): part is string => typeof part === 'string').join(' '))
+})
+
 const run = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>) =>
   onEach(dialects, (dialect) =>
     Effect.runPromise(
-      Effect.scoped(Effect.orDie(body)).pipe(Effect.provide([clientOf(dialect), TestClock.layer()]), quietly),
+      Effect.scoped(Effect.orDie(Effect.suspend(() => {
+        errors.length = 0
+        return body
+      }))).pipe(Effect.provide([clientOf(dialect), TestClock.layer(), Logger.layer([kept])]), quietly),
     ))
 
 /** The message of the defect `effect` dies with, or 'no defect'. */
@@ -82,19 +97,63 @@ test('a row of a version the program does not have fails each call that meets it
     expect((yield* before.read('b'))?.projection).toEqual({ rang: true })
   })))
 
-// Bug of docs/bugs.md: the waker fires the due timers by id, and the fire of `a` dies of the row it cannot read. The
-// defect ends the waker's fiber, which logs nothing, and no timer of the program fires again in the process.
-test.failing('a due timer of a row of a version the program does not have stops no other timer of the program', () =>
+test('a due timer of a row of a version the program does not have waits for a deploy that reads it, and the rest fire', () =>
   run(Effect.gen(function*() {
     const later = yield* process
     const laterBells = yield* later.deploy(bell([{}]))
     yield* laterBells.create('a', { requestId: 'c', flags: { at: 10 } })
+    yield* later.die
+    const earlier = yield* process
+    const before = yield* earlier.deploy(bell([]))
+    yield* before.create('b', { requestId: 'c', flags: { at: 20 } })
+    yield* TestClock.adjust(30)
+    yield* quiet
+    expect((yield* before.read('b'))?.projection).toEqual({ rang: true })
+    expect(errors).toEqual(["a fire of Bell 'a' died; it waits for a deploy"])
+    yield* earlier.die
+    const again = yield* (yield* launch()).deploy(bell([{}]))
+    yield* quiet
+    expect((yield* again.read('a'))?.projection).toEqual({ rang: true })
+  })))
+
+test('the waker reads a row whose fire died once in a deploy, however often it wakes, and settled ends', () =>
+  run(Effect.gen(function*() {
+    const first = yield* process
+    yield* (yield* first.deploy(bell([]))).create('a', { requestId: 'c', flags: { at: 10 } })
+    yield* first.die
+    let reads = 0
+    const runtime = yield* launch()
+    const dying = yield* runtime.deploy(bell([{
+      state: () => {
+        reads++
+        throw new Error('the migration dies')
+      },
+    }]))
+    yield* dying.create('b', { requestId: 'c', flags: { at: 20 } })
+    // Each step of the clock passes the retry, after which the waker reads again a timer due that did not fire.
+    for (let round = 0; round < 6; round++) {
+      yield* TestClock.adjust(60)
+      yield* quiet
+    }
+    yield* runtime.settled
+    expect((yield* dying.read('b'))?.projection).toEqual({ rang: true })
+    expect(reads).toBe(1)
+    expect(errors).toEqual(["a fire of Bell 'a' died; it waits for a deploy"])
+  })))
+
+test('more entities passed over than a page of the due timers hold back no other timer', () =>
+  run(Effect.gen(function*() {
+    const later = yield* process
+    const laterBells = yield* later.deploy(bell([{}]))
+    const ids = Array.from({ length: batch + 1 }, (_, at) => `a${String(at).padStart(4, '0')}`)
+    yield* Effect.forEach(ids, (id) => laterBells.create(id, { requestId: 'c', flags: { at: 10 } }), { discard: true })
     yield* later.die
     const before = yield* (yield* launch()).deploy(bell([]))
     yield* before.create('b', { requestId: 'c', flags: { at: 20 } })
     yield* TestClock.adjust(30)
     yield* quiet
     expect((yield* before.read('b'))?.projection).toEqual({ rang: true })
+    expect(errors).toHaveLength(batch + 1)
   })))
 
 type Runs = Array<Readonly<{ operation: Json; key: IdempotencyKey }>>

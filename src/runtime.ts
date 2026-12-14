@@ -258,6 +258,8 @@ export interface Deployment<T extends Types> {
    * due and fires it, and where it waits for a poke alone, so that every timer armed then pokes it.
    */
   next: number | null
+  /** The entities whose fire died, as on a row no migration reads, which the waker passes over until another deploy. */
+  readonly passed: Set<string>
   /** The readings that wait, by entity: each with the step it waits past, and the signal that ends its wait. */
   readonly waits: Map<string, Set<Waiter>>
   /** Open while a reading waits, and closed otherwise. The fiber that looks for another runtime's steps waits on it. */
@@ -831,6 +833,18 @@ const restarting = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effec
   Effect.flatMap(persisting(p, d.storage.interrupted), (ids) =>
     Effect.forEach(ids, (id) => persisting(p, inEntity(p, d, id, () => Effect.void)), { discard: true }))
 
+/** `due` without the entities passed over, read past a page of them alone, so that they hold back no other timer. */
+const dueOf = <T extends Types>(d: Deployment<T>, now: number) =>
+  Effect.gen(function*() {
+    let after = ''
+    while (true) {
+      const due = yield* d.storage.due(now, after)
+      const ready = due.ready.filter((id) => !d.passed.has(id))
+      if (ready.length > 0 || due.ready.length < batch) return { ready, next: due.next }
+      after = due.ready[due.ready.length - 1]!
+    }
+  })
+
 /**
  * Fires the stored timers of a program's entities: the one fiber of a deployment that waits on time. It reads the
  * entities with a timer due, fires each timer in a transaction of its entity, and sleeps until the earliest time
@@ -844,7 +858,7 @@ const waking = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<ne
     const now = yield* DateTime.now
     // A reading that fails in the database fires nothing, and is read again after `retry`, or sooner at a poke.
     const due = yield* Effect.catchCauseIf(
-      d.storage.due(DateTime.toEpochMillis(now)),
+      dueOf(d, DateTime.toEpochMillis(now)),
       failedInDatabase,
       (cause) => Effect.as(retried(cause, 'a reading of the due timers'), null),
     )
@@ -853,14 +867,23 @@ const waking = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<ne
       return
     }
     let fired = 0
+    const passed = d.passed.size
     for (const id of due.ready) {
-      // A fire that fails in the database fires nothing, and its timer is read again as one due and not fired.
-      const fire = Effect.catchCauseIf(firing(p, d, id), failedInDatabase, (cause) =>
-        Effect.as(retried(cause), undefined))
+      // A fire that fails in the database fires nothing, and its timer is read again as one due and not fired. A
+      // fire that dies otherwise is logged once, and its entity passed over until another deploy, since nothing this
+      // deployment does changes what its program reads of a row. Its timers are kept, and the waker serves the rest.
+      const fire = firing(p, d, id).pipe(
+        Effect.catchCauseIf(failedInDatabase, (cause) => Effect.as(retried(cause), undefined)),
+        Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause), (cause) => {
+          d.passed.add(id)
+          return Effect.as(Effect.logError(`a fire of ${d.program.name} '${id}' died; it waits for a deploy`, cause), undefined)
+        }),
+      )
       while ((yield* fire) !== undefined) fired++
     }
     tell(p, 'changed')
-    if (fired > 0) return
+    // An entity passed over is read past at once, since no reading fires it again.
+    if (fired > 0 || d.passed.size > passed) return
     d.next = due.next
     // A timer that is due and did not fire is read again after `retry`, and not at once. The time is read again
     // after the reading of what is due, which waits on the network on a server: a clock that moved meanwhile would
@@ -1003,6 +1026,7 @@ const deployed = <T extends Types>(
       provide,
       poke: yield* Queue.sliding<void>(1),
       next: null,
+      passed: new Set(),
       waits: new Map(),
       waited: Latch.makeUnsafe(),
     }
@@ -1160,7 +1184,7 @@ export const launch = (options: Options = {}): Effect.Effect<Runtime, never, Sql
       if (p.operations.size > 0) return false
       const now = DateTime.toEpochMillis(yield* DateTime.now)
       for (const d of p.deployments.values()) {
-        if ((yield* d.storage.due(now)).ready.length > 0) return false
+        if ((yield* dueOf(d, now)).ready.length > 0) return false
       }
       return true
     })

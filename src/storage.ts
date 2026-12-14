@@ -84,10 +84,10 @@ export interface Storage<T extends Types> {
    */
   readonly interrupted: Effect.Effect<ReadonlyArray<string>>
   /**
-   * The stored timers: the entities with a timer due by `now`, and the earliest time past it. A suspended entity is
-   * left out, since no timer of its fires.
+   * The stored timers: at most `batch` entities with a timer due by `now`, by id, past the id `after`, and the
+   * earliest time past `now`. A suspended entity is left out, since no timer of its fires.
    */
-  readonly due: (now: number) => Effect.Effect<Due>
+  readonly due: (now: number, after?: string) => Effect.Effect<Due>
   /**
    * Creates one expression index per index the program declares, so that a query over it is a lookup. Run once,
    * where the program is deployed: an index the program no longer declares is left behind, and costs nothing.

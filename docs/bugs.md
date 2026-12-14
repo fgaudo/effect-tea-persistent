@@ -22,14 +22,6 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
   fails by the host, so no `test.failing` holds it. The fix makes the two processes overlap by construction, as a
   first process that waits for the second one's first reply before each of its sends, or asserts the count of the
   desk alone and leaves the turns to a spike.
-- **126. The waker dies on a due timer of a row no migration reads, and no timer of its program fires again.** A
-  process that runs a version before, or one that dropped a migration, fires the due timers of its program by id. The
-  fire of an entity whose row a version the program does not have wrote dies in `load`, and `waking` catches only the
-  failures of the database. So the defect ends the deployment's waker, nothing is logged, and no timer of the program
-  fires again in the process, though `docs/design.md` says the process serves the rest. The `test.failing` `a due
-  timer of a row of a version the program does not have stops no other timer of the program` of
-  `src/runtime.versions.test.ts` holds it. A fix that catches the defect in `waking` would read the row again every
-  `retry` for ever, so the fix decides first how the waker passes over such a row.
 - **127. A run of `src/runtime.test.ts` hung past five minutes once, under the load of eleven other runs.** On
   2026-12-13 `bun run mutations --discover` ran each file of the tests in twelve copies at once, and the file hung
   under a mutation that changes nothing it sees, though the same file under the same mutation passes alone in a

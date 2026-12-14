@@ -509,11 +509,11 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
       return found.map((row) => row.id)
     }).pipe(Effect.orDie)
 
-  const due = (now: number) =>
+  const due = (now: number, after: string = '') =>
     Effect.gen(function*() {
       const ready = (yield* rows('effecttea_entity_keys', Rows.id)(sql`
         SELECT DISTINCT id FROM effecttea_entity_keys
-        WHERE name = ${name} AND due IS NOT NULL AND due <= ${now} AND id NOT IN ${onHold}
+        WHERE name = ${name} AND due IS NOT NULL AND due <= ${now} AND id > ${after} AND id NOT IN ${onHold}
         ORDER BY id LIMIT ${batch}
       `)).map(({ id }) => id)
       const [earliest] = yield* rows('effecttea_entity_keys', Rows.earliest)(sql`
