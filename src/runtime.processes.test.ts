@@ -1,7 +1,9 @@
 /**
  * Two runtimes on one file of SQLite lose no step. Two processes each send one desk the same number of messages, at
  * once, and the desk counts every one of them. Each step reads the desk under the file's write lock before it
- * writes, so neither process writes over a step of the other.
+ * writes, so neither process writes over a step of the other. The two processes send by rounds: in each round both
+ * send one message at once, and a round begins once both sends of the one before it ended. So the steps of the two
+ * overlap by construction, whatever the host's speed.
  */
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { expect, test } from 'bun:test'
@@ -18,6 +20,26 @@ import { type Handle, launch } from './runtime.ts'
 const world = Layer.succeed(World, World.of({ act: () => Effect.void }))
 
 const each = 100
+
+/** The lines a stream gives, one for each call of `next`, without their newline. */
+const lined = (stream: ReadableStream<Uint8Array>) => {
+  const reader = stream.getReader()
+  const decoder = new TextDecoder()
+  let buffered = ''
+  return {
+    next: async (): Promise<string | undefined> => {
+      while (!buffered.includes('\n')) {
+        const { done, value } = await reader.read()
+        if (done) return undefined
+        buffered += decoder.decode(value, { stream: true })
+      }
+      const at = buffered.indexOf('\n')
+      const line = buffered.slice(0, at)
+      buffered = buffered.slice(at + 1)
+      return line
+    },
+  }
+}
 
 /**
  * The desk's count, how the second process ended, and how many times the steps passed from one process to the
@@ -36,14 +58,21 @@ const counted = async () => {
         yield* desks.create('d', { requestId: 'create' })
         const second = Bun.spawn(
           ['bun', join(import.meta.dir, 'runtime.test_second.ts'), filename, String(each)],
-          { stdout: 'pipe', stderr: 'ignore' },
+          { stdin: 'pipe', stdout: 'pipe', stderr: 'ignore' },
         )
-        // The first process sends once the second has launched, or has ended without launching.
-        yield* Effect.promise(() => second.stdout.getReader().read())
+        const lines = lined(second.stdout)
+        // The second process says it launched, or ends without launching.
+        yield* Effect.promise(() => lines.next())
         for (let sent = 0; sent < each; sent++) {
+          // A round: the second process is told to send, both send, and the round ends once the second has replied.
+          yield* Effect.sync(() => {
+            second.stdin.write('send\n')
+            second.stdin.flush()
+          })
           yield* desks.send('d', { _tag: 'Added' }, { requestId: `first-${sent}`, keep: 'forever' })
-          yield* Effect.sleep('1 millis')
+          yield* Effect.promise(() => lines.next())
         }
+        yield* Effect.sync(() => second.stdin.end())
         const code = yield* Effect.promise(() => second.exited)
         // Each step stored its request's reply: the replies, in the order of their writing, say whose step was when.
         const sql = yield* SqlClient.SqlClient
@@ -61,6 +90,6 @@ const counted = async () => {
 test('two runtimes on one file lose no step', async () => {
   const { turns, ...ended } = await counted()
   expect(ended).toEqual({ code: 0, count: 2 * each })
-  // The two processes stepped the desk by turns, and not one after the other.
-  expect(turns).toBeGreaterThan(2)
+  // Each round holds a step of each process, so the steps passed from one process to the other once a round at least.
+  expect(turns).toBeGreaterThanOrEqual(each)
 }, 60_000)

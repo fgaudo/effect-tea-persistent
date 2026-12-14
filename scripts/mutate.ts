@@ -67,8 +67,8 @@ const environment = () => {
 
 /**
  * Runs `bun test` in `at`, and gives what it printed, whether it passed, and whether it hung. A run past five minutes
- * is killed, and hung: a test that fails may leave a fiber that keeps the process alive, and what the process printed
- * into a pipe is then lost.
+ * is killed, and hung: a test that fails may leave a fiber that keeps the process alive. What the process printed
+ * before it was killed is kept, and names a test that timed out.
  */
 const tested = async (at: string, args: ReadonlyArray<string>) => {
   const child = Bun.spawn(['bun', 'test', ...args], {
@@ -163,7 +163,8 @@ if (import.meta.main) {
     const runs = chosen.flatMap((mutation) => files.map((file) => ({ mutation, file })))
     const found = await pooled(runs, jobs, async (at, { mutation, file }) => {
       const { hung, output } = await mutated(at, mutation, () => tested(at, [`./${file}`]))
-      return hung ? [`${file} hangs`] : failures(file, output)
+      // A file that hangs still names the tests that failed or timed out before, as the hung one may be among them.
+      return hung ? [`${file} hangs`, ...failures(file, output)] : failures(file, output)
     })
     for (const [index, mutation] of chosen.entries()) {
       const lines = found.slice(index * files.length, (index + 1) * files.length).flat()

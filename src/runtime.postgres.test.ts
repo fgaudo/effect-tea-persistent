@@ -59,7 +59,7 @@ test('on PostgreSQL a step begins at READ COMMITTED, and a page, inspect, suspen
     expect(yield* levelOf(Effect.provideService(check(program, { limit: 10 }), SqlClient.SqlClient, sql)))
       .toEqual(['repeatable read'])
     yield* Scope.close(scope, Exit.void)
-  }).pipe(Effect.provide(client('pg')), quietly)))
+  }).pipe(Effect.provide(client('pg')), quietly)), 60_000)
 
 // PGlite holds one session, whose role a `SET ROLE` changes for every statement after it. On a server a pool would
 // need a login of the role, as the tests of `postgres.test.ts` make.

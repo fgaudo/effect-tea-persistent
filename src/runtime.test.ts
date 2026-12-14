@@ -222,6 +222,36 @@ test('an operation that ends interrupted, which no step dropped, suspends its en
     yield* Scope.close(scope, Exit.void)
   })))
 
+// The run under `d` dies once, and suspends the entity, while the at-most-once run under `b` runs on. At the
+// resumption the run under `d` has no fiber, which a restart would read as a crash, and record `unknown` for `b`.
+test('a resumption keeps the operations still running, and starts again the one that died', () =>
+  run(Effect.gen(function*() {
+    const calls: Array<string> = []
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
+    const handle = yield* Effect.provideService(
+      runtime.deploy(toy(first, (run) =>
+        Effect.suspend(() => {
+          calls.push(run.key)
+          return run.key === 'd' && calls.filter((key) => key === 'd').length === 1
+            ? Effect.die('the run died')
+            : Effect.never
+        }))),
+      Scope.Scope,
+      scope,
+    )
+    yield* handle.create('e', { requestId: 'creation' })
+    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'n' }, { requestId: 'r', keep: 'forever' })
+    yield* quiet
+    expect((yield* handle.suspended).map(({ id }) => id)).toEqual(['e'])
+    expect(yield* handle.resume('e')).toEqual({ _tag: 'Resumed' })
+    yield* quiet
+    expect(yield* handle.suspended).toEqual([])
+    expect((yield* handle.read('e'))?.projection.seen).toEqual([])
+    expect(calls).toEqual(['b', 'd', 'd'])
+    yield* Scope.close(scope, Exit.void)
+  })))
+
 // A deploy registers the program and starts its waker, and then restarts the entities a crash interrupted.
 test('a deploy whose restart of an interrupted entity fails in the database restarts it at the retry', () =>
   run(Effect.provide(

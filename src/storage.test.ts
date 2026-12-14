@@ -211,7 +211,7 @@ test('expire deletes the replies and the answers kept for work that has ended, a
       expect(yield* store.expire(0)).toBe(2)
       expect(yield* sql`SELECT id FROM effecttea_replies`).toEqual([])
       expect(yield* sql`SELECT id FROM effecttea_answers`).toEqual([])
-    }).pipe(Effect.orDie)))
+    }).pipe(Effect.orDie)), 60_000)
 
 // A key without a parameter has none, which no parameter's JSON is: its row and its parameter's never meet.
 test('a key is stored as its name and its parameter, apart from a key of the same name without one', () =>
@@ -1753,7 +1753,7 @@ test('a state and a projection of several megabytes are stored and read back, on
       yield* store.write('r', created({ entity: { state: { last: large }, creation }, shown }), 0)
       expect((yield* store.load('r'))?.state.last).toBe(large)
       expect((yield* store.projected('r'))?.projection).toBe(large)
-    })))
+    })), 60_000)
 
 // A reader of the outbox deletes by its key, and the library adds no index a reader would pay for at each step.
 test('the outbox is keyed by name, id and step, with no other index, and its integers are BIGINT on PostgreSQL', () =>

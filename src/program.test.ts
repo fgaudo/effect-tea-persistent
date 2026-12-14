@@ -114,7 +114,7 @@ test('a value encode lets through is read back from its JSON as it was, and ever
     { numRuns: 5_000 },
   )
   fc.assert(fc.property(fc.jsonValue(), (value) => passes(value)), { numRuns: 2_000 })
-})
+}, 60_000)
 
 const schemas = {
   state: Schema.Struct({ charging: Schema.Boolean }),

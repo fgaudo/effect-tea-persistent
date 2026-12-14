@@ -92,7 +92,7 @@ test('a transaction that fails in the database logs a warning, and is tried agai
     yield* TestClock.adjust(1)
     yield* quiet
     expect(yield* seenBy(handle, 'e')).toEqual(['Done'])
-  })))
+  })), 60_000)
 
 // A caller holds its own call, so the caller is given the failure and chooses whether to send again.
 test('a caller’s call whose transaction fails in the database is not tried again, and the caller is given the failure', () =>

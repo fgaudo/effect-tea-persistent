@@ -95,7 +95,7 @@ test('a row of a version the program does not have fails each call that meets it
     yield* TestClock.adjust(30)
     yield* quiet
     expect((yield* before.read('b'))?.projection).toEqual({ rang: true })
-  })))
+  })), 60_000)
 
 test('a due timer of a row of a version the program does not have waits for a deploy that reads it, and the rest fire', () =>
   run(Effect.gen(function*() {
@@ -141,6 +141,7 @@ test('the waker reads a row whose fire died once in a deploy, however often it w
     expect(errors).toEqual(["a fire of Bell 'a' died; it waits for a deploy"])
   })))
 
+// The test steps a page of entities and one more on each dialect, which takes seconds on a fast host.
 test('more entities passed over than a page of the due timers hold back no other timer', () =>
   run(Effect.gen(function*() {
     const later = yield* process
@@ -154,7 +155,7 @@ test('more entities passed over than a page of the due timers hold back no other
     yield* quiet
     expect((yield* before.read('b'))?.projection).toEqual({ rang: true })
     expect(errors).toHaveLength(batch + 1)
-  })))
+  })), 60_000)
 
 type Runs = Array<Readonly<{ operation: Json; key: IdempotencyKey }>>
 

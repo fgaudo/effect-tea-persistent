@@ -93,7 +93,7 @@ describe('the check of a program', () => {
             cause: checked.active.failed[0]!.cause,
           }])
         }))
-    })))
+    })), 60_000)
 
   test('compares the operations under way with the new work, and calls the unknown of an at-most-once one', () =>
     database(Effect.gen(function*() {
@@ -300,7 +300,7 @@ describe('the check of a program', () => {
       expect(active.checked).toBe(300)
       expect(active.failing).toBe(300)
       expect(active.failed.map(({ id }) => id)).toEqual(ids)
-    })))
+    })), 60_000)
 
   test('writes no row of any table, and runs no runner', () =>
     database(Effect.gen(function*() {

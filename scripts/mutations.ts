@@ -1365,6 +1365,15 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
+    name: 'a suspended entity whose operation died restarts as after a crash',
+    file: runtime,
+    from: '    else if (stored.suspension === null) lost = true',
+    to: '    else lost = true',
+    killedBy: [
+      ['src/runtime.test.ts', 'a resumption keeps the operations still running, and starts again the one that died'],
+    ],
+  },
+  {
     name: 'the process remembers every entity it activated',
     file: runtime,
     from: '  if (p.activated.size <= remembered) return\n',

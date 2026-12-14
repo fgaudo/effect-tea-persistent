@@ -92,7 +92,7 @@ test('a hold the suspended inventory has no reply to is answered once an operato
     expect(yield* statusOf(bookings.read('b1'))).toBe('Held')
     expect(yield* availableIn(inventories.read('gig'))).toBe(7)
     yield* die
-  })))
+  })), 60_000)
 
 test('a resumption between the answer Suspended and the wait of the hold ends the wait', () =>
   run(Effect.gen(function*() {

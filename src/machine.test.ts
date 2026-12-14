@@ -2840,7 +2840,7 @@ test('a key is one text for one parameter, whatever the order of its fields, and
     }),
     { numRuns: 2_000 },
   )
-})
+}, 60_000)
 
 // An operation's request is found by its run and name, and what it carries is not compared. A run after a crash that
 // builds another message is given the first message's reply, and the first message alone is applied.

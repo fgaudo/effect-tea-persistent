@@ -359,7 +359,9 @@ const runningOf = <T extends Types>(p: Process, address: string, stored: Machine
     if (isTimer(work)) {
       if (stored.suspension === null) running[text] = { kind: 'Timer', incarnation }
     } else if (runs?.has(under(key, incarnation)) === true) running[text] = { kind: 'Operation', incarnation }
-    else lost = true
+    // A suspended entity's operation that died has no fiber, and its resumption starts it again. A restart there
+    // would forget the operations still running, and record `unknown` for those that run.
+    else if (stored.suspension === null) lost = true
   }
   return { running, lost }
 }

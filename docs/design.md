@@ -394,7 +394,7 @@ again for ever. So the state stays as before the message, the message stays at t
 are disarmed, and nothing is handled until an operator resumes the entity.
 
 - **Operations under way run to their end**, and their completions wait behind the message, so a charge under way is
-  neither run again nor left `unknown`. One that dies meanwhile runs again at the resumption.
+  neither run again nor left `unknown`, by the resumption either. One that dies meanwhile runs again at the resumption.
 - **An operation that ends interrupted by itself dies**, since a run stored with no fiber would be restarted as after
   a crash. A run the runtime interrupts records nothing. A rehearsal interrupts no run.
 - **Resuming** activates the entity as after a crash, by the program deployed, after the fix's deploy. No call drops
