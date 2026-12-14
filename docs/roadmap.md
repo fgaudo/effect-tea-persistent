@@ -31,7 +31,8 @@ come first, since no feature is built while more than ten bugs are open.
     127 waits to be seen again: `bun run mutations --discover` now names the tests a hung file printed. Each test
     passes or fails the same on any host: a wait is on the test's clock or on a signal, never on the host's speed. It
     is done when bug 127 leaves its file, and twenty runs of `bun run test:parallel` and of `bun run test:postgres` in
-    a row pass on this machine.
+    a row pass on this machine. On 2026-12-14, after the fixes, twenty runs of the first passed, and seventeen of the
+    second, side by side, before the owner stopped them.
 22. **Several machines, on Effect Cluster and PostgreSQL.** (Fable 5.2 · high) It depends on steps 24 and 25, and it is why
     Cluster was asked for. Before it begins, it reads the first run of the job `release-postgres` of `ci.yml`, which
     runs every case of `test:postgres` on a server and which only the owner starts. Where no run is there, its report
