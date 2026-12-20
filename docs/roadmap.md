@@ -17,7 +17,9 @@ come first, since no feature is built while more than ten bugs are open.
     Cluster was asked for. Before it begins, it reads the first run of the job `release-postgres` of `ci.yml`, which
     runs every case of `test:postgres` on a server and which only the owner starts. Where no run is there, its report
     says so. Cluster assigns the shards, and a shard's runner runs the operations of the shard's entities
-    and fires their timers. The step's own transaction is the fence, so the step waits for no change of Cluster. Nothing
+    and fires their timers. The step's own transaction is the fence, so the step waits for no change of Cluster. On
+    2026-12-20 the fence asked for in [Effect-TS/effect#10058](https://github.com/Effect-TS/effect/issues/10058) is
+    still open with no answer, and nothing after 4.2.1 adds one. Nothing
     of the library's is persisted in Cluster, and no statement of the library reads Cluster's tables. The step decides
     three things: how an operation that acts at most once is claimed, which version of a program steps a row during a
     rolling deploy, and whether a request is routed to the shard's runner or stepped where it arrives. A planned stop
@@ -31,6 +33,10 @@ come first, since no feature is built while more than ten bugs are open.
     request, and the fourth. It breaks the second where the storage does, and in no place of its own. `design.md` leaves
     it to the launcher that one version of a program runs on a database at a time, under What is left to you. A rolling
     deploy breaks that rule, so this step lifts it or keeps it, with the question of `open-questions.md` under Running.
+    On 2026-12-20 Cluster has no fix for a rolling deploy, only a draft by a contributor with no review since
+    2026-11-13, [Effect-TS/effect#10430](https://github.com/Effect-TS/effect/pull/10430). In that draft a runner leaves
+    a persisted message it cannot decode in storage for a runner that can, where 4.2.1 answers the message with a
+    defect. The draft gives a runner no version, so a shard can still move to an older runner.
     The waker's entities passed over rest on the rule too: a fire that died in a migration may not die once a runner
     of another version rewrites the row, and the process reads that entity again only at its next deploy.
     Step 25 left the runtime no event to choose: a transaction gives `meet` of `src/machine.ts` the runs its process
