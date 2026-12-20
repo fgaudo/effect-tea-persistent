@@ -566,6 +566,12 @@ program and starts its waker, its look and its sweep in one region no interrupti
 entities a crash interrupted. So a deploy whose caller gives up leaves the program deployed whole, or not deployed.
 A process deploys a name once, so a new version, a fix included, is deployed by a new process.
 
+**A planned stop** is the closing of a runtime launched with `drain: { millis }`. The timers and the sweeps stop
+first. The closing then waits, up to `millis`, for the at-most-once operations under way and for those their steps
+start, so that a deploy gives none of them `unknown`. Calls are served meanwhile, and no other operation is waited
+for, since the next process runs it again. Whatever runs when the wait ends stops as in a crash, and so does what a
+later call starts, so a boundary closes before its runtime. Without `drain`, the closing is a crash.
+
 ### The public surface
 
 The library exports what a program, a test and an operator use, and the machine and the storage may change without
@@ -628,6 +634,8 @@ two creations of one id wait for each other, and `BEGIN IMMEDIATE` on SQLite. Th
 region no interruption divides, so a caller that gives up after the commit leaves its operations running. The runs a
 transaction stores are claimed in the process before the commit, so a transaction between the commit and the fork
 starts none again. Every fork runs outside the caller's transaction, and is interruptible by the runtime's scope.
+The wakers and the sweeps are forked in one scope of the runtime's own, and every other fiber in a second. One
+finalizer closes the first, waits for the drain and closes the second, whatever order the launcher's scope runs in.
 
 **A process holds facts, and the machine decides from them.** The facts are the runs the process started, each with
 the event it ended with, and the entities it activated. A transaction gives them to the machine's `meet` with what

@@ -18,7 +18,7 @@ import * as Fiber from 'effect/Fiber'
 import * as Latch from 'effect/Latch'
 import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
-import type * as Scope from 'effect/Scope'
+import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError } from 'effect/sql'
 import * as Machine from './machine.ts'
 import {
@@ -120,6 +120,12 @@ export interface Options {
    * step of another runtime ends it at the next look. Nothing looks while no reading waits.
    */
   readonly look?: Readonly<{ millis: number }>
+  /**
+   * How long the closing of the scope waits for the operations under way that act at most once, so that a planned
+   * stop gives none `unknown`: up to `millis`, a non-negative integer, 0 by default. The timers and the sweep stop
+   * first, and calls are served meanwhile. Whatever still runs once the wait ends stops as in a crash.
+   */
+  readonly drain?: Readonly<{ millis: number }>
   /** What runs at each point of an event's transaction, given the entity of the event: a test's hook. */
   readonly probe?: (point: Point, entity: Address) => Effect.Effect<void>
 }
@@ -279,6 +285,8 @@ interface Waiter {
 interface Held {
   readonly key: Key
   readonly incarnation: number
+  /** Whether the operation acts at most once: a planned stop waits for such a run alone. */
+  readonly once: boolean
   fiber: Fiber.Fiber<void> | null
   end: Machine.Event<any> | null
 }
@@ -289,6 +297,8 @@ interface Process {
   readonly look: number
   readonly probe: (point: Point, entity: Address) => Effect.Effect<void>
   readonly scope: Scope.Scope
+  /** The scope of the wakers and the sweeps, which a planned stop closes first. */
+  readonly clocks: Scope.Scope
   readonly driver: Driver | undefined
   // The types of each deployment are those of its program, which a map by name cannot say.
   readonly deployments: Map<string, Deployment<any>>
@@ -340,8 +350,8 @@ const untransacted = <A>(sql: SqlClient.SqlClient, effect: Effect.Effect<A>) =>
  * the region of `inEntity` that no interruption divides, and the option keeps the fiber interruptible there, so
  * that the scope's closing stops it.
  */
-const apart = <A>(p: Process, effect: Effect.Effect<A>) =>
-  Effect.forkIn(untransacted(p.sql, effect), p.scope, { uninterruptible: false })
+const apart = <A>(p: Process, effect: Effect.Effect<A>, scope = p.scope) =>
+  Effect.forkIn(untransacted(p.sql, effect), scope, { uninterruptible: false })
 
 /** Remembers that the process activated the entity, and forgets the one stepped least recently past the bound. */
 const remember = (p: Process, address: string) => {
@@ -447,7 +457,8 @@ const inEntity = <T extends Types, A>(
       const runs = p.operations.get(address) ?? new Map<string, Held>()
       for (const output of outputs) {
         if (output._tag !== 'Started') continue
-        const run: Held = { key: output.key, incarnation: output.incarnation, fiber: null, end: null }
+        const once = runnerOf(d.program, output.operation)?.delivery === 'AtMostOnce'
+        const run: Held = { key: output.key, incarnation: output.incarnation, once, fiber: null, end: null }
         const name = under(output.key, output.incarnation)
         claimed.set(output, { run, was: runs.get(name) })
         runs.set(name, run)
@@ -465,6 +476,7 @@ const inEntity = <T extends Types, A>(
         if (was === undefined) release(p, address, run)
         else runs.set(under(was.key, was.incarnation), was)
       }
+      tell(p, 'changed') // A run left with no fiber to end, so whoever waits for the runs looks again.
     })
     // The commit and what follows it are one region no interruption divides, so that a caller that gives up after
     // the commit still leaves the stored operations running.
@@ -995,9 +1007,20 @@ const keptFor = (keep: Keep): number | undefined => {
   throw new InvariantDefect({ reason: `the reply is kept ${JSON.stringify(keep)}, which is no non-negative integer of milliseconds` })
 }
 
+/** Ends once the process holds no run that acts at most once. It takes its signal before it looks, as `settled`. */
+const drained = (p: Process): Effect.Effect<void> =>
+  Effect.suspend(() => {
+    const next = p.changed
+    for (const runs of p.operations.values()) {
+      for (const run of runs.values()) if (run.once) return Effect.flatMap(Deferred.await(next), () => drained(p))
+    }
+    return Effect.void
+  })
+
 const processOf = (
   sql: SqlClient.SqlClient,
   scope: Scope.Scope,
+  clocks: Scope.Scope,
   retry: number,
   look: number,
   probe: Options['probe'],
@@ -1008,6 +1031,7 @@ const processOf = (
   look,
   probe: probe ?? (() => Effect.void),
   scope,
+  clocks,
   driver,
   deployments: new Map(),
   operations: new Map(),
@@ -1106,7 +1130,7 @@ const handleOf = <T extends Types>(p: Process, d: Deployment<T>): Handle<T> => {
 
 /** The steps of a process that a driver runs by hand, as `rehearse` does, on the client given. */
 export const drive = (sql: SqlClient.SqlClient, scope: Scope.Scope, driver: Driver) => {
-  const p = processOf(sql, scope, 1, 1, undefined, driver)
+  const p = processOf(sql, scope, scope, 1, 1, undefined, driver)
   return {
     /** The process is killed: its readings that wait are interrupted, as the closing of a runtime's scope does. */
     stop: () => halt(p),
@@ -1151,7 +1175,7 @@ export type Driven = ReturnType<typeof drive>
 /**
  * Launches the runtime on the client. It creates the tables of the storage, and holds no database: another runtime
  * may run on the same one. A retry, a sweep or a look that is no positive integer of milliseconds is the launcher's
- * defect.
+ * defect, and so is a drain that is no non-negative one.
  */
 export const launch = (options: Options = {}): Effect.Effect<Runtime, never, SqlClient.SqlClient | Scope.Scope> =>
   Effect.gen(function*() {
@@ -1170,11 +1194,26 @@ export const launch = (options: Options = {}): Effect.Effect<Runtime, never, Sql
       const reason = `the look is ${JSON.stringify(options.look)}, which is no positive integer of millis`
       return yield* Effect.die(new InvariantDefect({ reason }))
     }
+    const drain = options.drain === undefined ? 0 : (options.drain as { millis?: unknown } | null)?.millis
+    if (!isMillis(drain, 0)) {
+      const reason = `the drain is ${JSON.stringify(options.drain)}, which is no non-negative integer of millis`
+      return yield* Effect.die(new InvariantDefect({ reason }))
+    }
     const sql = yield* SqlClient.SqlClient
     yield* createTables
-    const p = processOf(sql, yield* Effect.scope, retry, look, options.probe, undefined)
-    // A reading that waits runs on its caller's fiber, which the scope does not hold, so the closing interrupts it.
-    yield* Effect.addFinalizer(() => Effect.sync(() => halt(p)))
+    const work = yield* Scope.make()
+    const clocks = yield* Scope.make()
+    const p = processOf(sql, work, clocks, retry, look, options.probe, undefined)
+    // The fibers live in two scopes of the runtime's own, which one finalizer closes in its order, whatever order
+    // the launcher's scope runs its finalizers in. The timers and the sweeps stop first, so that the wait is for
+    // what already runs and what it starts. A reading that waits runs on its caller's fiber, which `halt` interrupts.
+    yield* Effect.addFinalizer((exit) =>
+      Effect.gen(function*() {
+        yield* Scope.close(clocks, exit)
+        if (drain > 0) yield* Effect.timeoutOption(drained(p), `${drain} millis`)
+        halt(p)
+        yield* Scope.close(work, exit)
+      }))
 
     const deploy = <T extends Types>(program: Program<T>, options: Readonly<{ outbox?: boolean }> = {}) =>
       Effect.gen(function*() {
@@ -1188,9 +1227,9 @@ export const launch = (options: Options = {}): Effect.Effect<Runtime, never, Sql
           (operation) => Effect.provideContext(operation, services) as Effect.Effect<void>,
           (d) =>
             Effect.gen(function*() {
-              yield* apart(p, waking(p, d))
+              yield* apart(p, waking(p, d), p.clocks)
               yield* apart(p, looking(p, d))
-              if (sweep !== 'none') yield* apart(p, sweeping(d, sweep.millis))
+              if (sweep !== 'none') yield* apart(p, sweeping(d, sweep.millis), p.clocks)
             }),
         )
         // An operation a crash interrupted is one this process does not run, so a transaction of its entity starts it.

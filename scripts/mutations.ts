@@ -804,8 +804,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: "a fork keeps the transaction of the caller's fiber",
     file: runtime,
-    from: 'Effect.forkIn(untransacted(p.sql, effect), p.scope,',
-    to: 'Effect.forkIn(effect, p.scope,',
+    from: 'Effect.forkIn(untransacted(p.sql, effect), scope,',
+    to: 'Effect.forkIn(effect, scope,',
     killedBy: [
       ['src/form.test.ts', 'the form of src > every fork of src runs without the transaction of the fiber that forks it, and can be interrupted'],
     ],
@@ -1347,8 +1347,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the closing of the scope halts nothing',
     file: runtime,
-    from: '    yield* Effect.addFinalizer(() => Effect.sync(() => halt(p)))\n',
-    to: '',
+    from: '        halt(p)\n        yield* Scope.close(work, exit)',
+    to: '        yield* Scope.close(work, exit)',
     killedBy: [
       ['src/runtime.launch.test.ts', 'the closing of the scope stops the waker, the sweep, the look and the operations'],
       ['src/runtime.read.test.ts', 'the closing of the scope the runtime was launched in interrupts a reading that waits, and one begun after'],
@@ -1461,6 +1461,63 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: '  return\n',
     killedBy: [
       ['src/runtime.launch.test.ts', 'a process remembers the last 10 000 entities it stepped, and activates again one it forgot'],
+    ],
+  },
+  // A planned stop.
+  {
+    name: 'a planned stop waits for no operation',
+    file: runtime,
+    from: '        if (drain > 0) yield* Effect.timeoutOption(drained(p), `${drain} millis`)\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'the closing of a runtime with a drain waits for the at-most-once operation under way, fires no timer and serves a call meanwhile'],
+      ['src/runtime.launch.test.ts', 'a drain waits for the at-most-once operation that a step of the drain starts'],
+      ['src/runtime.launch.test.ts', 'a drain waits where an interrupted fiber closes the scope'],
+    ],
+  },
+  {
+    name: 'a planned stop waits past its time',
+    file: runtime,
+    from: 'yield* Effect.timeoutOption(drained(p), `${drain} millis`)',
+    to: 'yield* drained(p)',
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'a drain ends at its time, and an at-most-once operation still under way then stops as in a crash'],
+    ],
+  },
+  {
+    name: 'a planned stop waits for an operation that may run again',
+    file: runtime,
+    from: 'for (const run of runs.values()) if (run.once) return',
+    to: 'for (const run of runs.values()) if (run !== undefined) return',
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'a drain waits for no operation that may run again'],
+    ],
+  },
+  {
+    name: 'the timers fire during a planned stop',
+    file: runtime,
+    from: 'yield* apart(p, waking(p, d), p.clocks)',
+    to: 'yield* apart(p, waking(p, d))',
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'the closing of a runtime with a drain waits for the at-most-once operation under way, fires no timer and serves a call meanwhile'],
+    ],
+  },
+  {
+    name: 'a planned stop interrupts the operations before it waits for them',
+    file: runtime,
+    from: '        yield* Scope.close(clocks, exit)\n',
+    to: '        yield* Scope.close(clocks, exit)\n        yield* Scope.close(work, exit)\n',
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'the closing of a runtime with a drain waits for the at-most-once operation under way, fires no timer and serves a call meanwhile'],
+    ],
+  },
+  {
+    name: 'a run whose commit failed tells no one that it left',
+    file: runtime,
+    from: "      tell(p, 'changed') // A run left",
+    to: '      // A run left',
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'settled ends when the commit of a step that started an operation fails'],
     ],
   },
 ]

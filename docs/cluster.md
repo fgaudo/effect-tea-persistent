@@ -210,6 +210,29 @@ A rolling deploy then moves every shard to the newer runners, and nothing of the
 A runner deploys only the programs its `sharding` names, at the version named, so that no program escapes the
 record both checks read.
 
+## The shards a runner holds, at 4.2.1
+
+Read from the source on 2026-12-20, for the step on several machines, which the owner parked that day. No spike
+holds any of it yet, so the step that builds Cluster's layer writes one for each fact it rests on.
+
+- **Only a singleton tells of a shard gained or lost.** `Sharding` gives no stream of its shards and no list of
+  them. `hasShardId` reads one shard, and turns true a moment before the shard's singletons start.
+- **A singleton cannot be given a shard.** Its shard is Cluster's hash of its name, in its shard group. `getShardId`
+  is public, so a runtime tries names until one falls on each shard, as the runtime before the restart did, and
+  copies no hash of Cluster's.
+- **A shard that moves waits for its singletons.** Cluster interrupts a singleton and waits for its finalizers,
+  with no bound, before it lets the shard's lock go. At a runner's shutdown the wait is bounded by the interval of
+  the lock's refresh, 10 s by default, and the locks are then let go. So a planned stop ends before Cluster lets
+  the shards go only where the runtime's scope closes before `Sharding`'s, as it does launched over its layer.
+- **A singleton that fails is not started again** until a shard is gained or let go. One that ends is kept alive.
+- **Cluster can assign the shards and store no message.** `Sharding.layer` over `SqlRunnerStorage.layer`,
+  `MessageStorage.layerNoop`, `Runners.layerNoop` and a `RunnerHealth` makes `cluster_runners`, `cluster_locks` and
+  the table of their migrations alone. `RunnerStorage.layerMemory` gives every shard asked for, so it serves one
+  runner alone.
+- **A runner that dies stays healthy under `RunnerHealth.layerNoop`**, and keeps its shards in the ring. A
+  deployment needs a health that pings, or Kubernetes', which the launcher's layer of Cluster gives.
+- The modules are imported from `effect/cluster`, and each is `@stability unstable`.
+
 ## What it bears on
 
 The choices this section names were made before the restart of 2026-11-21, and their notes are deleted. The step

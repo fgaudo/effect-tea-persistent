@@ -1,11 +1,12 @@
 /**
  * What `launch` takes: the defaults of its `retry`, `look` and `sweep`, the warnings its fibers log, what the closing
- * of its scope stops, the bound of the entities a process remembers activating, and the dialects it speaks. Each
+ * of its scope stops and what its `drain` waits for, the bound of the entities a process remembers activating, and the dialects it speaks. Each
  * test runs under the test's clock, so that only a move of the clock lets the runtime's fibers wake.
  */
 import { expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
 import * as DateTime from 'effect/DateTime'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
@@ -14,7 +15,7 @@ import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
-import { first as firstToy, type T, toy } from './machine.test_histories.ts'
+import { first as firstToy, type Runner, type T, toy } from './machine.test_histories.ts'
 import { InvariantDefect, program, reject, timer } from './program.ts'
 import { type Handle, launch, type Point } from './runtime.ts'
 import { first } from './runtime.test_note.ts'
@@ -245,6 +246,168 @@ test('the closing of the scope stops the waker, the sweep, the look and the oper
     yield* quiet
     expect(statements).toBe(0)
     expect(yield* seenBy(handle, 'e')).toEqual(before)
+  })))
+
+/**
+ * A process launched with a drain of a second, in a scope of its own, with the toy deployed and the entity `e`
+ * created, whose creation starts the run under `b`, which acts at most once. `close` closes the scope in a fiber, and
+ * `closed.now` says whether the closing has ended.
+ */
+const draining = (runner: Runner) =>
+  Effect.gen(function*() {
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch({ drain: { millis: 1_000 } }), Scope.Scope, scope)
+    const handle = yield* runtime.deploy(toy(firstToy, runner))
+    yield* handle.create('e', { requestId: 'creation' })
+    const closed = { now: false }
+    const closing = Effect.andThen(Scope.close(scope, Exit.void), Effect.sync(() => (closed.now = true)))
+    return { handle, runtime, closed, close: Effect.forkChild(closing) }
+  })
+
+/** A runner of the toy whose run under `b` ends once `answer` is done, and whose other runs wait for ever. */
+const answeredBy = (answer: Deferred.Deferred<void>): Runner => (operation) =>
+  operation.key === 'b'
+    ? Effect.as(Deferred.await(answer), { _tag: 'Done', run: operation, then: 'End' } as const)
+    : Effect.never
+
+// Without the drain the closing interrupts the run, and the next process gives it `unknown`.
+test('the closing of a runtime with a drain waits for the at-most-once operation under way, fires no timer and serves a call meanwhile', () =>
+  run(Effect.gen(function*() {
+    const answer = yield* Deferred.make<void>()
+    const { handle, closed, close } = yield* draining(answeredBy(answer))
+    yield* handle.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't', keep })
+    yield* close
+    yield* quiet
+    expect(closed.now).toBe(false)
+    // The timer under `t` comes due while the closing waits, and the waker has stopped.
+    yield* TestClock.adjust(100)
+    yield* quiet
+    expect(yield* seenBy(handle, 'e')).toEqual([])
+    expect(yield* handle.send('e', { _tag: 'Refuse', nonce: 'r' }, { requestId: 'r', keep }))
+      .toEqual({ _tag: 'Rejected', reason: 'Refused' })
+    yield* Deferred.succeed(answer, undefined)
+    yield* quiet
+    expect(closed.now).toBe(true)
+    expect(yield* seenBy(handle, 'e')).toEqual(['Done'])
+  })))
+
+test('a drain ends at its time, and an at-most-once operation still under way then stops as in a crash', () =>
+  run(Effect.gen(function*() {
+    let interrupted = 0
+    const { closed, close } = yield* draining(() =>
+      Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++)))
+    yield* close
+    yield* TestClock.adjust(999)
+    yield* quiet
+    expect({ closed: closed.now, interrupted }).toEqual({ closed: false, interrupted: 0 })
+    yield* TestClock.adjust(1)
+    yield* quiet
+    expect({ closed: closed.now, interrupted }).toEqual({ closed: true, interrupted: 1 })
+    // The next process does not run the operation again, and gives it `unknown`.
+    const next = yield* launch()
+    const handle = yield* next.deploy(toy(firstToy, () => Effect.never))
+    yield* quiet
+    expect(yield* seenBy(handle, 'e')).toEqual(['Unknown'])
+  })))
+
+test('a drain waits for no operation that may run again', () =>
+  run(Effect.gen(function*() {
+    let interrupted = 0
+    const { handle, closed, close } = yield* draining((operation) =>
+      operation.key === 'b'
+        ? Effect.succeed({ _tag: 'Done', run: operation, then: 'End' } as const)
+        : Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++)))
+    // The run under `b` has ended, and the droppable run under `d` waits for ever.
+    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'd' }, { requestId: 'd', keep })
+    yield* quiet
+    expect(yield* seenBy(handle, 'e')).toEqual(['Done'])
+    yield* close
+    yield* quiet
+    expect({ closed: closed.now, interrupted }).toEqual({ closed: true, interrupted: 1 })
+  })))
+
+test('a drain waits for the at-most-once operation that a step of the drain starts', () =>
+  run(Effect.gen(function*() {
+    const first = yield* Deferred.make<void>()
+    const second = yield* Deferred.make<void>()
+    // The first run under `b` ends with `Again`, so the step of its completion starts the second.
+    const { handle, closed, close } = yield* draining((operation) =>
+      operation.gen === 1
+        ? Effect.as(Deferred.await(first), { _tag: 'Done', run: operation, then: 'Again' } as const)
+        : Effect.as(Deferred.await(second), { _tag: 'Done', run: operation, then: 'End' } as const))
+    yield* close
+    yield* Deferred.succeed(first, undefined)
+    yield* quiet
+    expect(closed.now).toBe(false)
+    yield* Deferred.succeed(second, undefined)
+    yield* quiet
+    expect(closed.now).toBe(true)
+    expect(yield* seenBy(handle, 'e')).toEqual(['Done', 'Done'])
+  })))
+
+// A process stopped by a signal closes its scope from a fiber that is interrupted, as `runMain` does.
+test('a drain waits where an interrupted fiber closes the scope', () =>
+  run(Effect.gen(function*() {
+    const answer = yield* Deferred.make<void>()
+    const handles: Array<Handle<T>> = []
+    const main = yield* Effect.forkChild(Effect.scoped(Effect.gen(function*() {
+      const runtime = yield* launch({ drain: { millis: 1_000 } })
+      const handle = yield* runtime.deploy(toy(firstToy, answeredBy(answer)))
+      yield* handle.create('e', { requestId: 'creation' })
+      handles.push(handle)
+      return yield* Effect.never
+    })))
+    yield* quiet
+    const interrupting = yield* Effect.forkChild(Fiber.interrupt(main))
+    yield* quiet
+    expect(interrupting.pollUnsafe()).toBeUndefined()
+    yield* Deferred.succeed(answer, undefined)
+    yield* quiet
+    expect(interrupting.pollUnsafe()).not.toBeUndefined()
+    expect(yield* seenBy(handles[0]!, 'e')).toEqual(['Done'])
+  })))
+
+test('a drain that is no non-negative integer of milliseconds is the launcher’s defect', () =>
+  run(Effect.gen(function*() {
+    for (const [drain, shown] of [[{ millis: -1 }, '{"millis":-1}'], [{ millis: 1.5 }, '{"millis":1.5}'], [null, 'null']] as const) {
+      const exit = yield* Effect.exit(Effect.scoped(launch({ drain: drain as { millis: number } })))
+      const died = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
+      expect(died instanceof InvariantDefect ? died.reason : died)
+        .toBe(`the drain is ${shown}, which is no non-negative integer of millis`)
+    }
+    yield* Effect.scoped(launch({ drain: { millis: 0 } }))
+  })))
+
+// The step claims the run it starts before its commit, and `settled` looks while the commit waits. The commit then
+// fails, and the run leaves with no fiber to end, so only the transaction can tell `settled` to look again.
+test('settled ends when the commit of a step that started an operation fails', () =>
+  run(Effect.gen(function*() {
+    const gate = yield* Deferred.make<void>()
+    const armed = { now: false }
+    const probe = (point: Point) =>
+      Effect.suspend(() => {
+        if (point !== 'BeforeCommit' || !armed.now) return Effect.void
+        armed.now = false
+        return Effect.andThen(Deferred.await(gate), Effect.die(failure))
+      })
+    const runtime = yield* launch({ probe })
+    const handle = yield* runtime.deploy(toy(firstToy, (operation) =>
+      operation.key === 'b' ? Effect.succeed({ _tag: 'Done', run: operation, then: 'End' } as const) : Effect.never))
+    yield* handle.create('e', { requestId: 'creation' })
+    yield* quiet
+    armed.now = true
+    const sending = yield* Effect.forkChild(Effect.exit(
+      handle.send('e', { _tag: 'Start', key: 'd', nonce: 'd' }, { requestId: 'd', keep }),
+    ))
+    yield* quiet
+    const settled = { now: false }
+    yield* Effect.forkChild(Effect.andThen(runtime.settled, Effect.sync(() => (settled.now = true))))
+    yield* quiet
+    expect(settled.now).toBe(false)
+    yield* Deferred.succeed(gate, undefined)
+    expect(Exit.isFailure(yield* Fiber.join(sending))).toBe(true)
+    yield* quiet
+    expect(settled.now).toBe(true)
   })))
 
 /**

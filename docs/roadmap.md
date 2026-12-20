@@ -13,40 +13,25 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-22. **Several machines, on Effect Cluster and PostgreSQL.** (Fable 5.2 · high) It depends on nothing, and it is why
-    Cluster was asked for. Before it begins, it reads the first run of the job `release-postgres` of `ci.yml`, which
-    runs every case of `test:postgres` on a server and which only the owner starts. Where no run is there, its report
-    says so. Cluster assigns the shards, and a shard's runner runs the operations of the shard's entities
-    and fires their timers. The step's own transaction is the fence, so the step waits for no change of Cluster. On
-    2026-12-20 the fence asked for in [Effect-TS/effect#10058](https://github.com/Effect-TS/effect/issues/10058) is
-    still open with no answer, and nothing after 4.2.1 adds one. Nothing
-    of the library's is persisted in Cluster, and no statement of the library reads Cluster's tables. The step decides
-    three things: how an operation that acts at most once is claimed, which version of a program steps a row during a
-    rolling deploy, and whether a request is routed to the shard's runner or stepped where it arrives. It also weighs
-    whether a program on one machine runs on Cluster too, with `SingleRunner`, or without it, as a process that holds
-    every shard. Cluster in every program would give one mechanism for one job. Without it, a program on one machine
-    needs no table of Cluster, no `RunnerStorage` and no module marked unstable. Its runtime then learns its shards
-    from a layer, as all of them or as Cluster's, and `deploy` stays as it is. A planned stop
-    comes back with it. It begins from [`cluster.md`](cluster.md), and from how the runtime learned its shards before the
-    restart, at the tag `pre-restart`: a singleton per shard, whose start is a shard gained and whose finalizer a shard
-    lost. It is done when two runners on two
-    connections of the CI's server pass the histories of step 3, with a runner killed and a shard moved during them. A
-    reading that waits learns of another runtime's step by a look at an interval, `looking` of `src/runtime.ts`. On
-    several machines most steps are another runner's, so the step decides whether a `LISTEN` of PostgreSQL ends the
-    waits in place of the look. Of the review's six rules the runtime of one machine keeps the first, the third for a
-    request, and the fourth. It breaks the second where the storage does, and in no place of its own. `design.md` leaves
-    it to the launcher that one version of a program runs on a database at a time, under What is left to you. A rolling
-    deploy breaks that rule, so this step lifts it or keeps it, with the question of `open-questions.md` under Running.
-    On 2026-12-20 Cluster has no fix for a rolling deploy, only a draft by a contributor with no review since
-    2026-11-13, [Effect-TS/effect#10430](https://github.com/Effect-TS/effect/pull/10430). In that draft a runner leaves
-    a persisted message it cannot decode in storage for a runner that can, where 4.2.1 answers the message with a
-    defect. The draft gives a runner no version, so a shard can still move to an older runner.
-    The waker's entities passed over rest on the rule too: a fire that died in a migration may not die once a runner
-    of another version rewrites the row, and the process reads that entity again only at its next deploy.
-    Step 25 left the runtime no event to choose: a transaction gives `meet` of `src/machine.ts` the runs its process
-    holds, or that it has not activated the entity, and the machine decides. So a shard gained is a process that has
-    activated none of the shard's entities, and a shard lost forgets their runs and that it activated them. Two
-    runners that step one entity still start each other's operations, which the claim of this step ends.
+27. **A launch names its release, and no older release steps a row a newer one wrote.** (Opus 5.5 · high) It
+    depends on nothing. `design.md` leaves it to the launcher that one version of a program runs on a database at a
+    time, under What is left to you, and nothing checks it. A runtime holds no database, so a deploy that starts the
+    new process before it stops the old one runs both. The sixth of the review's six rules asks that no process
+    writes over a newer one. A program's version is its count of migrations, which a deploy that changes `update`
+    alone does not move, so the version cannot order two processes. The step gives `launch` a `release`, a number
+    the launcher's pipeline raises at each deploy. A step writes it on its entity's row, which it reads already, and
+    a step of a process whose release is below the row's is refused, as a defect given to its caller. The check is
+    by entity, so an older process still serves the entities no newer one has stepped. The step decides whether
+    `release` is required, or is 0 where left out, with the rule of today kept for such a launch. It decides what
+    an operation's fiber does with an end it may not record, and what the waker does with a fire refused. The
+    waker's entities passed over rest on the rule too. A fire that died in a migration may not die once a process
+    of another release rewrites the row, and the process reads that entity again only at its next deploy. So the
+    step keeps, with an entity passed over, the count of writes of its row when the fire died, and fires it again
+    once the row was written. It changes the rule of What is left to you, and answers the question of
+    `open-questions.md` under Running, Two versions of a program. The owner asked for it on 2026-12-20, with the
+    planned stop, which is done, and before any choice on several machines. It is done when a test of two runtimes
+    of two releases on one database shows the older one refused at an entity the newer one stepped, and served at
+    one it did not, and when a fire passed over fires once its row is written again.
 
 ## Later
 
@@ -57,13 +42,46 @@ come first, since no feature is built while more than ten bugs are open.
 ## Parked
 
 Step 4 took each piece out, and git keeps it at `pre-restart`. A piece comes back as a step of this file,
-once what it waits for holds.
+once what it waits for holds. Several machines is parked too, though it was never built since the restart.
 
+- **Several machines, on Effect Cluster and PostgreSQL**, step 22. (Fable 5.2 · high) The owner parked it on
+  2026-12-20, to choose on it once step 27 is done. Nothing is decided. The proposal of that day is below, and
+  [`cluster.md`](cluster.md) holds what was read of Cluster 4.2.1 for it. Before it begins, the step reads the first
+  run of the job `release-postgres` of `ci.yml`, which only the owner starts. On 2026-12-20 no run is there, since
+  the three runs started by hand, in November, are older than the job.
+  - **Cluster assigns the shards, and no more.** A request is stepped where it arrives, under the entity's lock, as
+    today. Only the holder of an entity's shard runs its operations and fires its timers. Routing a request to the
+    holder would bring back Cluster's doors and a transport between runners, which the restart took out.
+  - **The shards are the library's**, 300 of them. An entity's shard is a hash of its id that the library owns,
+    stored on its row. The shard `k` is Cluster's shard `k`, modulo its `shardsPerGroup`.
+  - **The step's transaction is the fence.** A table of the library holds an epoch for each shard, which a process
+    raises as it gains the shard. A step reads the epoch in its transaction. A process whose epoch has moved is no
+    holder for that step, and forgets the shard. So the step waits for no fence of Cluster's:
+    [Effect-TS/effect#10058](https://github.com/Effect-TS/effect/issues/10058) is open with no answer.
+  - **The claim is a mark on a key that its operation was started**, which the holder writes. `meet` of
+    `src/machine.ts` is given a third fact, that the process does not hold the shard, and then starts nothing. A
+    holder runs again, or gives `unknown` to, an operation started that it runs no fiber of, as after a crash. It
+    starts one not started, an at-most-once one too. This ends two runtimes that start each other's operations.
+  - **The holder learns of another runtime's step at a look**, which its waker makes too. No `LISTEN` of PostgreSQL
+    ends the waits. `NOTIFY` takes a lock of the database at each commit, it is a premise of one driver, it needs a
+    connection of its own, and a notice is lost at a reconnection, so the look would stay beside it. The cost is an
+    operation that starts at the holder's next look, and a reading at each look on one machine too.
+  - **A program on one machine runs without Cluster.** The runtime learns its shards from a service with a default
+    that holds every shard, as `Context.Reference` gives. The newest launch on a database holds them, and an older
+    process becomes no holder. Cluster's layer is a fourth entry, `./cluster`, so that one machine imports no
+    module marked unstable.
+  - **It is two steps.** The first builds the shards, the fence and the claim with no Cluster. It is done when two
+    runtimes pass the histories of `src/machine.test_histories.ts` with a runner killed and a shard moved during
+    them, by a layer of the test's that moves a shard at a word, on two connections of the CI's server. The second
+    is Cluster's layer, with a spike of each fact of `cluster.md` it rests on.
+  - **What a rolling deploy needs** is step 27. On 2026-12-20 Cluster has no fix for one, only a draft with no
+    review since 2026-11-13, [Effect-TS/effect#10430](https://github.com/Effect-TS/effect/pull/10430).
+  - Of the review's six rules the runtime of one machine keeps the first, the third for a request, and the fourth.
+    It breaks the second where the storage does, and in no place of its own. Step 27 keeps the sixth.
 - **The consumers of the log**: topics by reader, partitions, cursors, `fetch`, `consume`, `prune`. They wait for a
   user that reads the outbox with more than its own SQL. They come back as a module of their own.
 - **`count`, `sum` and `countBy`.** They wait for a question an application cannot ask of the table of projections.
 - **Renames.** They wait for a user that renames a program.
-- **The planned stop.** It comes back with several machines.
 - **The release.** The owner chose on 2026-12-14 to release nothing while `src/` imports `effect/sql` and
   `effect/encoding`, which Effect marks `@stability unstable`. A minor of Effect may change them, so no user could
   count on the library. The release comes back as a step once Effect marks both stable. That step decides what

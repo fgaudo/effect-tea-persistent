@@ -1,7 +1,7 @@
 # The operator's calls
 
 This page is for whoever runs a program in production: what a defect does, what to do with an entity a defect
-suspended, and the calls that keep the database from growing. Its code is the test `a ride the first version
+suspended, how a process stops for a deploy, and the calls that keep the database from growing. Its code is the test `a ride the first version
 suspends is inspected, and resumed by the fix` of [`examples/rental/runtime.test.ts`](../../examples/rental/runtime.test.ts),
 which `bun test` runs. Read the guide's
 [first page](README.md) before it: this page uses its words for a step, an operation and a delivery. The words in
@@ -18,6 +18,7 @@ behind each rule.
 - [Checking a fix before its deploy](#checking-a-fix-before-its-deploy)
 - [Resuming with a fix](#resuming-with-a-fix)
 - [What a resume answers](#what-a-resume-answers)
+- [Stopping a process for a deploy](#stopping-a-process-for-a-deploy)
 - [The calls that keep the database small](#the-calls-that-keep-the-database-small)
 - [The rules, in one list](#the-rules-in-one-list)
 
@@ -194,6 +195,20 @@ Each answer says what the operator's own call did, even when two operators act o
 | `NotSuspended` | The entity is not suspended. |
 | `NotFound` | There is no such entity. |
 
+## Stopping a process for a deploy
+
+A process that stops is a crash to the operations it runs: the next process runs each again, and gives `unknown` to
+one that acts at most once, since it cannot tell whether the operation acted. A deploy would so leave every email
+under way as not known. **A planned stop** avoids it. It is an option of `launch`: with `drain: { millis: 10_000 }`,
+the closing of the scope the runtime was launched in waits up to ten seconds for the at-most-once operations under
+way, and for those their completions start. The timers and the sweep stop first, and fire again in the next process.
+An operation that may run again is not waited for. Whatever still runs after the wait stops as in a crash.
+
+The runtime serves calls while it waits, and an at-most-once operation that a call starts after the wait is cut as in
+a crash. So the boundary closes before the runtime, as it does where its layer is built over the runtime's. A
+process stopped by a signal drains too, since `runMain` of Effect interrupts the program and closes its scopes. Give
+`millis` less than the time the platform waits before it kills the process.
+
 ## The calls that keep the database small
 
 The runtime sweeps each program at an interval, every five minutes by default: it runs `expire`. An operator runs
@@ -222,3 +237,4 @@ growing and does not shrink.
 6. **A new program is checked before its deploy**, and the check writes nothing.
 7. **A fix is a deploy, and a resume follows it.** No call drops the message an entity died on.
 8. **The runtime sweeps.** The sweep runs `expire` at an interval.
+9. **A deploy stops the old process with a drain**, so that no at-most-once operation under way is left not known.

@@ -84,6 +84,9 @@ so.
   deletes the rows it handled.
 - **Part.** A child, as declared in `part(schemas)(…)`: a program's pieces without a name, indexes or migrations,
   which are its parent's, and with the schemas of the events it raises and the external messages it takes.
+- **Planned stop, drain.** The closing of the scope of a runtime launched with `drain: { millis }`: the timers and
+  the sweeps stop, and the closing waits up to `millis` for the at-most-once operations under way, so that a deploy
+  gives none of them `unknown`. Whatever runs after the wait stops as in a crash.
 - **Probe.** The launch's option `probe`, a test's hook, which runs at three points of an event's transaction:
   `Recorded`, `BeforeCommit` and `AfterCommit`.
 - **Program.** Everything declared in `program(schemas)(…)`: `name`, `keys`, `children`, `init`, `update`,

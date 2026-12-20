@@ -98,7 +98,7 @@ roadmap that waits for it. No question waits today.
   tell it which entity another runtime stepped. Each is a fact of one driver, and so a premise. It would be decided
   by:
   - a spike of `spikes/runtime-cost.test.ts` with ten thousand readings that wait, beside the steps of a second;
-  - the step Several machines of the [roadmap](roadmap.md), where most steps are another runner's.
+  - the step Several machines, parked in the [roadmap](roadmap.md), where most steps are another runner's.
 - **A reading that waits across a deploy that changes `project`.** `reindex` writes a row again and leaves its
   step, so a reading that waits is not answered, and its caller holds the projection of the version before until a
   step changes the projection. The closing of the old process interrupts its readings, and a caller that asks
@@ -199,8 +199,7 @@ roadmap that waits for it. No question waits today.
   by:
   - a test of two runtimes of two versions on one file, of what the older one does at an entity the newer stepped;
   - whether a launch records what it runs beside its version, so that an older process is refused;
-  - the step Several machines of the [roadmap](roadmap.md), which decides which version steps a row during a rolling
-    deploy.
+  - step 27 of the [roadmap](roadmap.md), which decides which release steps a row while two processes run.
 - **An operation's kept answer under two runs at once.** An answer no entity stores, a creation rejected or a
   `NotFound`, is kept for the operation that was given it, and a run after a crash is given it again. `send` and
   `create` of `src/runtime.ts` read the kept answer before they take the receiver's lock. Each runtime on a database
@@ -416,6 +415,14 @@ promises of the documents. The rest is not decided, and is listed here.
   - whether the library is tested on Windows at all, or the CI's Linux is the only platform the tests promise;
   - a measure of where the time goes, the clock of the test or the database, which could take the three timeouts
     out.
+- **A mutation that one of its tests kills on some seeds alone.** The mutation `a message of work of another kind is
+  recorded`, of `scripts/mutations.ts`, names two tests of `src/machine.test.ts`. The second, `a step that changes
+  the state writes the row a query reads, and only such a step`, is a property over 300 histories of a seed drawn
+  at each run. On 2026-12-20 it passed under the mutation once in a run of every mutation, and failed in four runs
+  of the mutation alone. So `bun run mutations` fails now and then on code that did not change. It would be decided
+  by:
+  - whether the mutation names the first test alone, if that one fails on every seed;
+  - whether `property` of `src/machine.test.ts` takes a fixed seed where `bun run mutations` runs it.
 - **A spike whose comment names an option that is gone.** The header comment of
   `spikes/pglite-role-without-ddl.test.ts` says a runtime is launched with `tables: 'existing'`, and `launch` takes no
   such option since the restart. It would be decided by:
