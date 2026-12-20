@@ -13,16 +13,7 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-24. **The tests the host decides.** (Opus 5.5 · medium) It depends on nothing, and fixes bug 127 of
-    [`bugs.md`](bugs.md). Bugs 125, 128 and 129 left with their fixes: 128 was the runtime's, and 129 a test with
-    Bun's limit of five seconds. A test whose work takes seconds on a fast host now declares 60 seconds, since a
-    `timeout` of `bunfig.toml` is ignored and a preload sets the limit of the first file alone, under Bun 1.4.5. Bug
-    127 waits to be seen again: `bun run mutations --discover` now names the tests a hung file printed. Each test
-    passes or fails the same on any host: a wait is on the test's clock or on a signal, never on the host's speed. It
-    is done when bug 127 leaves its file, and twenty runs of `bun run test:parallel` and of `bun run test:postgres` in
-    a row pass on this machine. On 2026-12-14, after the fixes, twenty runs of the first passed, and seventeen of the
-    second, side by side, before the owner stopped them.
-22. **Several machines, on Effect Cluster and PostgreSQL.** (Fable 5.2 · high) It depends on step 24, and it is why
+22. **Several machines, on Effect Cluster and PostgreSQL.** (Fable 5.2 · high) It depends on nothing, and it is why
     Cluster was asked for. Before it begins, it reads the first run of the job `release-postgres` of `ci.yml`, which
     runs every case of `test:postgres` on a server and which only the owner starts. Where no run is there, its report
     says so. Cluster assigns the shards, and a shard's runner runs the operations of the shard's entities
