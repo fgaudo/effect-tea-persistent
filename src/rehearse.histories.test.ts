@@ -16,6 +16,7 @@ import {
   keys,
   type Operation,
   play,
+  playing,
   type Played,
   type Runner,
   sameRun,
@@ -108,5 +109,5 @@ test('a history on a rehearsal keeps the promises of the design', () =>
     fc.asyncProperty(history, async (acts) => {
       expect(violations(await Effect.runPromise(played(acts)))).toEqual([])
     }),
-    { numRuns: Bun.env['SCHEDULES'] === 'all' ? 10_000 : 500, includeErrorInReport: true },
+    playing(Bun.env['SCHEDULES'] === 'all' ? 10_000 : 500),
   ), 60_000)

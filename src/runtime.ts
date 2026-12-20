@@ -1,8 +1,8 @@
 /**
  * The runtime on the transaction. It keeps one rule: every event is one transaction that reads the entity under a
- * lock, steps `Machine.step` from what it read, and writes. No entity is held in memory. The process holds the
- * fibers of the operations that run. It also remembers the entities it has activated, at most `remembered` of them,
- * and it may forget one at no cost but an activation.
+ * lock, steps `Machine.step` from what it read, and writes. No entity is held in memory. The process holds facts:
+ * the runs of the operations it started, each with its end, and the entities it activated, at most `remembered` of
+ * them. Each transaction gives them to the machine, which decides: the runtime chooses no event from what it lacks.
  *
  * A reading that steps nothing, as `query` or `inspect`, reads the storage outside any lock of an entity. A reading
  * that waits holds nothing of the database while it waits: the process holds its signal, by entity.
@@ -33,7 +33,6 @@ import {
   idFault,
   InvariantDefect,
   isText,
-  isTimer,
   type Key,
   type Origin,
   originOf,
@@ -272,6 +271,18 @@ interface Waiter {
   readonly woken: Deferred.Deferred<void>
 }
 
+/**
+ * A run of an operation the process holds, from the transaction that stores it until a committed step has recorded
+ * its end. The fiber is null until the process starts it after that commit, and for ever in a driven process. `end`
+ * is the event the run ended with, and null while it runs.
+ */
+interface Held {
+  readonly key: Key
+  readonly incarnation: number
+  fiber: Fiber.Fiber<void> | null
+  end: Machine.Event<any> | null
+}
+
 interface Process {
   readonly sql: SqlClient.SqlClient
   readonly retry: number
@@ -281,11 +292,8 @@ interface Process {
   readonly driver: Driver | undefined
   // The types of each deployment are those of its program, which a map by name cannot say.
   readonly deployments: Map<string, Deployment<any>>
-  /**
-   * The operations that run in this process, by entity and by run: all the process holds of an entity. A run's fiber
-   * is null from the transaction that stores the run until the process starts the fiber after the commit.
-   */
-  readonly operations: Map<string, Map<string, Fiber.Fiber<void> | null>>
+  /** The runs of operations this process holds, by entity and by run: all the process holds of an entity. */
+  readonly operations: Map<string, Map<string, Held>>
   /**
    * The entities this process activated, the most recently stepped last, at most `remembered` of them. A set keeps
    * the order its addresses were added in, which is all the bound needs: Effect's `Cache` computes values through an
@@ -311,10 +319,11 @@ const tell = (p: Process, signal: 'changed' | 'resumed') => {
   Deferred.doneUnsafe(was, Effect.void)
 }
 
-/** Forgets the run of an operation that ended, and its entity once no operation of the entity runs. */
-const release = (p: Process, address: string, run: string) => {
+/** Forgets the run `held`, and not the run started again under its name, which is another record. */
+const release = (p: Process, address: string, held: Held) => {
   const runs = p.operations.get(address)
-  if (runs === undefined) return
+  const run = under(held.key, held.incarnation)
+  if (runs?.get(run) !== held) return
   runs.delete(run)
   if (runs.size === 0) p.operations.delete(address)
 }
@@ -343,29 +352,6 @@ const remember = (p: Process, address: string) => {
   if (oldest.done !== true) p.activated.delete(oldest.value)
 }
 
-/**
- * What the process is doing for an entity, derived from what is stored and from the fibers of this process. A
- * stored timer is armed unless its entity is suspended. The waker reads the due timers before it takes the lock, so
- * the entity it fires may have suspended since. A stored operation runs where this process holds its fiber. `lost`
- * says whether a stored operation has no fiber in this process, as after a crash. Work whose message waits in the
- * mailbox needs no check of its own. Each transaction handles the mailbox until it is empty or the entity is
- * suspended, and a suspended entity arms no timer and starts nothing at a restart.
- */
-const runningOf = <T extends Types>(p: Process, address: string, stored: Machine.Stored<T>) => {
-  const runs = p.operations.get(address)
-  const running: Record<string, Machine.Running> = {}
-  let lost = false
-  for (const [text, { key, incarnation, work }] of Object.entries(stored.keys)) {
-    if (isTimer(work)) {
-      if (stored.suspension === null) running[text] = { kind: 'Timer', incarnation }
-    } else if (runs?.has(under(key, incarnation)) === true) running[text] = { kind: 'Operation', incarnation }
-    // A suspended entity's operation that died has no fiber, and its resumption starts it again. A restart there
-    // would forget the operations still running, and record `unknown` for those that run.
-    else if (stored.suspension === null) lost = true
-  }
-  return { running, lost }
-}
-
 /** What an event's transaction is given: the entity as it read it, and how to step an event of it. */
 export interface Transaction<T extends Types> {
   /** The entity as the transaction read it and as its events left it, or null where none is stored. */
@@ -386,11 +372,13 @@ export interface Transaction<T extends Types> {
 /**
  * One transaction of the entity `id`, and then what the process does for what the transaction stored. The
  * transaction takes the entity's lock as it begins, reads the time and the entity, runs `body` and commits. The time
- * is read after the lock, so that a transaction that waited for another steps at the time it holds the entity. An
- * entity is restarted first where one of its operations has no fiber in this process, which runs the operation
- * again as after a crash. It is restarted too where it has no operation here and the process does not remember
- * activating it: the restart then checks the stored work against the program deployed, and writes nothing where the
- * two agree. The restart of a suspended entity starts nothing, as the machine's `activate` says.
+ * is read after the lock, so that a transaction that waited for another steps at the time it holds the entity.
+ *
+ * The transaction first gives `Machine.meet` what the process holds of the entity: its runs, or that it has not
+ * activated the entity, where it holds no run of it and does not remember it. The machine activates the entity
+ * where those facts ask for it. The transaction then steps each end the process recorded. An end is stepped by the
+ * entity's first transaction after it, whoever began it, and again until the process forgets the run after a commit:
+ * the machine drops an end stepped again, so the process's memory need not change with the commit.
  */
 const inEntity = <T extends Types, A>(
   p: Process,
@@ -402,7 +390,8 @@ const inEntity = <T extends Types, A>(
     const entity: Address = { name: d.program.name, id }
     const address = addressOf(entity)
     const outputs: Array<Machine.Output<T>> = []
-    const claimed: Array<string> = []
+    const claimed = new Map<Machine.Output<T>, Readonly<{ run: Held; was: Held | undefined }>>()
+    const ended: Array<Held> = []
     let woken = false
     let published = false
     const stepped = Effect.gen(function*() {
@@ -419,64 +408,86 @@ const inEntity = <T extends Types, A>(
           if (moved.written !== null && moved.written.published !== null) published = true
           return moved.machine
         })
-      const held = stored === null ? null : runningOf(p, address, stored)
+      /** Writes what `moved` gives, then handles the mailbox until it is empty or the entity is suspended. */
+      const settled = (moved: Machine.Transition<T>) =>
+        Effect.gen(function*() {
+          const after = yield* write(moved)
+          let machine = after
+          while (machine.stored.suspension === null && machine.stored.mailbox.length > 0) {
+            yield* p.probe('Recorded', entity)
+            machine = yield* write(Machine.step(d.program, machine, { _tag: 'Handle', at: now }))
+          }
+          return after
+        })
       const tx: Transaction<T> = {
-        machine: stored === null || held === null ? null : { stored, running: held.running },
+        machine: null,
         now,
         outputs,
         apply: (event) =>
-          Effect.gen(function*() {
-            if (tx.machine === null) return yield* Effect.die(new Error(`an event of '${id}', which is not stored`))
-            const after = yield* write(Machine.step(d.program, tx.machine, event))
-            let machine = after
-            while (machine.stored.suspension === null && machine.stored.mailbox.length > 0) {
-              yield* p.probe('Recorded', entity)
-              machine = yield* write(Machine.step(d.program, machine, { _tag: 'Handle', at: now }))
-            }
-            return after
-          }),
+          Effect.suspend(() =>
+            tx.machine === null
+              ? Effect.die(new Error(`an event of '${id}', which is not stored`))
+              : settled(Machine.step(d.program, tx.machine, event))
+          ),
         created: (started) => Effect.asVoid(write(started)),
       }
-      const unseen = !p.operations.has(address) && !p.activated.has(address)
-      if (stored !== null && (held?.lost === true || unseen)) {
-        yield* tx.apply({ _tag: 'Restart' })
+      if (stored !== null) {
+        const runs = [...(p.operations.get(address)?.values() ?? [])]
+        const held = runs.length === 0 && !p.activated.has(address) ? null : runs
+        yield* settled(Machine.meet(d.program, stored, held))
+        for (const run of runs) {
+          if (run.end === null) continue
+          yield* tx.apply(run.end)
+          ended.push(run)
+        }
       }
       const result = yield* body(tx)
       // The runs the transaction stored are claimed before the commit. Another transaction of the entity may begin
-      // between the commit and the fork of the fibers, and would otherwise restart the entity as after a crash.
-      const runs = p.operations.get(address) ?? new Map<string, Fiber.Fiber<void> | null>()
+      // between the commit and the fork of the fibers, and would otherwise start them again as runs no process holds.
+      const runs = p.operations.get(address) ?? new Map<string, Held>()
       for (const output of outputs) {
         if (output._tag !== 'Started') continue
-        const run = under(output.key, output.incarnation)
-        runs.set(run, null)
-        claimed.push(run)
+        const run: Held = { key: output.key, incarnation: output.incarnation, fiber: null, end: null }
+        const name = under(output.key, output.incarnation)
+        claimed.set(output, { run, was: runs.get(name) })
+        runs.set(name, run)
       }
       if (runs.size > 0) p.operations.set(address, runs)
       yield* p.probe('BeforeCommit', entity)
       return result
     })
-    const unclaim = Effect.sync(() => claimed.forEach((run) => release(p, address, run)))
+    // A transaction that failed stored nothing. A run it claimed leaves, and the record of a run it started again
+    // comes back, with the end the transaction stepped.
+    const unclaim = Effect.sync(() => {
+      for (const { run, was } of claimed.values()) {
+        const runs = p.operations.get(address)
+        if (runs?.get(under(run.key, run.incarnation)) !== run) continue
+        if (was === undefined) release(p, address, run)
+        else runs.set(under(was.key, was.incarnation), was)
+      }
+    })
     // The commit and what follows it are one region no interruption divides, so that a caller that gives up after
     // the commit still leaves the stored operations running.
     return Effect.uninterruptible(Effect.gen(function*() {
       const result = yield* transaction(p.sql, stepped).pipe(Effect.onError(() => unclaim), Effect.orDie)
       yield* p.probe('AfterCommit', entity)
       remember(p, address)
+      // The ends the transaction stepped are stored, so the process forgets their runs.
+      for (const run of ended) release(p, address, run)
       for (const output of outputs) {
         if (output._tag === 'Started') {
-          const run = under(output.key, output.incarnation)
-          const runs = p.operations.get(address)
-          if (runs?.has(run) !== true) continue
-          if (p.driver === undefined) runs.set(run, yield* apart(p, operating(p, d, id, output)))
+          // A transaction that began after the commit may have dropped the run, which the process then holds no more.
+          const run = claimed.get(output)?.run
+          if (run === undefined || p.operations.get(address)?.get(under(run.key, run.incarnation)) !== run) continue
+          if (p.driver === undefined) run.fiber = yield* apart(p, operating(p, d, id, output, run))
           else p.driver.started(entity, output)
         } else if (output._tag === 'Suspended') p.driver?.suspended(entity, output.cause)
         else if (output._tag === 'Disarmed') {
           // A droppable operation the step dropped or changed stops. A timer has no fiber.
-          const run = under(output.key, output.incarnation)
-          const fiber = p.operations.get(address)?.get(run)
-          if (fiber === undefined) continue
+          const run = p.operations.get(address)?.get(under(output.key, output.incarnation))
+          if (run === undefined) continue
           release(p, address, run)
-          if (fiber !== null) yield* apart(p, Fiber.interrupt(fiber))
+          if (run.fiber !== null) yield* apart(p, Fiber.interrupt(run.fiber))
         } else if (output._tag === 'Armed') {
           const at = DateTime.toEpochMillis(output.timer.at)
           if (d.next === null || at < d.next) yield* Queue.offer(d.poke, undefined)
@@ -495,8 +506,8 @@ type Started<T extends Types> = Extract<Machine.Output<T>, Readonly<{ _tag: 'Sta
 /**
  * One run of the operation `started`, and the event the run ends with: `Complete` with its message, or `Die` with its
  * cause. The runner is given the idempotency key its delivery asks for, and `entities` of its delivery to send with.
- * A run that ends interrupted by itself dies, since it neither completed nor died, and a run left stored with no
- * fiber would be restarted as after a crash. A run of a driven process that dies of `Unanswered` gives no event, and
+ * A run that ends interrupted by itself dies, since it neither completed nor died, and a run that ended with no
+ * event would be held as running for ever. A run of a driven process that dies of `Unanswered` gives no event, and
  * dies of it. A launched process and a rehearsal both run an operation by this function, and only step its event.
  */
 export const ended = <T extends Types>(
@@ -525,27 +536,29 @@ export const ended = <T extends Types>(
 }
 
 /**
- * The fiber of one run of an operation. It runs the operation with the program's services, and then steps the event
- * the run ended with in a transaction of the entity. A run the runtime interrupts, as its step dropped it or as the
- * process stops, records nothing, since its fiber ends before that transaction.
+ * The fiber of the run `run` of an operation. It runs the operation with the program's services, and records the
+ * event the run ended with in the run, as a fact of the process. A transaction of the entity then steps the end:
+ * the fiber's own, which does nothing else, or another's that took the lock before it. A run the runtime
+ * interrupts, as its step dropped it or as the process stops, records nothing.
  */
 const operating = <T extends Types>(
   p: Process,
   d: Deployment<T>,
   id: string,
   started: Started<T>,
+  run: Held,
 ): Effect.Effect<void> => {
   const entity: Address = { name: d.program.name, id }
   const { key, incarnation } = started
   const recorded = Effect.flatMap(
     ended(d.program, started, (droppable) => entitiesOf(p, entity, key, incarnation, droppable)),
-    (event) => persisting(p, inEntity(p, d, id, (tx) => tx.apply(event))),
+    (event) => {
+      run.end = event
+      return persisting(p, inEntity(p, d, id, () => Effect.void))
+    },
   )
   return d.provide(Effect.asVoid(recorded) as Effect.Effect<void, never, T['services']>).pipe(
-    Effect.ensuring(Effect.sync(() => {
-      release(p, addressOf(entity), under(key, incarnation))
-      tell(p, 'changed')
-    })),
+    Effect.ensuring(Effect.sync(() => tell(p, 'changed'))),
   )
 }
 
@@ -1120,10 +1133,13 @@ export const drive = (sql: SqlClient.SqlClient, scope: Scope.Scope, driver: Driv
     /** The handle of the deployment, as the runtime's `deploy` gives it. */
     handle: <T extends Types>(d: Deployment<T>) => handleOf(p, d),
     /** The process forgets the run, once its completion was stepped. */
-    release: (entity: Address, key: Key, incarnation: number) => release(p, addressOf(entity), under(key, incarnation)),
-    /** What the process runs of a stored entity, with no lock: the machine a step of it would start from. */
+    release: (entity: Address, key: Key, incarnation: number) => {
+      const run = p.operations.get(addressOf(entity))?.get(under(key, incarnation))
+      if (run !== undefined) release(p, addressOf(entity), run)
+    },
+    /** A stored entity as the process holds it, with no lock and no activation. */
     machine: <T extends Types>(entity: Address, stored: Machine.Stored<T>): Machine.Machine<T> =>
-      ({ stored, running: runningOf(p, addressOf(entity), stored).running }),
+      Machine.heldBy(stored, [...(p.operations.get(addressOf(entity))?.values() ?? [])]),
     entities: (entity: Address, key: Key, incarnation: number, droppable: boolean) =>
       entitiesOf(p, entity, key, incarnation, droppable),
   }
@@ -1177,7 +1193,7 @@ export const launch = (options: Options = {}): Effect.Effect<Runtime, never, Sql
               if (sweep !== 'none') yield* apart(p, sweeping(d, sweep.millis))
             }),
         )
-        // An operation a crash interrupted has no fiber in this process, so a transaction of its entity restarts it.
+        // An operation a crash interrupted is one this process does not run, so a transaction of its entity starts it.
         yield* restarting(p, d)
         return handleOf(p, d)
       })

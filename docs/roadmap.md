@@ -13,17 +13,6 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-25. **The runtime gives the machine facts, not guesses.** (Fable 5.2 · high) It depends on nothing. Bug 128 came
-    from a guess: `runningOf` of `src/runtime.ts` read a stored operation with no fiber as a crash, and stepped a
-    `Restart`. A suspended entity's operation that died has no fiber either, and the restart recorded `unknown` for
-    an operation still running. The machine was right, and its tests could not see the guess, since the machine's
-    target derives what runs from its own state. The step finds each place where the runtime chooses an event of the
-    machine from what is missing, as `lost` and `unseen` of `inEntity`. The step makes each a fact the process records,
-    as a death or an activation, or a decision the machine takes from the facts it is given. A history of
-    `machine.test_histories.ts` that fails is replayed by its counterexample before anyone calls it the host's. The
-    step decides whether a counterexample found once becomes a fixed history. It is done when no event of the machine
-    is chosen from an absence, each decision moved into the machine has a test of `src/machine.test.ts` and a mutation
-    that fails without it, and `bun run mutations` passes.
 24. **The tests the host decides.** (Opus 5.5 · medium) It depends on nothing, and fixes bug 127 of
     [`bugs.md`](bugs.md). Bugs 125, 128 and 129 left with their fixes: 128 was the runtime's, and 129 a test with
     Bun's limit of five seconds. A test whose work takes seconds on a fast host now declares 60 seconds, since a
@@ -33,7 +22,7 @@ come first, since no feature is built while more than ten bugs are open.
     is done when bug 127 leaves its file, and twenty runs of `bun run test:parallel` and of `bun run test:postgres` in
     a row pass on this machine. On 2026-12-14, after the fixes, twenty runs of the first passed, and seventeen of the
     second, side by side, before the owner stopped them.
-22. **Several machines, on Effect Cluster and PostgreSQL.** (Fable 5.2 · high) It depends on steps 24 and 25, and it is why
+22. **Several machines, on Effect Cluster and PostgreSQL.** (Fable 5.2 · high) It depends on step 24, and it is why
     Cluster was asked for. Before it begins, it reads the first run of the job `release-postgres` of `ci.yml`, which
     runs every case of `test:postgres` on a server and which only the owner starts. Where no run is there, its report
     says so. Cluster assigns the shards, and a shard's runner runs the operations of the shard's entities
@@ -53,6 +42,10 @@ come first, since no feature is built while more than ten bugs are open.
     deploy breaks that rule, so this step lifts it or keeps it, with the question of `open-questions.md` under Running.
     The waker's entities passed over rest on the rule too: a fire that died in a migration may not die once a runner
     of another version rewrites the row, and the process reads that entity again only at its next deploy.
+    Step 25 left the runtime no event to choose: a transaction gives `meet` of `src/machine.ts` the runs its process
+    holds, or that it has not activated the entity, and the machine decides. So a shard gained is a process that has
+    activated none of the shard's entities, and a shard lost forgets their runs and that it activated them. Two
+    runners that step one entity still start each other's operations, which the claim of this step ends.
 
 ## Later
 

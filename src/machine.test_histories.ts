@@ -256,6 +256,33 @@ export const act: fc.Arbitrary<Act> = fc.oneof(
 export const history = fc.array(act, { maxLength: 40 })
 
 /**
+ * The histories that broke a promise once, which every target plays first. A drawn history finds such a bug one seed
+ * in many, and the run that fails looks like a failure of the host, as bug 128 did. A history kept here fails at
+ * every run of every target that has the bug again.
+ */
+export const fixed: ReadonlyArray<ReadonlyArray<Act>> = [
+  // Bug 128. The droppable run dies, and suspends the entity while the at-most-once run of the creation runs on. The
+  // resumption met an operation with no fiber, read it as a crash, and gave `unknown` to the run still under way.
+  [{ _tag: 'Send', message: { _tag: 'Start', key: 'd' } }, { _tag: 'Die', pick: 1 }, { _tag: 'Resume', deploy: null }],
+]
+
+/**
+ * What fast-check plays the histories of a target with: the fixed ones, then `numRuns` drawn ones. A failure prints
+ * its seed and its path, and `HISTORY_SEED` and `HISTORY_PATH` play that history again, on any target.
+ */
+export const playing = (numRuns: number): fc.Parameters<[ReadonlyArray<Act>]> => {
+  const seed = Bun.env['HISTORY_SEED']
+  const path = Bun.env['HISTORY_PATH']
+  return {
+    numRuns,
+    includeErrorInReport: true,
+    examples: fixed.map((acts): [ReadonlyArray<Act>] => [acts]),
+    ...(seed === undefined ? {} : { seed: Number(seed) }),
+    ...(path === undefined ? {} : { path, endOnFailure: true }),
+  }
+}
+
+/**
  * What a caller is answered: a reply, no reply yet while the entity is suspended, or `Failed` when the version
  * deployed dies on the message, with the reason of the defect the caller is given.
  */
@@ -444,8 +471,8 @@ export const violations = (
 
   // The operations the state holds run while the entity is not suspended: a late answer stops no run under way.
   // A suspended entity's keys may still be those of the version before a deploy, so it is not read.
-  // A run the state no longer holds does not run either: a droppable run that a step dropped or changed stops. The
-  // machine's target reads a run from its key's work, so only a runtime's target can fail this.
+  // A run the state no longer holds does not run either: a droppable run that a step dropped or changed stops, and
+  // an at-most-once run under way is never given `unknown`.
   if (!suspended) {
     for (const key of state.want) {
       const run = runOf(version, state, key)

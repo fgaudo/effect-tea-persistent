@@ -22,6 +22,7 @@ import {
   type Inbound,
   type Operation,
   play,
+  playing,
   type Runner,
   type T,
   type Target,
@@ -169,6 +170,6 @@ for (const dialect of dialects) {
       fc.asyncProperty(history, async (acts) => {
         expect(violations(await played(acts, dialect))).toEqual([])
       }),
-      { numRuns: runs[dialect], includeErrorInReport: true },
+      playing(runs[dialect]),
     ), all ? 900_000 : 60_000)
 }

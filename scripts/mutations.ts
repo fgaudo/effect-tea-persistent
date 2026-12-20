@@ -275,7 +275,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a suspended entity starts its work at an activation',
     file: machine,
-    from: "  if (machine.stored.suspension !== null) return { machine: { ...machine, running: {} }, outputs: [] }\n",
+    from: "  if (machine.stored.suspension !== null) return { machine, outputs: [] }\n",
     to: '',
     killedBy: [
       ['src/machine.test.ts', 'a new program > an entity it suspended is resumed by a program that keeps the operation'],
@@ -639,7 +639,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a restart keeps the operations running',
     file: machine,
-    from: "return activate(program, { ...machine, running: {} }, true, { _tag: 'Activation' })",
+    from: "return activate(program, heldBy(machine.stored, []), true, { _tag: 'Activation' })",
     to: "return activate(program, machine, true, { _tag: 'Activation' })",
     killedBy: [
       ['src/machine.test.ts', 'a new program > restarts an operation it keeps equal under the same key'],
@@ -716,29 +716,67 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'an operation with no fiber in the process is not restarted',
+    name: 'a process never says that it has not activated an entity',
     file: runtime,
-    from: '(held?.lost === true || unseen)',
-    to: '(unseen)',
-    killedBy: [
-      ['src/runtime.test.ts', 'an operation whose process died runs again at the next step of a process that remembers its entity'],
-    ],
-  },
-  {
-    name: 'an entity the process does not remember is not restarted',
-    file: runtime,
-    from: '(held?.lost === true || unseen)',
-    to: '(held?.lost === true)',
+    from: 'const held = runs.length === 0 && !p.activated.has(address) ? null : runs',
+    to: 'const held = runs',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a resumption between the answer Suspended and the wait of the hold ends the wait'],
       ['src/runtime.talk.test.ts', 'a hold whose inventory another process resumes sends again at the retry, and is answered'],
     ],
   },
   {
+    name: 'an end the process recorded is not stepped',
+    file: runtime,
+    from: '          yield* tx.apply(run.end)\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'an operation whose end fails in the database is recorded at the retry'],
+      ['src/runtime.test.ts', 'a resumption keeps the operations still running, and starts again the one that died'],
+    ],
+  },
+  {
+    name: 'an end the process recorded is stepped by one transaction alone',
+    file: runtime,
+    from: '          ended.push(run)\n',
+    to: '          ended.push(run)\n          run.end = null\n',
+    killedBy: [
+      ['src/runtime.test.ts', 'a resumption while the process still holds a dead operation starts the operation again, once'],
+      ['src/runtime.talk.test.ts', 'an operation whose end fails in the database is recorded at the retry'],
+    ],
+  },
+  {
+    name: 'a transaction forgets a run started again since it stepped the end of the run before',
+    file: runtime,
+    from: '  if (runs?.get(run) !== held) return\n',
+    to: '  if (runs === undefined) return\n',
+    killedBy: [
+      ['src/runtime.test.ts', 'a resumption while the process still holds a dead operation starts the operation again, once'],
+    ],
+  },
+  {
+    name: 'a transaction that fails forgets the end it stepped of a run it started again',
+    file: runtime,
+    from: '        else runs.set(under(was.key, was.incarnation), was)\n',
+    to: '        else release(p, address, run)\n',
+    killedBy: [
+      ['src/runtime.test.ts', 'a resumption that fails in the database leaves the death it stepped to the next transaction'],
+    ],
+  },
+  {
+    name: 'a run a step dropped before its fiber started is started',
+    file: runtime,
+    from: '          if (run === undefined || p.operations.get(address)?.get(under(run.key, run.incarnation)) !== run) continue\n',
+    to: '          if (run === undefined) continue\n',
+    killedBy: [
+      ['src/runtime.test.ts', 'a run that a step drops before the process starts its fiber is not started'],
+    ],
+  },
+  {
     name: 'the runs a transaction stored are not claimed before the commit',
     file: runtime,
-    from: '        runs.set(run, null)\n        claimed.push(run)\n',
-    to: '        claimed.push(run)\n',
+    from: '        claimed.set(output, { run, was: runs.get(name) })\n        runs.set(name, run)\n',
+    to: '        claimed.set(output, { run, was: runs.get(name) })\n',
     killedBy: [
       ['src/runtime.test.ts', 'a timer read as due does not fire once its entity suspends before the fire'],
       ['src/runtime.test.ts', 'a message the program dies on fails its request alone, and the entity runs on'],
@@ -785,7 +823,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a droppable operation the step dropped runs on',
     file: runtime,
-    from: '          if (fiber !== null) yield* apart(p, Fiber.interrupt(fiber))\n',
+    from: '          if (run.fiber !== null) yield* apart(p, Fiber.interrupt(run.fiber))\n',
     to: '',
     killedBy: [
       ['src/runtime.test.ts', 'a droppable operation a step drops is interrupted'],
@@ -834,8 +872,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a run that ended is not forgotten',
     file: runtime,
-    from: '      release(p, addressOf(entity), under(key, incarnation))\n      tell(p, \'changed\')',
-    to: "      tell(p, 'changed')",
+    from: '      for (const run of ended) release(p, address, run)\n',
+    to: '',
     killedBy: [
       ['src/runtime.test.ts', 'settled ends while a timer is armed for later and no operation runs'],
       ['src/runtime.children.test.ts', 'two ids of a child that encode alike are one child, and its work is held under one key'],
@@ -844,8 +882,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: "an operation's end that fails in the database is lost",
     file: runtime,
-    from: '(event) => persisting(p, inEntity(p, d, id, (tx) => tx.apply(event))),',
-    to: '(event) => inEntity(p, d, id, (tx) => tx.apply(event)),',
+    from: '      return persisting(p, inEntity(p, d, id, () => Effect.void))\n    },',
+    to: '      return inEntity(p, d, id, () => Effect.void)\n    },',
     killedBy: [
       ['src/runtime.talk.test.ts', 'an operation whose end fails in the database is recorded at the retry'],
       ['src/runtime.launch.test.ts', 'a transaction that fails in the database logs a warning, and is tried again after 50 milliseconds by default'],
@@ -1355,21 +1393,64 @@ export const mutations: ReadonlyArray<Mutation> = [
       ['src/runtime.children.test.ts', 'a migration of internal reads a child\'s message as it is stored, wrapped under the child\'s name'],
     ],
   },
+  // What a process holds of an entity, and what the machine decides from it.
   {
     name: 'a suspended entity arms its timers',
-    file: runtime,
-    from: "      if (stored.suspension === null) running[text] = { kind: 'Timer', incarnation }",
-    to: "      running[text] = { kind: 'Timer', incarnation }",
+    file: machine,
+    from: '    if (isTimer(work) ? stored.suspension === null : held.has(',
+    to: '    if (isTimer(work) ? true : held.has(',
     killedBy: [
-      ['src/rehearse.test.ts', 'the order of two entities\' timers due at one time > with a defect among them, suspends the broken entity alone, whichever was created first'],
+      ['src/runtime.test.ts', 'a timer read as due does not fire once its entity suspends before the fire'],
+      ['src/machine.test.ts', 'the machine > a process that holds the operations under way meets the machine as its last event left it'],
     ],
   },
   {
-    name: 'a suspended entity whose operation died restarts as after a crash',
-    file: runtime,
-    from: '    else if (stored.suspension === null) lost = true',
-    to: '    else lost = true',
+    name: 'work whose message waits in the mailbox runs for a process that holds it',
+    file: machine,
+    from: '    if (isQueued(stored, key, incarnation)) continue\n    if (isTimer(work) ?',
+    to: '    if (isTimer(work) ?',
     killedBy: [
+      ['src/machine.test.ts', 'the machine > a process that holds the operations under way meets the machine as its last event left it'],
+      ['src/machine.test.ts', 'the machine > an end stepped again by a process that has not forgotten its run changes nothing'],
+    ],
+  },
+  {
+    name: 'a process that has not activated an entity does not activate it',
+    file: machine,
+    from: '  if (runs !== null && whole) return',
+    to: '  if (whole) return',
+    killedBy: [
+      ['src/machine.test.ts', 'the machine > a process that has not activated the entity activates it as a restart does, by the program it runs'],
+      ['src/runtime.talk.test.ts', 'a hold whose inventory another process resumes sends again at the retry, and is answered'],
+    ],
+  },
+  {
+    name: 'an operation no process runs is not started',
+    file: machine,
+    from: '  if (runs !== null && whole) return',
+    to: '  if (runs !== null) return',
+    killedBy: [
+      ['src/machine.test.ts', 'the machine > a process that does not run an operation the entity holds starts it, and keeps those it runs'],
+      ['src/runtime.test.ts', 'an operation whose process died runs again at the next step of a process that remembers its entity'],
+    ],
+  },
+  {
+    name: 'an activation forgets the operations the process runs',
+    file: machine,
+    from: "  const moved = activate(program, machine, true, { _tag: 'Activation' })",
+    to: "  const moved = activate(program, { ...machine, running: {} }, true, { _tag: 'Activation' })",
+    killedBy: [
+      ['src/machine.test.ts', 'the machine > a process that does not run an operation the entity holds starts it, and keeps those it runs'],
+    ],
+  },
+  {
+    name: 'a suspended entity forgets the operations the process runs where it meets one that died',
+    file: machine,
+    from: "  if (machine.stored.suspension !== null) return { machine, outputs: [] }\n",
+    to: "  if (machine.stored.suspension !== null) return { machine: { ...machine, running: {} }, outputs: [] }\n",
+    killedBy: [
+      ['src/machine.test.ts', 'the machine > a process that does not run an operation the entity holds starts it, and keeps those it runs'],
+      ['src/machine.histories.test.ts', 'a history on the machine keeps the promises of the design'],
       ['src/runtime.test.ts', 'a resumption keeps the operations still running, and starts again the one that died'],
     ],
   },

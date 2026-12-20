@@ -57,11 +57,11 @@ const copy = (): string => {
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
- * The environment of a run, without `SCHEDULES` and `SEED`: one left in the shell would run other histories than
- * `bun test` runs.
+ * The environment of a run, without `SCHEDULES`, `HISTORY_SEED` and `HISTORY_PATH`: one left in the shell would run
+ * other histories than `bun test` runs.
  */
 const environment = () => {
-  const { SCHEDULES: _schedules, SEED: _seed, ...rest } = Bun.env
+  const { SCHEDULES: _schedules, HISTORY_SEED: _seed, HISTORY_PATH: _path, ...rest } = Bun.env
   return rest
 }
 

@@ -76,7 +76,8 @@ test.skipIf(server !== undefined)(
       const scope = yield* Scope.make()
       const handle: Handle<T> = yield* Effect.gen(function*() {
         const runtime = yield* launch()
-        return yield* runtime.deploy(toy(first))
+        // The run of the creation never ends, so that no death of it suspends the entity before the send.
+        return yield* runtime.deploy(toy(first, () => Effect.never))
       }).pipe(Effect.provideService(Scope.Scope, scope))
       expect(yield* handle.create('e', { requestId: 'creation' })).toMatchObject({ _tag: 'Created' })
       expect(yield* handle.send('e', { _tag: 'Refuse', nonce: 'n' }, { requestId: 'r', keep: 'forever' }))

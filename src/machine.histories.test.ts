@@ -1,7 +1,9 @@
 ﻿/**
- * The histories of `machine.test_histories.ts`, played on the machine. The target stores the replies as a storage
- * does, from what each step writes, and handles the mailbox to its end after each act, unless the entity is
- * suspended.
+ * The histories of `machine.test_histories.ts`, played on the machine as a runtime plays them. The target holds what
+ * a storage holds, the stored entity and the replies, and what a process holds, the runs it started whose end no
+ * step has recorded. Each act is a transaction: the process meets the entity with those facts, steps the act's
+ * event, and handles the mailbox to its end, unless the entity is suspended. So a decision the machine takes from
+ * the facts of a process fails here, on the machine alone, before it fails on a runtime.
  */
 import { expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
@@ -15,6 +17,7 @@ import {
   type Inbound,
   type Operation,
   play,
+  playing,
   sameRun,
   type T,
   type Target,
@@ -22,7 +25,7 @@ import {
   type Version,
   violations,
 } from './machine.test_histories.ts'
-import { InvariantDefect, type Program, type Request } from './program.ts'
+import { InvariantDefect, isTimer, type Program, type Request } from './program.ts'
 
 const creation: Request = { _tag: 'Caller', id: 'creation' }
 
@@ -31,48 +34,75 @@ const onMachine = (): Target => {
   let now = DateTime.makeUnsafe(0)
   const created = Machine.start(deployed, 'history', null, now, creation)
   if (created._tag !== 'Created') throw new Error(`the toy was not created: ${created._tag}`)
-  let machine = created.machine
+  let stored = created.machine.stored
+  // The runs the process holds, by run, or null where it has not activated the entity: a process after a crash.
+  let held: Map<string, Machine.Runs[number] & Readonly<{ run: Operation }>> | null = new Map()
   const replies = new Map<string, Machine.StoredReply<T['rejection']>>()
   // Each run the machine started, with its key and incarnation, which an answer of the run is stepped under.
   const starts: Array<Readonly<{ run: Operation; key: Machine.Run<T>['key']; incarnation: number }>> = []
 
-  const seen = (outputs: ReadonlyArray<Machine.Output<T>>, written: Machine.Written | null) => {
+  const under = ({ key, incarnation }: Machine.Runs[number]) => `${Machine.keyText(key)}@${incarnation}`
+
+  /** What the process does once a transaction that gave `outputs` and stepped `events` has committed. */
+  const commit = (outputs: ReadonlyArray<Machine.Output<T>>, events: ReadonlyArray<Machine.Event<T>>) => {
+    held ??= new Map()
+    // The run whose end was stepped is forgotten, and a run the transaction started again is held anew.
+    for (const event of events) if (event._tag === 'Complete' || event._tag === 'Die') held.delete(under(event))
     for (const output of outputs) {
       if (output._tag === 'Started') {
         starts.push({ run: output.operation, key: output.key, incarnation: output.incarnation })
+        held.set(under(output), { key: output.key, incarnation: output.incarnation, run: output.operation })
+      } else if (output._tag === 'Disarmed') held.delete(under(output))
+    }
+  }
+  commit(created.outputs, [])
+
+  /**
+   * One transaction: the process meets the entity, steps the events `given` the machine it met, and handles the
+   * mailbox to its end after each, unless the entity is suspended. It gives every output.
+   */
+  const transact = (given: (met: Machine.Machine<T>) => ReadonlyArray<Machine.Event<T>>) => {
+    const outputs: Array<Machine.Output<T>> = []
+    const settle = (transition: Machine.Transition<T>) => {
+      let next = transition
+      while (true) {
+        outputs.push(...next.outputs)
+        for (const row of next.written?.replies ?? []) {
+          replies.set(
+            row.request,
+            row.tag === 'Accepted'
+              ? { _tag: 'Accepted' }
+              : { _tag: 'Rejected', reason: row.reason as T['rejection'] | null },
+          )
+        }
+        const { machine } = next
+        if (machine.stored.suspension !== null || machine.stored.mailbox.length === 0) return machine
+        next = Machine.step(deployed, machine, { _tag: 'Handle', at: now })
       }
     }
-    for (const row of written?.replies ?? []) {
-      replies.set(
-        row.request,
-        row.tag === 'Accepted' ? { _tag: 'Accepted' } : { _tag: 'Rejected', reason: row.reason as T['rejection'] | null },
-      )
-    }
-  }
-  /** Handles the mailbox to its end after `transition`, unless the entity is suspended, and gives every output. */
-  const settle = (transition: Omit<Machine.Transition<T>, 'written'> & Readonly<{ written: Machine.Written | null }>) => {
-    seen(transition.outputs, transition.written)
-    const outputs = [...transition.outputs]
-    let { machine: next } = transition
-    while (next.stored.suspension === null && next.stored.mailbox.length > 0) {
-      const handled = Machine.step(deployed, next, { _tag: 'Handle', at: now })
-      seen(handled.outputs, handled.written)
-      outputs.push(...handled.outputs)
-      next = handled.machine
-    }
-    machine = next
+    let machine = settle(Machine.meet(deployed, stored, held === null ? null : [...held.values()]))
+    const events = given(machine)
+    for (const event of events) machine = settle(Machine.step(deployed, machine, event))
+    stored = machine.stored
+    commit(outputs, events)
     return outputs
   }
-  // A creation whose at-most-once operation is given `unknown` would leave it in the mailbox.
-  settle(created)
 
-  const step = (event: Machine.Event<T>) => settle(Machine.step(deployed, machine, event))
+  const step = (event: Machine.Event<T>) => transact(() => [event])
 
-  /** A deploy is a restart by the new version, which a suspended entity stays suspended through. */
-  const deploy = (version: Version | null) => {
-    if (version === null) return
-    deployed = toy(version)
-    step({ _tag: 'Restart' })
+  /** The entity as the process holds it, with no transaction. */
+  const holding = () => Machine.heldBy(stored, held === null ? [] : [...held.values()])
+
+  /**
+   * The process dies, and a new one deploys `version`, or the version deployed. The new process steps the entity
+   * where it holds an operation and is not suspended, as a deploy does, and where the creator retries its creation
+   * after a new version, as the other targets do. Any other entity meets the process at its next transaction.
+   */
+  const restart = (version: Version | null) => {
+    held = null
+    if (version !== null) deployed = toy(version)
+    const interrupted = stored.suspension === null && Object.values(stored.keys).some(({ work }) => !isTimer(work))
+    if (version !== null || interrupted) transact(() => [])
   }
 
   // The last start of the run: one started again after a crash keeps its incarnation.
@@ -101,13 +131,8 @@ const onMachine = (): Target => {
         }
         throw new Error(`${requestId} was not answered`)
       }),
-    running: Effect.sync(() =>
-      // A run whose key holds no work is skipped, so that a machine that lost it fails a check and not the target.
-      Object.entries(machine.running).flatMap(([text, running]) => {
-        const work = machine.stored.keys[text]?.work
-        return running.kind === 'Operation' && work !== undefined ? [work as Operation] : []
-      })
-    ),
+    // The runs the process holds, whatever is stored: a machine that ends the work of a run still held fails a check.
+    running: Effect.sync(() => [...(held?.values() ?? [])].map(({ run }) => run)),
     started: Effect.sync(() => starts.map(({ run }) => run)),
     complete: (run, then) =>
       Effect.sync(() => {
@@ -129,27 +154,27 @@ const onMachine = (): Target => {
     advance: (millis) =>
       Effect.sync(() => {
         const until = DateTime.addDuration(now, millis)
-        // A timer under `t` arms itself again a period after it fires, so the loop ends within the duration.
+        // A timer under `t` arms itself again a period after it fires, so the loop ends within the duration. A
+        // transaction begins only where a stored timer is due, as the waker reads what is due before it fires.
         for (let fired = 0; fired < 1_000; fired++) {
-          const due = Machine.nextTimer(machine, until)
-          if (due === undefined) break
-          now = DateTime.max(now, due.at)
-          step({ _tag: 'Fire', key: due.key, incarnation: due.incarnation })
+          if (Machine.nextTimer(holding(), until) === undefined) break
+          transact((met) => {
+            const due = Machine.nextTimer(met, until)
+            if (due === undefined) return []
+            now = DateTime.max(now, due.at)
+            return [{ _tag: 'Fire', key: due.key, incarnation: due.incarnation }]
+          })
         }
         now = DateTime.max(now, until)
       }),
-    restart: (version) =>
-      Effect.sync(() => {
-        if (version === null) step({ _tag: 'Restart' })
-        else deploy(version)
-      }),
+    restart: (version) => Effect.sync(() => restart(version)),
     resume: (version) =>
       Effect.sync(() => {
-        deploy(version)
+        if (version !== null) restart(version)
         step({ _tag: 'Resume' })
       }),
-    read: Effect.sync(() => deployed.project(machine.stored.state)),
-    suspended: Effect.sync(() => machine.stored.suspension !== null),
+    read: Effect.sync(() => deployed.project(stored.state)),
+    suspended: Effect.sync(() => stored.suspension !== null),
   }
 }
 
@@ -159,6 +184,6 @@ test('a history on the machine keeps the promises of the design', () =>
       expect(violations(Effect.runSync(play(acts, onMachine())))).toEqual([])
     }),
     // The report names the promise the shrunk history broke.
-    { numRuns: Bun.env['SCHEDULES'] === 'all' ? 50_000 : 10_000, includeErrorInReport: true },
+    playing(Bun.env['SCHEDULES'] === 'all' ? 50_000 : 10_000),
   ), 60_000)
 

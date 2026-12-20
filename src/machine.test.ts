@@ -277,6 +277,10 @@ const runningOf = (machine: Toy, kind: Machine.Running['kind']) =>
     return running.kind === kind && name !== undefined ? [[{ name }, running]] : []
   })
 
+/** The runs of the operations under way, as a process that started each and saw none end holds them. */
+const runsOf = (machine: Toy): Machine.Runs =>
+  runningOf(machine, 'Operation').map(([key, { incarnation }]) => ({ key, incarnation }))
+
 const at = DateTime.makeUnsafe(1_000)
 
 type Receive = Extract<Machine.Offered<T>, { _tag: 'Receive' }>
@@ -853,6 +857,72 @@ describe('the machine', () => {
           expect(before.running[key]).toEqual(running)
         }
         expect(outputs.some((output) => output._tag === 'Started' || output._tag === 'Armed')).toBe(false)
+      }
+    }))
+
+  // A runtime holds no entity in memory: each transaction gives `meet` what it read and the runs its process holds.
+  test('a process that holds the operations under way meets the machine as its last event left it', () =>
+    property(({ trace }) => {
+      for (const { program: deployed, after } of trace) {
+        const met = Machine.meet(deployed, after.stored, runsOf(after))
+        expect(met.machine.stored).toBe(after.stored)
+        expect(met.machine.running).toEqual(after.running)
+        expect(met.outputs).toEqual([])
+        expect(met.written).toBeNull()
+      }
+    }))
+
+  test('a process that has not activated the entity activates it as a restart does, by the program it runs', () =>
+    property(({ trace }) => {
+      for (const { program: deployed, after } of trace) {
+        for (const version of [deployed, retimed]) {
+          expect(Machine.meet(version, after.stored, null)).toEqual(Machine.step(version, after, { _tag: 'Restart' }))
+        }
+      }
+    }))
+
+  test('a process that does not run an operation the entity holds starts it, and keeps those it runs', () =>
+    property(({ trace }) => {
+      for (const { program: deployed, after } of trace) {
+        const runs = runsOf(after)
+        for (const lost of runs) {
+          const text = Machine.keyText(lost.key)
+          const kept = Object.fromEntries(Object.entries(after.running).filter(([key]) => key !== text))
+          const met = Machine.meet(deployed, after.stored, runs.filter((run) => run !== lost))
+          if (after.stored.suspension !== null) {
+            // A suspended entity starts nothing, and the operations the process runs still run.
+            expect(met).toEqual({ machine: { stored: after.stored, running: kept }, outputs: [], written: null })
+            continue
+          }
+          const { mailbox, ...stored } = met.machine.stored
+          const { mailbox: previous, ...was } = after.stored
+          expect(stored).toEqual(was)
+          const atMostOnce = runnerOf(deployed, after.stored.keys[text]!.work as T['operation'])?.delivery === 'AtMostOnce'
+          const unknown = { _tag: 'Internal', ...lost, message: { _tag: 'Unknown', key: lost.key.name } }
+          expect<ReadonlyArray<unknown>>(mailbox).toEqual(atMostOnce ? [...previous, unknown] : [...previous])
+          expect(met.machine.running).toEqual(atMostOnce ? kept : after.running)
+          // No operation the process runs is started again, and none is given `unknown`.
+          const acted = met.outputs.filter((output) => output._tag === 'Started' || output._tag === 'Recorded')
+          expect(acted).toMatchObject([{ _tag: atMostOnce ? 'Recorded' : 'Started', ...lost }])
+        }
+      }
+    }))
+
+  // A process forgets a run after the commit of the step that recorded its end, so a transaction that begins in
+  // between is given the run still, and steps its end again.
+  test('an end stepped again by a process that has not forgotten its run changes nothing', () =>
+    property(({ trace }) => {
+      for (const { program: deployed, event, before, after, outputs } of trace) {
+        if (event._tag !== 'Complete' && event._tag !== 'Die') continue
+        const met = Machine.meet(deployed, after.stored, runsOf(before))
+        expect(met.written).toBeNull()
+        const again = Machine.step(deployed, met.machine, event)
+        expect(again.machine.stored).toBe(after.stored)
+        expect(again.machine.running).toEqual(after.running)
+        expect(again.written).toBeNull()
+        if (outputs.some((output) => output._tag === 'Recorded')) {
+          expect(again.outputs).toEqual([{ _tag: 'Dropped', key: event.key, incarnation: event.incarnation }])
+        }
       }
     }))
 

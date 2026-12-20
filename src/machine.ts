@@ -466,7 +466,8 @@ export type Event<T extends Types> =
   | Readonly<{ _tag: 'Die'; key: Key; incarnation: number; cause: unknown }>
   /**
    * The process dies, and the entity is activated again from what was stored, by the program the event is stepped
-   * by: when it is another than the one before, a deploy.
+   * by: when it is another than the one before, a deploy. A runtime cannot see its own death, so it steps no
+   * `Restart`: it gives `meet` what its process holds, and a process that holds nothing is one after a crash.
    */
   | Readonly<{ _tag: 'Restart' }>
   /** An operator resumes a suspended entity. A fixed program is a deploy, before the resume. */
@@ -744,6 +745,31 @@ export const isSame = <T extends Types>(
 const isQueued = <T extends Types>(stored: Stored<T>, key: Key, incarnation: number) =>
   stored.mailbox.some((envelope) => keyText(envelope.key) === keyText(key) && envelope.incarnation === incarnation)
 
+/**
+ * The runs of operations a process holds of an entity, by key and incarnation: each run it started whose end no
+ * committed step has recorded. They are facts of the process, which a crash loses, and a runtime gives them with
+ * what a transaction read.
+ */
+export type Runs = ReadonlyArray<Readonly<{ key: Key; incarnation: number }>>
+
+/**
+ * The entity as a process that holds `runs` holds it: what is stored, and what runs of it. A stored timer is armed
+ * unless the entity is suspended. A stored operation runs where the process holds its run. Work whose message waits
+ * in the mailbox has ended, whatever the process holds: an end stepped again, by a process that has not forgotten
+ * the run yet, is then dropped.
+ */
+export const heldBy = <T extends Types>(stored: Stored<T>, runs: Runs): Machine<T> => {
+  const held = new Set(runs.map(({ key, incarnation }) => `${keyText(key)}@${incarnation}`))
+  const running: Record<string, Running> = {}
+  for (const [text, { key, incarnation, work }] of Object.entries(stored.keys)) {
+    if (isQueued(stored, key, incarnation)) continue
+    if (isTimer(work) ? stored.suspension === null : held.has(`${text}@${incarnation}`)) {
+      running[text] = { kind: kindOf(work), incarnation }
+    }
+  }
+  return { stored, running }
+}
+
 /** Starts the work under `key`, held in `stored` with how it is delivered. */
 const startWork = <T extends Types>(
   stored: Stored<T>,
@@ -792,11 +818,12 @@ const reconcile = <T extends Types>(program: Program<T>, stored: Stored<T>): Sto
 
 /**
  * Starts what the stored state says, as `program` computes it: the work under each key, unless its message is
- * already in the mailbox, or its operation is still running in `machine`, which a resumption keeps.
+ * already in the mailbox, or its operation is still running in `machine`, which a resumption keeps, and a process
+ * that meets the entity.
  * An at-most-once operation that may have run before may have acted, so its `unknown` is recorded instead of
  * running it again. `mayHaveRun` says so after a crash or a suspension, and never at a creation. One that is new
  * work at this activation never ran, and starts: its incarnation is one the stored work did not hold. A suspended
- * entity starts nothing: a deploy of a fix leaves it as it is. A defect leaves the entity as it was before the
+ * entity starts nothing, and keeps what runs: a deploy of a fix leaves it as it is. A defect leaves the entity as it was before the
  * event, suspended on `on`: what suspended it for a resumption, the activation otherwise. The defect is the
  * program's on the stored state, or an `unknown` that dies or does not encode.
  *
@@ -809,7 +836,7 @@ const activate = <T extends Types>(
   mayHaveRun: boolean,
   on: Suspension['on'],
 ): Moved<T> => {
-  if (machine.stored.suspension !== null) return { machine: { ...machine, running: {} }, outputs: [] }
+  if (machine.stored.suspension !== null) return { machine, outputs: [] }
   try {
     const stored = reconcile(program, machine.stored)
     const running: Record<string, Running> = {}
@@ -1241,6 +1268,29 @@ export const step = <T extends Types>(program: Program<T>, machine: Machine<T>, 
 }
 
 /**
+ * The entity as a process meets it in a transaction, from what the transaction read and from the facts of the
+ * process: `runs`, the runs it holds, or null where it has not activated the entity. The machine decides from them
+ * whether the entity is activated, and a runtime decides nothing. A process that has not activated the entity
+ * activates it, as after a crash, by the program it runs: when it is another than the one before, a deploy. So does
+ * a process that holds the entity where a piece of its work neither runs nor has its message in the mailbox, since
+ * no step would end that work: another process stored it, or a commit that was given as failed. The activation
+ * keeps the operations the process runs and starts the rest, so an operation that runs is neither run twice nor
+ * given `unknown`. A suspended entity starts nothing.
+ */
+export const meet = <T extends Types>(program: Program<T>, stored: Stored<T>, runs: Runs | null): Transition<T> => {
+  const machine = heldBy(stored, runs ?? [])
+  const whole = Object.entries(stored.keys).every(([text, { key, incarnation }]) =>
+    Object.hasOwn(machine.running, text) || isQueued(stored, key, incarnation)
+  )
+  if (runs !== null && whole) return { machine, outputs: [], written: null }
+  const moved = activate(program, machine, true, { _tag: 'Activation' })
+  return {
+    ...moved,
+    written: moved.machine.stored === stored ? null : writes(program, stored, moved.machine.stored, null, null),
+  }
+}
+
+/**
  * The operations an event answered `Suspended`. Each is stored as a wait in the event's own step, so that every
  * runner lists it, after a restart too, and a resumption committed before it is never missed.
  */
@@ -1280,8 +1330,8 @@ const move = <T extends Types>(program: Program<T>, machine: Machine<T>, event: 
         : { machine, outputs: [] }
     }
     case 'Restart': {
-      // The process died, and its operations with it: none is kept running.
-      return activate(program, { ...machine, running: {} }, true, { _tag: 'Activation' })
+      // The process died, and its operations with it: the entity is held by a process that runs none.
+      return activate(program, heldBy(machine.stored, []), true, { _tag: 'Activation' })
     }
     case 'Resume':
       return resume(program, machine)

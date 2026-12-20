@@ -352,9 +352,9 @@ integer under 2^53, and 0 gives the counts alone. The failures of each kind come
 - **An event is one transaction.** It locks the entity, reads the time and the entity, steps the machine, handles the
   mailbox until it is empty or the entity is suspended, and commits. The time is read after the lock.
 - **Activation** reads the stored work, computes `work(state)`, compares them, starts the operations and arms the
-  timers. It happens in an entity's first transaction of the process, which remembers the last 10,000 entities it stepped,
-  and in a transaction of an entity whose stored operation has no fiber here, as after a crash. A deploy activates
-  the entities with an operation stored, and the rest at their next transaction.
+  timers. It happens in an entity's first transaction of the process, which remembers the last 10,000 entities it
+  stepped. It happens too where the process runs no fiber of an operation stored, and it then keeps the operations
+  the process runs, so one that runs is neither run twice nor given `unknown`.
 - **A message** is handled in the transaction that records it: `meta.at`, `update`, the checks of `work`, `project`
   and the indexes, the write, the answer, and the work whose keys changed. An inbound message is never queued, and a
   burst waits for the lock. A suspended entity queues its completions behind the message it died on.
@@ -363,7 +363,7 @@ integer under 2^53, and 0 gives the counts alone. The failures of each kind come
   comes first fires first, by the machine's order. A suspended entity's timers wait for its resumption.
 
 These rules are a pure state machine, [`src/machine.ts`](../src/machine.ts), whose outputs a runtime interprets. A
-deploy is a `Restart` stepped by the new program, so the machine never sees two programs.
+deploy is an activation by the new program, so the machine never sees two programs.
 
 ## What survives a crash
 
@@ -395,8 +395,8 @@ are disarmed, and nothing is handled until an operator resumes the entity.
 
 - **Operations under way run to their end**, and their completions wait behind the message, so a charge under way is
   neither run again nor left `unknown`, by the resumption either. One that dies meanwhile runs again at the resumption.
-- **An operation that ends interrupted by itself dies**, since a run stored with no fiber would be restarted as after
-  a crash. A run the runtime interrupts records nothing. A rehearsal interrupts no run.
+- **An operation that ends interrupted by itself dies**, since a run that ended with no event would be held as
+  running for ever. A run the runtime interrupts records nothing. A rehearsal interrupts no run.
 - **Resuming** activates the entity as after a crash, by the program deployed, after the fix's deploy. No call drops
   the message, since the state before it still holds its work: a dropped completion would run the operation again
   under another idempotency key. Only a program that handles the message gets past it.
@@ -523,7 +523,7 @@ Each act holds the world's lock, so acts from two fibers step one after the othe
 
 On one database, of SQLite or PostgreSQL, which holds the mailbox, the states and the timers, so each step is one
 transaction. Several runtimes may launch on one database and lose no step, since a step locks its entity first. Each
-restarts the operations of the other, which have no fiber in it, so an at-most-once operation is recorded `unknown`
+starts the operations of the other, which it does not run itself, so an at-most-once operation is recorded `unknown`
 while it still runs elsewhere, and never runs twice. `launch` gives a runtime, and `deploy(program)` a handle:
 `create`, `send`, `read`, `query`, `reindex` and `expire`, and `suspended`, `inspect` and `resume` for an operator.
 The operations run with the services the program was deployed with ([`src/runtime.ts`](../src/runtime.ts)).
@@ -627,7 +627,13 @@ The database's lock of the entity is the only lock: `pg_advisory_xact_lock` of t
 two creations of one id wait for each other, and `BEGIN IMMEDIATE` on SQLite. The commit and what follows are one
 region no interruption divides, so a caller that gives up after the commit leaves its operations running. The runs a
 transaction stores are claimed in the process before the commit, so a transaction between the commit and the fork
-does not restart them. Every fork runs outside the caller's transaction, and is interruptible by the runtime's scope.
+starts none again. Every fork runs outside the caller's transaction, and is interruptible by the runtime's scope.
+
+**A process holds facts, and the machine decides from them.** The facts are the runs the process started, each with
+the event it ended with, and the entities it activated. A transaction gives them to the machine's `meet` with what
+it read, and the runtime chooses no event from what it lacks: a stored operation with no fiber may have died, may
+run in another process, or may never have started. A run's end is stepped by the entity's next transaction, whoever
+began it, and again until the process forgets the run after a commit, since the machine drops an end stepped again.
 
 The process's bookkeeping is plain values, changed in one synchronous step and never across a yield. A sender's wait,
 a reading's and `settled`'s take their signal before they read, so a step that commits in between ends the wait. One
@@ -644,6 +650,8 @@ cannot stop the waker. Effect sets a sleep past 2^31 − 1 milliseconds as sever
 The machine's properties ([`src/machine.test.ts`](../src/machine.test.ts)) check that what an event writes takes the
 rows before it to the rows after it, and the storage's tests that it writes them. The histories of
 [`src/machine.test_histories.ts`](../src/machine.test_histories.ts) are played on the machine, a rehearsal and the
-runtime. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts) kills a process at each line of
-[what survives a crash](#what-survives-a-crash), by the launch's `probe`, and [one](../src/runtime.interruption.test.ts)
-interrupts a `send`, a `create` and a `deploy` at each of their yields in turn. A test waits for `settled`.
+runtime. The machine's target gives `meet` the facts of a process, as a runtime does, and each target first plays
+`fixed`, the histories that broke a promise once. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts) kills
+a process at each line of [what survives a crash](#what-survives-a-crash), by the launch's `probe`, and
+[one](../src/runtime.interruption.test.ts) interrupts a `send`, a `create` and a `deploy` at each of their yields in
+turn. A test waits for `settled`.
