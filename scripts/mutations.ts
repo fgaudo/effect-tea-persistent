@@ -403,20 +403,10 @@ export const mutations: ReadonlyArray<Mutation> = [
   },
   // A completion and a firing.
   {
-    name: 'a message of work of another kind is recorded',
-    file: machine,
-    from: 'if (running === undefined || running.kind !== kind || running.incarnation !== incarnation || work === undefined) {',
-    to: 'if (running === undefined || running.incarnation !== incarnation || work === undefined) {',
-    killedBy: [
-      ['src/machine.test.ts', 'what an event writes > it says which work ended, so that the replies to its requests go with it'],
-      ['src/machine.test.ts', 'what an event writes > a step that changes the state writes the row a query reads, and only such a step'],
-    ],
-  },
-  {
     name: 'a message of another incarnation is recorded',
     file: machine,
-    from: 'if (running === undefined || running.kind !== kind || running.incarnation !== incarnation || work === undefined) {',
-    to: 'if (running === undefined || running.kind !== kind || work === undefined) {',
+    from: 'if (running === undefined || running.incarnation !== incarnation || work === undefined) {',
+    to: 'if (running === undefined || work === undefined) {',
     killedBy: [
       ['src/machine.test.ts', 'keys with a parameter > a key that leaves loses its row, and comes back in an incarnation no run of it had'],
     ],

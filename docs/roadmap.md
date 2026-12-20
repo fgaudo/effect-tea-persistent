@@ -13,11 +13,6 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-30. **A test kills the mutation `a message of work of another kind is recorded`.** (Opus 5.5 · medium) It depends on
-    nothing. On 2026-12-21 the mutation survived `bun run mutations` at `8d4ee42` and after step 28: its two tests of
-    `src/machine.test.ts` pass without the check of `running.kind` in `src/machine.ts`. The step looks for an event that
-    work of another kind gives under the same key and incarnation. It writes a test that fails without the check, or
-    takes the check out if no such event can come. It is done when the mutation is killed, or gone with its check.
 29. **Each actor of the runtime, at each moment it may act, is a cell of a table that names its test.** (Fable 5.2 ·
     high) It depends on nothing. effect-tea bounds its interleavings by a table, Who may act, and when, of its
     `docs/invariants.md`. It has four actors and seven moments, and each cell names the test that reaches it, or says

@@ -364,10 +364,14 @@ const toEvent = (
         message: { _tag: 'Done', key: chosen[0].name, then: command.then },
       }
     }
-    case 'Stale':
+    case 'Stale': {
+      // An incarnation names one run, so the runtime never gives an event of the other kind under it.
+      const held = machine.running[textOf(command.key)]
+      if (held?.incarnation === command.incarnation && held.kind !== (command.fire ? 'Timer' : 'Operation')) return null
       return command.fire
         ? { _tag: 'Fire', key: { name: command.key }, incarnation: command.incarnation }
         : { _tag: 'Complete', key: { name: command.key }, incarnation: command.incarnation, message: done(command.key) }
+    }
     case 'Fire': {
       const timers = runningOf(machine, 'Timer')
       const chosen = timers[command.pick % Math.max(timers.length, 1)]

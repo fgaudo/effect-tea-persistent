@@ -963,8 +963,9 @@ const receive = <T extends Types>(
 }
 
 /**
- * Records the message of the work under way under `key` in `incarnation`, if it is the work of that kind. An
- * operation's message that does not encode cannot be stored, and is the operation's defect.
+ * Records the message of the work under way under `key` in `incarnation`. An incarnation is drawn once in an entity,
+ * so it names one run, whose kind is the kind of the event. An operation's message that does not encode cannot be
+ * stored, and is the operation's defect.
  */
 const record = <T extends Types>(
   program: Program<T>,
@@ -977,7 +978,7 @@ const record = <T extends Types>(
   const text = keyText(key)
   const running = machine.running[text]
   const work = machine.stored.keys[text]?.work
-  if (running === undefined || running.kind !== kind || running.incarnation !== incarnation || work === undefined) {
+  if (running === undefined || running.incarnation !== incarnation || work === undefined) {
     return { machine, outputs: [{ _tag: 'Dropped', key, incarnation }] }
   }
   const recorded = message(work)
@@ -1318,7 +1319,7 @@ const move = <T extends Types>(program: Program<T>, machine: Machine<T>, event: 
       return record(program, machine, 'Operation', event.key, event.incarnation, () => event.message)
     case 'Fire':
       return record(program, machine, 'Timer', event.key, event.incarnation, (work) =>
-        // `record` checked the kind of the work under way: the key is a timer in the stored state too.
+        // The runtime fires only an armed timer, and its incarnation names that run alone.
         (work as Timer<T['internal']>).message as T['internal'])
     case 'Handle':
       return handle(program, machine, event.at)
