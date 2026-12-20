@@ -3,6 +3,9 @@
  * then at each of its yields in turn, until the call ends before the interruption. The call yields after each step
  * of Effect, so the interruption reaches it wherever a budget's yield or a database's wait could. The tests run on
  * SQLite alone, which answers with no wait, so that the yields of a call are the same at each attempt.
+ *
+ * Two more tests cross two calls instead: the second call runs whole at each yield of the first, or beside it step
+ * by step, so that it finds the process as the first leaves it between any two of its steps.
  */
 import { expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
@@ -32,6 +35,21 @@ const interrupted = <A, E, R>(call: Effect.Effect<A, E, R>, at: number) =>
     }
     const ended = fiber.pollUnsafe() !== undefined
     yield* Fiber.interrupt(fiber)
+    return !ended
+  })
+
+/**
+ * Runs `one` on a fiber of its own that yields after each step, and runs `other` whole once the test has yielded
+ * `at` times. Gives whether `other` began before `one` ended, so that a sweep knows where to stop. `other` is given
+ * a budget no call spends, so it yields only where it waits for `one`.
+ */
+const crossed = <A, E, R, B, F, S>(one: Effect.Effect<A, E, R>, other: Effect.Effect<B, F, S>, at: number) =>
+  Effect.gen(function*() {
+    const fiber = yield* Effect.forkChild(Effect.provideService(one, Scheduler.MaxOpsBeforeYield, 1))
+    for (let yielded = 0; yielded < at && fiber.pollUnsafe() === undefined; yielded++) yield* Effect.yieldNow
+    const ended = fiber.pollUnsafe() !== undefined
+    yield* Effect.provideService(other, Scheduler.MaxOpsBeforeYield, 1_000_000_000)
+    yield* Fiber.join(fiber)
     return !ended
   })
 
@@ -151,3 +169,53 @@ test('a deploy whose caller gives up anywhere leaves the program deployed whole,
     )
     expect(swept).toBeGreaterThan(1)
   }))), 120_000)
+
+// Bug 130. The step that starts the droppable run under `d` commits, and the step that drops the run runs whole
+// between two steps of what follows that commit. Where it falls between the check that the run is still held and
+// the record of its fiber, it finds no fiber to interrupt, and the run goes on.
+test.failing('a step that drops a droppable run at any yield of the step that starts it leaves no run of it', () =>
+  run(Effect.scoped(Effect.gen(function*() {
+    let running = 0
+    const runtime = yield* launch()
+    const handle = yield* runtime.deploy(toy(first, (ran) =>
+      ran.key !== 'd' ? Effect.never : Effect.suspend(() => {
+        running++
+        return Effect.onInterrupt(Effect.never, () => Effect.sync(() => running--))
+      })))
+    const keep = 'forever' as const
+    const swept = yield* sweep((at) =>
+      Effect.gen(function*() {
+        const id = `e${at}`
+        yield* handle.create(id, { requestId: 'c' })
+        yield* quiet
+        const reached = yield* crossed(
+          handle.send(id, { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start', keep }),
+          handle.send(id, { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop', keep }),
+          at,
+        )
+        yield* quiet
+        // A stop that was stepped before the start left the run under way, and a last stop drops it.
+        yield* handle.send(id, { _tag: 'Stop', key: 'd', nonce: 'last' }, { requestId: 'last', keep })
+        yield* quiet
+        expect(running).toBe(0)
+        return reached
+      })
+    )
+    expect(swept).toBeGreaterThan(1)
+  }))), 60_000)
+
+// Bug 131. Each deploy checks that the name is not deployed, reads the database, and only then registers the
+// deployment, so two deploys that yield after each step both pass the check.
+test.failing('two deploys of one name at once deploy the program once, and the other is refused', () =>
+  run(Effect.scoped(Effect.gen(function*() {
+    const runtime = yield* launch()
+    const program = toy(first, () => Effect.never)
+    const deploying = Effect.exit(Effect.provideService(runtime.deploy(program), Scheduler.MaxOpsBeforeYield, 1))
+    const one = yield* Effect.forkChild(deploying)
+    const other = yield* Effect.forkChild(deploying)
+    const exits = [yield* Fiber.join(one), yield* Fiber.join(other)]
+    expect(exits.filter(Exit.isSuccess).length).toBe(1)
+    const refused = exits.find(Exit.isFailure)
+    const defect = refused === undefined ? null : Cause.squash(refused.cause)
+    expect(defect instanceof InvariantDefect && defect.reason).toBe(`the program 'Histories' is deployed already`)
+  }))), 60_000)
