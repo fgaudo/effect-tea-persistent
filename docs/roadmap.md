@@ -22,7 +22,11 @@ come first, since no feature is built while more than ten bugs are open.
     still open with no answer, and nothing after 4.2.1 adds one. Nothing
     of the library's is persisted in Cluster, and no statement of the library reads Cluster's tables. The step decides
     three things: how an operation that acts at most once is claimed, which version of a program steps a row during a
-    rolling deploy, and whether a request is routed to the shard's runner or stepped where it arrives. A planned stop
+    rolling deploy, and whether a request is routed to the shard's runner or stepped where it arrives. It also weighs
+    whether a program on one machine runs on Cluster too, with `SingleRunner`, or without it, as a process that holds
+    every shard. Cluster in every program would give one mechanism for one job. Without it, a program on one machine
+    needs no table of Cluster, no `RunnerStorage` and no module marked unstable. Its runtime then learns its shards
+    from a layer, as all of them or as Cluster's, and `deploy` stays as it is. A planned stop
     comes back with it. It begins from [`cluster.md`](cluster.md), and from how the runtime learned its shards before the
     restart, at the tag `pre-restart`: a singleton per shard, whose start is a shard gained and whose finalizer a shard
     lost. It is done when two runners on two
