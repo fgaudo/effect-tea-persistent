@@ -152,17 +152,6 @@ roadmap that waits for it. No question waits today.
 
 ## Running
 
-- **An operation's fiber interrupted before its first step.** `apart` of `src/runtime.ts` forks `operating` with
-  `Effect.forkIn`, and the fiber starts when the scheduler says. `operating` forgets its run in an `ensuring`, and an
-  `ensuring` runs only once its effect has started. So a fiber that the process's scope interrupts before its first
-  step leaves its entry in `operations`, and tells no change. The other interruption of such a fiber, a step that
-  drops a droppable operation, takes the entry out first. Nothing reads `operations` once the scope has closed, so no
-  rule is broken today. It would be decided by:
-  - a test under the scheduler of `src/testing.ts` that closes the scope between the fork and the fiber's first step,
-    then reads what `settled` waits on;
-  - whether a fork through `FiberSet.run`, which starts its fiber at once, would hold the release instead, given that
-    it keeps the transaction of the forking fiber, which `untransacted` takes out.
-  - step 28 of the [roadmap](roadmap.md), which forks each fiber into a set that holds it from its fork.
 - **A stored `due` before the time the entity's work holds.** `due` of `src/storage/entities.ts` compares `due` in
   SQL and reads the id alone. The waker of `src/runtime.ts` then fires the timer that `Machine.nextTimer` finds in
   the stored work, which has none due where `work` holds a later time. So nothing fires, and the waker reads the entity

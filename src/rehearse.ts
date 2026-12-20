@@ -343,7 +343,7 @@ const makeWorld = (sql: SqlClient.SqlClient, scope: Scope.Scope, at: DateTime.Ut
     suspended: (entity, cause) => void fallen.push(new EntitySuspended(entity, cause)),
     deploy: deployedAs,
   }
-  let process = drive(sql, scope, driver)
+  let process = drive(sql, driver)
 
   const lock = Semaphore.makeUnsafe(1)
   /**
@@ -370,7 +370,7 @@ const makeWorld = (sql: SqlClient.SqlClient, scope: Scope.Scope, at: DateTime.Ut
 
   const restart: Effect.Effect<void> = Effect.gen(function*() {
     process.stop()
-    process = drive(sql, scope, driver)
+    process = drive(sql, driver)
     deployments.clear()
     for (const program of programs.values()) deployments.set(program.name, yield* process.deploy(program))
     // The new process steps the entities that hold an operation, as a launch's deploy does. Any other entity is

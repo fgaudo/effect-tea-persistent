@@ -1220,6 +1220,21 @@ test('settled ends while a timer is armed for later and no operation runs', () =
     TestClock.layer(),
   )))
 
+test('settled waits for an operation that runs, and ends once the operation has ended', () =>
+  run(Effect.gen(function*() {
+    const go = yield* Deferred.make<void>()
+    const { runtime, handle, die } = yield* processWith(toy(first, (ran) =>
+      ran.key === 'b' ? Effect.as(Deferred.await(go), { _tag: 'Done', run: ran, then: 'End' } as const) : Effect.never))
+    yield* handle.create('e', { requestId: 'creation' })
+    const settling = yield* Effect.forkChild(runtime.settled)
+    yield* quiet
+    expect(settling.pollUnsafe()).toBeUndefined()
+    yield* Deferred.succeed(go, undefined)
+    yield* Fiber.join(settling)
+    expect((yield* handle.inspect('e'))?.work).toEqual([])
+    yield* die
+  })))
+
 const Twice = Schema.Literals(['a', 'b'])
 
 /**

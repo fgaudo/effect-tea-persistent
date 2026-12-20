@@ -170,10 +170,10 @@ test('a deploy whose caller gives up anywhere leaves the program deployed whole,
     expect(swept).toBeGreaterThan(1)
   }))), 120_000)
 
-// Bug 130. The step that starts the droppable run under `d` commits, and the step that drops the run runs whole
-// between two steps of what follows that commit. Where it falls between the check that the run is still held and
-// the record of its fiber, it finds no fiber to interrupt, and the run goes on.
-test.failing('a step that drops a droppable run at any yield of the step that starts it leaves no run of it', () =>
+// The step that starts the droppable run under `d` commits, and the step that drops the run runs whole at each yield
+// of the first. A drop between the check that the run is still held and the record of its fiber would find no fiber
+// to interrupt, and the run would go on.
+test('a step that drops a droppable run at any yield of the step that starts it leaves no run of it', () =>
   run(Effect.scoped(Effect.gen(function*() {
     let running = 0
     const runtime = yield* launch()
@@ -204,9 +204,9 @@ test.failing('a step that drops a droppable run at any yield of the step that st
     expect(swept).toBeGreaterThan(1)
   }))), 60_000)
 
-// Bug 131. Each deploy checks that the name is not deployed, reads the database, and only then registers the
-// deployment, so two deploys that yield after each step both pass the check.
-test.failing('two deploys of one name at once deploy the program once, and the other is refused', () =>
+// Two deploys that yield after each step. A deploy that read the database between the check of the name and the
+// registration of the deployment would let both pass the check.
+test('two deploys of one name at once deploy the program once, and the other is refused', () =>
   run(Effect.scoped(Effect.gen(function*() {
     const runtime = yield* launch()
     const program = toy(first, () => Effect.never)

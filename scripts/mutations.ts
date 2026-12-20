@@ -766,8 +766,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a run a step dropped before its fiber started is started',
     file: runtime,
-    from: '          if (run === undefined || p.operations.get(address)?.get(under(run.key, run.incarnation)) !== run) continue\n',
-    to: '          if (run === undefined) continue\n',
+    from: '        if (run === undefined || p.operations.get(address)?.get(under(run.key, run.incarnation)) !== run) continue\n',
+    to: '        if (run === undefined) continue\n',
     killedBy: [
       ['src/runtime.test.ts', 'a run that a step drops before the process starts its fiber is not started'],
     ],
@@ -794,36 +794,26 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an interruption divides the commit from the start of its work',
     file: runtime,
-    from: 'return Effect.uninterruptible(Effect.gen(function*() {\n      const result = yield* transaction(',
-    to: 'return (Effect.gen(function*() {\n      const result = yield* transaction(',
+    from: 'return Effect.uninterruptible(\n      Effect.flatMap(\n        transaction(',
+    to: 'return (\n      Effect.flatMap(\n        transaction(',
     killedBy: [
       ['src/runtime.interruption.test.ts', 'a send whose caller gives up anywhere applies its message once, by the end of its retry'],
       ['src/runtime.interruption.test.ts', 'a deploy whose caller gives up anywhere leaves the program deployed whole, or not at all'],
     ],
   },
   {
-    name: "a fork keeps the transaction of the caller's fiber",
+    name: 'the fiber of a run is recorded a yield after the check that the run is held',
     file: runtime,
-    from: 'Effect.forkIn(untransacted(p.sql, effect), scope,',
-    to: 'Effect.forkIn(effect, scope,',
+    from: '        if (p.driver === undefined) run.fiber = d.fork(operating(p, d, id, output, run))\n',
+    to: '        if (p.driver === undefined) {\n          d.fork(Effect.andThen(Effect.yieldNow, Effect.sync(() => (run.fiber = d.fork(operating(p, d, id, output, run))))))\n        }\n',
     killedBy: [
-      ['src/form.test.ts', 'the form of src > every fork of src runs without the transaction of the fiber that forks it, and can be interrupted'],
-    ],
-  },
-  {
-    name: "a fork in the commit's region cannot be interrupted",
-    file: runtime,
-    from: '{ uninterruptible: false }',
-    to: '{ uninterruptible: true }',
-    killedBy: [
-      ['src/runtime.versions.test.ts', 'read gives the defect of a migration that dies on the row'],
-      ['src/runtime.talk.test.ts', 'a timer whose fire fails in the database fires at the retry'],
+      ['src/runtime.interruption.test.ts', 'a step that drops a droppable run at any yield of the step that starts it leaves no run of it'],
     ],
   },
   {
     name: 'a droppable operation the step dropped runs on',
     file: runtime,
-    from: '          if (run.fiber !== null) yield* apart(p, Fiber.interrupt(run.fiber))\n',
+    from: '          run.fiber?.interruptUnsafe()\n',
     to: '',
     killedBy: [
       ['src/runtime.test.ts', 'a droppable operation a step drops is interrupted'],
@@ -832,8 +822,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a timer armed before the time the waker sleeps until does not poke it',
     file: runtime,
-    from: 'if (d.next === null || at < d.next) yield* Queue.offer(d.poke, undefined)',
-    to: 'if (d.next === null) yield* Queue.offer(d.poke, undefined)',
+    from: 'if (d.next === null || at < d.next) Queue.offerUnsafe(d.poke, undefined)',
+    to: 'if (d.next === null) Queue.offerUnsafe(d.poke, undefined)',
     killedBy: [
       ['src/runtime.test.ts', 'a timer armed before the time the waker sleeps until rings at its own time'],
     ],
@@ -1293,19 +1283,19 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a program is deployed twice',
     file: runtime,
-    from: '    if (p.deployments.has(program.name)) {',
-    to: '    if (false) {',
+    from: '      if (p.deployments.has(program.name)) {',
+    to: '      if (false) {',
     killedBy: [
       ['src/runtime.interruption.test.ts', 'a deploy whose caller gives up anywhere leaves the program deployed whole, or not at all'],
     ],
   },
   {
-    name: 'an interruption divides a deployment from its fibers',
+    name: 'a deploy checks the name a yield before it registers the deployment',
     file: runtime,
-    from: '    yield* Effect.uninterruptible(Effect.suspend(() => {\n      p.deployments.set(',
-    to: '    yield* (Effect.suspend(() => {\n      p.deployments.set(',
+    from: '    return yield* Effect.suspend(() => {\n      if (p.deployments.has(program.name)) {',
+    to: '    const taken = p.deployments.has(program.name)\n    yield* Effect.yieldNow\n    return yield* Effect.suspend(() => {\n      if (taken) {',
     killedBy: [
-      ['src/runtime.interruption.test.ts', 'a deploy whose caller gives up anywhere leaves the program deployed whole, or not at all'],
+      ['src/runtime.interruption.test.ts', 'two deploys of one name at once deploy the program once, and the other is refused'],
     ],
   },
   {
@@ -1379,8 +1369,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: '      if (p.operations.size > 0) return false\n',
     to: '',
     killedBy: [
-      ['src/runtime.children.test.ts', 'two ids of a child that encode alike are one child, and its work is held under one key'],
-      ['src/runtime.crash.test.ts', 'after the commit, before the work it started: the work starts, or is not known if at most once'],
+      ['src/runtime.test.ts', 'settled waits for an operation that runs, and ends once the operation has ended'],
     ],
   },
   {
@@ -1389,7 +1378,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: '        if ((yield* dueOf(d, now)).ready.length > 0) return false\n',
     to: '',
     killedBy: [
-      ['src/runtime.crash.test.ts', 'after a timer fired, before its message is handled: the timer fires again from the state'],
+      ['src/runtime.test.ts', 'settled ends when the waker fires a timer while settled reads what is due'],
       ['src/runtime.children.test.ts', 'a migration of internal reads a child\'s message as it is stored, wrapped under the child\'s name'],
     ],
   },
@@ -1496,8 +1485,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the timers fire during a planned stop',
     file: runtime,
-    from: 'yield* apart(p, waking(p, d), p.clocks)',
-    to: 'yield* apart(p, waking(p, d))',
+    from: 'clock(waking(p, d))',
+    to: 'fork(waking(p, d))',
     killedBy: [
       ['src/runtime.launch.test.ts', 'the closing of a runtime with a drain waits for the at-most-once operation under way, fires no timer and serves a call meanwhile'],
     ],

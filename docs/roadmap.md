@@ -13,33 +13,13 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-28. **After a commit the process acts in one synchronous step, and a deploy checks and registers in one.**
-    (Opus 5.5 · high) It depends on nothing. It fixes bugs 130 and 131. A sweep found them on 2026-12-21, when the owner
-    asked whether the runtime bounds its interleavings as effect-tea does. effect-tea keeps a rule that the runtime
-    states and does not keep, under How a check is built of its `docs/invariants.md`. A check of what another fiber may
-    change, and the act it guards, are one synchronous thunk, and a fiber and what stops it are one primitive.
-    `design.md` says under Fibers and locks that the process's bookkeeping never changes across a yield. That is false
-    in two places, since Effect may make a fiber yield between any two of its steps, at the end of its budget. After a
-    commit, `inEntity` of `src/runtime.ts` checks that a run is still held, forks its fiber and records the fiber, with
-    a `yield*` between each two. `deployed` checks the name, reads the database, and registers after the reading. The
-    step makes one thunk of all that `inEntity` does after the commit: the runs forgotten, the fibers forked and
-    recorded, the droppable runs interrupted, the waker poked, and the senders and the readings told. Effect 4.2.1 has a
-    synchronous form of each. `FiberSet.runtime`, marked stable, gives a function that forks with the context it
-    captured and adds the fiber to the set. `Queue.offerUnsafe` offers, and `interruptUnsafe` of a fiber interrupts. A
-    fork from a captured context holds no transaction of the caller, so `untransacted` may go. A set that holds each
-    fiber from its fork may answer the question of `open-questions.md` under Running, An operation's fiber interrupted
-    before its first step. A spike holds each fact of Effect the step rests on, and where a forked fiber begins. If a
-    runner's first steps run on the stack of the thunk, the thunk records every run before it forks one, since a runner
-    that ends at once steps its entity from there. The probe of `AfterCommit` stays before the thunk. The step moves the
-    check of `deployed` into the region that registers. It writes effect-tea's rule in `design.md` in place of the
-    sentence that is false, and mends the mutations whose text moved. Two things of effect-tea were weighed and are not
-    taken. One fiber that does the work after every commit would order what two transactions of one entity do after
-    their commits. That order stays free here, since the claim before the commit covers it, and mutations hold the
-    claim. A lock of the entity in the process would be a second lock beside the database's. It is done when the two
-    tests of `src/runtime.interruption.test.ts` that hold the bugs are plain tests, the bugs have left `docs/bugs.md`,
-    and no `yield*` stands between the probe of `AfterCommit` and the end of `inEntity`.
-29. **Each actor of the runtime, at each moment it may act, is a cell of a table that names its test.**
-    (Fable 5.2 · high) It depends on 28. effect-tea bounds its interleavings by a table, Who may act, and when, of its
+30. **A test kills the mutation `a message of work of another kind is recorded`.** (Opus 5.5 · medium) It depends on
+    nothing. On 2026-12-21 the mutation survived `bun run mutations` at `8d4ee42` and after step 28: its two tests of
+    `src/machine.test.ts` pass without the check of `running.kind` in `src/machine.ts`. The step looks for an event that
+    work of another kind gives under the same key and incarnation. It writes a test that fails without the check, or
+    takes the check out if no such event can come. It is done when the mutation is killed, or gone with its check.
+29. **Each actor of the runtime, at each moment it may act, is a cell of a table that names its test.** (Fable 5.2 ·
+    high) It depends on nothing. effect-tea bounds its interleavings by a table, Who may act, and when, of its
     `docs/invariants.md`. It has four actors and seven moments, and each cell names the test that reaches it, or says
     "unspecified" or "no entry". The runtime has no such table, so nothing says which crossings of two fibers were
     thought of. Its tests cross little. `src/runtime.interruption.test.ts` interrupts one caller at each of its yields,
@@ -54,12 +34,15 @@ come first, since no feature is built while more than ten bugs are open.
     sweep finds is a bug of `docs/bugs.md` with its `test.failing`, and the step is done with that bug open. effect-tea
     also searches random orders under a scheduler of its tests, `test/scheduled.test_scheduler.ts`, which picks the
     fiber that runs at each yield. The step brings that scheduler over only where the sweeps leave a crossing they
-    cannot reach, and says which. `design.md` is at 665 lines of 670, so the table takes the place of prose it makes
-    redundant, or the step raises the budget and says what the lines buy. The step adds a row to Where it departs from
-    effect-tea: a step is a transaction under the database's lock, no thunk, and the process holds facts the machine
-    decides from. It comes before step 27, which adds acts of the waker and of an operation's fiber, so that they enter
-    the table as they are built. It is done when every cell names a test, "unspecified" or "no entry", and a test of
-    `src/form.test.ts` checks that each test a cell names exists.
+    cannot reach, and says which. `design.md` is at 670 lines of 670, so the table takes the place of prose it makes
+    redundant, or the step raises the budget and says what the lines buy. Step 28 made what a step does after its commit
+    one synchronous thunk, and a deploy's check and registration another. A fiber of the runtime starts on the stack
+    that forks it, so the thunk forks last. A chain of 3,000 operations that ended at once did not grow the stack on
+    SQLite, so no fiber yields first. The step adds a row to Where it departs from effect-tea: a step is a transaction
+    under the database's lock, no thunk, and the process holds facts the machine decides from. It comes before step 27,
+    which adds acts of the waker and of an operation's fiber, so that they enter the table as they are built. It is done
+    when every cell names a test, "unspecified" or "no entry", and a test of `src/form.test.ts` checks that each test a
+    cell names exists.
 27. **A launch names its release, and no older release steps a row a newer one wrote.** (Opus 5.5 · high) It
     depends on nothing. `design.md` leaves it to the launcher that one version of a program runs on a database at a
     time, under What is left to you, and nothing checks it. A runtime holds no database, so a deploy that starts the

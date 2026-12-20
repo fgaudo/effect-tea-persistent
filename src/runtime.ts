@@ -9,12 +9,12 @@
  */
 import * as Arr from 'effect/Array'
 import * as Cause from 'effect/Cause'
-import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
+import * as FiberSet from 'effect/FiberSet'
 import * as Latch from 'effect/Latch'
 import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
@@ -251,11 +251,17 @@ export class Unanswered extends Error {
   readonly _tag = 'Unanswered'
 }
 
+/**
+ * Starts a fiber at once, interruptible, with the context of a deploy, and holds it in a set of a scope of the
+ * runtime. The fiber runs on the caller's stack until its first yield, and the closing of the scope interrupts it.
+ */
+type Fork = (effect: Effect.Effect<void>) => Fiber.Fiber<void>
+
 export interface Deployment<T extends Types> {
   readonly program: Program<T>
   readonly storage: Storage<T>
-  /** Gives an operation the services the program was deployed with. */
-  readonly provide: (operation: Effect.Effect<void, never, T['services']>) => Effect.Effect<void>
+  /** Forks an operation's fiber, and the look's, with the context of the deploy, which holds the program's services. */
+  readonly fork: Fork
   /** Wakes the fiber that fires the stored timers, once a step arms one due before the time it sleeps until. */
   readonly poke: Queue.Queue<void>
   /**
@@ -296,9 +302,6 @@ interface Process {
   readonly retry: number
   readonly look: number
   readonly probe: (point: Point, entity: Address) => Effect.Effect<void>
-  readonly scope: Scope.Scope
-  /** The scope of the wakers and the sweeps, which a planned stop closes first. */
-  readonly clocks: Scope.Scope
   readonly driver: Driver | undefined
   // The types of each deployment are those of its program, which a map by name cannot say.
   readonly deployments: Map<string, Deployment<any>>
@@ -337,21 +340,6 @@ const release = (p: Process, address: string, held: Held) => {
   runs.delete(run)
   if (runs.size === 0) p.operations.delete(address)
 }
-
-/**
- * `effect` without the transaction of the fiber that forks it. A caller may call within a transaction of its own,
- * and a fiber that kept it would run its statements on the caller's connection.
- */
-const untransacted = <A>(sql: SqlClient.SqlClient, effect: Effect.Effect<A>) =>
-  Effect.updateContext(effect, (services: Context.Context<never>) => Context.omit(sql.transactionService)(services))
-
-/**
- * Forks `effect` in the process's scope, `untransacted`, as a fiber that can be interrupted. A fork stands inside
- * the region of `inEntity` that no interruption divides, and the option keeps the fiber interruptible there, so
- * that the scope's closing stops it.
- */
-const apart = <A>(p: Process, effect: Effect.Effect<A>, scope = p.scope) =>
-  Effect.forkIn(untransacted(p.sql, effect), scope, { uninterruptible: false })
 
 /** Remembers that the process activated the entity, and forgets the one stepped least recently past the bound. */
 const remember = (p: Process, address: string) => {
@@ -478,39 +466,49 @@ const inEntity = <T extends Types, A>(
       }
       tell(p, 'changed') // A run left with no fiber to end, so whoever waits for the runs looks again.
     })
-    // The commit and what follows it are one region no interruption divides, so that a caller that gives up after
-    // the commit still leaves the stored operations running.
-    return Effect.uninterruptible(Effect.gen(function*() {
-      const result = yield* transaction(p.sql, stepped).pipe(Effect.onError(() => unclaim), Effect.orDie)
-      yield* p.probe('AfterCommit', entity)
+    // What the process does for what the transaction stored is one synchronous step, so that no other fiber
+    // changes the process between a check and the act it guards. The runs are forked last, once the process holds
+    // every fact the step changed, since a fiber starts on this stack.
+    const acted = () => {
       remember(p, address)
       // The ends the transaction stepped are stored, so the process forgets their runs.
       for (const run of ended) release(p, address, run)
+      const started: Array<Started<T>> = []
       for (const output of outputs) {
-        if (output._tag === 'Started') {
-          // A transaction that began after the commit may have dropped the run, which the process then holds no more.
-          const run = claimed.get(output)?.run
-          if (run === undefined || p.operations.get(address)?.get(under(run.key, run.incarnation)) !== run) continue
-          if (p.driver === undefined) run.fiber = yield* apart(p, operating(p, d, id, output, run))
-          else p.driver.started(entity, output)
-        } else if (output._tag === 'Suspended') p.driver?.suspended(entity, output.cause)
+        if (output._tag === 'Started') started.push(output)
+        else if (output._tag === 'Suspended') p.driver?.suspended(entity, output.cause)
         else if (output._tag === 'Disarmed') {
           // A droppable operation the step dropped or changed stops. A timer has no fiber.
           const run = p.operations.get(address)?.get(under(output.key, output.incarnation))
           if (run === undefined) continue
           release(p, address, run)
-          if (run.fiber !== null) yield* apart(p, Fiber.interrupt(run.fiber))
+          run.fiber?.interruptUnsafe()
         } else if (output._tag === 'Armed') {
           const at = DateTime.toEpochMillis(output.timer.at)
-          if (d.next === null || at < d.next) yield* Queue.offer(d.poke, undefined)
+          if (d.next === null || at < d.next) Queue.offerUnsafe(d.poke, undefined)
         }
       }
       // A sender that was answered `Suspended` sends again once an entity leaves its suspension.
       if (woken) tell(p, 'resumed')
       // The readings that wait for the entity read again once a step has committed another projection.
       if (published) wake(d, id)
-      return result
-    }))
+      for (const output of started) {
+        // A transaction that began after the commit may have dropped the run, and so may this step, or the end of
+        // a run forked before it, whose first steps run on this stack.
+        const run = claimed.get(output)?.run
+        if (run === undefined || p.operations.get(address)?.get(under(run.key, run.incarnation)) !== run) continue
+        if (p.driver === undefined) run.fiber = d.fork(operating(p, d, id, output, run))
+        else p.driver.started(entity, output)
+      }
+    }
+    // The commit and what follows it are one region no interruption divides, so that a caller that gives up after
+    // the commit still leaves the stored operations running.
+    return Effect.uninterruptible(
+      Effect.flatMap(
+        transaction(p.sql, stepped).pipe(Effect.onError(() => unclaim), Effect.orDie),
+        (result) => Effect.andThen(p.probe('AfterCommit', entity), Effect.sync(() => (acted(), result))),
+      ),
+    )
   })
 
 type Started<T extends Types> = Extract<Machine.Output<T>, Readonly<{ _tag: 'Started' }>>
@@ -569,9 +567,8 @@ const operating = <T extends Types>(
       return persisting(p, inEntity(p, d, id, () => Effect.void))
     },
   )
-  return d.provide(Effect.asVoid(recorded) as Effect.Effect<void, never, T['services']>).pipe(
-    Effect.ensuring(Effect.sync(() => tell(p, 'changed'))),
-  )
+  // The fiber is forked with the context of the deploy, which holds the program's services.
+  return (Effect.asVoid(recorded) as Effect.Effect<void>).pipe(Effect.ensuring(Effect.sync(() => tell(p, 'changed'))))
 }
 
 /** Whether `cause` is a statement or a commit that failed, which the storage gives as a defect of `SqlError`. */
@@ -1019,8 +1016,6 @@ const drained = (p: Process): Effect.Effect<void> =>
 
 const processOf = (
   sql: SqlClient.SqlClient,
-  scope: Scope.Scope,
-  clocks: Scope.Scope,
   retry: number,
   look: number,
   probe: Options['probe'],
@@ -1030,8 +1025,6 @@ const processOf = (
   retry,
   look,
   probe: probe ?? (() => Effect.void),
-  scope,
-  clocks,
   driver,
   deployments: new Map(),
   operations: new Map(),
@@ -1046,8 +1039,8 @@ const deployed = <T extends Types>(
   p: Process,
   program: Program<T>,
   outbox: boolean,
-  provide: Deployment<T>['provide'],
-  start: (d: Deployment<T>) => Effect.Effect<void> = () => Effect.void,
+  fork: Fork,
+  start: (d: Deployment<T>) => void = () => {},
 ): Effect.Effect<Deployment<T>> =>
   Effect.gen(function*() {
     yield* Effect.sync(() => checkProgram(program))
@@ -1056,13 +1049,10 @@ const deployed = <T extends Types>(
       const reason = 'the deploy runs within a transaction of the client of the runtime'
       return yield* Effect.die(new InvariantDefect({ reason }))
     }
-    if (p.deployments.has(program.name)) {
-      return yield* Effect.die(new InvariantDefect({ reason: `the program '${program.name}' is deployed already` }))
-    }
     const d: Deployment<T> = {
       program,
       storage: storage(program, p.sql, outbox),
-      provide,
+      fork,
       poke: yield* Queue.sliding<void>(1),
       next: null,
       passed: new Set(),
@@ -1070,14 +1060,17 @@ const deployed = <T extends Types>(
       waited: Latch.makeUnsafe(),
     }
     yield* d.storage.indexed
-    // A deployment and its fibers begin in one region, so a caller that gives up leaves both or neither, and a
-    // deploy refused as deployed already finds a whole deployment.
-    yield* Effect.uninterruptible(Effect.suspend(() => {
+    // The check of the name, the deployment and its fibers are one synchronous step, so that two deploys of one
+    // name take it once, and a deploy refused as deployed already finds a whole deployment.
+    return yield* Effect.suspend(() => {
+      if (p.deployments.has(program.name)) {
+        return Effect.die(new InvariantDefect({ reason: `the program '${program.name}' is deployed already` }))
+      }
       p.deployments.set(program.name, d)
       tell(p, 'resumed')
-      return start(d)
-    }))
-    return d
+      start(d)
+      return Effect.succeed(d)
+    })
   })
 
 /** The handle of the deployment `d` in the process `p`: a launch's, and a rehearsal's world's. */
@@ -1129,13 +1122,17 @@ const handleOf = <T extends Types>(p: Process, d: Deployment<T>): Handle<T> => {
 }
 
 /** The steps of a process that a driver runs by hand, as `rehearse` does, on the client given. */
-export const drive = (sql: SqlClient.SqlClient, scope: Scope.Scope, driver: Driver) => {
-  const p = processOf(sql, scope, scope, 1, 1, undefined, driver)
+export const drive = (sql: SqlClient.SqlClient, driver: Driver) => {
+  // The driver is given each run in place of a fiber.
+  const unforked: Fork = () => {
+    throw new Error('a driven process forks no fiber')
+  }
+  const p = processOf(sql, 1, 1, undefined, driver)
   return {
     /** The process is killed: its readings that wait are interrupted, as the closing of a runtime's scope does. */
     stop: () => halt(p),
     deploy: <T extends Types>(program: Program<T>) =>
-      deployed(p, program, false, (operation) => operation as Effect.Effect<void>),
+      deployed(p, program, false, unforked),
     /** One transaction of the entity `id`, as every event of the runtime runs. */
     step: <T extends Types, A>(d: Deployment<T>, id: string, body: (tx: Transaction<T>) => Effect.Effect<A>) =>
       inEntity(p, d, id, body),
@@ -1203,7 +1200,7 @@ export const launch = (options: Options = {}): Effect.Effect<Runtime, never, Sql
     yield* createTables
     const work = yield* Scope.make()
     const clocks = yield* Scope.make()
-    const p = processOf(sql, work, clocks, retry, look, options.probe, undefined)
+    const p = processOf(sql, retry, look, options.probe, undefined)
     // The fibers live in two scopes of the runtime's own, which one finalizer closes in its order, whatever order
     // the launcher's scope runs its finalizers in. The timers and the sweeps stop first, so that the wait is for
     // what already runs and what it starts. A reading that waits runs on its caller's fiber, which `halt` interrupts.
@@ -1215,22 +1212,26 @@ export const launch = (options: Options = {}): Effect.Effect<Runtime, never, Sql
         yield* Scope.close(work, exit)
       }))
 
+    const forksIn = (scope: Scope.Scope): Effect.Effect<Fork> =>
+      // Forks from the deploy's context: the deploy refuses a transaction before its first fork.
+      Effect.flatMap(Effect.provideService(FiberSet.make<void>(), Scope.Scope, scope), (set) => FiberSet.runtime(set)())
+
     const deploy = <T extends Types>(program: Program<T>, options: Readonly<{ outbox?: boolean }> = {}) =>
       Effect.gen(function*() {
-        const services = yield* Effect.context<Exclude<T['services'], Entities>>()
+        const fork = yield* forksIn(work)
+        const clock = yield* forksIn(clocks)
         // The deployment is whole before the restarts, so that a deploy whose restarts wait on the database, or whose
         // caller gives up, leaves the program deployed with its waker and its sweep.
         const d = yield* deployed(
           p,
           program,
           options.outbox === true,
-          (operation) => Effect.provideContext(operation, services) as Effect.Effect<void>,
-          (d) =>
-            Effect.gen(function*() {
-              yield* apart(p, waking(p, d), p.clocks)
-              yield* apart(p, looking(p, d))
-              if (sweep !== 'none') yield* apart(p, sweeping(d, sweep.millis), p.clocks)
-            }),
+          fork,
+          (d) => {
+            clock(waking(p, d))
+            fork(looking(p, d))
+            if (sweep !== 'none') clock(sweeping(d, sweep.millis))
+          },
         )
         // An operation a crash interrupted is one this process does not run, so a transaction of its entity starts it.
         yield* restarting(p, d)

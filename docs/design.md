@@ -629,13 +629,14 @@ statement of PostgreSQL parses the program's JSON, which may escape U+0000.
 
 ### Fibers and locks
 
-The database's lock of the entity is the only lock: `pg_advisory_xact_lock` of the name and the id on PostgreSQL, so
-two creations of one id wait for each other, and `BEGIN IMMEDIATE` on SQLite. The commit and what follows are one
-region no interruption divides, so a caller that gives up after the commit leaves its operations running. The runs a
-transaction stores are claimed in the process before the commit, so a transaction between the commit and the fork
-starts none again. Every fork runs outside the caller's transaction, and is interruptible by the runtime's scope.
-The wakers and the sweeps are forked in one scope of the runtime's own, and every other fiber in a second. One
-finalizer closes the first, waits for the drain and closes the second, whatever order the launcher's scope runs in.
+The database's lock of the entity is the only lock: `pg_advisory_xact_lock` of the name and the id on PostgreSQL, so two
+creations of one id wait for each other, and `BEGIN IMMEDIATE` on SQLite. The commit and what follows are one region no
+interruption divides, so a caller that gives up after the commit leaves its operations running. The runs a transaction
+stores are claimed in the process before the commit, so a transaction between the commit and the fork starts none again.
+A fiber is forked by a set of fibers with the context of its deploy, which holds no transaction since a deploy refuses
+one. It starts interruptible, on the stack that forks it, so its finalizers stand before any interruption. The wakers
+and the sweeps are forked in one scope of the runtime's own, and every other fiber in a second. One finalizer closes the
+first, waits for the drain and closes the second, whatever order the launcher's scope runs in.
 
 **A process holds facts, and the machine decides from them.** The facts are the runs the process started, each with
 the event it ended with, and the entities it activated. A transaction gives them to the machine's `meet` with what
@@ -643,10 +644,14 @@ it read, and the runtime chooses no event from what it lacks: a stored operation
 run in another process, or may never have started. A run's end is stepped by the entity's next transaction, whoever
 began it, and again until the process forgets the run after a commit, since the machine drops an end stepped again.
 
-The process's bookkeeping is plain values, changed in one synchronous step and never across a yield. A sender's wait,
-a reading's and `settled`'s take their signal before they read, so a step that commits in between ends the wait. One
-`Effect.acquireUseRelease` enlists and delists a reading, so an interruption leaves nothing. The look waits on a latch
-that the first reading opens and the last closes, and wakes a reading only past its step, so a wait costs one read.
+**A check of what another fiber may change, and the act it guards, are one synchronous step**, as in effect-tea. Effect
+may make a fiber yield between any two of its steps. So all a step does after its commit is one step: it forgets the
+runs it ended, stops the ones it dropped, pokes the waker, tells the senders and the readings, and forks last each run
+still held, since a fiber starts on the stack that forks it. A deploy checks the name and registers the deployment in
+one step, so two deploys of one name take it once. A sender's wait, a reading's and `settled`'s take their signal before
+they read, so a step that commits in between ends the wait. One `Effect.acquireUseRelease` enlists and delists a
+reading, so an interruption leaves nothing. The look waits on a latch that the first reading opens and the last closes,
+and wakes a reading only past its step, so a wait costs one read.
 
 The waker sleeps by `Effect.sleep`, then reads the clock and the due timers again, so a clock set back fires nothing
 early. Every timer armed while it reads wakes it again, since on a pool another entity's step may commit after its
@@ -659,7 +664,7 @@ The machine's properties ([`src/machine.test.ts`](../src/machine.test.ts)) check
 rows before it to the rows after it, and the storage's tests that it writes them. The histories of
 [`src/machine.test_histories.ts`](../src/machine.test_histories.ts) are played on the machine, a rehearsal and the
 runtime. The machine's target gives `meet` the facts of a process, as a runtime does, and each target first plays
-`fixed`, the histories that broke a promise once. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts) kills
-a process at each line of [what survives a crash](#what-survives-a-crash), by the launch's `probe`, and
+`fixed`, the histories that broke a promise once. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts) kills a
+process at each line of [what survives a crash](#what-survives-a-crash), by the launch's `probe`, and
 [one](../src/runtime.interruption.test.ts) interrupts a `send`, a `create` and a `deploy` at each of their yields in
-turn. A test waits for `settled`.
+turn, and runs a second call at each yield of a first. A test waits for `settled`.

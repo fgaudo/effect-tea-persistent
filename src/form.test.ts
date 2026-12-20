@@ -2,9 +2,8 @@
  * The check of the rules that the form of the code keeps. It reads the text of every module
  * of `src/` and of its folders that is not a test, with its comments, strings, regular expressions and the text of its
  * templates taken out:
- * - every fork of Effect is given, as its effect, a call of `untransacted`, which takes out the transaction of the
- *   fiber that forks it, and `{ uninterruptible: false }` as its options, so that the scope stops
- *   the fiber wherever the fork stands;
+ * - every fork goes through a set of fibers with the context of a deploy, which holds no transaction, and the line
+ *   above it says so: a fork of Effect would run with its caller's context;
  * - `src/program.ts`, which a browser imports for a program's schemas, reaches no module of Node or of Bun, through
  *   the modules of `src/` and of Effect that it imports, nor does `src/index.program.ts`, the entry
  *   a browser imports it through;
@@ -158,39 +157,23 @@ const marked = (text: string, at: number, marker: string) => {
   return said.join(' ').includes(marker)
 }
 
-const forkMarker = 'Keeps the transaction:'
+const forkMarker = "Forks from the deploy's context:"
 const countMarker = 'Raised and lowered by two fibers:'
 
 /**
- * The forks of `text` not given a call of `untransacted` that do not say why, and the forks not given
- * `{ uninterruptible: false }` as their options, one line each.
+ * The forks of `text` whose line is not marked as forking from a deploy's context, one line each. A fork of Effect
+ * runs with the context of the fiber that forks it, which may hold its caller's transaction. So `src` forks through a
+ * set of fibers that captured the context of a deploy, which refuses a transaction.
  */
 export const forksAmiss = (text: string): ReadonlyArray<string> => {
   const code = codeOf(text)
   const found: Array<string> = []
-  // A name of a fork is read wherever it stands: called, passed as a value, or imported under another name.
-  for (const match of code.matchAll(/\b(forkChild|forkIn|forkScoped|forkDetach)\b/g)) {
-    const at = match.index
-    const called = code.slice(Math.max(0, at - 'Effect.'.length), at) === 'Effect.' && code[at + match[0].length] === '('
-    const args = called ? callAt(code, at, at + match[0].length).args : []
-    const [effect] = args
-    const given = effect !== undefined && /^untransacted\s*\(/.test(code.slice(effect[0], effect[1]).trim())
-    if (!given && !marked(text, at, forkMarker)) found.push(`${lineOf(text, at)}: ${match[0]} without untransacted`)
-    // The options are written out where the fork stands: a spread or a name that holds them is refused, since the
-    // check would have to follow it. `forkIn` takes its scope before them.
-    const options = args[match[0] === 'forkIn' ? 2 : 1]
-    const written = options === undefined ? '' : code.slice(options[0], options[1]).replace(/\s+/g, ' ').trim()
-    if (!/^\{ ?uninterruptible: false,? ?\}$/.test(written)) {
-      found.push(`${lineOf(text, at)}: ${match[0]} without { uninterruptible: false }`)
-    }
-  }
-  // What forks with services the check does not follow: a set of fibers, or a run given a context.
-  for (
-    const match of code.matchAll(
-      /\b(FiberMap|FiberSet|FiberHandle|runForkWith|runCallbackWith|runPromiseWith|runPromiseExitWith|runSyncWith|runSyncExitWith)\b/g,
-    )
-  ) {
-    if (!marked(text, match.index, forkMarker)) found.push(`${lineOf(text, match.index)}: ${match[0]}, which the check does not read`)
+  // A name of a fork is read wherever it stands: called, passed as a value, or imported under another name. A set of
+  // fibers is read where it is used, and not where its module is imported.
+  const forks =
+    /\b(forkChild|forkIn|forkScoped|forkDetach|runForkWith|runCallbackWith|runPromiseWith|runPromiseExitWith|runSyncWith|runSyncExitWith)\b|\b(FiberMap|FiberSet|FiberHandle)\./g
+  for (const match of code.matchAll(forks)) {
+    if (!marked(text, match.index, forkMarker)) found.push(`${lineOf(text, match.index)}: ${match[1] ?? match[2]}`)
   }
   return found
 }
@@ -336,7 +319,7 @@ const each = (check: (text: string) => ReadonlyArray<string>) =>
   modules.flatMap((file) => check(readFileSync(join(import.meta.dir, file), 'utf8')).map((line) => `${file}:${line}`))
 
 describe('the form of src', () => {
-  test('every fork of src runs without the transaction of the fiber that forks it, and can be interrupted', () => {
+  test('every fork of src runs with the context of a deploy, which holds no transaction', () => {
     expect(modules).toContain('runtime.ts')
     expect(each(forksAmiss)).toEqual([])
   })
@@ -853,59 +836,33 @@ describe('the check of the form', () => {
     expect(changed((w) => w.jobs.check.steps.push({ run: 'bun test' }))).toEqual(['check: runs bun test'])
   })
 
-  test('a fork not given untransacted is found, in each of its forms', () => {
-    const interruptible = '{ uninterruptible: false }'
+  test('a fork not marked as forking from a deploy’s context is found, in each of its forms', () => {
     const text = [
-      `const a = Effect.forkIn(loop, scope, ${interruptible})`,
+      'const a = Effect.forkIn(loop, scope, { uninterruptible: false })',
       'const b = loop.pipe(Effect.forkChild)',
-      `const c = Effect.forkDetach(Effect.ensuring(untransacted(loop), done), ${interruptible})`,
       'import { forkScoped as f } from "effect/Effect"',
-      'const d = FiberSet.run(set, loop)',
+      'const c = FiberSet.run(set, loop)',
+      'const d = Effect.runForkWith(services)(loop)',
+      '// Forks from the launch: not the marker.',
+      'const e = FiberMap.runtime(map)()',
     ].join('\n')
     expect(forksAmiss(text)).toEqual([
-      '1: forkIn without untransacted',
-      '2: forkChild without untransacted',
-      '2: forkChild without { uninterruptible: false }',
-      '3: forkDetach without untransacted',
-      '4: forkScoped without untransacted',
-      '4: forkScoped without { uninterruptible: false }',
-      '5: FiberSet, which the check does not read',
+      '1: forkIn',
+      '2: forkChild',
+      '3: forkScoped',
+      '4: FiberSet',
+      '5: runForkWith',
+      '7: FiberMap',
     ])
   })
 
-  test('a fork not given { uninterruptible: false } is found, whatever its options say instead', () => {
+  test('a fork marked as forking from a deploy’s context, an import of a set, and a fork in a comment or a string pass', () => {
     const text = [
-      'const a = Effect.forkIn(untransacted(loop), scope)',
-      'const b = Effect.forkChild(untransacted(loop))',
-      'const c = Effect.forkIn(untransacted(loop), scope, { uninterruptible: "inherit" })',
-      'const d = Effect.forkChild(untransacted(loop), { uninterruptible: true })',
-      'const e = Effect.forkIn(untransacted(loop), scope, options)',
-      'const f = Effect.forkScoped(untransacted(loop), { ...options })',
-      'const g = Effect.forkDetach(untransacted(loop), { startImmediately: true, uninterruptible: false })',
-      '// Keeps the transaction: its statements are the step\'s own.',
-      'const h = Effect.forkChild(loop)',
-    ].join('\n')
-    expect(forksAmiss(text)).toEqual([
-      '1: forkIn without { uninterruptible: false }',
-      '2: forkChild without { uninterruptible: false }',
-      '3: forkIn without { uninterruptible: false }',
-      '4: forkChild without { uninterruptible: false }',
-      '5: forkIn without { uninterruptible: false }',
-      '6: forkScoped without { uninterruptible: false }',
-      '7: forkDetach without { uninterruptible: false }',
-      '9: forkChild without { uninterruptible: false }',
-    ])
-  })
-
-  test('a fork given untransacted and the option, one that says why it keeps the transaction, and one in a comment pass', () => {
-    const text = [
-      'const a = Effect.forkIn(untransacted(Effect.ensuring(loop, done)), scope, { uninterruptible: false })',
-      '// Keeps the transaction: its statements are the step\'s own.',
-      'const b = Effect.forkChild(loop, {',
-      '  uninterruptible: false,',
-      '})',
+      "// Forks from the deploy's context: the deploy refuses a transaction.",
+      'const a = Effect.flatMap(FiberSet.make(), (set) => FiberSet.runtime(set)())',
+      "import * as FiberSet from 'effect/FiberSet'",
       '// Effect.forkIn(loop, scope)',
-      'const c = "Effect.forkIn(loop, scope)" + `${Effect.forkIn(untransacted(loop), scope, { uninterruptible: false })} Effect.forkIn(x)`',
+      'const b = "Effect.forkIn(loop, scope)"',
     ].join('\n')
     expect(forksAmiss(text)).toEqual([])
   })
