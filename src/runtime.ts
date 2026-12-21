@@ -291,8 +291,8 @@ interface Waiter {
 interface Held {
   readonly key: Key
   readonly incarnation: number
-  /** Whether the operation acts at most once: a planned stop waits for such a run alone. */
-  readonly once: boolean
+  /** How the operation is delivered: a drain waits for an at-most-once run, and a droppable one stops once dropped. */
+  readonly delivery: Machine.Delivery | undefined
   fiber: Fiber.Fiber<void> | null
   end: Machine.Event<any> | null
 }
@@ -332,13 +332,13 @@ const tell = (p: Process, signal: 'changed' | 'resumed') => {
   Deferred.doneUnsafe(was, Effect.void)
 }
 
-/** Forgets the run `held`, and not the run started again under its name, which is another record. */
+/** Forgets the run `held`, not a run started again under its name, and gives whether the process held it. */
 const release = (p: Process, address: string, held: Held) => {
   const runs = p.operations.get(address)
   const run = under(held.key, held.incarnation)
-  if (runs?.get(run) !== held) return
-  runs.delete(run)
-  if (runs.size === 0) p.operations.delete(address)
+  if (runs?.get(run) !== held) return false
+  if (runs.delete(run) && runs.size === 0) p.operations.delete(address)
+  return true
 }
 
 /** Remembers that the process activated the entity, and forgets the one stepped least recently past the bound. */
@@ -390,6 +390,7 @@ const inEntity = <T extends Types, A>(
     const outputs: Array<Machine.Output<T>> = []
     const claimed = new Map<Machine.Output<T>, Readonly<{ run: Held; was: Held | undefined }>>()
     const ended: Array<Held> = []
+    const dropped: Array<Held> = []
     let woken = false
     let published = false
     const stepped = Effect.gen(function*() {
@@ -445,13 +446,16 @@ const inEntity = <T extends Types, A>(
       const runs = p.operations.get(address) ?? new Map<string, Held>()
       for (const output of outputs) {
         if (output._tag !== 'Started') continue
-        const once = runnerOf(d.program, output.operation)?.delivery === 'AtMostOnce'
-        const run: Held = { key: output.key, incarnation: output.incarnation, once, fiber: null, end: null }
+        const delivery = runnerOf(d.program, output.operation)?.delivery
+        const run: Held = { key: output.key, incarnation: output.incarnation, delivery, fiber: null, end: null }
         const name = under(output.key, output.incarnation)
         claimed.set(output, { run, was: runs.get(name) })
         runs.set(name, run)
       }
       if (runs.size > 0) p.operations.set(address, runs)
+      // A droppable run no key stored holds stops after the commit, whoever dropped it, as read under the lock.
+      const kept = (run: Held) => tx.machine !== null && Machine.holds(tx.machine.stored, run.key, run.incarnation)
+      for (const run of runs.values()) if (run.delivery === 'Droppable' && !kept(run)) dropped.push(run)
       yield* p.probe('BeforeCommit', entity)
       return result
     })
@@ -473,17 +477,13 @@ const inEntity = <T extends Types, A>(
       remember(p, address)
       // The ends the transaction stepped are stored, so the process forgets their runs.
       for (const run of ended) release(p, address, run)
+      // A run forgotten already ended in this step, on a fiber that may be this one, or another step stopped it.
+      for (const run of dropped) if (release(p, address, run)) run.fiber?.interruptUnsafe()
       const started: Array<Started<T>> = []
       for (const output of outputs) {
         if (output._tag === 'Started') started.push(output)
         else if (output._tag === 'Suspended') p.driver?.suspended(entity, output.cause)
-        else if (output._tag === 'Disarmed') {
-          // A droppable operation the step dropped or changed stops. A timer has no fiber.
-          const run = p.operations.get(address)?.get(under(output.key, output.incarnation))
-          if (run === undefined) continue
-          release(p, address, run)
-          run.fiber?.interruptUnsafe()
-        } else if (output._tag === 'Armed') {
+        else if (output._tag === 'Armed') {
           const at = DateTime.toEpochMillis(output.timer.at)
           if (d.next === null || at < d.next) Queue.offerUnsafe(d.poke, undefined)
         }
@@ -1009,7 +1009,9 @@ const drained = (p: Process): Effect.Effect<void> =>
   Effect.suspend(() => {
     const next = p.changed
     for (const runs of p.operations.values()) {
-      for (const run of runs.values()) if (run.once) return Effect.flatMap(Deferred.await(next), () => drained(p))
+      for (const run of runs.values()) {
+        if (run.delivery === 'AtMostOnce') return Effect.andThen(Deferred.await(next), drained(p))
+      }
     }
     return Effect.void
   })

@@ -26,6 +26,7 @@ import { SqlClient, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import {
   type Answer,
+  atMostOnce,
   first,
   type Inbound,
   type Operation,
@@ -284,6 +285,8 @@ const world = (options: Options = {}, yielding = false) =>
         (held) => Effect.sync(() => waiting.delete(held)),
       )
     const sent: Array<Played['sent'][number]> = []
+    // The handle of each process of the world, in the order of their launches.
+    const handles: Array<Handle<T>> = []
     /** A process of the world, in a scope of its own, which the end of the attempt closes if the test did not. */
     const process = (launched: Options = options) =>
       Effect.gen(function*() {
@@ -295,6 +298,7 @@ const world = (options: Options = {}, yielding = false) =>
           Effect.provideService(Scope.Scope, scope),
           yielding ? Effect.provideService(Scheduler.MaxOpsBeforeYield, 1) : (deploy) => deploy,
         )
+        handles.push(handle)
         return { scope, runtime, handle }
       })
     const one = yield* process()
@@ -318,21 +322,29 @@ const world = (options: Options = {}, yielding = false) =>
         }),
       /**
        * The promises of a history that the world breaks once it is quiet, read through `handle`, and a timer that
-       * is due and did not fire. `beside` leaves out a run that is under way and that the state does not hold. A
-       * second runtime leaves two such runs in the first one. One is an at-most-once run that it gave `unknown`,
-       * as `docs/design.md` says under Where it runs. The other is a droppable run that it dropped, which is bug
-       * 132: the fix of the bug leaves only the first out. `stopped` leaves out an `unknown` given to a run that
+       * is due and did not fire. `beside` is for a world of several runtimes. A runtime stops a droppable run that
+       * another one dropped at its next step of the entity, so each runtime first steps the entity once, by a
+       * `Refuse` that changes nothing. `beside` then leaves out an at-most-once run that is under way and that the
+       * state does not hold. A second runtime gives `unknown` to such a run while the first one runs it, as
+       * `docs/design.md` says under Where it runs. `stopped` leaves out an `unknown` given to a run that
        * never started. A process stopped after a commit and before the work it started leaves an at-most-once run
        * not known, as the table of What survives a crash says, and a history stops a process only once it is quiet.
        */
       broken: (handle: Handle<T>, beside = false, stopped = false) =>
         Effect.gen(function*() {
           yield* idle
+          for (const [at, each] of beside ? handles.entries() : []) {
+            yield* each.send(id, { _tag: 'Refuse', nonce: `beside${at}` }, { requestId: `beside${at}`, keep: 'forever' })
+            yield* idle
+          }
           const read = yield* handle.read(id)
           if (read === null) return ['the entity is not stored']
           const state = read.projection
           const suspended = (yield* handle.suspended).some((entity) => entity.id === id)
           const running = [...waiting].map(({ run }) => run)
+          const unknown = new Set(
+            running.filter(atMostOnce).map((run) => `${JSON.stringify(run)} runs, and the state does not hold it`),
+          )
           // Two calls that crossed end in an order that is not the order of their steps. So the send whose message
           // was applied is read as the first of its request id, which leaves the promise whole: one message of a
           // request id is applied, and every send under it is given one reply.
@@ -340,7 +352,7 @@ const world = (options: Options = {}, yielding = false) =>
             Number(state.applied.includes(b.nonce)) - Number(state.applied.includes(a.nonce))
           )
           const broken = violations({ sent: ordered, failed: [], started, state, running, suspended, version: first })
-            .filter((sentence) => !beside || !sentence.endsWith('and the state does not hold it'))
+            .filter((sentence) => !beside || !unknown.has(sentence))
             .filter((sentence) => !stopped || !sentence.endsWith('was given unknown, and never started'))
           const now = yield* Clock.currentTimeMillis
           return !suspended && state.want.includes('t') && state.due <= now

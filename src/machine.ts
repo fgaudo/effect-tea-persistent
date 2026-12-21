@@ -511,8 +511,6 @@ export type Output<T extends Types> =
     operation: T['operation']
   }>
   | Readonly<{ _tag: 'Armed'; key: Key; incarnation: number; timer: Timer<T['internal']> }>
-  /** A timer, or a droppable operation, that the step dropped or changed: it stops. */
-  | Readonly<{ _tag: 'Disarmed'; key: Key; incarnation: number }>
   /** The entity is suspended: its timers stop, and its operations run to their end. */
   | Readonly<{ _tag: 'Suspended'; cause: unknown }>
 
@@ -1071,11 +1069,8 @@ const take = <T extends Types>(
             : `the step changed the operation under '${shownKey(key)}' before its completion`,
         )
       }
-      const armed = running[text]
-      if (armed !== undefined) {
-        delete running[text]
-        outputs.push({ _tag: 'Disarmed', key, incarnation: armed.incarnation })
-      }
+      // A process stops the run once the step has committed, since the stored keys no longer hold it.
+      delete running[text]
     }
     for (const [text, { key, work }] of Object.entries(after)) {
       const was = previous[text]?.work

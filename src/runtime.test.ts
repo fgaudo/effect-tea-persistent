@@ -1430,9 +1430,9 @@ test('a droppable operation a step drops is interrupted', () =>
     yield* die
   })))
 
-// Bug 132. The second runtime drops the run, and the first one, which runs it, holds a run that the state no longer
-// holds. Its next step of the entity reads that fact, and still leaves the run under way.
-test.failing('a droppable operation another runtime dropped is interrupted at the next step of the process that runs it', () =>
+// The second runtime drops the run, and the first one, which runs it, holds a run that the state no longer holds.
+// Its next step of the entity stops the run once it has committed.
+test('a droppable operation another runtime dropped is interrupted at the next step of the process that runs it', () =>
   run(Effect.gen(function*() {
     let interrupted = 0
     const runner: Runner = (run) =>
@@ -1455,9 +1455,9 @@ test.failing('a droppable operation another runtime dropped is interrupted at th
     yield* one.die
   })))
 
-// Bug 132, with one process. The step that drops the run commits, and the process does not act on it: the probe
-// dies after the commit, as a commit given as failed that committed leaves the process.
-test.failing('a droppable operation dropped by a step that committed and did not act is interrupted at the next step', () =>
+// The step that drops the run commits, and the process does not act on it: the probe dies after the commit, as a
+// commit given as failed that committed leaves the process. Its next step stops the run.
+test('a droppable operation dropped by a step that committed and did not act is interrupted at the next step', () =>
   run(Effect.gen(function*() {
     let interrupted = 0
     const armed = { now: false }

@@ -43,25 +43,31 @@ const onMachine = (): Target => {
 
   const under = ({ key, incarnation }: Machine.Runs[number]) => `${Machine.keyText(key)}@${incarnation}`
 
-  /** What the process does once a transaction that gave `outputs` and stepped `events` has committed. */
+  /**
+   * What the process does once a transaction that gave `outputs` and stepped `events` has committed. A droppable run,
+   * `D`, that the stored keys no longer hold stops, whoever dropped it, as the runtime stops it after a commit.
+   */
   const commit = (outputs: ReadonlyArray<Machine.Output<T>>, events: ReadonlyArray<Machine.Event<T>>) => {
     held ??= new Map()
     // The run whose end was stepped is forgotten, and a run the transaction started again is held anew.
     for (const event of events) if (event._tag === 'Complete' || event._tag === 'Die') held.delete(under(event))
     for (const output of outputs) {
-      if (output._tag === 'Started') {
-        starts.push({ run: output.operation, key: output.key, incarnation: output.incarnation })
-        held.set(under(output), { key: output.key, incarnation: output.incarnation, run: output.operation })
-      } else if (output._tag === 'Disarmed') held.delete(under(output))
+      if (output._tag !== 'Started') continue
+      starts.push({ run: output.operation, key: output.key, incarnation: output.incarnation })
+      held.set(under(output), { key: output.key, incarnation: output.incarnation, run: output.operation })
+    }
+    for (const [run, { key, incarnation, run: operation }] of held) {
+      if (operation._tag === 'D' && !Machine.holds(stored, key, incarnation)) held.delete(run)
     }
   }
   commit(created.outputs, [])
 
   /**
    * One transaction: the process meets the entity, steps the events `given` the machine it met, and handles the
-   * mailbox to its end after each, unless the entity is suspended. It gives every output.
+   * mailbox to its end after each, unless the entity is suspended. It gives every output. A transaction that is not
+   * `acted` commits, and the process acts on nothing of it, as after a commit given as failed.
    */
-  const transact = (given: (met: Machine.Machine<T>) => ReadonlyArray<Machine.Event<T>>) => {
+  const transact = (given: (met: Machine.Machine<T>) => ReadonlyArray<Machine.Event<T>>, acted = true) => {
     const outputs: Array<Machine.Output<T>> = []
     const settle = (transition: Machine.Transition<T>) => {
       let next = transition
@@ -84,11 +90,19 @@ const onMachine = (): Target => {
     const events = given(machine)
     for (const event of events) machine = settle(Machine.step(deployed, machine, event))
     stored = machine.stored
-    commit(outputs, events)
+    if (acted) commit(outputs, events)
     return outputs
   }
 
-  const step = (event: Machine.Event<T>) => transact(() => [event])
+  const step = (event: Machine.Event<T>, acted = true) => transact(() => [event], acted)
+
+  const receive = (requestId: string, message: Inbound, acted = true) => {
+    const request: Request = { _tag: 'Caller', id: requestId }
+    const key = Machine.requestKey(request)
+    const from = { _tag: 'Caller', sender: null } as const
+    const reply = replies.get(key) ?? null
+    return { key, outputs: step({ _tag: 'Receive', request, from, message, reply, at: now }, acted) }
+  }
 
   /** The entity as the process holds it, with no transaction. */
   const holding = () => Machine.heldBy(stored, held === null ? [] : [...held.values()])
@@ -111,16 +125,7 @@ const onMachine = (): Target => {
   return {
     send: (requestId: string, message: Inbound) =>
       Effect.sync((): Answer => {
-        const request: Request = { _tag: 'Caller', id: requestId }
-        const key = Machine.requestKey(request)
-        const outputs = step({
-          _tag: 'Receive',
-          request,
-          from: { _tag: 'Caller', sender: null },
-          message,
-          reply: replies.get(key) ?? null,
-          at: now,
-        })
+        const { key, outputs } = receive(requestId, message)
         for (const output of outputs) {
           if (output._tag === 'Replied' && Machine.requestKey(output.request) === key) return output.reply
           // The caller is given the program's defect: the toy's is an invariant broken, with its reason.
@@ -131,6 +136,7 @@ const onMachine = (): Target => {
         }
         throw new Error(`${requestId} was not answered`)
       }),
+    lose: (requestId, message) => Effect.sync(() => void receive(requestId, message, false)),
     // The runs the process holds, whatever is stored: a machine that ends the work of a run still held fails a check.
     running: Effect.sync(() => [...(held?.values() ?? [])].map(({ run }) => run)),
     started: Effect.sync(() => starts.map(({ run }) => run)),

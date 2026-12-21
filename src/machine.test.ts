@@ -960,7 +960,6 @@ describe('the machine', () => {
       'CreationReplied AlreadyExists',
       'CreationReplied Created',
       'Delivered',
-      'Disarmed',
       'Dropped on Complete',
       'Dropped on Fire',
       'Dropped on Handle',
@@ -1130,11 +1129,11 @@ describe('the checks of a step', () => {
     )
   })
 
-  test('a step may drop a droppable operation, which is disarmed, and its late completion is dropped', () => {
+  test('a step may drop a droppable operation, which no longer runs, and its late completion is dropped', () => {
     const machine = droppable((message) => message, (state) => (state === 'start' ? { charge: 'operation' } : {}))
     const transition = handled(machine, inbound)
     expect(transition.machine.stored.suspension).toBeNull()
-    expect(transition.outputs).toContainEqual({ _tag: 'Disarmed', key: { name: 'charge' }, incarnation: 1 })
+    expect(transition.machine.running[Machine.keyText({ name: 'charge' })]).toBeUndefined()
     // The runtime interrupts it, and a completion that lands before the interruption is dropped.
     const late = stepped(transition.machine, { _tag: 'Complete', key: { name: 'charge' }, incarnation: 1, message: 'done' })
     expect(late.outputs).toEqual([{ _tag: 'Dropped', key: { name: 'charge' }, incarnation: 1 }])
@@ -1158,7 +1157,7 @@ describe('the checks of a step', () => {
     )
     const transition = handled(machine, inbound)
     expect(transition.machine.stored.suspension).toBeNull()
-    expect(transition.outputs).toContainEqual({ _tag: 'Disarmed', key: { name: 'charge' }, incarnation: 1 })
+    expect(transition.machine.running[Machine.keyText({ name: 'charge' })]?.incarnation).toBe(2)
     expect(transition.outputs).toContainEqual(
       expect.objectContaining({ _tag: 'Started', key: { name: 'charge' }, incarnation: 2, operation: { _tag: 'Work', size: 2 } }),
     )
@@ -1168,7 +1167,7 @@ describe('the checks of a step', () => {
     const machine = checked((message) => message, (state) => (state === 'start' ? { deadline: 'timer' } : {}))
     const transition = handled(machine, inbound)
     expect(transition.machine.stored.suspension).toBeNull()
-    expect(transition.outputs).toContainEqual({ _tag: 'Disarmed', key: { name: 'deadline' }, incarnation: 1 })
+    expect(transition.machine.running[Machine.keyText({ name: 'deadline' })]).toBeUndefined()
   })
 
   test('a timer whose time changes is armed again, as new work', () => {
@@ -1177,7 +1176,7 @@ describe('the checks of a step', () => {
       (state) => (state === 'start' ? { deadline: 'timer' } : { deadline: 'later timer' }),
     )
     const transition = handled(machine, inbound)
-    expect(transition.outputs).toContainEqual({ _tag: 'Disarmed', key: { name: 'deadline' }, incarnation: 1 })
+    expect(transition.machine.running[Machine.keyText({ name: 'deadline' })]?.incarnation).toBe(2)
     expect(transition.outputs).toContainEqual(
       expect.objectContaining({ _tag: 'Armed', key: { name: 'deadline' }, incarnation: 2, timer: timer(at, 'rang') }),
     )
@@ -1189,7 +1188,7 @@ describe('the checks of a step', () => {
       (state) => (state === 'start' ? { deadline: 'timer' } : { deadline: 'other timer' }),
     )
     const transition = handled(machine, inbound)
-    expect(transition.outputs).toContainEqual({ _tag: 'Disarmed', key: { name: 'deadline' }, incarnation: 1 })
+    expect(transition.machine.running[Machine.keyText({ name: 'deadline' })]?.incarnation).toBe(2)
     expect(transition.outputs).toContainEqual(
       expect.objectContaining({ _tag: 'Armed', key: { name: 'deadline' }, incarnation: 2 }),
     )
@@ -1251,7 +1250,7 @@ describe('the checks of a step', () => {
       (state) => (state === 'start' ? { work: 'timer' } : { work: 'operation' }),
     )
     const transition = handled(machine, inbound)
-    expect(transition.outputs).toContainEqual({ _tag: 'Disarmed', key: { name: 'work' }, incarnation: 1 })
+    expect(transition.machine.running[Machine.keyText({ name: 'work' })]).toEqual({ kind: 'Operation', incarnation: 2 })
     expect(transition.outputs).toContainEqual(expect.objectContaining({ _tag: 'Started', key: { name: 'work' }, incarnation: 2 }))
   })
 

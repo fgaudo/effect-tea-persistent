@@ -33,7 +33,7 @@ import {
 } from './machine.test_histories.ts'
 import { InvariantDefect } from './program.ts'
 import { type Dialect, storage } from './storage.ts'
-import { type Handle, launch } from './runtime.ts'
+import { type Handle, launch, type Point } from './runtime.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
 
 const id = 'history'
@@ -68,6 +68,15 @@ const onRuntime = Effect.gen(function*() {
       )
     })
 
+  // Armed by `lose`: the next commit is given to the process as failed, as by a connection lost after the commit.
+  const losing = { now: false }
+  const probe = (point: Point) =>
+    Effect.suspend(() => {
+      if (point !== 'AfterCommit' || !losing.now) return Effect.void
+      losing.now = false
+      return Effect.die('the commit was given as failed')
+    })
+
   let version = first
   let scope = yield* Scope.make()
   let handle: Handle<T> | undefined
@@ -78,7 +87,7 @@ const onRuntime = Effect.gen(function*() {
   const start = (deployed: Version) =>
     Effect.gen(function*() {
       version = deployed
-      const runtime = yield* launch().pipe(
+      const runtime = yield* launch({ probe }).pipe(
         Effect.provideService(Scope.Scope, scope),
         Effect.provideService(SqlClient.SqlClient, sql),
       )
@@ -126,6 +135,14 @@ const onRuntime = Effect.gen(function*() {
           return yield* Effect.die(new Error(`${requestId} was answered ${answer._tag}`))
         }
         return answer as Answer
+      }),
+    // The target is quiet, so the send's is the one transaction that commits while `losing` is armed.
+    lose: (requestId, message) =>
+      Effect.gen(function*() {
+        losing.now = true
+        yield* Effect.exit(launched().send(id, message, { requestId, keep: 'forever' }))
+        losing.now = false
+        yield* quiet
       }),
     running: Effect.sync(() => [...waiting.values()]),
     started: Effect.sync(() => [...started]),

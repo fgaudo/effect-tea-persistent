@@ -220,6 +220,12 @@ export type Act =
   /** Answers a run the target started, which may have ended or been replaced since. */
   | Readonly<{ _tag: 'Late'; pick: number }>
   | Readonly<{ _tag: 'Advance'; millis: number }>
+  /**
+   * A caller's `Stop` of `key`, whose step commits and is given to the process as failed, then a `Refuse`. The process
+   * acts on nothing of the first step, and acts on the second. `Stop` starts no work, so the first step leaves the
+   * process only a run it no longer should hold.
+   */
+  | Readonly<{ _tag: 'Lost'; key: Key }>
   | Readonly<{ _tag: 'Restart'; deploy: Deploy }>
   | Readonly<{ _tag: 'Resume'; deploy: Deploy }>
 
@@ -249,6 +255,7 @@ export const act: fc.Arbitrary<Act> = fc.oneof(
   { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Die' as const), pick }) },
   { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Late' as const), pick }) },
   { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Advance' as const), millis: fc.integer({ min: 0, max: 25 }) }) },
+  { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Lost' as const), key }) },
   { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Restart' as const), deploy }) },
   { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Resume' as const), deploy }) },
 )
@@ -264,6 +271,9 @@ export const fixed: ReadonlyArray<ReadonlyArray<Act>> = [
   // Bug 128. The droppable run dies, and suspends the entity while the at-most-once run of the creation runs on. The
   // resumption met an operation with no fiber, read it as a crash, and gave `unknown` to the run still under way.
   [{ _tag: 'Send', message: { _tag: 'Start', key: 'd' } }, { _tag: 'Die', pick: 1 }, { _tag: 'Resume', deploy: null }],
+  // Bug 132. A step drops the droppable run, and its commit is given as failed. The process acted only on what its
+  // own step changed, so its next step left the run under way.
+  [{ _tag: 'Send', message: { _tag: 'Start', key: 'd' } }, { _tag: 'Lost', key: 'd' }],
 ]
 
 /**
@@ -299,6 +309,11 @@ export type Answer =
 export interface Target {
   /** Sends a caller's message under `requestId`, and gives its answer. */
   readonly send: (requestId: string, message: Inbound) => Effect.Effect<Answer>
+  /**
+   * Sends a caller's message whose step commits and is given to the process as failed, so the process acts on
+   * nothing of it. A target that cannot fail a commit sends it as `send` does.
+   */
+  readonly lose: (requestId: string, message: Inbound) => Effect.Effect<void>
   /** The runs of operations under way, which a history completes or kills. */
   readonly running: Effect.Effect<ReadonlyArray<Operation>>
   /** Every run of an operation the target started, in order, and a run started again once more. */
@@ -391,6 +406,13 @@ export const play = (acts: ReadonlyArray<Act>, target: Target): Effect.Effect<Pl
         case 'Advance':
           yield* target.advance(act.millis)
           break
+        case 'Lost': {
+          const at = requests++
+          yield* target.lose(`r${at}`, { _tag: 'Stop', key: act.key, nonce: `n${at}` })
+          const next = requests++
+          yield* send(`r${next}`, { _tag: 'Refuse', nonce: `n${next}` })
+          break
+        }
         case 'Restart':
           yield* target.restart(deployed(act.deploy))
           break
@@ -471,8 +493,8 @@ export const violations = (
 
   // The operations the state holds run while the entity is not suspended: a late answer stops no run under way.
   // A suspended entity's keys may still be those of the version before a deploy, so it is not read.
-  // A run the state no longer holds does not run either: a droppable run that a step dropped or changed stops, and
-  // an at-most-once run under way is never given `unknown`.
+  // A run the state no longer holds does not run either: a droppable run that a step dropped or changed stops once
+  // the process has acted on a step after it, and an at-most-once run under way is never given `unknown`.
   if (!suspended) {
     for (const key of state.want) {
       const run = runOf(version, state, key)

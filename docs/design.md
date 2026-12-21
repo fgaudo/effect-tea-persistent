@@ -545,10 +545,10 @@ is the launcher's defect. A query finds and orders the same rows on both, for va
   open transaction they run at its level, so a caller that needs one snapshot begins at `REPEATABLE READ`. The
   migrations run at the role's level, since `Migrator` locks before it reads. `createTables` dies within a
   transaction of its client, where its own would be a savepoint after the caller's snapshot.
-- **Failures.** A transaction that fails in the database, as a deadlock, is tried again after the launch's `retry`,
-  by whoever owns it: a sender, an operation's fiber, the waker, a deploy. Each is logged as a warning. A commit given
-  as failed may have committed, and its event tried again is ignored. The transaction of a caller's call is not tried
-  again, and the caller is given the failure.
+- **Failures.** A transaction that fails in the database, as a deadlock, is tried again after the launch's `retry`, by
+  whoever owns it: a sender, an operation's fiber, the waker, a deploy. Each is logged as a warning. A commit given as
+  failed may have committed, and its event tried again is ignored. A droppable operation its step dropped stops at the
+  entity's next step. The transaction of a caller's call is not tried again, and the caller is given the failure.
 - **Integers** come from a driver as a number or a bigint, and are read as numbers up to 2^53.
 - **Texts.** An id, a request id, a name, a key's name, the name an operation sends under and a string an index holds
   have no U+0000, which PostgreSQL holds in no text, and no lone surrogate, which no database gives back. The JSON of
@@ -649,12 +649,12 @@ began it, and again until the process forgets the run after a commit, since the 
 
 **A check of what another fiber may change, and the act it guards, are one synchronous step**, as in effect-tea. Effect
 may make a fiber yield between any two of its steps. So all a step does after its commit is one step: it forgets the
-runs it ended, stops the ones it dropped, pokes the waker, tells the senders and the readings, and forks last each run
-still held, since a fiber starts on the stack that forks it. A deploy checks the name and registers the deployment in
-one step, so two deploys of one name take it once. A sender's wait, a reading's and `settled`'s take their signal before
-they read, so a step that commits in between ends the wait. One `Effect.acquireUseRelease` enlists and delists a
-reading, so an interruption leaves nothing. The look waits on a latch that the first reading opens and the last closes,
-and wakes a reading only past its step, so a wait costs one read.
+runs it ended, stops each droppable run no key stored holds, whoever dropped it, pokes the waker, tells the senders and
+the readings, and forks last each run still held, since a fiber starts on the stack that forks it. A deploy checks the
+name and registers the deployment in one step, so two deploys of one name take it once. A sender's wait, a reading's and
+`settled`'s take their signal before they read, so a step that commits in between ends the wait. One
+`Effect.acquireUseRelease` enlists and delists a reading, so an interruption leaves nothing. The look waits on a latch
+that the first reading opens and the last closes, and wakes a reading only past its step, so a wait costs one read.
 
 The waker sleeps by `Effect.sleep`, then reads the clock and the due timers again, so a clock set back fires nothing
 early. Every timer armed while it reads wakes it again, since on a pool another entity's step may commit after its

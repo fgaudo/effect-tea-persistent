@@ -60,17 +60,20 @@ const played = (acts: Parameters<typeof play>[0]) =>
           for (let at = starts.length - 1; at >= 0; at--) if (sameRun(starts[at]!.work, run)) return starts[at]
           return undefined
         }
+        const send = (requestId: string, message: Inbound) =>
+          Effect.catchDefect(
+            entity.send(message, { requestId }) as Effect.Effect<Answer>,
+            (defect): Effect.Effect<Answer> =>
+              defect instanceof EntitySuspended
+                ? Effect.succeed({ _tag: 'Suspended' })
+                : defect instanceof InvariantDefect
+                ? Effect.succeed({ _tag: 'Failed', reason: defect.reason })
+                : Effect.die(defect),
+          )
         const target: Target = {
-          send: (requestId: string, message: Inbound) =>
-            Effect.catchDefect(
-              entity.send(message, { requestId }) as Effect.Effect<Answer>,
-              (defect): Effect.Effect<Answer> =>
-                defect instanceof EntitySuspended
-                  ? Effect.succeed({ _tag: 'Suspended' })
-                  : defect instanceof InvariantDefect
-                  ? Effect.succeed({ _tag: 'Failed', reason: defect.reason })
-                  : Effect.die(defect),
-            ),
+          send,
+          // A rehearsal fails no commit.
+          lose: (requestId, message) => Effect.asVoid(send(requestId, message)),
           running: Effect.gen(function*() {
             const runs: Array<Operation> = []
             for (const key of keys) {

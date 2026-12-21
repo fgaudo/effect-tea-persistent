@@ -476,17 +476,17 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: 'if (!isTimer(work)) {',
     killedBy: [
       ['src/machine.test.ts', 'the checks of a step > a step may change a droppable operation, which starts again as new work'],
-      ['src/machine.test.ts', 'the checks of a step > a step may drop a droppable operation, which is disarmed, and its late completion is dropped'],
+      ['src/machine.test.ts', 'the checks of a step > a step may drop a droppable operation, which no longer runs, and its late completion is dropped'],
     ],
   },
   {
-    name: 'work a step dropped is not disarmed',
+    name: 'work a step dropped still runs',
     file: machine,
-    from: "        outputs.push({ _tag: 'Disarmed', key, incarnation: armed.incarnation })\n",
+    from: '      delete running[text]\n',
     to: '',
     killedBy: [
       ['src/machine.test.ts', 'the checks of a step > a step may drop a timer, which is disarmed'],
-      ['src/machine.test.ts', 'the checks of a step > a key whose timer becomes an operation is new work'],
+      ['src/machine.test.ts', 'the checks of a step > a step may drop a droppable operation, which no longer runs, and its late completion is dropped'],
     ],
   },
   {
@@ -738,8 +738,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a transaction forgets a run started again since it stepped the end of the run before',
     file: runtime,
-    from: '  if (runs?.get(run) !== held) return\n',
-    to: '  if (runs === undefined) return\n',
+    from: '  if (runs?.get(run) !== held) return false\n',
+    to: '  if (runs === undefined) return false\n',
     killedBy: [
       ['src/runtime.test.ts', 'a resumption while the process still holds a dead operation starts the operation again, once'],
     ],
@@ -803,10 +803,23 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a droppable operation the step dropped runs on',
     file: runtime,
-    from: '          run.fiber?.interruptUnsafe()\n',
-    to: '',
+    from: 'if (release(p, address, run)) run.fiber?.interruptUnsafe()',
+    to: 'release(p, address, run)',
     killedBy: [
       ['src/runtime.test.ts', 'a droppable operation a step drops is interrupted'],
+    ],
+  },
+  {
+    name: 'a droppable run the stored keys no longer hold runs on',
+    file: runtime,
+    from: "if (run.delivery === 'Droppable' && !kept(run)) dropped.push(run)",
+    to: "if (run.delivery === 'Droppable' && false) dropped.push(run)",
+    killedBy: [
+      ['src/runtime.test.ts', 'a droppable operation a step drops is interrupted'],
+      ['src/runtime.test.ts', 'a droppable operation another runtime dropped is interrupted at the next step of the process that runs it'],
+      ['src/runtime.test.ts', 'a droppable operation dropped by a step that committed and did not act is interrupted at the next step'],
+      ['src/runtime.histories.test.ts', 'a history on the runtime over SQLite keeps the promises of the design'],
+      ['src/runtime.interruption.test.ts', 'another runtime at each yield of a step: a message'],
     ],
   },
   {
@@ -1466,8 +1479,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a planned stop waits for an operation that may run again',
     file: runtime,
-    from: 'for (const run of runs.values()) if (run.once) return',
-    to: 'for (const run of runs.values()) if (run !== undefined) return',
+    from: "if (run.delivery === 'AtMostOnce') return",
+    to: 'if (run !== undefined) return',
     killedBy: [
       ['src/runtime.launch.test.ts', 'a drain waits for no operation that may run again'],
     ],
