@@ -77,7 +77,7 @@ its third agent or fails its third review, or when every open step waits for the
 - **Removing comes first.** A change asks what it can take out before it asks what to add. An edge case is refused
   where it enters, before it is given a mechanism. One job has one mechanism.
 - **Budgets.** The runtime and the storage, without tests, stay under 3,060 lines together. `AGENTS.md` stays under
-  180 lines and `docs/roadmap.md` under 150. `docs/design.md` stays under 710 lines. A change that would cross a
+  180 lines and `docs/roadmap.md` under 165. `docs/design.md` stays under 710 lines. A change that would cross a
   budget first takes something out. Where nothing can go, its commit raises the number, and says in a line what the
   lines buy.
 - **No feature while more than ten bugs are open.**

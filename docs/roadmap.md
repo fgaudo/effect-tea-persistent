@@ -36,37 +36,51 @@ come first, since no feature is built while more than ten bugs are open.
     three origins. The owner chose it, in `review-2026-11.md` or in an answer that `open-questions.md` or a commit
     records. Or it follows from such a choice, or from an axiom of `AGENTS.md`. Or it says what the code does. It
     leaves out the rule of several runtimes, which step 27 replaces. For a sentence of the third origin that costs a
-    mechanism, as an option, a table, a fiber or a file of tests, the step says who uses it and what it costs, and
-    decides by the values: it stays, with its reason beside it in `design.md`, or a step of this file removes it. A
-    question goes to the owner only where the answer changes who the library is for, and it asks by the use, not by
-    the mechanism, since the owner said that the use cases are not the owner's to judge. The step adds to
-    `AGENTS.md` the rule that keeps a behaviour no one chose from becoming a promise, and to the skill the origin of
-    a sentence. It is done when each such sentence has its reason beside it or a step that removes it.
+    mechanism, as an option, a table, a fiber or a file of tests, the step says who uses it and what it costs. No
+    one uses the library yet, and a change that breaks a caller costs nothing. So such a sentence stays only for a
+    use that the README or the guide names, with its reason beside it in `design.md`, and otherwise a step of this
+    file removes it. A question goes to the owner only where the answer changes who the library is for, and it asks
+    by the use, not by the mechanism, since the owner said that the use cases are not the owner's to judge. The step
+    adds to `AGENTS.md` the rule that keeps a behaviour no one chose from becoming a promise, and to the skill the
+    origin of a sentence. It is done when each such sentence has its reason beside it or a step that removes it.
+34. **A runtime that has stopped steps nothing, and one that closes deploys nothing.** (Opus 5.5 · high) It depends
+    on nothing. Step 29 found that a closed runtime still steps a call, and that a deploy is taken during a drain
+    and once the scope has closed. It wrote both into `design.md` under Deployments, and so made a promise of what
+    the code did. Neither serves a use. A step of a closed runtime stores operations that run nowhere, so the next
+    process gives `unknown` to an at-most-once one that never ran, in silence. A program deployed while its runtime
+    closes has no waker, so its timers never fire. The step refuses both where they enter. Once the scope has
+    closed, a call that steps is a defect given to its caller, and from the start of the closing a deploy is the
+    launcher's defect. A call is still served during a drain, which is what a drain is for, and a fiber of the
+    runtime past its commit ends its step. The step changes the sentences of Deployments, and the cells of a caller
+    and of a deploy once closed, and of a deploy in the drain, of Who may act, and when, with their tests of
+    `src/runtime.launch.test.ts`. It is done when a test holds each refusal, when a closed runtime runs no statement
+    for a call that steps, and when a mutation of `scripts/mutations.ts` takes each check out.
 27. **A database has one runtime: the newest launch holds it, and an older one is refused.** (Fable 5.2 · high) It
-    depends on step 31. The owner left the choice to the agent on 2026-12-21. `design.md` says under Where it runs
-    that several runtimes may launch on one database, that each starts the operations of the other, and that an
-    at-most-once operation is recorded `unknown` while it still runs elsewhere. No one chose the rule, and no use
-    needs it: the guide makes a fix a deploy by a new process, and gives an operator no script beside the server.
-    It costs the look, an `unknown` for work that runs, the first cause of bug 132, and four open questions. A
-    second runtime that deploys beside a server gives `unknown` to the server's operations today, in silence. The
-    step replaces the rule. A table of one row holds a number, which a launch raises in a transaction and keeps.
-    A step reads the number after its entity's lock. A process whose number is below it is refused: its caller is
-    given a defect of a class of its own, which a boundary maps, and the process stops its fibers as a closing
-    with no drain does, since their work is the newer launch's. A reading takes no hold. For an entity, a newer
-    launch is a crash of the older process, so a launcher that wants no `unknown` stops the old process first, by
-    a planned stop. The rule One version of a program runs on a database at a time leaves What is left to you,
-    since it is checked. The database orders the launches, so `launch` takes no `release`, which the text of this
-    step asked for until 2026-12-21. A newer process has passed over no entity, so nothing is kept of a fire that
-    died. The step decides the name of the defect, whether a process that steps nothing learns of a newer launch
-    by a read at an interval, and whether a driven process of `rehearse` takes a number. The tests that run two
-    runtimes at once become tests of the older one refused: `src/runtime.processes.test.ts`, the last test of
+    depends on steps 31 and 34. The owner left the choice to the agent on 2026-12-21. `design.md` says under Where
+    it runs that several runtimes may launch on one database, that each starts the operations of the other, and that
+    an at-most-once operation is recorded `unknown` while it still runs elsewhere. No one chose the rule, and no use
+    needs it: the guide makes a fix a deploy by a new process, and gives an operator no script beside the server. It
+    costs the look, an `unknown` for work that runs, the first cause of bug 132, and four open questions. A second
+    runtime that deploys beside a server gives `unknown` to the server's operations today, in silence. The step
+    replaces the rule. A table of one row holds a number, which a launch raises in a transaction and keeps. A step
+    reads the number after its entity's lock. A process whose number is below it is refused: its caller is given a
+    defect of a class of its own, which a boundary maps, and the process stops as a closing with no drain stops it,
+    since its work is the newer launch's. It then refuses as the closed runtime of step 34 does. The table joins the
+    first migration, since no database of the library exists outside its tests. A reading takes no hold. For an
+    entity, a newer launch is a crash of the older process, so a launcher that wants no `unknown` stops the old
+    process first, by a planned stop. The rule One version of a program runs on a database at a time leaves What is
+    left to you, since it is checked. The database orders the launches, so `launch` takes no `release`, which the
+    text of this step asked for until 2026-12-21. A newer process has passed over no entity, so nothing is kept of a
+    fire that died. The step decides the name of the defect, whether a process that steps nothing learns of a newer
+    launch by a read at an interval, and whether a driven process of `rehearse` takes a number. The tests that run
+    two runtimes at once become tests of the older one refused: `src/runtime.processes.test.ts`, the last test of
     `src/runtime.crash.test.ts`, those of another process in `src/runtime.talk.test.ts`, and the crossings and the
     tests of a drain marked for another runtime. The row Another runtime of Who may act, and when, becomes A newer
-    launch. The histories gain the act of a launch beside a process that still runs. The step keeps the sixth of
-    the review's six rules, and answers in `open-questions.md` Two versions of a program, An act on the outside
-    world beside another runtime's run, and the two questions of SQLite and a second runtime. It is done when a
-    test of two launches on one database shows the older one refused at its next step, with its fibers stopped,
-    and the newer one served, on both dialects, and when no sentence says that runtimes share a database.
+    launch. The histories gain the act of a launch beside a process that still runs. The step keeps the sixth of the
+    review's six rules, and answers in `open-questions.md` Two versions of a program, An act on the outside world
+    beside another runtime's run, and the two questions of SQLite and a second runtime. It is done when a test of
+    two launches on one database shows the older one refused at its next step, with its fibers stopped, and the
+    newer one served, on both dialects, and when no sentence says that runtimes share a database.
 33. **The look goes.** (Opus 5.5 · high) It depends on step 27. The look ends the wait of a reading at a step of
     another runtime, and after step 27 no other runtime steps. It also ends the wait after a step whose commit was
     given as failed and had committed. The step gives that to the step itself: a transaction that fails wakes the
