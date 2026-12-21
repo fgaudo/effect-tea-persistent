@@ -227,7 +227,10 @@ export interface Runtime {
     program: Program<T>,
     options?: Readonly<{ outbox?: boolean }>,
   ) => Effect.Effect<Handle<T>, never, Exclude<T['services'], Entities>>
-  /** Ends once no operation runs in this process and no stored timer is due, save one the waker passed over. */
+  /**
+   * Ends once no operation runs in this process, no stored timer is due, save one the waker passed over, and the waker
+   * owes no entity a step.
+   */
   readonly settled: Effect.Effect<void>
 }
 
@@ -272,6 +275,12 @@ export interface Deployment<T extends Types> {
   next: number | null
   /** The entities whose fire died, as on a row no migration reads, which the waker passes over in this process. */
   readonly passed: Set<string>
+  /**
+   * The entities whose step's commit was given as failed, which the waker steps once more. The commit may have stored
+   * a run to start or to stop, and the process acted on nothing of it. Each maps to false once a step of the waker
+   * holds the entity's lock, and to true again where a commit of the entity is given as failed after that lock.
+   */
+  readonly lost: Map<string, boolean>
   /** The readings that wait, by entity: each with the step it waits past, and the signal that ends its wait. */
   readonly waits: Map<string, Set<Waiter>>
   /** Open while a reading waits, and closed otherwise. The fiber that looks for another runtime's steps waits on it. */
@@ -394,6 +403,8 @@ const inEntity = <T extends Types, A>(
     const dropped: Array<Held> = []
     let woken = false
     let published = false
+    // Whether the transaction reached its commit: a failure after that is a commit given as failed.
+    let reached = false
     const stepped = Effect.gen(function*() {
       yield* d.storage.lock(id)
       const now = yield* DateTime.now
@@ -458,16 +469,23 @@ const inEntity = <T extends Types, A>(
       const kept = (run: Held) => tx.machine !== null && Machine.holds(tx.machine.stored, run.key, run.incarnation)
       for (const run of runs.values()) if (run.delivery === 'Droppable' && !kept(run)) dropped.push(run)
       yield* p.probe('BeforeCommit', entity)
+      reached = true
       return result
     })
-    // A transaction that failed stored nothing. A run it claimed leaves, and the record of a run it started again
-    // comes back, with the end the transaction stepped.
+    // The process acts on nothing of a transaction that failed. A run it claimed leaves, and the record of a run it
+    // started again comes back, with the end the transaction stepped.
     const unclaim = Effect.sync(() => {
       for (const { run, was } of claimed.values()) {
         const runs = p.operations.get(address)
         if (runs?.get(under(run.key, run.incarnation)) !== run) continue
         if (was === undefined) release(p, address, run)
         else runs.set(under(was.key, was.incarnation), was)
+      }
+      // A commit given as failed may have committed, and its caller may never step the entity again, so the waker
+      // owes the entity a step. A driven process steps only as its rehearsal drives it.
+      if (reached && p.driver === undefined) {
+        d.lost.set(id, true)
+        Queue.offerUnsafe(d.poke, undefined)
       }
       tell(p, 'changed') // A run left with no fiber to end, so whoever waits for the runs looks again.
     })
@@ -869,15 +887,48 @@ const dueOf = <T extends Types>(d: Deployment<T>, now: number) =>
   })
 
 /**
+ * A transaction of the waker on the entity `id`. One that fails in the database does nothing, and the waker reads its
+ * work again at a later round. One that dies otherwise, on what the program reads of a row, is logged once with `what`
+ * it was, and the waker passes the entity over in this process.
+ */
+const guarded = <T extends Types, A>(
+  d: Deployment<T>,
+  id: string,
+  what: string,
+  effect: Effect.Effect<A | undefined>,
+): Effect.Effect<A | undefined> =>
+  effect.pipe(
+    Effect.catchCauseIf(failedInDatabase, (cause) => Effect.as(retried(cause), undefined)),
+    // No test holds the guard of an interruption: the transaction's region is uninterruptible, and the closing waits
+    // for it.
+    Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause), (cause) => {
+      d.passed.add(id)
+      d.lost.delete(id)
+      const logged = Effect.logError(`${what} of ${d.program.name} '${id}' died; it waits for a deploy`, cause)
+      return Effect.as(logged, undefined)
+    }),
+  )
+
+/**
  * Fires the stored timers of a program's entities: the one fiber of a deployment that waits on time. It reads the
  * entities with a timer due, fires each timer in a transaction of its entity, and sleeps until the earliest time
- * stored, or until a step arms a timer before that time.
+ * stored, or until a step arms a timer before that time. It first steps once more each entity whose commit was given
+ * as failed.
  */
 const waking = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<never> =>
   Effect.forever(Effect.gen(function*() {
     // The time slept until is cleared before the reading, so that a step of another entity that commits its timer
     // after the reading's snapshot pokes the waker, whatever the time of the round before.
     d.next = null
+    // An entity leaves once a step has committed and no commit since its lock was given as failed, so that `settled`
+    // waits for the step, and a commit lost after its lock is owed another step. A step that fails stays owed.
+    for (const id of [...d.lost.keys()]) {
+      const owed = Effect.tap(
+        inEntity(p, d, id, () => Effect.sync(() => void d.lost.set(id, false))),
+        () => Effect.sync(() => d.lost.get(id) === false && d.lost.delete(id)),
+      )
+      yield* guarded(d, id, 'a step', owed)
+    }
     const now = yield* DateTime.now
     // A reading that fails in the database fires nothing, and is read again after `retry`, or sooner at a poke.
     const due = yield* Effect.catchCauseIf(
@@ -892,16 +943,8 @@ const waking = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<ne
     let fired = 0
     const passed = d.passed.size
     for (const id of due.ready) {
-      // A fire that fails in the database fires nothing, and its timer is read again as one due and not fired. A
-      // fire that dies otherwise, on what the program reads of a row, is logged once and passed over in this process.
-      // No test holds the guard of an interruption: the fire's region is uninterruptible, and the closing waits for it.
-      const fire = firing(p, d, id).pipe(
-        Effect.catchCauseIf(failedInDatabase, (cause) => Effect.as(retried(cause), undefined)),
-        Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause), (cause) => {
-          d.passed.add(id)
-          return Effect.as(Effect.logError(`a fire of ${d.program.name} '${id}' died; it waits for a deploy`, cause), undefined)
-        }),
-      )
+      // A fire that fails in the database fires nothing, and its timer is read again as one due and not fired.
+      const fire = guarded(d, id, 'a fire', firing(p, d, id))
       while ((yield* fire) !== undefined) fired++
     }
     tell(p, 'changed')
@@ -912,7 +955,7 @@ const waking = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<ne
     // after the reading of what is due, which waits on the network on a server: a clock that moved meanwhile would
     // make the waker sleep past the time stored.
     const after = DateTime.toEpochMillis(yield* DateTime.now)
-    const wait = due.ready.length > 0
+    const wait = due.ready.length > 0 || d.lost.size > 0
       ? p.retry
       : due.next === null
       ? null
@@ -1057,6 +1100,7 @@ const deployed = <T extends Types>(
       poke: yield* Queue.sliding<void>(1),
       next: null,
       passed: new Set(),
+      lost: new Map(),
       waits: new Map(),
       waited: Latch.makeUnsafe(),
     }
@@ -1243,6 +1287,7 @@ export const launch = (options: Options = {}): Effect.Effect<Runtime, never, Sql
       if (p.operations.size > 0) return false
       const now = DateTime.toEpochMillis(yield* DateTime.now)
       for (const d of p.deployments.values()) {
+        if (d.lost.size > 0) return false
         if ((yield* dueOf(d, now)).ready.length > 0) return false
       }
       return true

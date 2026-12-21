@@ -15,9 +15,4 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 ## The list
 
-- **133. A droppable run that a step whose commit was given as failed dropped runs on, where no other step comes.** A
-  process stops a droppable run that no stored key holds only after a commit of its own on the entity. A caller's
-  transaction is not tried again, and a caller given the failure may not send again. Then nothing steps the entity in
-  that process, the run goes on until its end, and `settled` waits for it. A subscription is a droppable run that
-  never ends. A review of step 31 found it on 2026-12-21. The test `a droppable operation dropped by a step whose
-  commit was given as failed stops with no other step` of `src/runtime.test.ts` holds it.
+No bug is open.

@@ -13,14 +13,6 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-35. **A step whose commit was given as failed is followed by a step of its entity.** (Opus 5.5 · high) It depends on
-    nothing, and fixes bug 133. A caller's own transaction is not tried again, so after a commit given as failed the
-    process may never step the entity again, and keeps a droppable run that step dropped. An operation's fiber and the
-    waker already try their transaction again by `persisting` of `src/runtime.ts`. The step chooses how the process
-    steps the entity once more after the retry, as an empty transaction forked by the deployment, and says it under
-    Failures of `design.md`. A probe that dies at `AfterCommit` is such a commit since the review of step 31. It is
-    done when the `test.failing` of bug 133 is a test, and when a mutation of `scripts/mutations.ts` takes the new
-    step out.
 32. **Each promise of `design.md` was chosen, follows from a choice, or is confirmed.** (Fable 5.2 · high) It
     depends on nothing. The owner asked for it on 2026-12-21: the rule that several runtimes share a database was
     written by an agent on 2026-11-21 from what the runtime did, and no one had chosen it. `644cc96` wrote the
@@ -79,14 +71,15 @@ come first, since no feature is built while more than ten bugs are open.
     is done when a test of two launches on one database shows the older one refused at its next step, with its
     fibers stopped, and the newer one served, on both dialects, and when no sentence says that runtimes share a
     database.
-33. **The look goes.** (Opus 5.5 · high) It depends on step 27. The look ends the wait of a reading at a step of
-    another runtime, and after step 27 no other runtime steps. It also ends the wait after a step whose commit was
-    given as failed and had committed. The step gives that to the step itself: a transaction that fails wakes the
-    readings of its entity, which costs each one read. It takes out the option `look` of `launch`, `looking` and
-    the latch of `src/runtime.ts`, `steps` of the storage, the word of the glossary, the row The look of Who may
-    act, and when, the paragraph of the guide on a look under the test's clock, and the question What a look
-    costs beside the steps. It is done when no reading of the database runs at an interval for a reading that
-    waits, and a test holds that a commit given as failed ends the wait.
+33. **The look goes.** (Opus 5.5 · high) It depends on step 27. The look ends the wait of a reading at a step of another
+    runtime, and after step 27 no other runtime steps. It also ends the wait after a step whose commit was given as
+    failed and had committed. The step gives that to the step itself: a transaction that fails wakes the readings of its
+    entity, which costs each one read. Since step 35 the waker owes such an entity a step of no event, so the step
+    weighs waking the readings in that step instead. It takes out the option `look` of `launch`, `looking` and the latch
+    of `src/runtime.ts`, `steps` of the storage, the word of the glossary, the row The look of Who may act, and when,
+    the paragraph of the guide on a look under the test's clock, and the question What a look costs beside the steps. It
+    is done when no reading of the database runs at an interval for a reading that waits, and a test holds that a commit
+    given as failed ends the wait.
 
 ## Later
 

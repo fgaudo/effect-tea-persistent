@@ -1486,9 +1486,9 @@ test('a droppable operation dropped by a step that committed and did not act is 
     yield* Scope.close(scope, Exit.void)
   })))
 
-// Bug 133. The step that drops the run commits, and its commit is given as failed. The caller does not send again,
-// and nothing else steps the entity, so the run goes on.
-test.failing('a droppable operation dropped by a step whose commit was given as failed stops with no other step', () =>
+// The step that drops the run commits, and its commit is given as failed. The caller does not send again, so the
+// waker steps the entity once more.
+test('a droppable operation dropped by a step whose commit was given as failed stops with no other step', () =>
   run(Effect.gen(function*() {
     let interrupted = 0
     const armed = { now: false }
@@ -1514,6 +1514,124 @@ test.failing('a droppable operation dropped by a step whose commit was given as 
     expect(interrupted).toBe(1)
     yield* Scope.close(scope, Exit.void)
   })))
+
+/**
+ * A probe that ends each transaction of the plan in turn, once `armed` is set: `Lost` gives its commit as failed, and
+ * `Failed` fails it in the database before the commit. `Dies` makes it and every transaction after it die there, as on
+ * a row no migration reads. A transaction past the plan ends as it would.
+ */
+const planned = (plan: Array<'Lost' | 'Failed' | 'Dies'>) => {
+  const armed = { now: false }
+  const reason = new SqlError.UnknownError({ cause: null, message: 'the write failed' })
+  const failure = new SqlError.SqlError({ reason })
+  const probe = (point: Point): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      const next = plan[0]
+      if (!armed.now || next === undefined) return Effect.void
+      if (point !== (next === 'Lost' ? 'AfterCommit' : 'BeforeCommit')) return Effect.void
+      if (next === 'Dies') return Effect.die('the step died')
+      plan.shift()
+      return Effect.die(next === 'Lost' ? 'the commit was given as failed' : failure)
+    })
+  return { armed, probe }
+}
+
+test('an operation started by a step whose commit was given as failed runs with no other step, and settled waits', () =>
+  run(Effect.gen(function*() {
+    const { armed, probe } = planned(['Lost'])
+    const runs: Array<string> = []
+    const runner: Runner = (run) =>
+      Effect.sync(() => {
+        runs.push(run.key)
+        return { _tag: 'Done', run, then: 'End' } as const
+      })
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch({ probe }), Scope.Scope, scope)
+    const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner)), Scope.Scope, scope)
+    yield* handle.create('e', { requestId: 'creation' })
+    yield* runtime.settled
+    armed.now = true
+    const start = { _tag: 'Start', key: 'd', nonce: 'start' } as const
+    const sent = yield* Effect.exit(handle.send('e', start, { requestId: 'start', keep: 'forever' }))
+    expect(Exit.isFailure(sent)).toBe(true)
+    yield* runtime.settled
+    expect(runs.filter((key) => key === 'd')).toEqual(['d'])
+    yield* Scope.close(scope, Exit.void)
+  })))
+
+test('a step owed after a commit given as failed that fails in the database is taken again at the retry', () =>
+  run(Effect.provide(
+    Effect.gen(function*() {
+      const { armed, probe } = planned(['Lost', 'Failed'])
+      const runs: Array<string> = []
+      const runner: Runner = (run) => Effect.andThen(Effect.sync(() => runs.push(run.key)), Effect.never)
+      const scope = yield* Scope.make()
+      const runtime = yield* Effect.provideService(launch({ probe, retry: { millis: 100 } }), Scope.Scope, scope)
+      const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner)), Scope.Scope, scope)
+      yield* handle.create('e', { requestId: 'creation' })
+      yield* quiet
+      armed.now = true
+      const start = { _tag: 'Start', key: 'd', nonce: 'start' } as const
+      yield* Effect.exit(handle.send('e', start, { requestId: 'start', keep: 'forever' }))
+      yield* quiet
+      expect(runs).not.toContain('d')
+      yield* TestClock.adjust('100 millis')
+      yield* quiet
+      expect(runs.filter((key) => key === 'd')).toEqual(['d'])
+      yield* Scope.close(scope, Exit.void)
+    }),
+    TestClock.layer(),
+  )))
+
+// The owed step commits, and a caller's step that stops the droppable run commits and is given as failed before the
+// waker acts on the owed step. The waker steps the entity once more for it.
+test('a commit given as failed while the step owed to its entity commits is owed a step again', () =>
+  run(Effect.gen(function*() {
+    let interrupted = 0
+    let reached = 0
+    const armed = { now: false }
+    const keep = 'forever' as const
+    let handle: Handle<T> | undefined
+    const probe = (point: Point): Effect.Effect<void> =>
+      Effect.suspend(() => {
+        if (point !== 'AfterCommit' || !armed.now) return Effect.void
+        reached++
+        if (reached === 1 || reached === 3) return Effect.die('the commit was given as failed')
+        if (reached !== 2 || handle === undefined) return Effect.void
+        const stop = { _tag: 'Stop', key: 'd', nonce: 'stop' } as const
+        return Effect.asVoid(Effect.exit(handle.send('e', stop, { requestId: 'stop', keep })))
+      })
+    const runner: Runner = (run) =>
+      run.key === 'd' ? Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++)) : Effect.never
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch({ probe }), Scope.Scope, scope)
+    handle = yield* Effect.provideService(runtime.deploy(toy(first, runner)), Scope.Scope, scope)
+    yield* handle.create('e', { requestId: 'creation' })
+    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start', keep })
+    yield* quiet
+    armed.now = true
+    yield* Effect.exit(handle.send('e', { _tag: 'Refuse', nonce: 'refuse' }, { requestId: 'refuse', keep }))
+    yield* quiet
+    // The caller's `Refuse`, the owed step, the caller's `Stop` and the step owed again.
+    expect(reached).toBe(4)
+    expect(interrupted).toBe(1)
+    yield* Scope.close(scope, Exit.void)
+  })))
+
+test('a step owed after a commit given as failed that dies is passed over, and settled ends', () =>
+  run(Effect.gen(function*() {
+    const { armed, probe } = planned(['Lost', 'Dies'])
+    const runner: Runner = (run) => Effect.succeed({ _tag: 'Done', run, then: 'End' })
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch({ probe }), Scope.Scope, scope)
+    const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner)), Scope.Scope, scope)
+    yield* handle.create('e', { requestId: 'creation' })
+    yield* runtime.settled
+    armed.now = true
+    yield* Effect.exit(handle.send('e', { _tag: 'Refuse', nonce: 'refuse' }, { requestId: 'refuse', keep: 'forever' }))
+    yield* runtime.settled
+    yield* Scope.close(scope, Exit.void)
+  })), 5_000)
 
 /** Two timers, one due at 10 milliseconds and one an hour later, each of which records its ring. */
 const chime = program({

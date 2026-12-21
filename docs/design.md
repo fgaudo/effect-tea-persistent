@@ -319,7 +319,7 @@ stores nothing of a browser, so no migration stands between the two, and one sch
 | `project`                             | keeps its row of the read model until a step or `reindex` writes it. Its `step` stays, and no row of the outbox is written                                                                                                                  | reads the row of the version before until then                                                                   |
 | `indexes`                             | keeps the indexes of the version that wrote its row until a step or `reindex` writes it, so a query by a new index misses it                                                                                                                | reads no index                                                                                                   |
 | `children`                            | holds a child's keys, messages, operations and reasons as its own, under the child's name. A child added, removed, named or placed otherwise changes each as its row above says                                                             | sends and reads a child's values wrapped, as the rows above say                                                  |
-| `migrations`                          | is read by a migration added. A migration removed, or a deploy of a version before, leaves rows of a version the program does not have. Each fails the call that meets it, and the process serves the rest. A fire that dies, on such a row or in a migration, is logged once, and the waker reads that entity again only when a new process deploys the program, which fires its timers if it reads the row. Each round of the waker reads again the ids of the entities passed over, never their rows, since a version lies on each row and no index holds it A deploy that must restart such an entity dies, and its process serves no call of the program | reads no version                                                                                                 |
+| `migrations`                          | is read by a migration added. A migration removed, or a deploy of a version before, leaves rows of a version the program does not have. Each fails the call that meets it, and the process serves the rest. A fire that dies, on such a row or in a migration, is logged once, and the waker reads that entity again only when a new process deploys the program, which fires its timers if it reads the row. Each round of the waker reads again the ids of the entities passed over, never their rows, since a version lies on each row and no index holds it. A deploy that must restart such an entity dies, and its process serves no call of the program | reads no version                                                                                                 |
 
 **No migration reads a stored key.** A key is its name and its parameter's JSON, which the idempotency key of a run
 and the requests the run sent are made of. A key read otherwise would run the operation again under another
@@ -547,7 +547,9 @@ is the launcher's defect. A query finds and orders the same rows on both, for va
   transaction of its client, where its own would be a savepoint after the caller's snapshot.
 - **Failures.** A transaction that fails in the database, as a deadlock, is tried again after the launch's `retry`, by
   whoever owns it: a sender, an operation's fiber, the waker, a deploy. Each is logged as a warning. A commit given as
-  failed may have committed, and its event tried again is ignored. A caller's call is not tried again, and fails.
+  failed may have committed, and its event tried again is ignored. A caller's call is not tried again, and fails. The
+  process acts on nothing of a commit given as failed, so the waker owes its entity a step of no event, which acts on
+  what the commit stored. A rehearsal owes none.
 - **Integers** come from a driver as a number or a bigint, and are read as numbers up to 2^53.
 - **Texts.** An id, a request id, a name, a key's name, the name an operation sends under and a string an index holds
   have no U+0000, which PostgreSQL holds in no text, and no lone surrogate, which no database gives back. The JSON of
@@ -656,10 +658,12 @@ commits in between ends the wait. One `Effect.acquireUseRelease` enlists and del
 leaves nothing. The look waits on a latch that the first reading opens and the last closes, and wakes a reading only
 past its step, so a wait costs one read.
 
-The waker sleeps by `Effect.sleep`, then reads the clock and the due timers again, so a clock set back fires nothing
-early. Every timer armed while it reads wakes it again, since on a pool another entity's step may commit after its
-snapshot. The keys' table refuses a time that is no integer of milliseconds within 2^53, so a row written by hand
-cannot stop the waker. Effect sets a sleep past 2^31 − 1 milliseconds as several timers of the host.
+The waker takes the steps owed before it reads what is due. One that fails is owed again after `retry`, and one that
+dies is passed over, as a fire is. A step owed ends the debt only if no commit of its entity was lost since its lock, so
+`settled` waits for it. The waker sleeps by `Effect.sleep`, then reads the clock and the due timers again, so a clock
+set back fires nothing early. Every timer armed while it reads wakes it again, since on a pool another entity's step may
+commit after its snapshot. The keys' table refuses a time that is no integer of milliseconds within 2^53, so a row
+written by hand cannot stop the waker. Effect sets a sleep past 2^31 − 1 milliseconds as several timers of the host.
 
 ### Who may act, and when
 

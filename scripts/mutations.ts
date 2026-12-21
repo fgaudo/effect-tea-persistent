@@ -1097,8 +1097,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the waker keeps the time it slept until while it reads',
     file: runtime,
-    from: '    d.next = null\n    const now = yield* DateTime.now\n',
-    to: '    const now = yield* DateTime.now\n',
+    from: '    d.next = null\n    // An entity leaves once',
+    to: '    // An entity leaves once',
     killedBy: [
       ['src/runtime.test.ts', 'fires a timer that a step arms while the waker reads what is due'],
     ],
@@ -1112,10 +1112,67 @@ export const mutations: ReadonlyArray<Mutation> = [
       ['src/runtime.test.ts', 'a reading of what is due that fails in the database is read again at the retry'],
     ],
   },
+  // The step owed to an entity whose commit was given as failed.
+  {
+    name: 'a commit given as failed owes its entity no step',
+    file: runtime,
+    from: '      if (reached && p.driver === undefined) {',
+    to: '      if (false) {',
+    killedBy: [
+      ['src/runtime.test.ts', 'a droppable operation dropped by a step whose commit was given as failed stops with no other step'],
+      ['src/runtime.test.ts', 'an operation started by a step whose commit was given as failed runs with no other step, and settled waits'],
+      ['src/runtime.histories.test.ts', 'a history on the runtime over SQLite keeps the promises of the design'],
+    ],
+  },
+  {
+    name: 'a commit given as failed leaves the waker asleep',
+    file: runtime,
+    from: '        d.lost.set(id, true)\n        Queue.offerUnsafe(d.poke, undefined)\n',
+    to: '        d.lost.set(id, true)\n',
+    killedBy: [
+      ['src/runtime.test.ts', 'a droppable operation dropped by a step whose commit was given as failed stops with no other step'],
+    ],
+  },
+  {
+    name: 'settled ends while the waker owes a step',
+    file: runtime,
+    from: '        if (d.lost.size > 0) return false\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.test.ts', 'an operation started by a step whose commit was given as failed runs with no other step, and settled waits'],
+    ],
+  },
+  {
+    name: 'an owed step that fails waits for a poke',
+    file: runtime,
+    from: 'const wait = due.ready.length > 0 || d.lost.size > 0',
+    to: 'const wait = due.ready.length > 0',
+    killedBy: [
+      ['src/runtime.test.ts', 'a step owed after a commit given as failed that fails in the database is taken again at the retry'],
+    ],
+  },
+  {
+    name: 'an owed step that dies stays owed',
+    file: runtime,
+    from: '      d.lost.delete(id)\n      const logged',
+    to: '      const logged',
+    killedBy: [
+      ['src/runtime.test.ts', 'a step owed after a commit given as failed that dies is passed over, and settled ends'],
+    ],
+  },
+  {
+    name: 'an owed step forgets a commit given as failed after its lock',
+    file: runtime,
+    from: 'd.lost.get(id) === false && d.lost.delete(id)',
+    to: 'd.lost.delete(id)',
+    killedBy: [
+      ['src/runtime.test.ts', 'a commit given as failed while the step owed to its entity commits is owed a step again'],
+    ],
+  },
   {
     name: 'a fire that fails in the database ends the waker',
     file: runtime,
-    from: '        Effect.catchCauseIf(failedInDatabase, (cause) => Effect.as(retried(cause), undefined)),\n',
+    from: '    Effect.catchCauseIf(failedInDatabase, (cause) => Effect.as(retried(cause), undefined)),\n',
     to: '',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a timer whose fire fails in the database fires at the retry'],
@@ -1134,8 +1191,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a timer due that did not fire is read again at once',
     file: runtime,
-    from: '    const wait = due.ready.length > 0\n      ? p.retry\n',
-    to: '    const wait = due.ready.length > 0\n      ? 0\n',
+    from: '    const wait = due.ready.length > 0 || d.lost.size > 0\n      ? p.retry\n',
+    to: '    const wait = due.ready.length > 0 || d.lost.size > 0\n      ? 0\n',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a timer whose fire fails in the database fires at the retry'],
     ],

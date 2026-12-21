@@ -136,7 +136,12 @@ const onMachine = (): Target => {
         }
         throw new Error(`${requestId} was not answered`)
       }),
-    lose: (requestId, message) => Effect.sync(() => void receive(requestId, message, false)),
+    // The process acts on nothing of the step whose commit was given as failed, and its waker steps the entity again.
+    lose: (requestId, message) =>
+      Effect.sync(() => {
+        receive(requestId, message, false)
+        transact(() => [])
+      }),
     // The runs the process holds, whatever is stored: a machine that ends the work of a run still held fails a check.
     running: Effect.sync(() => [...(held?.values() ?? [])].map(({ run }) => run)),
     started: Effect.sync(() => starts.map(({ run }) => run)),
