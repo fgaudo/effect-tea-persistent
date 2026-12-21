@@ -950,11 +950,9 @@ const waking = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<ne
     // after the reading of what is due, which waits on the network on a server: a clock that moved meanwhile would
     // make the waker sleep past the time stored.
     const after = DateTime.toEpochMillis(yield* DateTime.now)
-    const wait = due.ready.length > 0 || d.lost.size > 0
-      ? p.retry
-      : due.next === null
-      ? null
-      : Math.max(0, due.next - after)
+    const timed = due.ready.length > 0 ? p.retry : due.next === null ? null : Math.max(0, due.next - after)
+    // A step owed is taken again after `retry` at the latest, and a timer due sooner fires at its time.
+    const wait = d.lost.size > 0 ? Math.min(timed ?? p.retry, p.retry) : timed
     yield* Effect.race(Queue.take(d.poke), wait === null ? Effect.never : Effect.sleep(`${wait} millis`))
   }))
 

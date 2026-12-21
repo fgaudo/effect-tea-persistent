@@ -1618,6 +1618,44 @@ test('a step owed whose own commit is given as failed is taken again at the retr
     TestClock.layer(),
   )))
 
+test('a timer due before the retry fires at its time while a step owed fails in the database', () =>
+  run(Effect.provide(
+    Effect.gen(function*() {
+      const armed = { now: false, lost: false }
+      const reason = new SqlError.UnknownError({ cause: null, message: 'the write failed' })
+      const failure = new SqlError.SqlError({ reason })
+      // The entity `e` loses one commit, and every step of `e` after it fails in the database.
+      const probe = (point: Point, entity: Readonly<{ id: string }>): Effect.Effect<void> =>
+        Effect.suspend(() => {
+          if (!armed.now || entity.id !== 'e') return Effect.void
+          if (!armed.lost) {
+            if (point !== 'AfterCommit') return Effect.void
+            armed.lost = true
+            return Effect.die(failure)
+          }
+          return point === 'BeforeCommit' ? Effect.die(failure) : Effect.void
+        })
+      const scope = yield* Scope.make()
+      const runtime = yield* Effect.provideService(launch({ probe, retry: { millis: 1_000 } }), Scope.Scope, scope)
+      const handle = yield* Effect.provideService(runtime.deploy(toy(first, () => Effect.never)), Scope.Scope, scope)
+      const keep = 'forever' as const
+      yield* handle.create('e', { requestId: 'e' })
+      yield* handle.create('f', { requestId: 'f' })
+      yield* quiet
+      armed.now = true
+      yield* Effect.exit(handle.send('e', { _tag: 'Refuse', nonce: 'refuse' }, { requestId: 'refuse', keep }))
+      yield* quiet
+      yield* handle.send('f', { _tag: 'Start', key: 't', nonce: 'start' }, { requestId: 'start', keep })
+      yield* quiet
+      yield* TestClock.adjust('10 millis')
+      yield* quiet
+      const state = yield* handle.read('f')
+      expect(state?.projection.seen.some(({ tag }) => tag === 'Rang')).toBe(true)
+      yield* Scope.close(scope, Exit.void)
+    }),
+    TestClock.layer(),
+  )))
+
 test('a step owed after a commit given as failed that dies is passed over, and settled ends', () =>
   run(Effect.gen(function*() {
     const { armed, probe } = planned(['Lost', 'Dies'])

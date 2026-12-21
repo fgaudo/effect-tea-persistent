@@ -1165,10 +1165,19 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an owed step that fails waits for a poke',
     file: runtime,
-    from: 'const wait = due.ready.length > 0 || d.lost.size > 0',
-    to: 'const wait = due.ready.length > 0',
+    from: 'const wait = d.lost.size > 0 ? Math.min(timed ?? p.retry, p.retry) : timed',
+    to: 'const wait = timed',
     killedBy: [
       ['src/runtime.test.ts', 'a step owed after a commit given as failed that fails in the database is taken again at the retry'],
+    ],
+  },
+  {
+    name: 'a step owed holds back a timer due sooner than the retry',
+    file: runtime,
+    from: 'Math.min(timed ?? p.retry, p.retry)',
+    to: 'p.retry',
+    killedBy: [
+      ['src/runtime.test.ts', 'a timer due before the retry fires at its time while a step owed fails in the database'],
     ],
   },
   {
@@ -1211,8 +1220,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a timer due that did not fire is read again at once',
     file: runtime,
-    from: '    const wait = due.ready.length > 0 || d.lost.size > 0\n      ? p.retry\n',
-    to: '    const wait = due.ready.length > 0 || d.lost.size > 0\n      ? 0\n',
+    from: 'const timed = due.ready.length > 0 ? p.retry :',
+    to: 'const timed = due.ready.length > 0 ? 0 :',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a timer whose fire fails in the database fires at the retry'],
     ],
