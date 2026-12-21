@@ -405,14 +405,6 @@ promises of the documents. The rest is not decided, and is listed here.
   - whether the library is tested on Windows at all, or the CI's Linux is the only platform the tests promise;
   - a measure of where the time goes, the clock of the test or the database, which could take the three timeouts
     out.
-- **A mutation that one of its tests kills on some seeds alone.** The mutation `a message of work of another kind is
-  recorded`, of `scripts/mutations.ts`, names two tests of `src/machine.test.ts`. The second, `a step that changes
-  the state writes the row a query reads, and only such a step`, is a property over 300 histories of a seed drawn
-  at each run. On 2026-12-20 it passed under the mutation once in a run of every mutation, and failed in four runs
-  of the mutation alone. So `bun run mutations` fails now and then on code that did not change. It would be decided
-  by:
-  - whether the mutation names the first test alone, if that one fails on every seed;
-  - whether `property` of `src/machine.test.ts` takes a fixed seed where `bun run mutations` runs it.
 - **A spike whose comment names an option that is gone.** The header comment of
   `spikes/pglite-role-without-ddl.test.ts` says a runtime is launched with `tables: 'existing'`, and `launch` takes no
   such option since the restart. It would be decided by:

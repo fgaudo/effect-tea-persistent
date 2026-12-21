@@ -620,8 +620,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an operation of another incarnation dies',
     file: machine,
-    from: "running?.kind === 'Operation' && running.incarnation === incarnation\n",
-    to: "running?.kind === 'Operation'\n",
+    from: "running?.incarnation === incarnation\n",
+    to: "running !== undefined\n",
     killedBy: [
       ['src/machine.test.ts', 'what a check of the machine refuses or keeps > the death of an operation of another incarnation suspends nothing'],
     ],

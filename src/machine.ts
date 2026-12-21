@@ -1326,7 +1326,7 @@ const move = <T extends Types>(program: Program<T>, machine: Machine<T>, event: 
     case 'Die': {
       const { key, incarnation, cause } = event
       const { [keyText(key)]: running, ...others } = machine.running
-      return running?.kind === 'Operation' && running.incarnation === incarnation
+      return running?.incarnation === incarnation
         ? died({ ...machine, running: others }, { cause, on: { _tag: 'Operation', key, incarnation } })
         : { machine, outputs: [] }
     }
