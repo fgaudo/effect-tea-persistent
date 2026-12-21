@@ -189,7 +189,7 @@ roadmap that waits for it. No question waits today.
   by:
   - a test of two runtimes of two versions on one file, of what the older one does at an entity the newer stepped;
   - whether a launch records what it runs beside its version, so that an older process is refused;
-  - step 27 of the [roadmap](roadmap.md), which decides which release steps a row while two processes run.
+  - step 27 of the [roadmap](roadmap.md), which refuses the older of two launches on one database.
 - **An operation's kept answer under two runs at once.** An answer no entity stores, a creation rejected or a
   `NotFound`, is kept for the operation that was given it, and a run after a crash is given it again. `send` and
   `create` of `src/runtime.ts` read the kept answer before they take the receiver's lock. Each runtime on a database

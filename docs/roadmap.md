@@ -13,39 +13,76 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-31. **A droppable run that another runtime dropped stops at the next step of the process that runs it.** (Opus 5.5
-    · high) It depends on nothing, and fixes bug 132, which a crossing of step 29 found. `meet` of `src/machine.ts`
-    asks that each stored key runs or is queued, and never that each run the process holds is still stored. The step
-    decides who disarms such a run, the machine by an output or the runtime as it reads the facts. It decides what
-    becomes of an at-most-once run held whose key another runtime gave `unknown`: it cannot be cut, and the machine
-    already drops its end. It is done when the `test.failing` of bug 132 is a `test`, when `broken` of
-    `src/runtime.interruption.test.ts` leaves out with `beside` an at-most-once run alone, and when a mutation of
-    `scripts/mutations.ts` takes the new check out.
-27. **A launch names its release, and no older release steps a row a newer one wrote.** (Opus 5.5 · high) It
-    depends on nothing. `design.md` leaves it to the launcher that one version of a program runs on a database at a
-    time, under What is left to you, and nothing checks it. A runtime holds no database, so a deploy that starts the
-    new process before it stops the old one runs both. The sixth of the review's six rules asks that no process
-    writes over a newer one. A program's version is its count of migrations, which a deploy that changes `update`
-    alone does not move, so the version cannot order two processes. The step gives `launch` a `release`, a number
-    the launcher's pipeline raises at each deploy. A step writes it on its entity's row, which it reads already, and
-    a step of a process whose release is below the row's is refused, as a defect given to its caller. The check is
-    by entity, so an older process still serves the entities no newer one has stepped. The step decides whether
-    `release` is required, or is 0 where left out, with the rule of today kept for such a launch. It decides what
-    an operation's fiber does with an end it may not record, and what the waker does with a fire refused. The
-    waker's entities passed over rest on the rule too. A fire that died in a migration may not die once a process
-    of another release rewrites the row, and the process reads that entity again only at its next deploy. So the
-    step keeps, with an entity passed over, the count of writes of its row when the fire died, and fires it again
-    once the row was written. It changes the rule of What is left to you, and answers the question of
-    `open-questions.md` under Running, Two versions of a program. The owner asked for it on 2026-12-20, with the
-    planned stop, which is done, and before any choice on several machines. A step refused, an end an operation's
-    fiber may not record and a fire that fires again are acts of the table Who may act, and when, of `design.md`.
-    Each has a crossing of `src/runtime.interruption.test.ts`, built on its `world`, which launches several
-    processes on one database, or a test marked for its cell, as `src/form.test.ts` checks. It is done when a test
-    of two runtimes of two releases on one database shows the older one refused at an entity the newer one stepped,
-    and served at one it did not, and when a fire passed over fires once its row is written again.
+31. **After each commit a process reconciles the runs it holds with the keys stored, both ways.** (Opus 5.5 · high)
+    It depends on nothing, and fixes bug 132, which a crossing of step 29 found. A process acts on what its own step
+    changed, by the outputs `Started` and `Disarmed`, so a drop it did not act on never reaches it. `meet` of
+    `src/machine.ts` mends one way only: each stored key runs or is queued. effect-tea has no such gap, since it
+    reconciles its subscriptions by key at each step: a new key starts, a kept key runs on, a gone key is
+    interrupted. The step does so for what a process holds. Once a step has committed, a droppable run held whose
+    key and incarnation are not stored is interrupted and forgotten. A run of another delivery cannot be cut, and
+    is forgotten at its end, as today. Starting stays the machine's, since a stored at-most-once run that no fiber
+    holds may have started elsewhere. The step decides whether the machine or the runtime compares, and whether
+    `Disarmed` stays an output. It is done when the two `test.failing` of bug 132 are tests, when a property of
+    the histories holds that no droppable run is under way once the state no longer holds it, after a step that
+    commits and does not act too, when `broken` of `src/runtime.interruption.test.ts` leaves out with `beside` an
+    at-most-once run alone, and when a mutation of `scripts/mutations.ts` takes the comparison out.
+32. **Each promise of `design.md` was chosen, follows from a choice, or is confirmed.** (Fable 5.2 · high) It
+    depends on nothing. The owner asked for it on 2026-12-21: the rule that several runtimes share a database was
+    written by an agent on 2026-11-21 from what the runtime did, and no one had chosen it. `644cc96` wrote the
+    design again "from what exists", so other sentences may say what the code did, as a promise. Tests then hold
+    such a sentence, and bugs are opened against it. The skill `promise-reading` reads a sentence against its test,
+    and so confirms it. The step reads each sentence that promises a behaviour, in `design.md` before How the
+    runtime keeps it, in `README.md` and in `docs/guide/`, with readers that change no file. It gives each one of
+    three origins. The owner chose it, in `review-2026-11.md` or in an answer that `open-questions.md` or a commit
+    records. Or it follows from such a choice, or from an axiom of `AGENTS.md`. Or it says what the code does. It
+    leaves out the rule of several runtimes, which step 27 replaces. For a sentence of the third origin that costs a
+    mechanism, as an option, a table, a fiber or a file of tests, the step says who uses it and what it costs, and
+    decides by the values: it stays, with its reason beside it in `design.md`, or a step of this file removes it. A
+    question goes to the owner only where the answer changes who the library is for, and it asks by the use, not by
+    the mechanism, since the owner said that the use cases are not the owner's to judge. The step adds to
+    `AGENTS.md` the rule that keeps a behaviour no one chose from becoming a promise, and to the skill the origin of
+    a sentence. It is done when each such sentence has its reason beside it or a step that removes it.
+27. **A database has one runtime: the newest launch holds it, and an older one is refused.** (Fable 5.2 · high) It
+    depends on step 31. The owner left the choice to the agent on 2026-12-21. `design.md` says under Where it runs
+    that several runtimes may launch on one database, that each starts the operations of the other, and that an
+    at-most-once operation is recorded `unknown` while it still runs elsewhere. No one chose the rule, and no use
+    needs it: the guide makes a fix a deploy by a new process, and gives an operator no script beside the server.
+    It costs the look, an `unknown` for work that runs, the first cause of bug 132, and four open questions. A
+    second runtime that deploys beside a server gives `unknown` to the server's operations today, in silence. The
+    step replaces the rule. A table of one row holds a number, which a launch raises in a transaction and keeps.
+    A step reads the number after its entity's lock. A process whose number is below it is refused: its caller is
+    given a defect of a class of its own, which a boundary maps, and the process stops its fibers as a closing
+    with no drain does, since their work is the newer launch's. A reading takes no hold. For an entity, a newer
+    launch is a crash of the older process, so a launcher that wants no `unknown` stops the old process first, by
+    a planned stop. The rule One version of a program runs on a database at a time leaves What is left to you,
+    since it is checked. The database orders the launches, so `launch` takes no `release`, which the text of this
+    step asked for until 2026-12-21. A newer process has passed over no entity, so nothing is kept of a fire that
+    died. The step decides the name of the defect, whether a process that steps nothing learns of a newer launch
+    by a read at an interval, and whether a driven process of `rehearse` takes a number. The tests that run two
+    runtimes at once become tests of the older one refused: `src/runtime.processes.test.ts`, the last test of
+    `src/runtime.crash.test.ts`, those of another process in `src/runtime.talk.test.ts`, and the crossings and the
+    tests of a drain marked for another runtime. The row Another runtime of Who may act, and when, becomes A newer
+    launch. The histories gain the act of a launch beside a process that still runs. The step keeps the sixth of
+    the review's six rules, and answers in `open-questions.md` Two versions of a program, An act on the outside
+    world beside another runtime's run, and the two questions of SQLite and a second runtime. It is done when a
+    test of two launches on one database shows the older one refused at its next step, with its fibers stopped,
+    and the newer one served, on both dialects, and when no sentence says that runtimes share a database.
+33. **The look goes.** (Opus 5.5 · high) It depends on step 27. The look ends the wait of a reading at a step of
+    another runtime, and after step 27 no other runtime steps. It also ends the wait after a step whose commit was
+    given as failed and had committed. The step gives that to the step itself: a transaction that fails wakes the
+    readings of its entity, which costs each one read. It takes out the option `look` of `launch`, `looking` and
+    the latch of `src/runtime.ts`, `steps` of the storage, the word of the glossary, the row The look of Who may
+    act, and when, the paragraph of the guide on a look under the test's clock, and the question What a look
+    costs beside the steps. It is done when no reading of the database runs at an interval for a reading that
+    waits, and a test holds that a commit given as failed ends the wait.
 
 ## Later
 
+- **`Effect.tx` for the waits of a process.** `Effect.tx`, `txRetry` and the modules `Tx*` are marked stable in
+  Effect 4.2.1. A wait written as a transaction that retries takes no signal before its look, which `settled`, the
+  drain and a sender's retry do by hand. It was weighed on 2026-12-21 and left: what a process changes is one
+  synchronous step already, the gap that bug 132 came from lies between a commit of the database and the memory,
+  which no transaction of memory spans, and no bug is open in the waits. It becomes a step once a wake is lost.
 - **A search of random orders of the runtime's fibers**, as the scheduler of effect-tea's tests gives,
   `test/scheduled.test_scheduler.ts`. Step 29 did not bring it over, since a crossing or a marked test reaches each
   cell of Who may act, and when. A crossing runs one act whole at each yield of one step. So no test divides both
@@ -61,7 +98,8 @@ Step 4 took each piece out, and git keeps it at `pre-restart`. A piece comes bac
 once what it waits for holds. Several machines is parked too, though it was never built since the restart.
 
 - **Several machines, on Effect Cluster and PostgreSQL**, step 22. (Fable 5.2 · high) The owner parked it on
-  2026-12-20, to choose on it once step 27 is done. Nothing is decided. The proposal of that day is below, and
+  2026-12-20, to choose on it once step 27 is done. Nothing is decided. Step 27 builds the number of a launch for
+  the whole database, which is the fence below with one shard. The proposal of that day is below, and
   [`cluster.md`](cluster.md) holds what was read of Cluster 4.2.1 for it. Before it begins, the step reads the first
   run of the job `release-postgres` of `ci.yml`, which only the owner starts. On 2026-12-20 no run is there, since
   the three runs started by hand, in November, are older than the job.
