@@ -13,6 +13,8 @@ import * as Fiber from 'effect/Fiber'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
+import * as Deferred from 'effect/Deferred'
+import { first as firstToy, toy } from './machine.test_histories.ts'
 import { InvariantDefect } from './program.ts'
 import { launch } from './runtime.ts'
 import { first } from './runtime.test_note.ts'
@@ -80,6 +82,7 @@ test('a reading that waits is given what the next step that changes the projecti
 // On a pool a step may commit after the snapshot of a reading and before the reading waits. The test runs that step
 // in place of the reading's statement, and runs the statement blind to the entity, as a snapshot taken before the
 // commit reads. The clock never moves, so only the step's own signal ends the wait.
+// Who may act: a caller, in a wait.
 test('a step that commits while a reading reads ends the wait the reading then begins', () =>
   run(Effect.gen(function*() {
     const notes = yield* (yield* launch()).deploy(first)
@@ -100,6 +103,30 @@ test('a step that commits while a reading reads ends the wait the reading then b
     expect(armed.now).toBe(false)
   })))
 
+// The step of an operation's fiber and the fire of the waker tell the readings as a caller's step does.
+// Who may act: an operation's fiber, in a wait.
+// Who may act: the waker, in a wait.
+test('a reading that waits is given what the end of an operation leaves, and then what a timer that fires leaves', () =>
+  run(Effect.gen(function*() {
+    const answer = yield* Deferred.make<void>()
+    const entity = yield* (yield* launch()).deploy(toy(firstToy, (run) =>
+      Effect.as(Deferred.await(answer), { _tag: 'Done', run, then: 'End' } as const)))
+    yield* entity.create('e', { requestId: 'c' })
+    yield* entity.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't', keep })
+    const before = (yield* entity.read('e'))?.step ?? 0
+    const ended = yield* Effect.forkChild(entity.read('e', { after: before }))
+    yield* quiet
+    expect(ended.pollUnsafe()).toBeUndefined()
+    yield* Deferred.succeed(answer, undefined)
+    const done = yield* Fiber.join(ended)
+    expect(done?.projection.seen.map(({ tag }) => tag)).toEqual(['Done'])
+    const fired = yield* Effect.forkChild(entity.read('e', { after: done?.step }))
+    yield* quiet
+    expect(fired.pollUnsafe()).toBeUndefined()
+    yield* TestClock.adjust(10)
+    expect((yield* Fiber.join(fired))?.projection.seen.map(({ tag }) => tag)).toEqual(['Done', 'Rang'])
+  })))
+
 test('a reading after no step waits for the creation of its entity', () =>
   run(Effect.gen(function*() {
     const notes = yield* (yield* launch()).deploy(first)
@@ -114,6 +141,8 @@ test('a reading after no step waits for the creation of its entity', () =>
     expect(yield* Fiber.join(waiting)).toEqual({ step: 1, projection: 'a' })
   })))
 
+// Who may act: the look, in a wait.
+// Who may act: another runtime, in a wait.
 test('a step of another runtime ends the wait at the next look, and not before', () =>
   run(Effect.gen(function*() {
     const notes = yield* (yield* launch({ look: { millis: 500 } })).deploy(first)
@@ -130,6 +159,7 @@ test('a step of another runtime ends the wait at the next look, and not before',
   })))
 
 // The note holds no timer and the launch sweeps nothing, so every sleep of the deployment's fibers is a look's.
+// Who may act: a caller, in a wait.
 test('nothing looks at the database, nor sleeps, while no reading waits, and a reading interrupted leaves none', () =>
   run(Effect.gen(function*() {
     let looks = 0
@@ -192,6 +222,7 @@ test('a look that finds the entity at the step a reading waits past leaves the w
     yield* Fiber.interrupt(waiting)
   })))
 
+// Who may act: the look, in a wait.
 test('a look that fails in the database ends no wait, and the next look ends it', () =>
   run(Effect.gen(function*() {
     const failing = { now: true }
@@ -222,6 +253,8 @@ test('a look that fails in the database ends no wait, and the next look ends it'
     expect(yield* Fiber.join(waiting)).toEqual({ step: 2, projection: 'b' })
   })))
 
+// Who may act: a caller, once closed.
+// Who may act: the closing of the scope, in a wait.
 test('the closing of the scope the runtime was launched in interrupts a reading that waits, and one begun after', () =>
   run(Effect.gen(function*() {
     const scope = yield* Scope.make()

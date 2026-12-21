@@ -1170,6 +1170,7 @@ test('Id and RequestId take what the handle takes, case for case, and a request 
 // The waker waits in its reading of what is due until `settled` has read the due entities, and then fires the timer,
 // telling `settled` as it fires and at its next round, and sleeps with nothing armed. `settled` read the timer as
 // due, and waits. A `settled` that took its signal after its look would wait for a signal no one gives.
+// Who may act: the waker, in a wait.
 test('settled ends when the waker fires a timer while settled reads what is due', () =>
   run(Effect.scoped(Effect.gen(function*() {
     const blocked = yield* Deferred.make<void>()
@@ -1220,6 +1221,7 @@ test('settled ends while a timer is armed for later and no operation runs', () =
     TestClock.layer(),
   )))
 
+// Who may act: an operation's fiber, in a wait.
 test('settled waits for an operation that runs, and ends once the operation has ended', () =>
   run(Effect.gen(function*() {
     const go = yield* Deferred.make<void>()
@@ -1426,6 +1428,31 @@ test('a droppable operation a step drops is interrupted', () =>
     yield* quiet
     expect(interrupted).toBe(1)
     yield* die
+  })))
+
+// Bug 132. The second runtime drops the run, and the first one, which runs it, holds a run that the state no longer
+// holds. Its next step of the entity reads that fact, and still leaves the run under way.
+test.failing('a droppable operation another runtime dropped is interrupted at the next step of the process that runs it', () =>
+  run(Effect.gen(function*() {
+    let interrupted = 0
+    const runner: Runner = (run) =>
+      run.key === 'd' ? Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++)) : Effect.never
+    const one = yield* processWith(toy(first, runner))
+    const other = yield* processWith(toy(first, () => Effect.never))
+    const keep = 'forever' as const
+    yield* one.handle.create('e', { requestId: 'creation' })
+    yield* one.handle.send('e', { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start', keep })
+    yield* quiet
+    yield* other.handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop', keep })
+    yield* quiet
+    // Nothing tells the first process of the other's step.
+    expect(interrupted).toBe(0)
+    expect((yield* one.handle.read('e'))?.projection.want).not.toContain('d')
+    yield* one.handle.send('e', { _tag: 'Refuse', nonce: 'refuse' }, { requestId: 'refuse', keep })
+    yield* quiet
+    expect(interrupted).toBe(1)
+    yield* other.die
+    yield* one.die
   })))
 
 /** Two timers, one due at 10 milliseconds and one an hour later, each of which records its ring. */

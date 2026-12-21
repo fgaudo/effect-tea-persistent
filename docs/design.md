@@ -518,6 +518,8 @@ Each act holds the world's lock, so acts from two fibers step one after the othe
 | `childById` takes the ids from the parent's state       | `each` takes one optic over the entries                       | every child there holds work, so a step lists them all                 |
 | the ids of children, compared with `Equal`              | ids and parameters, compared by their canonical JSON          | the machine compares by what is stored, and `Equal` is not stored      |
 | no persistence                                          | the state after each message                                  | the state is the data                                                  |
+| a step is one synchronous step, which no fiber divides  | a step is a transaction under its entity's lock               | the database answers across yields, and serves other processes         |
+| the engine holds the state                              | a process holds facts, and the machine decides from them      | the state lies in the database, and a process may lack a fact          |
 
 ## Where it runs
 
@@ -568,9 +570,10 @@ A process deploys a name once, so a new version, a fix included, is deployed by 
 
 **A planned stop** is the closing of a runtime launched with `drain: { millis }`. The timers and the sweeps stop
 first. The closing then waits, up to `millis`, for the at-most-once operations under way and for those their steps
-start, so that a deploy gives none of them `unknown`. Calls are served meanwhile, and no other operation is waited
-for, since the next process runs it again. Whatever runs when the wait ends stops as in a crash, and so does what a
-later call starts, so a boundary closes before its runtime. Without `drain`, the closing is a crash.
+start, so that a deploy gives none of them `unknown`. Calls and deploys are served meanwhile, and a program deployed
+meanwhile fires no timer. No other operation is waited for, since the next process runs it again. Whatever runs when the
+wait ends stops as in a crash, and so does what a later call or deploy starts, so a boundary closes before its
+runtime. Without `drain`, the closing is a crash.
 
 ### The public surface
 
@@ -658,6 +661,41 @@ early. Every timer armed while it reads wakes it again, since on a pool another 
 snapshot. The keys' table refuses a time that is no integer of milliseconds within 2^53, so a row written by hand
 cannot stop the waker. Effect sets a sleep past 2^31 − 1 milliseconds as several timers of the host.
 
+### Who may act, and when
+
+The table has eight actors, which act on an entity or on what a process holds of it, and six moments. The first
+three are the moments of a step of the entity that another fiber began, and the last three are states of the process.
+
+- **Before the lock**: the step has checked its call, and holds nothing of the entity.
+- **In the transaction**: from the lock to the commit. The step gives the machine the facts of the process as it
+  begins, and claims the runs it stores as it ends.
+- **After the commit**: the step is stored, and the process has not acted on it yet. Its runs have no fiber, the ends
+  it stepped are still held, and no waker, sender or reading is told.
+- **In a wait**: a reading waits for a step, a sender for its retry, or `settled` for the process.
+- **In the drain**: the closing has stopped the timers and the sweeps, and waits.
+- **Once closed**: the scope has closed, and a fork runs nothing.
+
+Each cell names the files of the tests that reach it, and each of those tests says so in a comment, as `// Who may
+act: the waker, in a wait.`, with `at a step` for the first three moments. A crossing is a test of
+`runtime.interruption.test.ts` that runs the actor's act at each yield of a step in turn, on SQLite. The step is a
+caller's, or that of a fiber of the runtime that yields after each of its steps. The test "a crossing reaches a step
+before its lock, in its transaction, and after its commit before the process acts" holds that a crossing reaches the
+three moments. Of the other names, `runtime` is `runtime.test.ts`, and any other is `runtime.<name>.test.ts`. "No
+entry" is a cell where the actor cannot act: the closing stops the waker and the sweep first, the look and the
+operations last, and a scope closes once. A crossing orders two fibers on one connection. Two transactions that
+overlap on a pool are reached by `runtime.pool.test.ts`, on the CI's server.
+
+|                          | Before the lock | In the transaction | After the commit | In a wait         | In the drain | Once closed      |
+| ------------------------ | --------------- | ------------------ | ---------------- | ----------------- | ------------ | ---------------- |
+| A caller                 | crossings       | crossings          | crossings        | `read`, `talk`    | `launch`     | `read`, `launch` |
+| An operation's fiber     | crossings       | crossings          | crossings        | `read`, `runtime` | `launch`     | no entry         |
+| The waker                | crossings       | crossings          | crossings        | `read`, `runtime` | no entry     | no entry         |
+| The look                 | crossings       | crossings          | crossings        | `read`            | `launch`     | no entry         |
+| The sweep                | crossings       | crossings          | crossings        | `talk`            | no entry     | no entry         |
+| A deploy                 | crossings       | crossings          | crossings        | `talk`            | `launch`     | `launch`         |
+| The closing of the scope | crossings       | crossings          | crossings        | `read`, `launch`  | `launch`     | no entry         |
+| Another runtime          | crossings       | crossings          | crossings        | `read`, `talk`    | `launch`     | `launch`         |
+
 ### How the machine and the runtime are tested
 
 The machine's properties ([`src/machine.test.ts`](../src/machine.test.ts)) check that what an event writes takes the
@@ -667,4 +705,5 @@ runtime. The machine's target gives `meet` the facts of a process, as a runtime 
 `fixed`, the histories that broke a promise once. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts) kills a
 process at each line of [what survives a crash](#what-survives-a-crash), by the launch's `probe`, and
 [one](../src/runtime.interruption.test.ts) interrupts a `send`, a `create` and a `deploy` at each of their yields in
-turn, and runs a second call at each yield of a first. A test waits for `settled`.
+turn, and runs each actor of [Who may act, and when](#who-may-act-and-when) at each yield of a step. A test waits for
+`settled`.

@@ -13,31 +13,14 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-29. **Each actor of the runtime, at each moment it may act, is a cell of a table that names its test.** (Fable 5.2 ·
-    high) It depends on nothing. effect-tea bounds its interleavings by a table, Who may act, and when, of its
-    `docs/invariants.md`. It has four actors and seven moments, and each cell names the test that reaches it, or says
-    "unspecified" or "no entry". The runtime has no such table, so nothing says which crossings of two fibers were
-    thought of. Its tests cross little. `src/runtime.interruption.test.ts` interrupts one caller at each of its yields,
-    the histories play their acts one after another, and `src/runtime.pool.test.ts` crosses a few calls at a server's
-    own times. The step writes the table under Fibers and locks of `design.md`. The actors are a caller, an operation's
-    fiber, the waker, the look, the sweep, a deploy, the closing of the scope, and another runtime on the database. The
-    moments are those of `inEntity` and of a wait: before the lock, in the transaction, between the commit and the thunk
-    after it, while a reading or a sender waits, during the drain, and once the scope has closed. The step merges or
-    splits either list as the code shows. A cell is held by a sweep of `crossed` in `src/runtime.interruption.test.ts`,
-    which runs a second call whole at each yield of a first on SQLite, or by a test the cell names. Where the second
-    actor needs more than one turn, as a transaction that waits for the lock, both fibers yield after each step. What a
-    sweep finds is a bug of `docs/bugs.md` with its `test.failing`, and the step is done with that bug open. effect-tea
-    also searches random orders under a scheduler of its tests, `test/scheduled.test_scheduler.ts`, which picks the
-    fiber that runs at each yield. The step brings that scheduler over only where the sweeps leave a crossing they
-    cannot reach, and says which. `design.md` is at 670 lines of 670, so the table takes the place of prose it makes
-    redundant, or the step raises the budget and says what the lines buy. Step 28 made what a step does after its commit
-    one synchronous thunk, and a deploy's check and registration another. A fiber of the runtime starts on the stack
-    that forks it, so the thunk forks last. A chain of 3,000 operations that ended at once did not grow the stack on
-    SQLite, so no fiber yields first. The step adds a row to Where it departs from effect-tea: a step is a transaction
-    under the database's lock, no thunk, and the process holds facts the machine decides from. It comes before step 27,
-    which adds acts of the waker and of an operation's fiber, so that they enter the table as they are built. It is done
-    when every cell names a test, "unspecified" or "no entry", and a test of `src/form.test.ts` checks that each test a
-    cell names exists.
+31. **A droppable run that another runtime dropped stops at the next step of the process that runs it.** (Opus 5.5
+    · high) It depends on nothing, and fixes bug 132, which a crossing of step 29 found. `meet` of `src/machine.ts`
+    asks that each stored key runs or is queued, and never that each run the process holds is still stored. The step
+    decides who disarms such a run, the machine by an output or the runtime as it reads the facts. It decides what
+    becomes of an at-most-once run held whose key another runtime gave `unknown`: it cannot be cut, and the machine
+    already drops its end. It is done when the `test.failing` of bug 132 is a `test`, when `broken` of
+    `src/runtime.interruption.test.ts` leaves out with `beside` an at-most-once run alone, and when a mutation of
+    `scripts/mutations.ts` takes the new check out.
 27. **A launch names its release, and no older release steps a row a newer one wrote.** (Opus 5.5 · high) It
     depends on nothing. `design.md` leaves it to the launcher that one version of a program runs on a database at a
     time, under What is left to you, and nothing checks it. A runtime holds no database, so a deploy that starts the
@@ -55,13 +38,19 @@ come first, since no feature is built while more than ten bugs are open.
     once the row was written. It changes the rule of What is left to you, and answers the question of
     `open-questions.md` under Running, Two versions of a program. The owner asked for it on 2026-12-20, with the
     planned stop, which is done, and before any choice on several machines. A step refused, an end an operation's
-    fiber may not record and a fire that fires again are cells of the table of step 29, each with its test. It is
-    done when a test of two runtimes of two releases on one database shows the older one refused at an entity the
-    newer one stepped, and served at one it did not, and when a fire passed over fires once its row is written
-    again.
+    fiber may not record and a fire that fires again are acts of the table Who may act, and when, of `design.md`.
+    Each has a crossing of `src/runtime.interruption.test.ts`, built on its `world`, which launches several
+    processes on one database, or a test marked for its cell, as `src/form.test.ts` checks. It is done when a test
+    of two runtimes of two releases on one database shows the older one refused at an entity the newer one stepped,
+    and served at one it did not, and when a fire passed over fires once its row is written again.
 
 ## Later
 
+- **A search of random orders of the runtime's fibers**, as the scheduler of effect-tea's tests gives,
+  `test/scheduled.test_scheduler.ts`. Step 29 did not bring it over, since a crossing or a marked test reaches each
+  cell of Who may act, and when. A crossing runs one act whole at each yield of one step. So no test divides both
+  fibers at more than one point each, and none orders three fibers. It becomes a step once a bug shows such an
+  order.
 - **Several databases.** It is not planned, and no step builds it until an application needs it. It stays possible
   while a step's transaction writes its own entity's rows alone, the second rule of the review's section Where it
   must be able to go.

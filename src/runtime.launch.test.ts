@@ -17,7 +17,7 @@ import { SqlClient, SqlError, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { first as firstToy, type Runner, type T, toy } from './machine.test_histories.ts'
 import { InvariantDefect, program, reject, timer } from './program.ts'
-import { type Handle, launch, type Point } from './runtime.ts'
+import { type Handle, launch, type Options, type Point } from './runtime.ts'
 import { first } from './runtime.test_note.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
 import { client, onEach } from './storage.test_databases.ts'
@@ -214,6 +214,7 @@ test('a sweep that fails logs a warning with its cause, and the next one runs at
   })))
 
 // Every fiber of a deployment reads or writes the database, so a closed runtime that ran any would run a statement.
+// Who may act: the closing of the scope, in a wait.
 test('the closing of the scope stops the waker, the sweep, the look and the operations', () =>
   run(Effect.gen(function*() {
     let statements = 0
@@ -253,10 +254,10 @@ test('the closing of the scope stops the waker, the sweep, the look and the oper
  * created, whose creation starts the run under `b`, which acts at most once. `close` closes the scope in a fiber, and
  * `closed.now` says whether the closing has ended.
  */
-const draining = (runner: Runner) =>
+const draining = (runner: Runner, options: Options = {}) =>
   Effect.gen(function*() {
     const scope = yield* Scope.make()
-    const runtime = yield* Effect.provideService(launch({ drain: { millis: 1_000 } }), Scope.Scope, scope)
+    const runtime = yield* Effect.provideService(launch({ ...options, drain: { millis: 1_000 } }), Scope.Scope, scope)
     const handle = yield* runtime.deploy(toy(firstToy, runner))
     yield* handle.create('e', { requestId: 'creation' })
     const closed = { now: false }
@@ -271,6 +272,7 @@ const answeredBy = (answer: Deferred.Deferred<void>): Runner => (operation) =>
     : Effect.never
 
 // Without the drain the closing interrupts the run, and the next process gives it `unknown`.
+// Who may act: a caller, in the drain.
 test('the closing of a runtime with a drain waits for the at-most-once operation under way, fires no timer and serves a call meanwhile', () =>
   run(Effect.gen(function*() {
     const answer = yield* Deferred.make<void>()
@@ -291,6 +293,7 @@ test('the closing of a runtime with a drain waits for the at-most-once operation
     expect(yield* seenBy(handle, 'e')).toEqual(['Done'])
   })))
 
+// Who may act: the closing of the scope, in the drain.
 test('a drain ends at its time, and an at-most-once operation still under way then stops as in a crash', () =>
   run(Effect.gen(function*() {
     let interrupted = 0
@@ -326,6 +329,7 @@ test('a drain waits for no operation that may run again', () =>
     expect({ closed: closed.now, interrupted }).toEqual({ closed: true, interrupted: 1 })
   })))
 
+// Who may act: an operation's fiber, in the drain.
 test('a drain waits for the at-most-once operation that a step of the drain starts', () =>
   run(Effect.gen(function*() {
     const first = yield* Deferred.make<void>()
@@ -365,6 +369,95 @@ test('a drain waits where an interrupted fiber closes the scope', () =>
     yield* quiet
     expect(interrupting.pollUnsafe()).not.toBeUndefined()
     expect(yield* seenBy(handles[0]!, 'e')).toEqual(['Done'])
+  })))
+
+// The look runs with the operations, since a reading is a call, and the sweep stops with the timers.
+// Who may act: the look, in the drain.
+test('during a drain the look ends the wait of a reading at a step of another runtime, and the sweep deletes nothing', () =>
+  run(Effect.gen(function*() {
+    const answer = yield* Deferred.make<void>()
+    const options = { look: { millis: 100 }, sweep: { millis: 100 } }
+    const { handle, closed, close } = yield* draining(answeredBy(answer), options)
+    yield* handle.send('e', { _tag: 'Refuse', nonce: 'r' }, { requestId: 'r', keep: { millis: 10 } })
+    const waiting = yield* Effect.forkChild(handle.read('e', { after: 1 }))
+    yield* close
+    yield* quiet
+    const others = yield* (yield* launch({ sweep: 'none' })).deploy(toy(firstToy, () => Effect.never))
+    yield* others.send('e', { _tag: 'Start', key: 'd', nonce: 'd' }, { requestId: 'd', keep })
+    yield* TestClock.adjust(100)
+    expect((yield* Fiber.join(waiting))?.projection.applied).toEqual(['d'])
+    expect([closed.now, yield* repliesKept]).toEqual([false, 2])
+    yield* Deferred.succeed(answer, undefined)
+    yield* quiet
+    expect(closed.now).toBe(true)
+  })))
+
+// One version of a program runs on a database at a time, which is left to the launcher. A second runtime holds no
+// run of the first, so its step reads the run under `b` as one a crash interrupted.
+// Who may act: another runtime, in the drain.
+test('a step of another runtime during a drain gives unknown to the run the drain waits for, whose end is then dropped', () =>
+  run(Effect.gen(function*() {
+    const answer = yield* Deferred.make<void>()
+    const { handle, closed, close } = yield* draining(answeredBy(answer))
+    yield* close
+    yield* quiet
+    yield* (yield* launch()).deploy(toy(firstToy, () => Effect.never))
+    yield* quiet
+    expect([closed.now, yield* seenBy(handle, 'e')]).toEqual([false, ['Unknown']])
+    yield* Deferred.succeed(answer, undefined)
+    yield* quiet
+    expect([closed.now, yield* seenBy(handle, 'e')]).toEqual([true, ['Unknown']])
+  })))
+
+// The waker of a program deployed during a drain is forked among the timers, which have stopped.
+// Who may act: a deploy, in the drain.
+test('a program deployed during a drain is served, fires no timer, and the drain waits for its at-most-once operation', () =>
+  run(Effect.gen(function*() {
+    const answer = yield* Deferred.make<void>()
+    const { runtime, closed, close } = yield* draining(() => Effect.never)
+    yield* close
+    yield* quiet
+    const second = yield* runtime.deploy({ ...toy(firstToy, answeredBy(answer)), name: 'Second' })
+    yield* second.create('f', { requestId: 'creation' })
+    yield* second.send('f', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't', keep })
+    yield* TestClock.adjust(100)
+    yield* quiet
+    expect([closed.now, yield* seenBy(second, 'f')]).toEqual([false, []])
+    yield* Deferred.succeed(answer, undefined)
+    yield* quiet
+    expect(yield* seenBy(second, 'f')).toEqual(['Done'])
+    yield* TestClock.adjust(1_000)
+    yield* quiet
+    expect(closed.now).toBe(true)
+  })))
+
+// A fiber forked once the scope has closed runs nothing, so the process holds the run as one under way, as a crash
+// after the commit leaves it.
+// Who may act: a caller, once closed.
+// Who may act: a deploy, once closed.
+// Who may act: another runtime, once closed.
+test('a call and a deploy once the scope has closed are served, and the runs they start run in the next process alone', () =>
+  run(Effect.gen(function*() {
+    const runs: Array<string> = []
+    const runner: Runner = (operation) => Effect.andThen(Effect.sync(() => runs.push(operation.key)), Effect.never)
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
+    const handle = yield* runtime.deploy(toy(firstToy, runner))
+    yield* handle.create('e', { requestId: 'creation' })
+    yield* Scope.close(scope, Exit.void)
+    expect(yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'd' }, { requestId: 'd', keep }))
+      .toEqual({ _tag: 'Accepted' })
+    const second = yield* runtime.deploy({ ...toy(firstToy, runner), name: 'Second' })
+    expect(yield* second.create('f', { requestId: 'creation' })).toEqual({ _tag: 'Created' })
+    yield* quiet
+    expect(runs).toEqual(['b'])
+    // The next process starts the droppable run that never ran, and gives `unknown` to the at-most-once ones.
+    const next = yield* launch()
+    yield* next.deploy(toy(firstToy, runner))
+    const after = yield* next.deploy({ ...toy(firstToy, runner), name: 'Second' })
+    yield* quiet
+    expect(runs).toEqual(['b', 'd'])
+    expect(yield* seenBy(after, 'f')).toEqual(['Unknown'])
   })))
 
 test('a drain that is no non-negative integer of milliseconds is the launcher’s defect', () =>

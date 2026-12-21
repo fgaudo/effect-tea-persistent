@@ -94,6 +94,29 @@ test('a hold the suspended inventory has no reply to is answered once an operato
     yield* die
   })), 60_000)
 
+// The sweep deletes what was kept for work that has ended. The hold has not ended: it waits for its retry.
+// Who may act: the sweep, in a wait.
+test('a sweep while a hold waits for its suspended inventory deletes nothing of the hold, which a resumption answers', () =>
+  run(Effect.gen(function*() {
+    const broken = { now: true }
+    yield* gigBefore
+    const { deploy, die } = yield* launched({ ...hour, sweep: { millis: 10 } })
+    const inventories = yield* deploy(breakable(broken))
+    const bookings = yield* deploy(booking)
+    yield* bookings.create('b1', b1)
+    yield* quiet
+    expect(yield* statusOf(bookings.read('b1'))).toBe('Holding')
+    yield* TestClock.adjust(30)
+    yield* quiet
+    broken.now = false
+    expect(yield* inventories.resume('gig')).toEqual({ _tag: 'Resumed' })
+    yield* quiet
+    expect(yield* statusOf(bookings.read('b1'))).toBe('Held')
+    expect(yield* availableIn(inventories.read('gig'))).toBe(7)
+    yield* die
+  })), 60_000)
+
+// Who may act: a caller, in a wait.
 test('a resumption between the answer Suspended and the wait of the hold ends the wait', () =>
   run(Effect.gen(function*() {
     const broken = { now: true }
@@ -153,12 +176,14 @@ const resumedElsewhere = (millis: number, options?: Options) =>
     yield* first.die
   }))
 
+// Who may act: another runtime, in a wait.
 test('a hold whose inventory another process resumes sends again at the retry, and is answered', () =>
   resumedElsewhere(100, { retry: { millis: 100 } }))
 
 test('a hold whose inventory another process resumes sends again at the retry of 50 ms by default', () =>
   resumedElsewhere(50))
 
+// Who may act: a deploy, in a wait.
 test('a hold whose inventory is not deployed yet is answered once the inventory is deployed', () =>
   run(Effect.gen(function*() {
     const before = yield* launched()

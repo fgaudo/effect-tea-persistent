@@ -930,3 +930,91 @@ test('no statement of src deletes or truncates a row of the outbox', () => {
   expect(modules).toContain('storage/entities.ts')
   expect(each(outboxDeleted)).toEqual([])
 })
+
+/**
+ * The table Who may act, and when, of `docs/design.md`, read against the tests. A cell says "no entry", or names
+ * the files of the tests that reach it. A test says which cell it reaches in a line comment above it, as
+ * `// Who may act: the waker, in a wait.`, where `at a step` stands for the first three moments. The check gives
+ * each cell with no test marked for it in a file it names, and each mark that no cell names. A mark stands above a
+ * test that runs, or above a loop whose first line declares one, and not above one skipped or expected to fail.
+ */
+const cellsAmiss = (design: string, tests: Readonly<Record<string, string>>): ReadonlyArray<string> => {
+  const section = (design.split('\n### Who may act, and when\n')[1] ?? '').split(/\n##+ /u)[0] ?? ''
+  const rows = section.split('\n').filter((line) => line.startsWith('|'))
+    .map((line) => line.split('|').slice(1, -1).map((cell) => cell.trim()))
+  const [header = [], , ...actors] = rows
+  const momentOf = (at: number) => at <= 3 ? 'at a step' : (header[at] ?? '').toLowerCase()
+  const actorOf = (row: ReadonlyArray<string>) => (row[0] ?? '').replace(/^./, (letter) => letter.toLowerCase())
+  const fileOf = (name: string) =>
+    name === 'crossings'
+      ? 'runtime.interruption.test.ts'
+      : name === '`runtime`'
+      ? 'runtime.test.ts'
+      : `runtime.${name.slice(1, -1)}.test.ts`
+  const amiss: Array<string> = actors.length === 0 ? ['the table has no row'] : []
+  const named = new Set<string>()
+  for (const row of actors) {
+    if (row.length !== header.length) amiss.push(`${actorOf(row)}: ${row.length - 1} cells for ${header.length - 1} moments`)
+    for (const [at, cell] of row.entries()) {
+      if (at === 0 || cell === 'no entry') continue
+      if (cell === '') amiss.push(`${actorOf(row)}, ${momentOf(at)}: the cell is empty`)
+      for (const name of cell === '' ? [] : cell.split(', ')) {
+        const mark = `// Who may act: ${actorOf(row)}, ${momentOf(at)}.`
+        named.add(`${fileOf(name)}: ${mark}`)
+        if (!(tests[fileOf(name)] ?? '').split('\n').some((line) => line.trim() === mark)) {
+          amiss.push(`${actorOf(row)}, ${momentOf(at)}: no test of ${fileOf(name)} is marked for it`)
+        }
+      }
+    }
+  }
+  for (const [file, text] of Object.entries(tests)) {
+    const lines = text.split('\n')
+    for (const [at, line] of lines.entries()) {
+      if (!line.trim().startsWith('// Who may act: ')) continue
+      if (!named.has(`${file}: ${line.trim()}`)) amiss.push(`${file}:${at + 1}: no cell names the file for this mark`)
+      const below = lines.slice(at + 1).filter((after) => !after.trim().startsWith('//'))
+      const declared = /^\s*for \(const /u.test(below[0] ?? '') ? below[1] ?? '' : below[0] ?? ''
+      if (!/^\s*(test|onServer)\(/u.test(declared)) amiss.push(`${file}:${at + 1}: the mark stands above no test`)
+    }
+  }
+  return [...new Set(amiss)]
+}
+
+describe('the table of who may act, and when', () => {
+  const design = readFileSync(join(import.meta.dir, '../docs/design.md'), 'utf8')
+  const tests = Object.fromEntries(
+    readdirSync(import.meta.dir).filter((file) => file.endsWith('.test.ts'))
+      .map((file) => [file, readFileSync(join(import.meta.dir, file), 'utf8')]),
+  )
+
+  test('every cell names files of tests that hold a test marked for it, or says no entry, and every mark has its cell', () => {
+    expect(cellsAmiss(design, tests)).toEqual([])
+    // The test that the crossings rest on, which the table's legend names.
+    const reaches = 'a crossing reaches a step before its lock, in its transaction, and after its commit before the process acts'
+    expect(design.replace(/\s+/g, ' ')).toContain(`"${reaches}"`)
+    expect(tests['runtime.interruption.test.ts']).toContain(`test('${reaches}'`)
+  })
+
+  test('a cell with no test marked, an empty cell, a mark with no cell and a mark above no test are found', () => {
+    const table = (cell: string) =>
+      `\n### Who may act, and when\n\n|  | Before the lock | In the transaction | After the commit | In a wait |\n` +
+      `| - | - | - | - | - |\n| The waker | crossings | crossings | crossings | ${cell} |\n\n## After\n\n| a | b |\n`
+    const crossing = `// Who may act: the waker, at a step.\nfor (const name of names) {\n  test(name, () => {})\n}\n`
+    const waiting = `// Who may act: the waker, in a wait.\n// It waits.\ntest('b', () => {})\n`
+    const marked = { 'runtime.interruption.test.ts': crossing, 'runtime.read.test.ts': waiting }
+    expect(cellsAmiss(table('`read`'), marked)).toEqual([])
+    expect(cellsAmiss(table('no entry'), { 'runtime.interruption.test.ts': crossing })).toEqual([])
+    expect(cellsAmiss(table('`read`'), { 'runtime.interruption.test.ts': crossing }))
+      .toEqual(['the waker, in a wait: no test of runtime.read.test.ts is marked for it'])
+    expect(cellsAmiss(table(''), { 'runtime.interruption.test.ts': crossing }))
+      .toEqual(['the waker, in a wait: the cell is empty'])
+    expect(cellsAmiss(table('no entry'), marked))
+      .toEqual(['runtime.read.test.ts:1: no cell names the file for this mark'])
+    for (const below of ['const c = 1', "test.failing('b', () => {})", "test.skip('b', () => {})", 'for (const c of d) {\n  e(c)']) {
+      expect(cellsAmiss(table('`read`'), { ...marked, 'runtime.read.test.ts': `${waiting.split('\n')[0]}\n${below}\n` }))
+        .toEqual(['runtime.read.test.ts:1: the mark stands above no test'])
+    }
+    expect(cellsAmiss('no table', {})).toEqual(['the table has no row'])
+  })
+})
+

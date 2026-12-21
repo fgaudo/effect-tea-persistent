@@ -19,6 +19,10 @@ so.
   holds its work under `<child>.<key>`, and runs its operations under `<child>.<tag>`.
 - **Crash.** The process dies at a point of the crash table. A transaction that fails rolls back, and stores
   nothing of its event.
+- **Crossing.** A test that runs an actor's act at each yield of a step in turn: a second call, the end of an
+  operation, a fire, a look, a sweep, a deploy, the closing of the scope, a step of another runtime, or the
+  interruption of the step's own caller. The table Who may act, and when, of
+  [`design.md`](design.md#who-may-act-and-when) names the actors and the moments.
 - **Defect.** What the program does that it should not: a function or a schema of its that throws, or a rule of the
   design it breaks. A defect on an inbound message fails its request alone, and is given to whoever sent the
   message. A defect in the entity's own work suspends the entity. A bug of the runtime's rolls back its transaction
