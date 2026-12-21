@@ -616,8 +616,8 @@ that moves the time by days while a reading waits launches with a `look` as long
 `launch({ look: { millis: 86_400_000 } })`, or the clock steps through a look for each second.
 
 The work a step starts runs on its own, after `create` or `send` has answered. A test waits for it with
-`runtime.settled`, which ends once no operation runs in the process and no stored timer is due, save the timers of
-an entity whose fire died, which the runtime logs:
+`runtime.settled`, which ends once no operation runs in the process, no step a commit given as failed left is owed,
+and no stored timer is due, save the timers of an entity whose fire died, which the runtime logs:
 
 ```ts
 const first = yield* rent(rides)(request)

@@ -548,8 +548,9 @@ is the launcher's defect. A query finds and orders the same rows on both, for va
 - **Failures.** A transaction that fails in the database, as a deadlock, is tried again after the launch's `retry`, by
   whoever owns it: a sender, an operation's fiber, the waker, a deploy. Each is logged as a warning. A commit given as
   failed may have committed, and its event tried again is ignored. A caller's call is not tried again, and fails. The
-  process acts on nothing of a commit given as failed, so the waker owes its entity a step of no event, which acts on
-  what the commit stored. A rehearsal owes none.
+  process acts on nothing of a commit given as failed, so the waker, which already steps entities by itself, owes the
+  entity a step with no event of its own, which acts on what the commit stored. A rehearsal has no waker, and its next
+  step takes the step owed. A process whose timers have stopped leaves its steps owed to the next one, as a crash does.
 - **Integers** come from a driver as a number or a bigint, and are read as numbers up to 2^53.
 - **Texts.** An id, a request id, a name, a key's name, the name an operation sends under and a string an index holds
   have no U+0000, which PostgreSQL holds in no text, and no lone surrogate, which no database gives back. The JSON of
@@ -659,11 +660,12 @@ leaves nothing. The look waits on a latch that the first reading opens and the l
 past its step, so a wait costs one read.
 
 The waker takes the steps owed before it reads what is due. One that fails is owed again after `retry`, and one that
-dies is passed over, as a fire is. A step owed ends the debt only if no commit of its entity was lost since its lock, so
-`settled` waits for it. The waker sleeps by `Effect.sleep`, then reads the clock and the due timers again, so a clock
-set back fires nothing early. Every timer armed while it reads wakes it again, since on a pool another entity's step may
-commit after its snapshot. The keys' table refuses a time that is no integer of milliseconds within 2^53, so a row
-written by hand cannot stop the waker. Effect sets a sleep past 2^31 − 1 milliseconds as several timers of the host.
+dies is passed over, as a fire is. A step owed is done once it commits and no commit of its entity was lost after its
+lock, so `settled` waits for it. Only a new step owed wakes the waker, so one whose own commit is lost waits for
+`retry`. The waker sleeps by `Effect.sleep`, then reads the clock and the due timers again, so a clock set back fires
+nothing early. Every timer armed while it reads wakes it again, since on a pool another entity's step may commit after
+its snapshot. The keys' table refuses a time that is no integer of milliseconds within 2^53, so a row written by hand
+cannot stop the waker. Effect sets a sleep past 2^31 − 1 milliseconds as several timers of the host.
 
 ### Who may act, and when
 

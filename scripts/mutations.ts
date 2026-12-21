@@ -817,7 +817,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     killedBy: [
       ['src/runtime.test.ts', 'a droppable operation a step drops is interrupted'],
       ['src/runtime.test.ts', 'a droppable operation another runtime dropped is interrupted at the next step of the process that runs it'],
-      ['src/runtime.test.ts', 'a droppable operation dropped by a step that committed and did not act is interrupted at the next step'],
+      ['src/runtime.test.ts', 'a droppable operation dropped by a step whose commit was given as failed stops with no other step'],
       ['src/runtime.histories.test.ts', 'a history on the runtime over SQLite keeps the promises of the design'],
       ['src/runtime.interruption.test.ts', 'another runtime at each yield of a step: a message'],
     ],
@@ -1116,7 +1116,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a commit given as failed owes its entity no step',
     file: runtime,
-    from: '      if (reached && p.driver === undefined) {',
+    from: '      if (reached) {',
     to: '      if (false) {',
     killedBy: [
       ['src/runtime.test.ts', 'a droppable operation dropped by a step whose commit was given as failed stops with no other step'],
@@ -1125,12 +1125,32 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
+    name: 'a transaction that fails before its commit is owed a step',
+    file: runtime,
+    from: '      if (reached) {',
+    to: '      if (true) {',
+    killedBy: [
+      ['src/runtime.test.ts', 'a resumption that fails in the database leaves the death it stepped to the next transaction'],
+      ['src/runtime.talk.test.ts', 'a timer whose fire fails in the database fires at the retry'],
+    ],
+  },
+  {
     name: 'a commit given as failed leaves the waker asleep',
     file: runtime,
-    from: '        d.lost.set(id, true)\n        Queue.offerUnsafe(d.poke, undefined)\n',
-    to: '        d.lost.set(id, true)\n',
+    from: '        if (!d.lost.has(id)) Queue.offerUnsafe(d.poke, undefined)\n',
+    to: '',
     killedBy: [
       ['src/runtime.test.ts', 'a droppable operation dropped by a step whose commit was given as failed stops with no other step'],
+    ],
+  },
+  {
+    name: 'a debt owed already wakes the waker at once',
+    file: runtime,
+    from: 'if (!d.lost.has(id)) Queue.offerUnsafe(d.poke, undefined)',
+    to: 'Queue.offerUnsafe(d.poke, undefined)',
+    killedBy: [
+      ['src/runtime.test.ts', 'a step owed whose own commit is given as failed is taken again at the retry, not at once'],
+      ['src/runtime.test.ts', 'a commit given as failed while the step owed to its entity commits is owed a step again, at the retry'],
     ],
   },
   {
@@ -1154,8 +1174,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an owed step that dies stays owed',
     file: runtime,
-    from: '      d.lost.delete(id)\n      const logged',
-    to: '      const logged',
+    from: '      d.lost.delete(id)\n',
+    to: '',
     killedBy: [
       ['src/runtime.test.ts', 'a step owed after a commit given as failed that dies is passed over, and settled ends'],
     ],
@@ -1166,7 +1186,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: 'd.lost.get(id) === false && d.lost.delete(id)',
     to: 'd.lost.delete(id)',
     killedBy: [
-      ['src/runtime.test.ts', 'a commit given as failed while the step owed to its entity commits is owed a step again'],
+      ['src/runtime.test.ts', 'a commit given as failed while the step owed to its entity commits is owed a step again, at the retry'],
     ],
   },
   {

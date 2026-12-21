@@ -403,8 +403,7 @@ const inEntity = <T extends Types, A>(
     const dropped: Array<Held> = []
     let woken = false
     let published = false
-    // Whether the transaction reached its commit: a failure after that is a commit given as failed.
-    let reached = false
+    let reached = false // A failure once the transaction reached its commit is a commit given as failed.
     const stepped = Effect.gen(function*() {
       yield* d.storage.lock(id)
       const now = yield* DateTime.now
@@ -482,10 +481,10 @@ const inEntity = <T extends Types, A>(
         else runs.set(under(was.key, was.incarnation), was)
       }
       // A commit given as failed may have committed, and its caller may never step the entity again, so the waker
-      // owes the entity a step. A driven process steps only as its rehearsal drives it.
-      if (reached && p.driver === undefined) {
+      // owes the entity a step. A step owed already waits for `retry`, as one whose own commit failed does.
+      if (reached) {
+        if (!d.lost.has(id)) Queue.offerUnsafe(d.poke, undefined)
         d.lost.set(id, true)
-        Queue.offerUnsafe(d.poke, undefined)
       }
       tell(p, 'changed') // A run left with no fiber to end, so whoever waits for the runs looks again.
     })
@@ -887,9 +886,8 @@ const dueOf = <T extends Types>(d: Deployment<T>, now: number) =>
   })
 
 /**
- * A transaction of the waker on the entity `id`. One that fails in the database does nothing, and the waker reads its
- * work again at a later round. One that dies otherwise, on what the program reads of a row, is logged once with `what`
- * it was, and the waker passes the entity over in this process.
+ * A transaction of the waker on the entity `id`. One that fails in the database is read again at a later round. One
+ * that dies otherwise, on a row no migration reads, is logged once, and the entity is passed over in this process.
  */
 const guarded = <T extends Types, A>(
   d: Deployment<T>,
@@ -899,21 +897,18 @@ const guarded = <T extends Types, A>(
 ): Effect.Effect<A | undefined> =>
   effect.pipe(
     Effect.catchCauseIf(failedInDatabase, (cause) => Effect.as(retried(cause), undefined)),
-    // No test holds the guard of an interruption: the transaction's region is uninterruptible, and the closing waits
-    // for it.
+    // No test holds the guard of an interruption: the region is uninterruptible, and the closing waits for it.
     Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause), (cause) => {
       d.passed.add(id)
       d.lost.delete(id)
-      const logged = Effect.logError(`${what} of ${d.program.name} '${id}' died; it waits for a deploy`, cause)
-      return Effect.as(logged, undefined)
+      return Effect.as(Effect.logError(`${what} of ${d.program.name} '${id}' died; it waits for a deploy`, cause), undefined)
     }),
   )
 
 /**
  * Fires the stored timers of a program's entities: the one fiber of a deployment that waits on time. It reads the
  * entities with a timer due, fires each timer in a transaction of its entity, and sleeps until the earliest time
- * stored, or until a step arms a timer before that time. It first steps once more each entity whose commit was given
- * as failed.
+ * stored, or until a step arms a timer before that time. It first takes the steps owed after a commit lost.
  */
 const waking = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<never> =>
   Effect.forever(Effect.gen(function*() {

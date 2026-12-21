@@ -127,8 +127,8 @@ so.
 - **Sender.** Who sent an inbound message, as the program's schema types it, read in `update` as `meta.from`. A
   caller's sender is the identity the boundary authenticated, given with each call. Nothing stores it, and it is no
   part of a request.
-- **Settled.** The runtime's wait until no operation runs in the process and no stored timer is due, save one the
-  waker passed over because its fire died, which the tests use.
+- **Settled.** The runtime's wait until no operation runs in the process, the waker owes no step, and no stored timer
+  is due, save one the waker passed over because its fire died, which the tests use.
 - **Spike.** A test in [`spikes/`](../spikes) that shows what a dependency does at the pinned version.
 - **State.** The one truth of an entity, an object, stored after each step. Everything durable is derived from it.
 - **Step.** `update` applied to one message: the next state, checked, and stored in one transaction that locks the
@@ -153,7 +153,8 @@ so.
   and is read by migrating its JSON to the program's.
 - **Waker.** The fiber of a deployment that reads the entities with a timer due, fires each timer in a transaction
   of its entity, and sleeps until the earliest time stored, or until a step arms an earlier one. A due timer whose
-  fire failed is read again after `retry`.
+  fire failed is read again after `retry`. The waker first takes the steps it owes, each to an entity whose commit was
+  given as failed.
 - **Work.** What the state holds under its keys, operations and timers, computed by `work(state)` and compared with
   the previous state's after each step: a new key starts its work, a missing one ends it.
 - **World, member.** In a rehearsal: entities on one process together, with one time and one database for all of
