@@ -784,8 +784,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an interruption divides the commit from the start of its work',
     file: runtime,
-    from: 'return Effect.uninterruptible(\n      Effect.flatMap(\n        transaction(',
-    to: 'return (\n      Effect.flatMap(\n        transaction(',
+    from: 'return Effect.uninterruptible(\n      Effect.map(committed',
+    to: 'return (\n      Effect.map(committed',
     killedBy: [
       ['src/runtime.interruption.test.ts', 'a send whose caller gives up anywhere applies its message once, by the end of its retry'],
       ['src/runtime.interruption.test.ts', 'a deploy whose caller gives up anywhere leaves the program deployed whole, or not at all'],

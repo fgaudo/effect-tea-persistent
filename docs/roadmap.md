@@ -13,6 +13,14 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
+35. **A step whose commit was given as failed is followed by a step of its entity.** (Opus 5.5 · high) It depends on
+    nothing, and fixes bug 133. A caller's own transaction is not tried again, so after a commit given as failed the
+    process may never step the entity again, and keeps a droppable run that step dropped. An operation's fiber and the
+    waker already try their transaction again by `persisting` of `src/runtime.ts`. The step chooses how the process
+    steps the entity once more after the retry, as an empty transaction forked by the deployment, and says it under
+    Failures of `design.md`. A probe that dies at `AfterCommit` is such a commit since the review of step 31. It is
+    done when the `test.failing` of bug 133 is a test, and when a mutation of `scripts/mutations.ts` takes the new
+    step out.
 32. **Each promise of `design.md` was chosen, follows from a choice, or is confirmed.** (Fable 5.2 · high) It
     depends on nothing. The owner asked for it on 2026-12-21: the rule that several runtimes share a database was
     written by an agent on 2026-11-21 from what the runtime did, and no one had chosen it. `644cc96` wrote the
@@ -87,10 +95,6 @@ come first, since no feature is built while more than ten bugs are open.
   drain and a sender's retry do by hand. It was weighed on 2026-12-21 and left: what a process changes is one
   synchronous step already, the gap that bug 132 came from lies between a commit of the database and the memory,
   which no transaction of memory spans, and no bug is open in the waits. It becomes a step once a wake is lost.
-- **A droppable run dropped by a step whose commit was given as failed.** Since step 31 the run stops at the
-  entity's next step in the process. A sender retries, and a fiber or the waker tries its transaction again, so a
-  step comes. A caller that gives up leaves the run under way until its end, and `settled` waits for it. It becomes
-  a step once a run is seen held so.
 - **A search of random orders of the runtime's fibers**, as the scheduler of effect-tea's tests gives,
   `test/scheduled.test_scheduler.ts`. Step 29 did not bring it over, since a crossing or a marked test reaches each
   cell of Who may act, and when. A crossing runs one act whole at each yield of one step. So no test divides both

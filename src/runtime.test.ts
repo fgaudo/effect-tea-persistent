@@ -1486,6 +1486,35 @@ test('a droppable operation dropped by a step that committed and did not act is 
     yield* Scope.close(scope, Exit.void)
   })))
 
+// Bug 133. The step that drops the run commits, and its commit is given as failed. The caller does not send again,
+// and nothing else steps the entity, so the run goes on.
+test.failing('a droppable operation dropped by a step whose commit was given as failed stops with no other step', () =>
+  run(Effect.gen(function*() {
+    let interrupted = 0
+    const armed = { now: false }
+    const probe = (point: Point) =>
+      Effect.suspend(() => {
+        if (point !== 'AfterCommit' || !armed.now) return Effect.void
+        armed.now = false
+        return Effect.die('the commit was given as failed')
+      })
+    const runner: Runner = (run) =>
+      run.key === 'd' ? Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++)) : Effect.never
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch({ probe }), Scope.Scope, scope)
+    const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner)), Scope.Scope, scope)
+    const keep = 'forever' as const
+    yield* handle.create('e', { requestId: 'creation' })
+    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start', keep })
+    yield* quiet
+    armed.now = true
+    yield* Effect.exit(handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop', keep }))
+    yield* quiet
+    expect((yield* handle.read('e'))?.projection.want).not.toContain('d')
+    expect(interrupted).toBe(1)
+    yield* Scope.close(scope, Exit.void)
+  })))
+
 /** Two timers, one due at 10 milliseconds and one an hour later, each of which records its ring. */
 const chime = program({
   state: Schema.Struct({ rang: Schema.Array(Schema.String) }),

@@ -95,8 +95,9 @@ export type Keep = Readonly<{ millis: number }> | 'forever'
 
 /**
  * A point of an event's transaction where a test stops the process, to see what a crash there leaves. `Recorded` is
- * inside the transaction, after an event queued a message and before the message is handled. `BeforeCommit` is at
- * the transaction's end, and `AfterCommit` is after the commit and before the process starts the work it stored.
+ * inside the transaction, after an event queued a message and before the message is handled. `BeforeCommit` is at the
+ * transaction's end, and `AfterCommit` after the commit and before the process acts on it, where a death is a commit
+ * given as failed.
  */
 export type Point = 'Recorded' | 'BeforeCommit' | 'AfterCommit'
 
@@ -501,13 +502,11 @@ const inEntity = <T extends Types, A>(
         else p.driver.started(entity, output)
       }
     }
+    const committed = Effect.tap(transaction(p.sql, stepped), p.probe('AfterCommit', entity))
     // The commit and what follows it are one region no interruption divides, so that a caller that gives up after
     // the commit still leaves the stored operations running.
     return Effect.uninterruptible(
-      Effect.flatMap(
-        transaction(p.sql, stepped).pipe(Effect.onError(() => unclaim), Effect.orDie),
-        (result) => Effect.andThen(p.probe('AfterCommit', entity), Effect.sync(() => (acted(), result))),
-      ),
+      Effect.map(committed.pipe(Effect.onError(() => unclaim), Effect.orDie), (result) => (acted(), result)),
     )
   })
 
