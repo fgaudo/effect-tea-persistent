@@ -23,7 +23,8 @@ The example makes three choices, each the smallest that works:
 
 A reply never says what the hold became. So after each reply the screen reads the projection again, and works out
 nothing by itself. A confirmation with no reply yet is sent again under the same request id, for half a minute, and
-the boundary keeps each reply for a minute.
+the boundary keeps each reply for a minute. A request the boundary's database failed for now is answered `503`, and is
+sent again alike.
 
 A reading that waits is a request the server holds open, with no time limit. The server interrupts the request of a
 connection that closed, which ends the wait of a page that was left. A request cut on its way, as by a proxy that

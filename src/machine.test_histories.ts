@@ -308,13 +308,13 @@ export type Answer =
  */
 export interface Target {
   /** Sends a caller's message under `requestId`, and gives its answer. */
-  readonly send: (requestId: string, message: Inbound) => Effect.Effect<Answer>
+  readonly send: (requestId: string, message: Inbound) => Effect.Effect<Answer, unknown>
   /**
    * Sends a caller's message whose step commits and is given to the process as failed, so the process acts on
    * nothing of it, and then steps the entity once more by itself. A target that cannot fail a commit sends it as
    * `send` does.
    */
-  readonly lose: (requestId: string, message: Inbound) => Effect.Effect<void>
+  readonly lose: (requestId: string, message: Inbound) => Effect.Effect<void, unknown>
   /** The runs of operations under way, which a history completes or kills. */
   readonly running: Effect.Effect<ReadonlyArray<Operation>>
   /** Every run of an operation the target started, in order, and a run started again once more. */
@@ -326,11 +326,11 @@ export interface Target {
   /** Time passes by `millis`, and each timer due fires at its time. */
   readonly advance: (millis: number) => Effect.Effect<void>
   /** The process dies, and the entity is activated again, by `version` when one is given. */
-  readonly restart: (version: Version | null) => Effect.Effect<void>
+  readonly restart: (version: Version | null) => Effect.Effect<void, unknown>
   /** An operator resumes the entity, after a deploy of `version` when one is given. */
-  readonly resume: (version: Version | null) => Effect.Effect<void>
+  readonly resume: (version: Version | null) => Effect.Effect<void, unknown>
   /** The projection, which is the state whole. */
-  readonly read: Effect.Effect<State>
+  readonly read: Effect.Effect<State, unknown>
   /** Whether the entity is suspended, as an operator reads it. */
   readonly suspended: Effect.Effect<boolean>
 }
@@ -350,7 +350,7 @@ export type Played = Readonly<{
   version: Version
 }>
 
-export const play = (acts: ReadonlyArray<Act>, target: Target): Effect.Effect<Played> =>
+export const play = (acts: ReadonlyArray<Act>, target: Target): Effect.Effect<Played, unknown> =>
   Effect.gen(function*() {
     const sent: Array<Readonly<{ requestId: string; message: Inbound; answer: Answer }>> = []
     const failed: Array<Played['failed'][number]> = []

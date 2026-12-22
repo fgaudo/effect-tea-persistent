@@ -30,7 +30,7 @@ import { InvariantDefect, isTimer } from './program.ts'
 import { EntitySuspended, type Pending, watched } from './rehearse.ts'
 
 /** `effect`, or `suspended` where it fails with the suspension of an entity. */
-const unless = <A, B>(effect: Effect.Effect<A>, suspended: B): Effect.Effect<A | B> =>
+const unless = <A, E, B>(effect: Effect.Effect<A, E>, suspended: B): Effect.Effect<A | B, E> =>
   Effect.catchDefect(effect, (defect) =>
     defect instanceof EntitySuspended ? Effect.succeed(suspended) : Effect.die(defect))
 

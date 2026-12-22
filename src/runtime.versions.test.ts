@@ -41,7 +41,7 @@ const run = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>)
     ))
 
 /** The message of the defect `effect` dies with, or 'no defect'. */
-const defect = (effect: Effect.Effect<unknown>) =>
+const defect = (effect: Effect.Effect<unknown, unknown>) =>
   Effect.map(Effect.exit(effect), (exit) =>
     Exit.isFailure(exit) ? String((Cause.squash(exit.cause) as { message?: string }).message) : 'no defect')
 

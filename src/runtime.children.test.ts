@@ -39,7 +39,7 @@ const run = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>)
     ))
 
 /** The reason of the defect `exit` failed with. */
-const reasonOf = (exit: Exit.Exit<unknown>) => {
+const reasonOf = (exit: Exit.Exit<unknown, unknown>) => {
   const died = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
   return died instanceof InvariantDefect ? died.reason : String(died)
 }

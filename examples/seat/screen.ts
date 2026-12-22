@@ -74,7 +74,8 @@ export const update: Update<State, Message, Command> = (message) => (state) => {
 const pause = '1 second'
 
 /** A request the network lost, or one the server failed for now, which the same request sent again may pass. */
-const lost = HttpClientError.isHttpClientError
+const lost = (error: unknown) =>
+  HttpClientError.isHttpClientError(error) || Predicate.isTagged(error, 'ServiceUnavailable')
 
 /** A confirmation with no reply yet: a lost one, or one to a hold that is suspended. */
 const unanswered = (error: unknown) => lost(error) || Predicate.isTagged(error, 'Suspended')

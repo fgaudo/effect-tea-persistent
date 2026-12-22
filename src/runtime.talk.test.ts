@@ -41,7 +41,7 @@ const launched = (options?: Probed) =>
   })
 
 /** Runs `body` on a new database of each dialect, and gives what it gave on each. */
-const run = async <A>(body: Effect.Effect<A, never, SqlClient.SqlClient>): Promise<Array<A>> => {
+const run = async <A>(body: Effect.Effect<A, unknown, SqlClient.SqlClient>): Promise<Array<A>> => {
   const results: Array<A> = []
   await onEach(dialects, async (dialect) => {
     results.push(
@@ -70,9 +70,9 @@ const gigBefore = Effect.gen(function*() {
   yield* before.die
 })
 
-const statusOf = (read: Effect.Effect<{ projection: { status: string } } | null>) =>
+const statusOf = (read: Effect.Effect<{ projection: { status: string } } | null, unknown>) =>
   Effect.map(read, (found) => found?.projection.status)
-const availableIn = (read: Effect.Effect<{ projection: { available: number } } | null>) =>
+const availableIn = (read: Effect.Effect<{ projection: { available: number } } | null, unknown>) =>
   Effect.map(read, (found) => found?.projection.available)
 
 test('a hold the suspended inventory has no reply to is answered once an operator resumes the inventory', () =>
@@ -123,7 +123,7 @@ test('a resumption between the answer Suspended and the wait of the hold ends th
     yield* gigBefore
     // Once armed, the probe resumes the inventory right after the transaction that suspended it commits, and before
     // the hold is given `Suspended`.
-    let resumeNext: Effect.Effect<unknown> | null = null
+    let resumeNext: Effect.Effect<unknown, unknown> | null = null
     const { deploy, die } = yield* launched({
       ...hour,
       probe: (point, entity) =>
@@ -132,7 +132,7 @@ test('a resumption between the answer Suspended and the wait of the hold ends th
           if (point !== 'AfterCommit' || entity.name !== 'Inventory' || resumption === null) return Effect.void
           resumeNext = null
           broken.now = false
-          return Effect.asVoid(resumption)
+          return Effect.asVoid(Effect.orDie(resumption))
         }),
     })
     const inventories = yield* deploy(breakable(broken))

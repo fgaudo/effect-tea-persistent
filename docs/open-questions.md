@@ -37,7 +37,7 @@ roadmap that waits for it. No question waits today.
   run on the same file. `query`, `inspect`, `suspended` and the readings of `check` run in `snapshot` of
   `src/storage/held.ts`, a transaction. A transaction of a writable `SqliteClient` takes the write lock for its
   length, though it only reads, as the client's JSDoc says. So a reading that waits past the busy timeout of 5 s for
-  the other runtime's transaction dies with `SQLITE_BUSY`, as a defect.
+  the other runtime's transaction fails with `SQLITE_BUSY`, which a call of a handle gives as `Unavailable`.
   - A test of two runtimes on one file, one of which holds a step at its commit by `probe` while the other reads a
     page, would decide it.
 - **Two runtimes of one process on one file of SQLite.** Each `launch` runs `createTables`, which begins with

@@ -45,7 +45,7 @@ const overHttp = (
     runtime: Runtime,
     reads: ReadonlyArray<'now' | number>,
     left: Readonly<{ count: number }>,
-  ) => Effect.Effect<void, never, Client | HttpClient.HttpClient>,
+  ) => Effect.Effect<void, unknown, Client | HttpClient.HttpClient>,
 ) =>
   Effect.runPromise(
     Effect.scoped(Effect.gen(function*() {

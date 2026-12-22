@@ -29,8 +29,9 @@ behind each rule.
 ## A defect on a caller's message fails its request
 
 A defect is what the program does: what one of its functions or schemas throws, or a rule of the design it breaks,
-such as an email dropped while it is sent. What the runtime itself throws, such as a write that fails, is no defect.
-Its event rolls back, and its caller is given what was thrown.
+such as an email dropped while it is sent. A write that fails in the database is no defect of the program. Its event
+rolls back, and the caller's call fails with `Unavailable` where the failure passes, as
+[The boundary](README.md#the-boundary) says.
 
 **A defect on a caller's message fails that request alone.** The first page warns that a ride whose end drops its
 email is a defect. That defect is on the customer's end, a caller's message. Nothing of the message is stored, and
@@ -225,7 +226,7 @@ Each answer says what the operator's own call did, even when two operators act o
 | --- | --- |
 | `Resumed` | The entity was activated again, and its message is handled next. |
 | `StillSuspended` | The program deployed dies on the stored state too, with the new `cause`. |
-| `NotSuspended` | The entity is not suspended. |
+| `NotSuspended` | The entity is not suspended, or a `resume` before this one failed with `Unavailable` and had resumed it. |
 | `NotFound` | There is no such entity. |
 
 ## Stopping a process for a deploy

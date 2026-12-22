@@ -15,7 +15,7 @@ import { HttpApiTest } from 'effect/http-api'
 import * as Layer from 'effect/Layer'
 import * as Opt from 'effect/Option'
 import { TestClock } from 'effect/testing'
-import type { TypesOf } from '@fgaudo/effect-tea-persistent'
+import { type TypesOf, Unavailable } from '@fgaudo/effect-tea-persistent'
 import { type Member, rehearse } from '@fgaudo/effect-tea-persistent/testing'
 import { api, keep } from './api.ts'
 import { boundary, Holds } from './boundary.ts'
@@ -165,6 +165,32 @@ test('a confirmation with no reply yet is sent again under the same request id, 
         yield* Fiber.join(sending)
         expect(requests).toEqual(['screen-1/0', 'screen-1/0', 'screen-1/0'])
         expect((yield* shown.model)._tag).toBe('Reading')
+      }),
+    ).pipe(Effect.provide(TestClock.layer())),
+  )
+})
+
+test('a confirmation the database failed for now is sent again under the same request id', () => {
+  const requests: Array<string> = []
+  const holds = suspendedFor(0, [])
+  const failedTwice = Holds.of({
+    ...holds,
+    send: (id, message, request) =>
+      Effect.suspend(() => {
+        requests.push(request.requestId)
+        return requests.length > 2 ? holds.send(id, message, request) : Effect.fail(new Unavailable({ cause: null }))
+      }),
+  })
+  return Effect.runPromise(
+    shownOver(
+      failedTwice,
+      Effect.fnUntraced(function*(shown) {
+        yield* reads(shown)
+        yield* shown.send(confirm)
+        const sending = yield* Effect.forkChild(shown.runAll)
+        yield* TestClock.adjust('2 seconds')
+        yield* Fiber.join(sending)
+        expect(requests).toEqual(['screen-1/0', 'screen-1/0', 'screen-1/0'])
       }),
     ).pipe(Effect.provide(TestClock.layer())),
   )

@@ -13,13 +13,6 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-43. **A failure of the storage that passes is typed.** (Opus 5.5 · high) It depends on nothing. The drivers of both
-    dialects give a failure one of the reasons of Effect's `SqlError`, each with `isRetryable`, so the step begins
-    there. A call of a handle turns every `SqlError` into a defect. So a boundary cannot tell a connection that
-    dropped from a bug, and cannot answer that its caller may retry. The step decides which failures pass on each
-    dialect, and gives the calls of a handle an error for them, in their types. It keeps the rule that a step is one
-    transaction, applied once, where a commit's answer is lost. It is done when a test drops a connection during a
-    `send`, the caller is given the error, and a retry under the same request id is applied once.
 44. **An application is written as an example, from the documentation alone.** (Opus 5.5 · high) It depends on
     step 42. The owner has no application to give, and chose on 2026-12-22 an example done well. The review of
     2026-11 says the library's measure is an application that runs on it, and agents wrote every page that names a
@@ -49,28 +42,29 @@ come first, since no feature is built while more than ten bugs are open.
     needs it: the guide makes a fix a deploy by a new process, and gives an operator no script beside the server. It
     costs the look, an `unknown` for work that runs, a droppable run that another runtime dropped and that runs on
     until its own runtime steps the entity, and four open questions. A second runtime that deploys beside a server
-    gives `unknown` to the server's operations today, in silence. The step replaces the rule. A table of one row
-    holds a number, which a launch raises in a transaction and keeps. A step reads the number after its entity's
-    lock. A process whose number is below it is refused: its caller is given a defect of a class of its own, which a
-    boundary maps, and the process stops as a closing with no drain stops it, since its work is the newer launch's.
-    It then refuses as the closed runtime of step 34 does. The table joins the first migration, since no database of
-    the library exists outside its tests. A reading takes no hold. For an entity, a newer launch is a crash of the
-    older process, so a launcher that wants no `unknown` stops the old process first, by a planned stop. The rule
-    One version of a program runs on a database at a time leaves What is left to you, since it is checked. The
-    database orders the launches, so `launch` takes no `release`, which the text of this step asked for until
-    2026-12-21. A newer process has passed over no entity, so nothing is kept of a fire that died. The step decides
-    the name of the defect, whether a process that steps nothing learns of a newer launch by a read at an interval,
-    and whether a driven process of `rehearse` takes a number. The tests that run two runtimes at once become tests
-    of the older one refused: `src/runtime.processes.test.ts`, the last test of `src/runtime.crash.test.ts`, those
-    of another process in `src/runtime.talk.test.ts`, and the crossings and the tests of a drain marked for another
-    runtime. The row Another runtime of Who may act, and when, becomes A newer launch. Step 31 made `beside` of
-    `broken` in `src/runtime.interruption.test.ts` step the entity once in each runtime of a world, which an older
-    runtime refused can no longer do. The histories gain the act of a launch beside a process that still runs. The
-    step keeps the sixth of the review's six rules, and answers in `open-questions.md` Two versions of a program, An
-    act on the outside world beside another runtime's run, and the two questions of SQLite and a second runtime. It
-    is done when a test of two launches on one database shows the older one refused at its next step, with its
-    fibers stopped, and the newer one served, on both dialects, and when no sentence says that runtimes share a
-    database.
+    gives `unknown` to the server's operations today, in silence. The step replaces the rule. A table of one row holds
+    a number, which a launch raises in a transaction and keeps. A step reads the number after its entity's lock. A
+    process whose number is below it is refused: its caller is given a defect of a class of its own, which a boundary
+    maps, and the process stops as a closing with no drain stops it, since its work is the newer launch's. It then
+    refuses as the closed runtime of step 34 does. The table joins the first migration, since no database of the
+    library exists outside its tests. A reading takes no hold. For an entity, a newer launch is a crash of the older
+    process, so a launcher that wants no `unknown` stops the old process first, by a planned stop. The rule One
+    version of a program runs on a database at a time leaves What is left to you, since it is checked. The database
+    orders the launches, so `launch` takes no `release`, which the text of this step asked for until 2026-12-21. A
+    newer process has passed over no entity, so nothing is kept of a fire that died. The step decides the name of the
+    defect, whether a process that steps nothing learns of a newer launch by a read at an interval, and whether a
+    driven process of `rehearse` takes a number. It weighs `Unavailable` for the refusal too, the error a call of a
+    handle has for a failure that passes: the same request succeeds at the newer process, which a retry through the
+    boundary reaches. The tests that run two runtimes at once become tests of the older one refused:
+    `src/runtime.processes.test.ts`, the last test of `src/runtime.crash.test.ts`, those of another process in
+    `src/runtime.talk.test.ts`, and the crossings and the tests of a drain marked for another runtime. The row Another
+    runtime of Who may act, and when, becomes A newer launch. Step 31 made `beside` of `broken` in
+    `src/runtime.interruption.test.ts` step the entity once in each runtime of a world, which an older runtime refused
+    can no longer do. The histories gain the act of a launch beside a process that still runs. The step keeps the
+    sixth of the review's six rules, and answers in `open-questions.md` Two versions of a program, An act on the
+    outside world beside another runtime's run, and the two questions of SQLite and a second runtime. It is done when
+    a test of two launches on one database shows the older one refused at its next step, with its fibers stopped, and
+    the newer one served, on both dialects, and when no sentence says that runtimes share a database.
 33. **The look goes.** (Opus 5.5 · high) It depends on step 27. The look ends the wait of a reading at a step of another
     runtime, and after step 27 no other runtime steps. It also ends the wait after a step whose commit was given as
     failed and had committed. The step gives that to the step itself: a transaction that fails wakes the readings of its

@@ -11,7 +11,7 @@ import * as Ref from 'effect/Ref'
 import * as Schedule from 'effect/Schedule'
 import type * as Scope from 'effect/Scope'
 import type { SqlClient } from 'effect/sql'
-import { launch } from '@fgaudo/effect-tea-persistent'
+import { launch, Unavailable } from '@fgaudo/effect-tea-persistent'
 import { defect } from '@fgaudo/effect-tea-persistent/program'
 import { type Options, type Reading, run, type Source } from './feed.ts'
 import { meter } from './meter.ts'
@@ -43,6 +43,25 @@ const first: typeof meter = {
   update: (message, meta) => (state) =>
     message.index < state.index ? defect('a meter never goes back') : meter.update(message, meta)(state),
 }
+
+test('a reading whose answer the database lost is sent again under its request id, and counted once', () =>
+  database(Effect.gen(function*() {
+    const meters = yield* (yield* launch()).deploy(meter, { keep: 'forever' })
+    const { source, acknowledged } = yield* log([{ offset: 0, meter: 'm-1', index: 10 }])
+    yield* meters.create('m-1', { requestId: 'meter-m-1', sender: { _tag: 'Feed' } })
+    const requests: Array<string> = []
+    // The first call is applied, and its answer is lost.
+    const losing: typeof meters = {
+      ...meters,
+      send: (id, message, request) =>
+        Effect.flatMap(meters.send(id, message, request), (answer) =>
+          requests.push(request.requestId) === 1 ? Effect.fail(new Unavailable({ cause: null })) : Effect.succeed(answer)),
+    }
+    yield* run(losing, source, options)
+    expect(requests).toEqual(['reading-0', 'reading-0'])
+    expect(yield* acknowledged).toBe(0)
+    expect((yield* meters.read('m-1'))?.step).toBe(2)
+  })))
 
 test('readings the source gives again are counted once, after the keep too', () =>
   database(Effect.gen(function*() {

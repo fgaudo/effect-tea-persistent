@@ -1,8 +1,7 @@
 /**
- * What a runtime writes: a `Stored<T>` in one database of SQLite or PostgreSQL, through `SqlClient`. The machine says what is stored; the storage says in which tables, and encodes it with the program's
- * schemas. Every row carries the version of the program that wrote it, and is read by migrating
- * its JSON to the program's version. Nothing here decides anything: the machine encodes what an
- * event writes, and a caller writes it in one transaction.
+ * What a runtime writes: a `Stored<T>` in one database of SQLite or PostgreSQL, through `SqlClient`. The machine
+ * decides what is stored and encodes it. The storage says in which tables, and a caller writes it in one transaction.
+ * Every row carries the version of the program that wrote it, and is read by migrating its JSON to the program's.
  *
  * This module declares the storage of one program and makes it of its parts, each in the folder `storage/` and
  * divided by what it stores: the entities, their keys, the mailbox, the replies and the outbox in
@@ -32,7 +31,7 @@ export {
   type Reading,
   type Reindexed,
 } from './storage/projections.ts'
-export { type Dialect, dialectOf, migrate, tablesMade, transaction } from './storage/tables.ts'
+export { type Dialect, dialectOf, migrate, passes, tablesMade, transaction } from './storage/tables.ts'
 
 export interface Storage<T extends Types> {
   /**
@@ -72,10 +71,9 @@ export interface Storage<T extends Types> {
     answer: Machine.Unstored<T['rejection']>,
   ) => Effect.Effect<void>
   /**
-   * Writes what an event wrote, as the machine encoded it. The caller wraps it in the transaction
-   * of the event. `at` is the time of the event, in milliseconds: the time the entity suspended,
-   * where the event suspends it. It writes the step's row of the outbox where the storage was made
-   * with the outbox.
+   * Writes what an event wrote, as the machine encoded it. The caller wraps it in the transaction of the event. `at` is
+   * the time of the event, in milliseconds: the time the entity suspended, where the event suspends it. It writes the
+   * step's row of the outbox where the storage was made with the outbox.
    */
   readonly write: (id: string, written: Machine.Written, at: number) => Effect.Effect<void>
   /**
@@ -98,9 +96,7 @@ export interface Storage<T extends Types> {
   readonly indexed: Effect.Effect<void>
   /** The entities of the program whose indexes match, with what callers read of them. */
   readonly query: (query: Query<T>) => Effect.Effect<ReadonlyArray<Found<T>>>
-  /**
-   * `Handle.read`, as the storage keeps it: the projection of the entity's row with its step, or null for none.
-   */
+  /** `Handle.read`: the projection of the entity's row with its step, or null for none. */
   readonly projected: (id: string) => Effect.Effect<Reading<T> | null>
   /**
    * The step of the projection of each entity of `ids` that has a row, as `projected` gives it, in one statement:
@@ -108,27 +104,20 @@ export interface Storage<T extends Types> {
    */
   readonly steps: (ids: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<Readonly<{ id: string; step: number }>>>
   /**
-   * `Handle.reindex`, as the storage keeps it. Each row is its own write, so a crash leaves the rest to the next
-   * run. It gives how many were written, and the entities whose row the program could not compute, which keep
-   * theirs. A row is written only if the state it was computed from is still the one stored: an
-   * entity that took a step since wrote its own.
+   * `Handle.reindex`. Each row is a write of its own, so a crash leaves the rest to the next run, and an entity whose
+   * row the program cannot compute keeps its row.
    */
   readonly reindex: Effect.Effect<Reindexed>
-  /**
-   * `Handle.expire`: deletes the callers' replies past their time at `at`, in milliseconds, and the replies and the
-   * answers kept for work that has ended, in batches, and counts them. It deletes no row of
-   * the outbox.
-   */
+  /** `Handle.expire` at the time `at`, in milliseconds, in batches. It deletes no row of the outbox. */
   readonly expire: (at: number) => Effect.Effect<number>
   /**
-   * The suspended entities of the program, the longest suspended first, each with its waits, from one snapshot
-   * outside a transaction the caller left open, and at the caller's level within one.
+   * `Handle.suspended`: each entity with its waits, from one snapshot outside a transaction the caller left open, and
+   * at the caller's level within one.
    */
   readonly suspended: Effect.Effect<ReadonlyArray<Suspended>>
   /**
-   * What is stored for the entity `id`, read as `load` reads it, with its suspension as `suspended` lists it, or null
-   * when there is none. Every row is read from one snapshot, so a step that commits meanwhile is read whole or not
-   * at all. Within a transaction the caller left open, the rows are read at the caller's level.
+   * What `Handle.inspect` reads, as `load` reads it, with the suspension as `suspended` lists it, or null for none. It
+   * reads at the level `suspended` does.
    */
   readonly inspect: (id: string) => Effect.Effect<Inspection<T> | null>
   /**
@@ -137,9 +126,7 @@ export interface Storage<T extends Types> {
    * no JSON included, fails the call.
    */
   readonly examine: (id: string) => Effect.Effect<Examined<T> | null>
-  /**
-   * For `check`: a page of the program's entities past the id `after`, by id, each with whether it is suspended.
-   */
+  /** For `check`: a page of the program's entities past the id `after`, by id, each with whether it is suspended. */
   readonly entities: (after: string) => Effect.Effect<ReadonlyArray<Readonly<{ id: string; suspended: boolean }>>>
 }
 

@@ -15,6 +15,7 @@ export {
   type Operated,
   type Options,
   type Runtime,
+  Unavailable,
 } from './runtime.ts'
 export {
   type After,

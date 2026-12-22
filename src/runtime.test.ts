@@ -59,7 +59,7 @@ const processKeeping = (keep: Keep) =>
 /** Such a process, which keeps every reply. */
 const processOn = processKeeping('forever')
 
-const run = <A>(body: Effect.Effect<A, never, SqlClient.SqlClient>) =>
+const run = <A>(body: Effect.Effect<A, unknown, SqlClient.SqlClient>) =>
   onEach(dialects, (dialect) => Effect.runPromise(body.pipe(Effect.provide(clientOf(dialect)), quietly)))
 
 test('an operation whose process died runs again at the next step of a process that remembers its entity', () =>
@@ -151,6 +151,7 @@ test('fires a timer that a step arms while the waker reads what is due', () =>
           if (!armed.now || !text.includes('MIN(due)') || handle === undefined) return statement
           armed.now = false
           yield* handle.send('y', { _tag: 'Start', key: 't', nonce: 'n' }, { requestId: 'r' }).pipe(
+            Effect.orDie,
             Effect.provideService(Statement.CurrentTransformer, undefined),
           )
           return sql.unsafe(text.replace('WHERE name = ', `WHERE id <> 'y' AND name = `), params)
@@ -268,14 +269,14 @@ test('a resumption while the process still holds a dead operation starts the ope
     const calls: Array<string> = []
     const killed = { b: yield* Deferred.make<void>(), d: yield* Deferred.make<void>() }
     const scope = yield* Scope.make()
-    let resuming: Effect.Effect<unknown> | undefined
+    let resuming: Effect.Effect<unknown, unknown> | undefined
     const resumed: Array<unknown> = []
     const probe = (point: Point) =>
       Effect.suspend(() => {
         if (point !== 'AfterCommit' || resuming === undefined) return Effect.void
         const resume = resuming
         resuming = undefined
-        return Effect.map(resume, (answer) => void resumed.push(answer))
+        return Effect.map(Effect.orDie(resume), (answer) => void resumed.push(answer))
       })
     const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
     const handle = yield* Effect.provideService(
@@ -358,13 +359,13 @@ test('a run that a step drops before the process starts its fiber is not started
   run(Effect.gen(function*() {
     const calls: Array<string> = []
     const scope = yield* Scope.make()
-    let stopping: Effect.Effect<unknown> | undefined
+    let stopping: Effect.Effect<unknown, unknown> | undefined
     const probe = (point: Point) =>
       Effect.suspend(() => {
         if (point !== 'AfterCommit' || stopping === undefined) return Effect.void
         const stop = stopping
         stopping = undefined
-        return Effect.asVoid(stop)
+        return Effect.asVoid(Effect.orDie(stop))
       })
     const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
     const handle = yield* Effect.provideService(
@@ -532,7 +533,7 @@ test('a timer read as due does not fire once its entity suspends before the fire
           yield* Deferred.succeed(breaks, undefined)
           for (let round = 0; round < 100 && (yield* handle.suspended).length === 0; round++) yield* quiet
           expect((yield* handle.suspended).map(({ id }) => id)).toEqual(['e2'])
-        })
+        }).pipe(Effect.orDie)
       const scope = yield* Scope.make()
       const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
       const runner = (run: Operation) =>
@@ -558,7 +559,7 @@ test('a timer read as due does not fire once its entity suspends before the fire
   )))
 
 /** The defect `effect` dies with, as its message. */
-const defect = <A, R>(effect: Effect.Effect<A, never, R>) =>
+const defect = <A, R>(effect: Effect.Effect<A, unknown, R>) =>
   Effect.map(Effect.exit(effect), (exit) =>
     Exit.isFailure(exit) ? String((Cause.squash(exit.cause) as { reason?: string }).reason) : 'no defect')
 
@@ -598,10 +599,10 @@ test('an id or a request id that is no such value is the caller’s defect', () 
 test('a retry, a sweep or a look that is no positive integer of milliseconds is the launcher’s defect', () =>
   run(Effect.gen(function*() {
     const launched = Effect.scoped(launch({ retry: { millis: 0 } }))
-    expect(yield* defect(launched)).toBe('the retry is 0 milliseconds, and it is a positive integer')
+    expect(yield* defect(launched)).toBe('the retry is {"millis":0}, which is no positive integer of millis')
     const swept = Effect.scoped(launch({ sweep: { millis: 1.5 } }))
     expect(yield* defect(swept))
-      .toBe(`the sweep is {"millis":1.5}, which is neither 'none' nor a positive integer of millis`)
+      .toBe('the sweep is {"millis":1.5}, which is no positive integer of millis')
     const looked = Effect.scoped(launch({ look: { millis: 0 } }))
     expect(yield* defect(looked)).toBe('the look is {"millis":0}, which is no positive integer of millis')
   })))
@@ -793,7 +794,7 @@ test('a time to keep a reply that is no such value is the deployer’s defect, a
     const still = toy(first, () => Effect.never)
     for (const keep of [{ millis: -1 }, { millis: 0.5 }, 'ever', null] as ReadonlyArray<unknown>) {
       expect(yield* defect(runtime.deploy(still, { keep: keep as Keep })))
-        .toBe(`the reply is kept ${JSON.stringify(keep)}, which is no non-negative integer of milliseconds`)
+        .toBe(`the keep is ${JSON.stringify(keep)}, which is no non-negative integer of millis`)
     }
     yield* runtime.deploy(still, { keep: 'forever' })
   }))))
@@ -952,10 +953,10 @@ test('a call refused runs no statement, so it reads and stores nothing', () =>
     yield* handle.create('e', { requestId: 'creation' })
     let statements = 0
     const counting: Statement.Transformer = (statement) => Effect.sync(() => (statements++, statement))
-    const counted = <A>(effect: Effect.Effect<A>) =>
+    const counted = <A>(effect: Effect.Effect<A, unknown>) =>
       Effect.provideService(Effect.exit(effect), Statement.CurrentTransformer, counting)
     const message = { _tag: 'Start', key: 'b', nonce: 'n' } as const
-    const refused: ReadonlyArray<Effect.Effect<unknown>> = [
+    const refused: ReadonlyArray<Effect.Effect<unknown, unknown>> = [
       handle.create('', { requestId: 'c' }),
       handle.create('e', { requestId: 'a\u0000b' }),
       handle.send('\ud800', message, { requestId: 'r' }),
@@ -1196,6 +1197,7 @@ test('settled ends when the waker fires a timer while settled reads what is due'
         if (!armed.settled || !statement.compile()[0].includes('MIN(due)')) return Effect.succeed(statement)
         armed.settled = false
         const fired = Effect.andThen(Deferred.succeed(go, undefined), handle.readAfter('l', 1)).pipe(
+          Effect.orDie,
           Effect.provideService(Statement.CurrentTransformer, undefined),
         )
         return Effect.as(Effect.andThen(fired, Effect.sleep('200 millis')), statement)

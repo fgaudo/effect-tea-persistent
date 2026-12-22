@@ -1066,6 +1066,35 @@ export const mutations: ReadonlyArray<Mutation> = [
       ['src/runtime.talk.test.ts', 'a resumption between the answer Suspended and the wait of the hold ends the wait'],
     ],
   },
+  // The error of a call the database failed.
+  {
+    name: 'a failure of the database that passes is a defect of the call',
+    file: runtime,
+    from: 'return passes(thrown) ? Effect.fail(new Unavailable({ cause: thrown })) : Effect.failCause(cause)',
+    to: 'return Effect.failCause(cause)',
+    killedBy: [
+      ['src/runtime.unavailable.test.ts', 'each call of a handle fails with Unavailable where the failure passes, and dies of any other'],
+      ['src/runtime.unavailable.test.ts', 'a send whose connection drops before its commit is given Unavailable, and its retry applies it once'],
+    ],
+  },
+  {
+    name: 'every failure of the database passes',
+    file: runtime,
+    from: 'return passes(thrown) ? ',
+    to: 'return SqlError.isSqlError(thrown) ? ',
+    killedBy: [
+      ['src/runtime.unavailable.test.ts', 'each call of a handle fails with Unavailable where the failure passes, and dies of any other'],
+    ],
+  },
+  {
+    name: 'a session the server ended is no failure that passes',
+    file: 'src/storage/tables.ts',
+    from: 'passing.has((thrown.reason.cause as { code?: unknown } | null | undefined)?.code)',
+    to: 'false',
+    killedBy: [
+      ['src/runtime.unavailable.test.ts', 'a server that ends the session, or refuses a new one for now, gives Unavailable'],
+    ],
+  },
   {
     name: 'a send that fails in the database ends the run',
     file: runtime,
@@ -1334,8 +1363,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a keep that is no non-negative integer is taken',
     file: runtime,
-    from: '  if (isMillis(millis, 0)) return millis\n',
-    to: '  return millis as number\n',
+    from: "given('keep', keep, 0)",
+    to: '(keep as { millis: number } | null)?.millis',
     killedBy: [
       ['src/runtime.test.ts', 'a time to keep a reply that is no such value is the deployer’s defect, and leaves the name free'],
     ],
@@ -1398,8 +1427,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a retry that is no positive integer is taken',
     file: runtime,
-    from: '    if (!isMillis(retry, 1)) {',
-    to: '    if (false) {',
+    from: "given('retry', options.retry, 1, 50)",
+    to: 'options.retry?.millis ?? 50',
     killedBy: [
       ['src/runtime.test.ts', 'a retry, a sweep or a look that is no positive integer of milliseconds is the launcher’s defect'],
     ],
@@ -1407,8 +1436,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a sweep that is neither none nor a positive integer is taken',
     file: runtime,
-    from: "if (sweep !== 'none' && !(typeof sweep === 'object' && sweep !== null && isMillis(sweep.millis, 1))) {",
-    to: 'if (false) {',
+    from: "given('sweep', options.sweep, 1, 300_000)",
+    to: '(options.sweep?.millis ?? 300_000)',
     killedBy: [
       ['src/runtime.test.ts', 'a retry, a sweep or a look that is no positive integer of milliseconds is the launcher’s defect'],
     ],
@@ -1416,8 +1445,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a look that is no positive integer is taken',
     file: runtime,
-    from: '    if (!isMillis(look, 1)) {',
-    to: '    if (false) {',
+    from: "given('look', options.look, 1, 1_000)",
+    to: '(options.look?.millis ?? 1_000)',
     killedBy: [
       ['src/runtime.test.ts', 'a retry, a sweep or a look that is no positive integer of milliseconds is the launcher’s defect'],
     ],

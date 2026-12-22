@@ -149,6 +149,9 @@ so.
 - **Types, `TypesOf`.** Of a program: the type of its state, flags, messages, operations, keys and their
   parameters, reasons, sender, projection, indexes and services, which `Program`, `Handle` and `Rehearsal` take.
   `TypesOf<typeof p>` gives them, of a program or of a reference to it.
+- **Unavailable.** The error of a call of a handle that the database failed for a reason that passes, as a connection
+  that dropped, a server that restarts or a deadlock. The same call may succeed later. It may have been applied, so a
+  `create` or a `send` is called again under the same request id. Any other failure of the database is a defect.
 - **Version.** Of a program: how many migrations it carries, plus one. Every row carries the version that wrote it,
   and is read by migrating its JSON to the program's.
 - **Waker.** The fiber of a deployment that reads the entities with a timer due, fires each timer in a transaction

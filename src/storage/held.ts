@@ -1,8 +1,7 @@
 /**
- * What the storage of one program holds once its schemas are read, which the modules of the storage share: the
- * program, its client, its codecs, and the readings of what an older version wrote. `storage`, in
- * [`storage.ts`](../storage.ts), makes one `Held` for each program, and gives it to each module's part of the
- * storage.
+ * What the storage of one program holds once its schemas are read, which the modules of the storage share: the program,
+ * its client, its codecs, and the readings of what an older version wrote. `storage`, in [`storage.ts`](../storage.ts),
+ * makes one `Held` for each program, and gives it to each module's part of the storage.
  */
 import * as Effect from 'effect/Effect'
 import type * as Schema from 'effect/Schema'

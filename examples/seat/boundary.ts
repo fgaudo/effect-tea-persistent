@@ -4,8 +4,8 @@
  */
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
-import { HttpApiBuilder } from 'effect/http-api'
-import type { Handle, TypesOf } from '@fgaudo/effect-tea-persistent'
+import { HttpApiBuilder, HttpApiError } from 'effect/http-api'
+import type { Handle, TypesOf, Unavailable } from '@fgaudo/effect-tea-persistent'
 import { api } from './api.ts'
 import type { hold } from './hold.ts'
 
@@ -14,19 +14,23 @@ export class Holds
   extends Context.Service<Holds, Pick<Handle<TypesOf<typeof hold>>, 'read' | 'readAfter' | 'send'>>()('examples/seat/Holds')
 {}
 
+/** A call the database failed for now is the contract's `503`, and the screen sends its request again. */
+const answered = <A>(call: Effect.Effect<A, Unavailable>) =>
+  Effect.catchTag(call, 'Unavailable', () => Effect.fail(new HttpApiError.ServiceUnavailable()))
+
 export const boundary = HttpApiBuilder.group(
   api,
   'holds',
   Effect.fnUntraced(function*(handlers) {
     const holds = yield* Holds
     return handlers.handleAll({
-      read: ({ params }) => holds.read(params.id),
+      read: ({ params }) => answered(holds.read(params.id)),
       // A reading that waits ends when its caller leaves, since the server interrupts the request of a closed
       // connection.
-      readAfter: ({ params }) => holds.readAfter(params.id, params.step),
-      // The runtime's answer is the contract's, tag for tag, so the boundary maps nothing.
+      readAfter: ({ params }) => answered(holds.readAfter(params.id, params.step)),
+      // The runtime's answer is the contract's, tag for tag, so the boundary maps no answer.
       send: ({ params, payload }) =>
-        holds.send(params.id, payload.message, { requestId: payload.requestId }),
+        answered(holds.send(params.id, payload.message, { requestId: payload.requestId })),
     })
   }),
 )

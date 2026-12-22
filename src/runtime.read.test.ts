@@ -30,7 +30,7 @@ const run = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>)
     ))
 
 /** The reason of the defect `effect` dies with. */
-const defect = (effect: Effect.Effect<unknown>) =>
+const defect = (effect: Effect.Effect<unknown, unknown>) =>
   Effect.map(Effect.exit(effect), (exit) => {
     const died = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
     return died instanceof InvariantDefect ? died.reason : died
@@ -92,6 +92,7 @@ test('a step that commits while a reading reads ends the wait the reading then b
         if (!armed.now || !text.includes('FROM effecttea_projections')) return statement
         armed.now = false
         yield* notes.send('n', set('b'), { requestId: 'r' }).pipe(
+          Effect.orDie,
           Effect.provideService(Statement.CurrentTransformer, undefined),
         )
         return sql.unsafe(text.replace('WHERE name = ', `WHERE id <> 'n' AND name = `), params)
@@ -262,7 +263,7 @@ test('the closing of the scope the runtime was launched in interrupts a reading 
     const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))
     yield* quiet
     yield* Scope.close(scope, Exit.void)
-    const interrupted = (exit: Exit.Exit<unknown>) => Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+    const interrupted = (exit: Exit.Exit<unknown, unknown>) => Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
     expect(interrupted(yield* Fiber.await(waiting))).toBe(true)
     const after = yield* Effect.forkChild(notes.readAfter('n', 1))
     expect(interrupted(yield* Fiber.await(after))).toBe(true)

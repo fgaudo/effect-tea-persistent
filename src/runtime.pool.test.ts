@@ -19,12 +19,12 @@ import { inventory } from './fixtures/inventory.ts'
 import { first, type T, toy } from './machine.test_histories.ts'
 import { type Address, operation, type Program, send, type Types } from './program.ts'
 import { server } from './storage.test_databases.ts'
-import { type Handle, launchProbed, type Point, type Probed } from './runtime.ts'
+import { type Handle, launchProbed, type Point, type Probed, Unavailable } from './runtime.ts'
 import { clientOf, fixed, quiet, quietly } from './runtime.test_shared.ts'
 
 const onServer = test.skipIf(server === undefined)
 
-const run = <A>(body: Effect.Effect<A, never, SqlClient.SqlClient>) =>
+const run = <A>(body: Effect.Effect<A, unknown, SqlClient.SqlClient>) =>
   Effect.runPromise(body.pipe(Effect.provide([clientOf('pg'), TestClock.layer()]), quietly))
 
 /** `effect` on a connection of the pool's own, outside the transaction of the fiber that runs it. */
@@ -119,6 +119,30 @@ onServer('a step of an entity waits for another step of the entity, and reads wh
     yield* die
   })))
 
+// The server ends the session of a step at its commit, as an administrator or a restart of the server ends it. The
+// tests of `runtime.unavailable.test.ts` hold the same without a server, on the errors that the driver is written.
+onServer('a send whose session the server ends is given Unavailable, and its retry applies it once', () =>
+  run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const armed = { now: false }
+    const probe: NonNullable<Probed['probe']> = (point) =>
+      Effect.gen(function*() {
+        if (!armed.now || point !== 'BeforeCommit') return
+        armed.now = false
+        const [own] = yield* sql<{ pid: number }>`SELECT pg_backend_pid() AS pid`
+        yield* outside(sql, Effect.orDie(sql`SELECT pg_terminate_backend(${own!.pid})`))
+      }).pipe(Effect.orDie)
+    const { handle, die } = yield* toyOn({ probe })
+    yield* handle.create('e', { requestId: 'creation' })
+    yield* quiet
+    const stop = handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'n1' }, { requestId: 'n1' })
+    armed.now = true
+    expect(yield* Effect.flip(stop)).toBeInstanceOf(Unavailable)
+    expect(yield* stop).toEqual({ _tag: 'Accepted' })
+    expect((yield* handle.read('e'))?.projection.applied).toEqual(['n1'])
+    yield* die
+  })))
+
 onServer('a creation waits for another creation of the entity, and finds the entity it made', () =>
   run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
@@ -200,7 +224,7 @@ onServer('a hold whose transaction of the inventory a deadlock ends sends again 
 
 type Hold = Readonly<{ event: string; seats: number }>
 
-type Unavailable = 'SoldOut' | 'SalesClosed' | 'NoSuchEvent'
+type Unsold = 'SoldOut' | 'SalesClosed' | 'NoSuchEvent'
 
 /**
  * The booking with a hold that acts at most once, and sends once `go` is done. A process that finds the hold with no
@@ -217,9 +241,9 @@ const unsure = (go: Deferred.Deferred<void>): typeof booking => ({
           const reply = yield* send(inventory, op.event, { _tag: 'HoldRequested', seats: op.seats }, 'hold')
           return reply._tag === 'Accepted'
             ? { _tag: 'SeatsHeld' } as const
-            : { _tag: 'SeatsUnavailable', reason: 'NoSuchEvent' as Unavailable } as const
+            : { _tag: 'SeatsUnavailable', reason: 'NoSuchEvent' as Unsold } as const
         }),
-      () => ({ _tag: 'SeatsUnavailable', reason: 'SalesClosed' as Unavailable }) as const,
+      () => ({ _tag: 'SeatsUnavailable', reason: 'SalesClosed' as Unsold }) as const,
     ),
   },
 })

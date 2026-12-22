@@ -60,7 +60,7 @@ const acts = ({ world }: Files) => existsSync(world) ? readFileSync(world, 'utf8
 /** A new process on the same file: a runtime, and the desks deployed on the same world. */
 const restarted = <A>(
   { database, world }: Files,
-  body: (desks: Handle<TypesOf<typeof desk>>, runtime: Runtime) => Effect.Effect<A>,
+  body: (desks: Handle<TypesOf<typeof desk>>, runtime: Runtime) => Effect.Effect<A, unknown>,
 ) =>
   Effect.runPromise(
     Effect.scoped(Effect.gen(function*() {

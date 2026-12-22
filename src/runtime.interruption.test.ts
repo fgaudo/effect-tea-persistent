@@ -376,11 +376,11 @@ const stepPast = (w: World) =>
 /** What a crossing gives: the first call, the second act, and the promises broken once both ended. */
 type Crossing = (w: World) => Effect.Effect<
   Readonly<{
-    one: Effect.Effect<unknown, never, Scope.Scope | SqlClient.SqlClient>
-    other: Effect.Effect<unknown, never, Scope.Scope | SqlClient.SqlClient>
-    then: Effect.Effect<ReadonlyArray<string>, never, Scope.Scope | SqlClient.SqlClient>
+    one: Effect.Effect<unknown, unknown, Scope.Scope | SqlClient.SqlClient>
+    other: Effect.Effect<unknown, unknown, Scope.Scope | SqlClient.SqlClient>
+    then: Effect.Effect<ReadonlyArray<string>, unknown, Scope.Scope | SqlClient.SqlClient>
   }>,
-  never,
+  unknown,
   Scope.Scope | SqlClient.SqlClient
 >
 
@@ -400,7 +400,7 @@ const crossings = (options: Options, crossing: Crossing, yielding = false, keep:
     })).pipe(Effect.provide([clientOf('sqlite'), TestClock.layer()]))
   )
 
-const swept = (body: Effect.Effect<number>) =>
+const swept = (body: Effect.Effect<number, unknown>) =>
   Effect.runPromise(quietly(Effect.map(body, (attempts) => expect(attempts).toBeGreaterThan(1))))
 
 const start = (key: Operation['key'], nonce: string): Inbound => ({ _tag: 'Start', key, nonce })
@@ -440,7 +440,7 @@ test('a crossing reaches a step before its lock, in its transaction, and after i
     )
   }))), 60_000)
 
-const callers: Readonly<Record<string, (w: World) => Effect.Effect<unknown, never, Scope.Scope>>> = {
+const callers: Readonly<Record<string, (w: World) => Effect.Effect<unknown, unknown, Scope.Scope>>> = {
   'the retry of the first call': (w) => w.send(w.handle, stop('d', 'one')),
   'a message under the first call’s request id': (w) => w.send(w.handle, start('t', 'reused'), 'one'),
   'a message that starts the run the first call drops': (w) => w.send(w.handle, start('d', 'again')),
@@ -471,7 +471,7 @@ for (const [name, other] of Object.entries(callers)) {
 }
 
 /** A crossing whose first call is a send of `one`, once the messages of `before` are sent and their runs started. */
-const stepped = (before: ReadonlyArray<Inbound>, one: Inbound, other: (w: World) => Effect.Effect<unknown>): Crossing =>
+const stepped = (before: ReadonlyArray<Inbound>, one: Inbound, other: (w: World) => Effect.Effect<unknown, unknown>): Crossing =>
 (w) =>
   Effect.gen(function*() {
     for (const message of before) yield* w.send(w.handle, message)
@@ -638,7 +638,7 @@ for (const [name, [before, one]] of Object.entries(closings)) {
 // A second runtime on the database holds none of the first one's facts. Its step activates the entity as after a
 // crash: it gives `unknown` to the at-most-once run that the first runtime still runs, and starts the rest again.
 const besides: Readonly<
-  Record<string, (w: World, second: Handle<T>) => Effect.Effect<unknown, never, Scope.Scope | SqlClient.SqlClient>>
+  Record<string, (w: World, second: Handle<T>) => Effect.Effect<unknown, unknown, Scope.Scope | SqlClient.SqlClient>>
 > = {
   'a message': (w, second) => w.send(second, start('t', 'other')),
   'the retry of the first call': (w, second) => w.send(second, stop('d', 'one')),
@@ -661,7 +661,7 @@ for (const [name, other] of Object.entries(besides)) {
 // The other direction: the step is one of a fiber of the runtime, which yields after each step, and the second act
 // runs whole at each of its yields. The first call wakes the fiber, and ends once a step of the entity is past the
 // one it read, so the crossing reaches each moment of the step of an operation's end, and of a fire.
-const fibers: Readonly<Record<string, readonly [ReadonlyArray<Inbound>, (w: World) => Effect.Effect<unknown>, Inbound]>> = {
+const fibers: Readonly<Record<string, readonly [ReadonlyArray<Inbound>, (w: World) => Effect.Effect<unknown, unknown>, Inbound]>> = {
   'the end of a run, and a call drops another run': [[start('d', 'd')], (w) => w.answer('b', 'End'), stop('d', 'other')],
   'the end of a run, and a call drops that run': [[start('d', 'd')], (w) => w.answer('d', 'End'), stop('d', 'other')],
   'the end of a run that starts again, and a call arms a timer': [[], (w) => w.answer('b', 'Again'), start('t', 'other')],

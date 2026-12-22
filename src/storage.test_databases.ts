@@ -26,7 +26,7 @@ export const server: string | undefined = Bun.env['POSTGRES_URL'] || undefined
  * database.
  */
 let empty: Promise<File | Blob> | undefined
-const copied = () =>
+export const copied = () =>
   empty ??= PGlite.create().then(async (pg) => {
     const dump = await pg.dumpDataDir('none')
     await pg.close()

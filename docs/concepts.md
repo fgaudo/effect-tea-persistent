@@ -58,7 +58,9 @@ current one, so a late answer of a first attempt never reaches the second. [Work
 A reply carries no data. A caller learns what a message did by reading the projection after it. A request under a
 request id that has a stored reply is given that reply, whatever it carries. A `create` or a `send` whose flags or
 message the program dies on dies with that **defect**, and stores nothing.
-[Messages](design.md#messages) and [Defects](design.md#defects) say the rules.
+Any call may also fail with `Unavailable`, the one error in the types of a handle: the database failed the call for a
+reason that passes, and the caller calls again, a `create` or a `send` under the same request id.
+[Messages](design.md#messages), [Defects](design.md#defects) and [Databases](design.md#databases) say the rules.
 
 ## Who calls what
 

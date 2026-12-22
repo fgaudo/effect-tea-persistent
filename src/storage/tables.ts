@@ -4,7 +4,7 @@
  */
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
-import { Migrator, SqlClient, type SqlError } from 'effect/sql'
+import { Migrator, SqlClient, SqlError } from 'effect/sql'
 import { defect } from '../program.ts'
 import { Count } from './rows.ts'
 
@@ -41,6 +41,21 @@ export const transaction = <A, E, R>(
     ? Effect.provideService(run, SqlClient.BeginTransaction, `BEGIN ISOLATION LEVEL ${level}`)
     : run
 }
+
+/**
+ * The codes of the failures of PostgreSQL that pass and that Effect's driver gives as unknown, for no retry: a server
+ * out of memory (53200) or of connections (53300), a session ended by a time limit (25P03, 25P04, 57P05), and a server
+ * that stops (57P01), that crashed (57P02) or that starts (57P03).
+ */
+const passing = new Set<unknown>(['25P03', '25P04', '53200', '53300', '57P01', '57P02', '57P03', '57P05'])
+
+/**
+ * Whether `thrown` is a failure of the database that passes, so that the same call may succeed later: what Effect
+ * says may be retried, and the codes of `passing`. A full disk waits for a person on both dialects, and does not pass.
+ */
+export const passes = (thrown: unknown): boolean =>
+  SqlError.isSqlError(thrown) &&
+  (thrown.isRetryable || passing.has((thrown.reason.cause as { code?: unknown } | null | undefined)?.code))
 
 /**
  * The tables, made by the migrations not yet recorded in `effecttea_migrations`. Every entity of every program sits in
@@ -112,8 +127,7 @@ const tables = Effect.gen(function*() {
   const dialect = dialectOf(sql)
   // An integer of SQLite holds 64 bits, and one of PostgreSQL 32: a time, a `seq` and a count are bigints there.
   const integer = sql.literal(dialect === 'pg' ? 'BIGINT' : 'INTEGER')
-  // Text of PostgreSQL is compared by its bytes, as SQLite compares it, so that ids are ordered alike in both
-  // dialects.
+  // Text of PostgreSQL is compared by its bytes, as SQLite compares it, so that ids are ordered alike in both dialects.
   const text = sql.literal(dialect === 'pg' ? 'TEXT COLLATE "C"' : 'TEXT')
   // The state, the request that created the entity, and the suspension: one row per entity. `suspended_at` is the
   // time the entity suspended, kept while it stays suspended, which an operator reads.

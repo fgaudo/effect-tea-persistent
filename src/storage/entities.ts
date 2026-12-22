@@ -27,8 +27,7 @@ export type Suspension = Readonly<{
 }>
 
 /**
- * An operation of another entity whose `send` waits for the entity's resumption: its run, and the name it sent
- * under.
+ * An operation of another entity whose `send` waits for the entity's resumption: its run, and the name it sent under.
  */
 export type Waiting = Readonly<{ entity: Address; key: Key; incarnation: number; name: string }>
 
@@ -348,12 +347,11 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
           }`
         }
       }
-      // A reply to another entity is kept while the work that asked holds. The work of this
-      // entity that ended takes the replies to its requests with it. A reply stored for work of another entity
-      // that already ended goes as it is stored, since only the storage sees the asker's keys: an at-most-once
-      // operation that delivered `unknown` while its request waited for the receiver's lock. No machine holds a
-      // reply, so none is told. On a pool the asker's step may run at once and miss the row, which `expire`
-      // then deletes.
+      // A reply to another entity is kept while the work that asked holds. The work of this entity that ended takes the
+      // replies to its requests with it. A reply stored for work of another entity that already ended goes as it is
+      // stored, since only the storage sees the asker's keys: an at-most-once operation that delivered `unknown` while
+      // its request waited for the receiver's lock. No machine holds a reply, so none is told. On a pool the asker's
+      // step may run at once and miss the row, which `expire` then deletes.
       for (const reply of written.replies) {
         const { asked } = reply
         const asking = asked === null ? null : keyRow(asked.key)
@@ -469,11 +467,10 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
   })
 
   // The replies and the answers kept for work that has ended, which the asker's step did not see: on a pool its step
-  // and the receiver's run at once, and each reads the other's row only once committed. A work that
-  // ended never holds again, so a key absent from what is committed stays absent. The first statement locks a batch
-  // and skips the rows a step holds. The second deletes them on the condition read again from its own snapshot, taken
-  // once the rows are locked, so that a row whose sender was written again after the first snapshot is read as
-  // committed.
+  // and the receiver's run at once, and each reads the other's row only once committed. A work that ended never holds
+  // again, so a key absent from what is committed stays absent. The first statement locks a batch and skips the rows a
+  // step holds. The second deletes them on the condition read again from its own snapshot, taken once the rows are
+  // locked, so that a row whose sender was written again after the first snapshot is read as committed.
   const ended = <K extends Readonly<{ id: string; request: string }>>(
     table: 'effecttea_replies' | 'effecttea_answers',
     keys: ReadonlyArray<string>,

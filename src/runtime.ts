@@ -9,6 +9,7 @@
  */
 import * as Arr from 'effect/Array'
 import * as Cause from 'effect/Cause'
+import * as Data from 'effect/Data'
 import * as DateTime from 'effect/DateTime'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
@@ -50,6 +51,7 @@ import {
   batch,
   createTables,
   type Found,
+  passes,
   type Query,
   type Reading,
   type Reindexed,
@@ -142,8 +144,22 @@ export interface Probed extends Options {
 const remembered = 10_000
 
 /**
+ * The error of a call of a handle that the database failed for a reason that passes, as a connection that dropped, a
+ * server that restarts or a deadlock. The same call may succeed later, and any other failure of the database is a
+ * defect. The call may have been applied, since the answer to its commit may be what was lost. So `create` and `send`
+ * are called again under the same request id, which applies them once while the reply is kept. Within a transaction
+ * the caller left open, the caller runs the whole transaction again.
+ */
+export class Unavailable extends Data.TaggedError('Unavailable')<Readonly<{ cause: unknown }>> {
+  override readonly message = 'the database failed the call for a reason that passes'
+}
+
+/**
  * What a caller does with one program's entities. An id that is empty or no text a database holds is the caller's
- * defect. So is a request id that is no text a database holds. Nothing is read or stored for a call refused.
+ * defect, and so is a request id that is no such text. Nothing is read or stored for a call refused. `create`, `send`,
+ * `readAfter` and `resume` are refused within a transaction of the runtime's client: a step commits on a connection of
+ * its own, and a wait would hold the connection that step may need. Each call fails with `Unavailable` where the
+ * database failed it for a reason that passes.
  *
  * A request is its request id alone, among the requests to one entity. The boundary makes a request id unique among
  * the callers of an entity, as a UUID is, or as an id a caller chose is once the boundary puts the caller's identity
@@ -154,67 +170,62 @@ export interface Handle<T extends Types> {
    * Creates the entity `id` with the request's `flags`, left out where the program's flags are `null`. A retry of the
    * request that created it is answered `Created`, whatever flags it carries, and any other request `AlreadyExists`.
    * Flags the program's `init` rejects are answered `Rejected`, and nothing is stored, so a retry runs `init` again.
-   * A defect of the program at the creation is given to the caller, and nothing is stored. A request id that is no
-   * text a database holds is the caller's defect. A call within a transaction of the runtime's client is the caller's
-   * defect too, since its step commits on a connection of its own.
+   * A defect of the program at the creation is given to the caller, and nothing is stored.
    */
   readonly create: (
     id: string,
     request: Readonly<{ requestId: string } & FlagsOf<T> & SenderOf<T>>,
-  ) => Effect.Effect<Creation<T['rejection']>>
+  ) => Effect.Effect<Creation<T['rejection']>, Unavailable>
   /**
    * Sends an inbound message, and gives its reply. A request under a request id that has a stored reply is answered
    * by that reply, whatever message it carries, and nothing of it is applied. The reply is kept for the `keep` of the
    * deploy, and a request stepped after that time is a new request, applied again. A defect of the program on the
    * message is given to the caller: nothing of the message is stored, the entity runs on, and a retry after a fix is
-   * applied. A request id that is no text a database holds is the caller's defect. A call within a transaction of the
-   * runtime's client is the caller's defect, as for `create`.
+   * applied.
    */
   readonly send: (
     id: string,
     message: T['inbound'],
     request: Readonly<{ requestId: string } & SenderOf<T>>,
-  ) => Effect.Effect<Answer<T['rejection']>>
-  /**
-   * What callers read of the entity `id`, with the step that left it, or null when there is none. It waits for
-   * nothing.
-   */
-  readonly read: (id: string) => Effect.Effect<Reading<T> | null>
+  ) => Effect.Effect<Answer<T['rejection']>, Unavailable>
+  /** What callers read of the entity `id` now, with the step that left it, or null when there is none. */
+  readonly read: (id: string) => Effect.Effect<Reading<T> | null, Unavailable>
   /**
    * What callers read of the entity `id` once its step is past `step`, the step of a reading before. The call waits
    * until then, and a `step` of 0 waits for the entity's creation. A step that leaves the projection as it was ends
    * no wait, and neither does `reindex`. The wait has no time limit. Its caller's interruption ends it, as
    * `Effect.timeout` does, and so does the closing of the scope the runtime was launched in, which interrupts the
    * caller. The call holds no connection and no lock while it waits. A `step` that is no non-negative integer is the
-   * caller's defect. So is a call within a transaction of the runtime's client, which would hold the connection the
-   * step it waits for may need.
+   * caller's defect.
    */
-  readonly readAfter: (id: string, step: number) => Effect.Effect<Reading<T>>
+  readonly readAfter: (id: string, step: number) => Effect.Effect<Reading<T>, Unavailable>
   /**
-   * What callers read of the entities whose indexes match, at most `query.limit` of them, as `Handle.query` of the
-   * library gives it. A query that is no object, or a limit that is no non-negative integer, is the caller's defect.
+   * What callers read of the entities whose indexes match, at most `query.limit` of them. A query that is no object,
+   * or a limit that is no non-negative integer, is the caller's defect.
    */
-  readonly query: (query: Query<T>) => Effect.Effect<ReadonlyArray<Found<T>>>
+  readonly query: (query: Query<T>) => Effect.Effect<ReadonlyArray<Found<T>>, Unavailable>
   /**
-   * Writes the read model of every entity of the program again from its stored state, as `Handle.reindex` of the
-   * library does. A row is written only where the state it was computed from is still the one stored, by a statement that
-   * locks the entity's row first.
+   * Writes the read model of every entity of the program again from its stored state. A row is written only where the
+   * state it was computed from is still the one stored, by a statement that locks the entity's row first.
    */
-  readonly reindex: Effect.Effect<Reindexed>
+  readonly reindex: Effect.Effect<Reindexed, Unavailable>
   /**
    * Deletes the callers' replies past their time, and the replies and the answers kept for work that has ended, and
    * gives how many went. No step reads them again. The sweep runs it at an interval.
    */
-  readonly expire: Effect.Effect<number>
+  readonly expire: Effect.Effect<number, Unavailable>
   /** The suspended entities of the program, the longest suspended first, read from what is stored. */
-  readonly suspended: Effect.Effect<ReadonlyArray<Suspended>>
+  readonly suspended: Effect.Effect<ReadonlyArray<Suspended>, Unavailable>
   /**
    * What is stored of the entity `id`, read from one snapshot, or null when there is none. It steps nothing and
    * activates nothing, so an operator reads it before a `resume`.
    */
-  readonly inspect: (id: string) => Effect.Effect<Inspected<T> | null>
-  /** Resumes the suspended entity `id`, and says what the resumption did. */
-  readonly resume: (id: string) => Effect.Effect<Operated>
+  readonly inspect: (id: string) => Effect.Effect<Inspected<T> | null, Unavailable>
+  /**
+   * Resumes the suspended entity `id`, and says what the resumption did. Called again after `Unavailable`, it answers
+   * `NotSuspended` where the first call had resumed the entity.
+   */
+  readonly resume: (id: string) => Effect.Effect<Operated, Unavailable>
 }
 
 /** A runtime launched on one client. */
@@ -599,6 +610,13 @@ const operating = <T extends Types>(
 
 /** Whether `cause` is a statement or a commit that failed, which the storage gives as a defect of `SqlError`. */
 const failedInDatabase = (cause: Cause.Cause<never>) => SqlError.isSqlError(Cause.squash(cause))
+
+/** `call`, a call of a handle, with a failure of the database that passes as its error, and any other as it is. */
+const answering = <A>(call: Effect.Effect<A>): Effect.Effect<A, Unavailable> =>
+  Effect.catchCause(call, (cause) => {
+    const thrown = Cause.squash(cause)
+    return passes(thrown) ? Effect.fail(new Unavailable({ cause: thrown })) : Effect.failCause(cause)
+  })
 
 /** Logs a transaction, or another reading, that failed in the database and is tried again, with its cause. */
 const retried = (cause: Cause.Cause<never>, what = 'a transaction') =>
@@ -1033,17 +1051,16 @@ const checked = <A>(
     },
   )
 
-/** Whether `millis` is an integer of milliseconds of at least `least`. */
-const isMillis = (millis: unknown, least: number): millis is number =>
-  typeof millis === 'number' && Number.isSafeInteger(millis) && millis >= least
-
-/** The time a caller's reply is kept, in milliseconds, or undefined for ever. Anything else is a defect. */
-export const keptFor = (keep: Keep): number | undefined => {
-  if (keep === 'forever') return undefined
-  const millis = (keep as { millis?: unknown } | null | undefined)?.millis
-  if (isMillis(millis, 0)) return millis
-  return defect(`the reply is kept ${JSON.stringify(keep)}, which is no non-negative integer of milliseconds`)
+/** The milliseconds, at least `least`, of the option `what`, or `otherwise` where it is left out, else a defect. */
+const given = (what: string, option: unknown, least: 0 | 1, otherwise?: number): number => {
+  const millis = option === undefined ? otherwise : (option as { millis?: unknown } | null)?.millis
+  if (typeof millis === 'number' && Number.isSafeInteger(millis) && millis >= least) return millis
+  const integer = least === 0 ? 'non-negative integer' : 'positive integer'
+  return defect(`the ${what} is ${JSON.stringify(option)}, which is no ${integer} of millis`)
 }
+
+/** The time a caller's reply is kept, in milliseconds, or undefined for ever. A `keep` left out is a defect. */
+export const keptFor = (keep: Keep): number | undefined => keep === 'forever' ? undefined : given('keep', keep, 0)
 
 /** Ends once the process holds no run that acts at most once. It takes its signal before it looks, as `settled`. */
 const drained = (p: Process): Effect.Effect<void> =>
@@ -1112,17 +1129,17 @@ const handleOf = <T extends Types>(p: Process, d: Deployment<T>, keep: number | 
   return {
     create: (id, request) => {
       const flags = (request as { flags?: unknown }).flags ?? null
-      return checked(id, request.requestId, create(p, d, id, flags, caller(request)), p.sql)
+      return answering(checked(id, request.requestId, create(p, d, id, flags, caller(request)), p.sql))
     },
     send: (id, message, request) => {
       const asked = caller(request)
       // A sender left out is `null`, the sender of a program that takes none.
       const from = originOf<T['sender']>(asked, request.sender === undefined ? null : request.sender)
-      return checked(id, request.requestId, send(p, d, id, message, asked, from, keep), p.sql)
+      return answering(checked(id, request.requestId, send(p, d, id, message, asked, from, keep), p.sql))
     },
-    read: (id) => checked(id, null, d.storage.projected(id)),
+    read: (id) => answering(checked(id, null, d.storage.projected(id))),
     readAfter: (id, step) =>
-      checked(
+      answering(checked(
         id,
         null,
         Effect.suspend(() => {
@@ -1130,19 +1147,19 @@ const handleOf = <T extends Types>(p: Process, d: Deployment<T>, keep: number | 
           return defect(`the reading is after ${String(step)}, which is no non-negative integer`)
         }),
         p.sql,
-      ),
-    query: (query) => asked(query, d.storage.query),
-    reindex: d.storage.reindex,
-    expire: expiring(d),
-    suspended: d.storage.suspended,
+      )),
+    query: (query) => answering(asked(query, d.storage.query)),
+    reindex: answering(d.storage.reindex),
+    expire: answering(expiring(d)),
+    suspended: answering(d.storage.suspended),
     inspect: (id) =>
-      checked(
+      answering(checked(
         id,
         null,
         Effect.map(d.storage.inspect(id), (found) =>
           found === null ? null : inspected(id, found.stored, found.suspension)),
-      ),
-    resume: (id) => checked(id, null, resume(p, d, id), p.sql),
+      )),
+    resume: (id) => answering(checked(id, null, resume(p, d, id), p.sql)),
   }
 }
 
@@ -1197,23 +1214,10 @@ export type Driven = ReturnType<typeof drive>
 /** `launch` with a probe, for the library's own tests: `index.ts` does not export it. */
 export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never, SqlClient.SqlClient | Scope.Scope> =>
   Effect.gen(function*() {
-    const retry = options.retry?.millis ?? 50
-    if (!isMillis(retry, 1)) {
-      return defect(`the retry is ${retry} milliseconds, and it is a positive integer`)
-    }
-    // Only a sweep left out is the default: a `null` from JavaScript is refused.
-    const sweep = options.sweep === undefined ? { millis: 300_000 } : options.sweep
-    if (sweep !== 'none' && !(typeof sweep === 'object' && sweep !== null && isMillis(sweep.millis, 1))) {
-      return defect(`the sweep is ${JSON.stringify(sweep)}, which is neither 'none' nor a positive integer of millis`)
-    }
-    const look = options.look === undefined ? 1_000 : (options.look as { millis?: unknown } | null)?.millis
-    if (!isMillis(look, 1)) {
-      return defect(`the look is ${JSON.stringify(options.look)}, which is no positive integer of millis`)
-    }
-    const drain = options.drain === undefined ? 0 : (options.drain as { millis?: unknown } | null)?.millis
-    if (!isMillis(drain, 0)) {
-      return defect(`the drain is ${JSON.stringify(options.drain)}, which is no non-negative integer of millis`)
-    }
+    const retry = given('retry', options.retry, 1, 50)
+    const sweep = options.sweep === 'none' ? 'none' : given('sweep', options.sweep, 1, 300_000)
+    const look = given('look', options.look, 1, 1_000)
+    const drain = given('drain', options.drain, 0, 0)
     const sql = yield* SqlClient.SqlClient
     yield* createTables([])
     const work = yield* Scope.make()
@@ -1249,7 +1253,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
           (d) => {
             clock(waking(p, d))
             fork(looking(p, d))
-            if (sweep !== 'none') clock(sweeping(d, sweep.millis))
+            if (sweep !== 'none') clock(sweeping(d, sweep))
           },
         )
         // An operation a crash interrupted is one this process does not run, so a transaction of its entity starts it.

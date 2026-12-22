@@ -383,7 +383,7 @@ exactly once. One without may act twice, or is declared at most once, and the st
 ## Defects
 
 A defect is what the program does: what one of its functions or schemas throws, or a rule of the design it breaks.
-Anything else thrown while an event is applied is the runtime's: the event rolls back, and its caller is given it.
+Anything else thrown while an event is applied is the runtime's: the event rolls back, and the call [fails](#databases).
 
 **A defect on an inbound message fails its request alone.** It is `update` dying on the message, a next state that
 `work`, `project`, an index or a schema dies on, or a step that drops an operation under way. Nothing is stored, and
@@ -553,10 +553,14 @@ chose on 2026-12-22 to keep both: SQLite needs no server, and gives a rehearsal 
   transaction of its client, where its own would be a savepoint after the caller's snapshot.
 - **Failures.** A transaction that fails in the database, as a deadlock, is tried again after the launch's `retry`, by
   whoever owns it: a sender, an operation's fiber, the waker, a deploy. Each is logged as a warning. A commit given as
-  failed may have committed, and its event tried again is ignored. A caller's call is not tried again, and fails. The
-  process acts on nothing of a commit given as failed, so the waker, which already steps entities by itself, owes the
-  entity a step with no event of its own, which acts on what the commit stored. A rehearsal has no waker, and its next
-  step takes the step owed. A process whose timers have stopped leaves its steps owed to the next one, as a crash does.
+  failed may have committed, and its event tried again is ignored. The process acts on nothing of such a commit, so the
+  waker owes the entity a step with no event, which acts on what was stored. A closing leaves it to the next process.
+- **A caller's call is not tried again**, since only the boundary knows how long its caller waits. It fails with
+  `Unavailable` where the failure passes, and dies of any other, as a full disk. A failure passes where the same call
+  may succeed later with nobody's help. It is one Effect's `SqlError` calls retryable, as a dropped connection, a
+  deadlock or a lock waited for too long, or a server of PostgreSQL that restarts, ends a session, or is out of
+  memory or of connections. The call may have been applied, so a `create` or a `send` is called again under the same
+  request id, within the `keep`. A `resume` called again may be answered `NotSuspended`.
 - **Texts.** An id, a request id, a name, a key's name, the name an operation sends under and a string an index holds
   have no U+0000, which PostgreSQL holds in no text, and no lone surrogate, which no database gives back. The JSON of
   each, and of a key's parameter, holds at most 256 bytes, since a request holds them as JSON, and the widest key of
@@ -673,8 +677,7 @@ cannot stop the waker. Effect sets a sleep past 2^31 − 1 milliseconds as sever
 
 ### Who may act, and when
 
-The table has eight actors, which act on an entity or on what a process holds of it, and six moments. The first
-three are the moments of a step of the entity that another fiber began, and the last three are states of the process.
+The table crosses eight actors with six moments: three of a step another fiber began, and three states of the process.
 
 - **Before the lock**: the step has checked its call, and holds nothing of the entity.
 - **In the transaction**: from the lock to the commit. The step gives the machine the facts of the process as it
@@ -685,15 +688,14 @@ three are the moments of a step of the entity that another fiber began, and the 
 - **In the drain**: the closing has stopped the timers and the sweeps, and waits.
 - **Once closed**: the scope has closed, and a fork runs nothing.
 
-Each cell names the files of the tests that reach it, and each of those tests says so in a comment, as `// Who may
-act: the waker, in a wait.`, with `at a step` for the first three moments. A crossing is a test of
-`runtime.interruption.test.ts` that runs the actor's act at each yield of a step in turn, on SQLite. The step is a
-caller's, or that of a fiber of the runtime that yields after each of its steps. The test "a crossing reaches a step
-before its lock, in its transaction, and after its commit before the process acts" holds that a crossing reaches the
-three moments. Of the other names, `runtime` is `runtime.test.ts`, and any other is `runtime.<name>.test.ts`. "No
-entry" is a cell where the actor cannot act: the closing stops the waker and the sweep first, the look and the
-operations last, and a scope closes once. A crossing orders two fibers on one connection. Two transactions that
-overlap on a pool are reached by `runtime.pool.test.ts`, on the CI's server.
+Each cell names the files of the tests that reach it, and each of those tests says so in a comment, as `// Who may act:
+the waker, in a wait.`, with `at a step` for the first three moments. A crossing is a test of
+`runtime.interruption.test.ts`, on SQLite, whose step is a caller's, or that of a fiber of the runtime that yields
+after each of its steps. The test "a crossing reaches a step before its lock, in its transaction, and after its commit
+before the process acts" holds that a crossing reaches the three moments. Of the other names, `runtime` is
+`runtime.test.ts`, and any other is `runtime.<name>.test.ts`. "No entry" is a cell where the actor cannot act: the
+closing stops the waker and the sweep first, the look and the operations last, and a scope closes once. A crossing
+orders two fibers on one connection. `runtime.pool.test.ts` runs two that overlap on a pool.
 
 |                          | Before the lock | In the transaction | After the commit | In a wait         | In the drain | Once closed      |
 | ------------------------ | --------------- | ------------------ | ---------------- | ----------------- | ------------ | ---------------- |
@@ -711,9 +713,7 @@ overlap on a pool are reached by `runtime.pool.test.ts`, on the CI's server.
 The machine's properties ([`src/machine.test.ts`](../src/machine.test.ts)) check that what an event writes takes the
 rows before it to the rows after it, and the storage's tests that it writes them. The histories of
 [`src/machine.test_histories.ts`](../src/machine.test_histories.ts) are played on the machine, a rehearsal and the
-runtime. The machine's target gives `meet` the facts of a process, as a runtime does, and each target first plays
-`fixed`, the histories that broke a promise once. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts) kills a
-process at each line of [what survives a crash](#what-survives-a-crash), by a `probe`, and
-[one](../src/runtime.interruption.test.ts) interrupts a `send`, a `create` and a `deploy` at each of their yields in
-turn, and runs each actor of [Who may act, and when](#who-may-act-and-when) at each yield of a step. A test waits for
-`settled`.
+runtime. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts) kills a process at each line of [what survives a
+crash](#what-survives-a-crash), by a `probe`, and [one](../src/runtime.interruption.test.ts) interrupts a `send`, a
+`create` and a `deploy` at each of their yields in turn, and runs each actor of [Who may act, and
+when](#who-may-act-and-when) at each yield of a step. A test waits for `settled`.
