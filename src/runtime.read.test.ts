@@ -1,7 +1,7 @@
 /**
  * `read` of a handle: the step a reading bears, and the reading that waits for a step past the one before. Each
- * test runs on SQLite and on PostgreSQL, under the test's clock, so that only a move of the clock lets the runtime
- * look at the database.
+ * test runs on SQLite and on PostgreSQL, under the test's clock, so that a wait that ends with no move of the clock
+ * was ended by a step.
  */
 import { expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
@@ -16,10 +16,11 @@ import { TestClock } from 'effect/testing'
 import * as Deferred from 'effect/Deferred'
 import { first as firstToy, toy } from './machine.test_histories.ts'
 import { InvariantDefect } from './program.ts'
-import { launch } from './runtime.ts'
+import { drive, launch, launchProbed, type Point, Replaced, Unavailable } from './runtime.ts'
 import { first } from './runtime.test_note.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
 import { onEach } from './storage.test_databases.ts'
+import { createTables } from './storage.ts'
 
 const set = (value: string) => ({ _tag: 'Set', value }) as const
 
@@ -54,7 +55,6 @@ test('a reading bears the step of the last step that changed the projection, and
     expect(yield* notes.query({ limit: 10 })).toEqual([{ id: 'n', step: 5, projection: 'c', indexes: {} }])
   })))
 
-// The clock never moves, so the runtime never looks at the database: the step itself ends the wait.
 test('a reading that waits is given what the next step that changes the projection leaves, as it commits', () =>
   run(Effect.gen(function*() {
     const notes = yield* (yield* launch()).deploy(first, { keep: 'forever' })
@@ -140,117 +140,169 @@ test('a reading after no step waits for the creation of its entity', () =>
     expect(yield* Fiber.join(waiting)).toEqual({ step: 1, projection: 'a' })
   })))
 
-// The older process steps nothing after the newer launch, so it is not refused, and its look reads the newer one's step.
-// Who may act: the look, in a wait.
-// Who may act: a newer launch, in a wait.
-test('a step of a newer launch ends the wait of the older process at its next look, and not before', () =>
+/** Counts each reading of a projection among the statements it is given. */
+const countingReadings = () => {
+  const counted = { readings: 0 }
+  const transformer: Statement.Transformer = (statement) =>
+    Effect.sync(() => {
+      if (statement.compile()[0].includes('FROM effecttea_projections')) counted.readings++
+      return statement
+    })
+  return { counted, transformer }
+}
+
+/** A failure of the database, as a statement or a commit gives it. */
+const failure = new SqlError.SqlError({
+  reason: new SqlError.UnknownError({ cause: null, message: 'the connection was lost' }),
+})
+
+/**
+ * The note `n`, created, and a reading that waits past its first step, which counts what it reads. Once `plan` holds
+ * a transaction's end, the next transaction ends so: `Lost` commits and is given as failed, `Failed` fails in the
+ * database before its commit, and `Dies` dies there, as on a row no migration reads.
+ */
+const losing = Effect.gen(function*() {
+  const plan: Array<'Lost' | 'Failed' | 'Dies'> = []
+  const probe = (point: Point) =>
+    Effect.suspend(() => {
+      const next = plan[0]
+      if (next === undefined || point !== (next === 'Lost' ? 'AfterCommit' : 'BeforeCommit')) return Effect.void
+      plan.shift()
+      return Effect.die(next === 'Dies' ? new Error('the step died') : failure)
+    })
+  const notes = yield* (yield* launchProbed({ probe, retry: { millis: 100 } })).deploy(first, { keep: 'forever' })
+  yield* notes.create('n', { requestId: 'c' })
+  const { counted, transformer } = countingReadings()
+  const waiting = yield* Effect.forkChild(
+    Effect.provideService(notes.readAfter('n', 1), Statement.CurrentTransformer, transformer),
+  )
+  yield* quiet
+  expect(counted.readings).toBe(1)
+  return { plan, notes, waiting, counted }
+})
+
+// The process acts on nothing of a commit given as failed, so the step that committed tells no reading. The clock
+// never moves, and the caller does not send again, so only the step the waker owes the entity ends the wait.
+// Who may act: the waker, in a wait.
+test('a commit given as failed ends the wait of a reading, with no other call and no move of the clock', () =>
   run(Effect.gen(function*() {
-    const notes = yield* (yield* launch({ look: { millis: 500 } })).deploy(first, { keep: 'forever' })
+    const { plan, notes, waiting } = yield* losing
+    plan.push('Lost')
+    expect(Exit.isFailure(yield* Effect.exit(notes.send('n', set('b'), { requestId: 'r' })))).toBe(true)
+    expect(yield* Fiber.join(waiting)).toEqual({ step: 2, projection: 'b' })
+    // A creation whose commit was given as failed ends the wait for the creation.
+    const created = yield* Effect.forkChild(notes.readAfter('m', 0))
+    yield* quiet
+    plan.push('Lost')
+    expect(Exit.isFailure(yield* Effect.exit(notes.create('m', { requestId: 'c' })))).toBe(true)
+    expect(yield* Fiber.join(created)).toEqual({ step: 1, projection: 'a' })
+  })))
+
+test('a commit given as failed that left the projection costs a reading that waits one read, and ends no wait', () =>
+  run(Effect.gen(function*() {
+    const { plan, notes, waiting, counted } = yield* losing
+    plan.push('Lost')
+    yield* Effect.exit(notes.send('n', { _tag: 'Touch' }, { requestId: 'r' }))
+    yield* quiet
+    expect([plan.length, counted.readings, waiting.pollUnsafe()]).toEqual([0, 2, undefined])
+    // The reading waits on, and the next step that changes the projection ends its wait.
+    yield* notes.send('n', set('b'), { requestId: 's' })
+    expect(yield* Fiber.join(waiting)).toEqual({ step: 3, projection: 'b' })
+  })))
+
+// While the database fails, a reading woken would fail with it, so the wait ends once the owed step has committed.
+test('a step owed that fails in the database leaves the reading waiting, and ends its wait at the retry', () =>
+  run(Effect.gen(function*() {
+    const { plan, notes, waiting, counted } = yield* losing
+    plan.push('Lost', 'Failed')
+    yield* Effect.exit(notes.send('n', set('b'), { requestId: 'r' }))
+    yield* quiet
+    expect([plan.length, counted.readings, waiting.pollUnsafe()]).toEqual([0, 1, undefined])
+    yield* TestClock.adjust(100)
+    expect(yield* Fiber.join(waiting)).toEqual({ step: 2, projection: 'b' })
+  })))
+
+test('a step owed that dies, whose entity is passed over, ends the wait of a reading', () =>
+  run(Effect.gen(function*() {
+    const { plan, notes, waiting } = yield* losing
+    plan.push('Lost', 'Dies')
+    yield* Effect.exit(notes.send('n', set('b'), { requestId: 'r' }))
+    expect(yield* Fiber.join(waiting)).toEqual({ step: 2, projection: 'b' })
+    expect(plan).toEqual([])
+  })))
+
+// Nothing tells the older process of the newer launch before its next step, which here is a caller's.
+// Who may act: a newer launch, in a wait.
+test('a step of a newer launch ends no wait of the older process, whose own next step fails the reading', () =>
+  run(Effect.gen(function*() {
+    const notes = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     yield* notes.create('n', { requestId: 'c' })
     const others = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))
     yield* quiet
     yield* others.send('n', set('b'), { requestId: 'r' })
-    yield* TestClock.adjust(499)
+    yield* TestClock.adjust('1 hour')
     yield* quiet
     expect(waiting.pollUnsafe()).toBeUndefined()
-    yield* TestClock.adjust(1)
-    expect(yield* Fiber.join(waiting)).toEqual({ step: 2, projection: 'b' })
+    // A reading that begins there is given the newer one's step, which it finds as it reads.
+    expect(yield* notes.readAfter('n', 1)).toEqual({ step: 2, projection: 'b' })
+    yield* Effect.exit(notes.send('n', set('c'), { requestId: 's' }))
+    const failed = yield* Effect.flip(Fiber.join(waiting))
+    expect(failed instanceof Unavailable && failed.cause).toBeInstanceOf(Replaced)
   })))
 
-// The note holds no timer and the launch sweeps nothing, so every sleep of the deployment's fibers is a look's.
+// The note holds no timer and the launch sweeps nothing, so a sleep or a statement counted here would be the wait's own.
 // Who may act: a caller, in a wait.
-test('nothing looks at the database, nor sleeps, while no reading waits, and a reading interrupted leaves none', () =>
+test('a reading that waits reads the database once and never sleeps, however long it waits', () =>
   run(Effect.gen(function*() {
-    let looks = 0
+    let statements = 0
     let sleeps = 0
-    const counting: Statement.Transformer = (statement) =>
-      Effect.sync(() => {
-        if (statement.compile()[0].includes('SELECT id, step FROM effecttea_projections')) looks++
-        return statement
-      })
+    const counting: Statement.Transformer = (statement) => Effect.sync(() => (statements++, statement))
     const clock = yield* Clock.Clock
     const sleeping: Clock.Clock = Object.create(clock, {
       sleep: { value: (duration: Duration.Duration) => Effect.andThen(Effect.sync(() => sleeps++), clock.sleep(duration)) },
     })
-    const runtime = yield* launch({ look: { millis: 500 }, sweep: 'none' })
-    const notes = yield* runtime.deploy(first, { keep: 'forever' }).pipe(
-      Effect.provideService(Statement.CurrentTransformer, counting),
-      Effect.provideService(Clock.Clock, sleeping),
-    )
+    // The fibers of the deployment and the reading run with the context they are begun in.
+    const counted = <A, E>(effect: Effect.Effect<A, E>) =>
+      effect.pipe(
+        Effect.provideService(Statement.CurrentTransformer, counting),
+        Effect.provideService(Clock.Clock, sleeping),
+      )
+    const notes = yield* counted((yield* launch({ sweep: 'none' })).deploy(first, { keep: 'forever' }))
     yield* notes.create('n', { requestId: 'c' })
-    yield* TestClock.adjust('10 seconds')
     yield* quiet
-    expect([looks, sleeps]).toEqual([0, 0])
-    const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))
-    const other = yield* Effect.forkChild(notes.readAfter('m', 0))
+    statements = 0
+    const waiting = yield* Effect.forkChild(counted(notes.readAfter('n', 1)))
     yield* quiet
-    // Each look is a move of the clock, since a look that waits on its statement sleeps from the time it ends at.
-    const look = Effect.andThen(TestClock.adjust(500), quiet)
-    yield* look
-    expect([looks, sleeps]).toEqual([1, 2])
-    // The reading of one entity ends, and the look goes on for the reading of the other.
-    yield* Fiber.interrupt(waiting)
-    yield* look
-    expect([looks, sleeps]).toEqual([2, 3])
-    yield* Fiber.interrupt(other)
-    // The sleep under way ends, finds no reading, and is the last.
-    yield* TestClock.adjust('10 seconds')
+    yield* TestClock.adjust('1 hour')
     yield* quiet
-    expect([looks, sleeps]).toEqual([2, 3])
-  })))
-
-// A look reads the entity at the step the reading waits past. A look that ended that wait would read the projection
-// again at each look, and wait again.
-test('a look that finds the entity at the step a reading waits past leaves the wait, and reads nothing more', () =>
-  run(Effect.gen(function*() {
-    let readings = 0
-    const counting: Statement.Transformer = (statement) =>
-      Effect.sync(() => {
-        if (statement.compile()[0].includes('SELECT id, projection, indexes, version, step FROM')) readings++
-        return statement
-      })
-    const notes = yield* (yield* launch({ look: { millis: 500 }, sweep: 'none' })).deploy(first, { keep: 'forever' })
-    yield* notes.create('n', { requestId: 'c' })
-    const waiting = yield* Effect.forkChild(
-      Effect.provideService(notes.readAfter('n', 1), Statement.CurrentTransformer, counting),
-    )
-    yield* quiet
-    for (let look = 0; look < 3; look++) yield* Effect.andThen(TestClock.adjust(500), quiet)
-    expect(waiting.pollUnsafe()).toBeUndefined()
-    expect(readings).toBe(1)
+    expect([waiting.pollUnsafe(), statements, sleeps]).toEqual([undefined, 1, 0])
     yield* Fiber.interrupt(waiting)
   })))
 
-// Who may act: the look, in a wait.
-test('a look that fails in the database ends no wait, and the next look ends it', () =>
+// What a process holds of its readings shows in no answer, so the test reads it off the deployment of a driven process.
+test('a reading interrupted as it waits leaves nothing in the process, and another of its entity waits on', () =>
   run(Effect.gen(function*() {
-    const failing = { now: true }
-    const failure = new SqlError.SqlError({
-      reason: new SqlError.UnknownError({ cause: null, message: 'the statement failed' }),
+    yield* createTables([])
+    const driven = drive(yield* SqlClient.SqlClient, {
+      started: () => {},
+      suspended: () => {},
+      deploy: () => Effect.die('the note sends nothing'),
     })
-    const once: Statement.Transformer = (statement) =>
-      Effect.suspend(() => {
-        if (!failing.now || !statement.compile()[0].includes('SELECT id, step FROM effecttea_projections')) {
-          return Effect.succeed(statement)
-        }
-        failing.now = false
-        return Effect.die(failure)
-      })
-    const notes = yield* (yield* launch({ look: { millis: 500 } })).deploy(first, { keep: 'forever' }).pipe(
-      Effect.provideService(Statement.CurrentTransformer, once),
-    )
+    const deployment = yield* driven.deploy(first)
+    const notes = driven.handle(deployment, undefined)
     yield* notes.create('n', { requestId: 'c' })
-    const others = yield* (yield* launch()).deploy(first, { keep: 'forever' })
-    const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))
+    const [one, other] = [
+      yield* Effect.forkChild(notes.readAfter('n', 1)),
+      yield* Effect.forkChild(notes.readAfter('n', 1)),
+    ]
     yield* quiet
-    yield* others.send('n', set('b'), { requestId: 'r' })
-    yield* TestClock.adjust(500)
-    yield* quiet
-    expect(failing.now).toBe(false)
-    expect(waiting.pollUnsafe()).toBeUndefined()
-    yield* TestClock.adjust(500)
-    expect(yield* Fiber.join(waiting)).toEqual({ step: 2, projection: 'b' })
+    expect(deployment.waits.get('n')?.size).toBe(2)
+    yield* Fiber.interrupt(one)
+    expect(deployment.waits.get('n')?.size).toBe(1)
+    yield* notes.send('n', set('b'), { requestId: 'r' })
+    expect(yield* Fiber.join(other)).toEqual({ step: 2, projection: 'b' })
+    expect(deployment.waits.size).toBe(0)
   })))
 
 // Who may act: a caller, once closed.

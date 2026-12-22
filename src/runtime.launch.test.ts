@@ -1,5 +1,5 @@
 /**
- * What `launch` takes: the defaults of its `retry`, `look` and `sweep`, the warnings its fibers log, what the closing
+ * What `launch` takes: the defaults of its `retry` and `sweep`, the warnings its fibers log, what the closing
  * of its scope stops and what its `drain` waits for, the bound of the entities a process remembers activating, and
  * the dialects it speaks. And what it holds: the database, which a newer launch takes from it. Each test runs under
  * the test's clock, so that only a move of the clock lets the runtime's fibers wake.
@@ -125,22 +125,6 @@ test('a caller’s call whose transaction fails in the database is not tried aga
     expect(warnings).toEqual([])
   })))
 
-// The older process steps nothing after the newer launch, so nothing but its look tells it of the newer one's step.
-test('a step of a newer launch ends a wait at the look 1 000 milliseconds after, by default, and not before', () =>
-  run(Effect.gen(function*() {
-    const notes = yield* (yield* launch()).deploy(first, { keep: 'forever' })
-    yield* notes.create('n', { requestId: 'c' })
-    const others = yield* (yield* launch()).deploy(first, { keep: 'forever' })
-    const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))
-    yield* quiet
-    yield* others.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'r' })
-    yield* TestClock.adjust(999)
-    yield* quiet
-    expect(waiting.pollUnsafe()).toBeUndefined()
-    yield* TestClock.adjust(1)
-    expect(yield* Fiber.join(waiting)).toEqual({ step: 2, projection: 'b' })
-  })))
-
 const Replies = Schema.Array(Schema.Struct({ kept: Schema.Number }))
 
 /** How many replies to callers are stored. */
@@ -230,13 +214,13 @@ test('a sweep that fails logs a warning with its cause, and the next one runs at
 
 // Every fiber of a deployment reads or writes the database, so a closed runtime that ran any would run a statement.
 // Who may act: the closing of the scope, in a wait.
-test('the closing of the scope stops the waker, the sweep, the look and the operations', () =>
+test('the closing of the scope stops the waker, the sweep and the operations', () =>
   run(Effect.gen(function*() {
     let statements = 0
     const counting: Statement.Transformer = (statement) => Effect.sync(() => (statements++, statement))
     let interrupted = 0
     const scope = yield* Scope.make()
-    const options = { sweep: { millis: 100 }, look: { millis: 100 } }
+    const options = { sweep: { millis: 100 } }
     const runtime = yield* Effect.provideService(launch(options), Scope.Scope, scope)
     const runner = () => Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++))
     const handle = yield* runtime.deploy(toy(firstToy, runner), { keep: { millis: 10 } }).pipe(
@@ -247,7 +231,7 @@ test('the closing of the scope stops the waker, the sweep, the look and the oper
     yield* handle.create('e', { requestId: 'creation' })
     yield* handle.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't' })
     const waiting = yield* Effect.forkChild(handle.readAfter('e', 1_000))
-    // While the runtime runs, its timer fires, its sweep deletes and its look reads, each at its time.
+    // While the runtime runs, its timer fires and its sweep deletes, each at its time.
     yield* TestClock.adjust(100)
     yield* quiet
     expect(yield* seenBy(handle, 'e')).toContain('Rang')
@@ -386,22 +370,20 @@ test('a drain waits where an interrupted fiber closes the scope', () =>
     expect(yield* seenBy(handles[0]!, 'e')).toEqual(['Done'])
   })))
 
-// The look runs with the operations, since a reading is a call, and the sweep stops with the timers.
-// Who may act: the look, in the drain.
-test('during a drain the look ends the wait of a reading at a step of a newer launch, and the sweep deletes nothing', () =>
+// The sweep stops with the timers, and a reading waits on until a step ends its wait or the drain ends.
+// Who may act: a caller, in the drain.
+test('during a drain the step of a call ends the wait of a reading, and the sweep deletes nothing', () =>
   run(Effect.gen(function*() {
     const answer = yield* Deferred.make<void>()
-    const options = { look: { millis: 100 }, sweep: { millis: 100 } }
-    const { handle, closed, close } = yield* draining(answeredBy(answer), options, { millis: 10 })
+    const { handle, closed, close } = yield* draining(answeredBy(answer), { sweep: { millis: 100 } }, { millis: 10 })
     yield* handle.send('e', { _tag: 'Refuse', nonce: 'r' }, { requestId: 'r' })
     const waiting = yield* Effect.forkChild(handle.readAfter('e', 1))
     yield* close
-    yield* quiet
-    const others = yield* (yield* launch({ sweep: 'none' })).deploy(toy(firstToy, () => Effect.never), { keep: 'forever' })
-    yield* others.send('e', { _tag: 'Start', key: 'd', nonce: 'd' }, { requestId: 'd' })
     yield* TestClock.adjust(100)
+    yield* quiet
+    expect([waiting.pollUnsafe(), closed.now, yield* repliesKept]).toEqual([undefined, false, 1])
+    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'd' }, { requestId: 'd' })
     expect((yield* Fiber.join(waiting)).projection.applied).toEqual(['d'])
-    expect([closed.now, yield* repliesKept]).toEqual([false, 2])
     yield* Deferred.succeed(answer, undefined)
     yield* quiet
     expect(closed.now).toBe(true)
@@ -493,15 +475,15 @@ test('a timer that comes due after a newer launch fires once, in the newer proce
   run(Effect.gen(function*() {
     let statements = 0
     const counting: Statement.Transformer = (statement) => Effect.sync(() => (statements++, statement))
-    const options = { sweep: { millis: 100 }, look: { millis: 100 } }
+    const options = { sweep: { millis: 100 } }
     const { before, after, interrupted } = yield* replacing(options, counting)
     const waiting = yield* Effect.forkChild(replacedIn(before.readAfter('e', 1_000)))
     yield* TestClock.adjust(10)
     yield* quiet
     expect(yield* seenBy(after, 'e')).toEqual(['Unknown', 'Rang'])
     expect([interrupted.count, yield* Fiber.join(waiting), errors]).toEqual([1, 'Unavailable', [new Replaced().message]])
-    // The newer process drops the timer, which would fire again. The waker, the sweep and the look of the older
-    // process have stopped: it runs no statement at any time.
+    // The newer process drops the timer, which would fire again. The waker and the sweep of the older process
+    // have stopped: it runs no statement at any time.
     yield* after.send('e', { _tag: 'Stop', key: 't', nonce: 'stop' }, { requestId: 'stop' })
     expect(statements).toBeGreaterThan(0)
     statements = 0

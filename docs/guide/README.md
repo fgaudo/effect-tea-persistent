@@ -800,11 +800,8 @@ routes here, and the deploy is where they are provided. `create` answers a `Crea
 created an entity is answered `Created`, whatever flags it carries.
 
 The runtime reads time from Effect's `Clock`. A test of a timer days away provides `TestClock.layer()` of
-`effect/testing/TestClock` beside the database, and moves the time with `TestClock.adjust({ days: 21 })`. A
-runner's `Effect.retry` waits on the same clock, so a test moves the time for a runner's retries too. While a reading
-waits, the runtime looks at the database every `look` of `launch`, a second by default, on the same clock. So a test
-that moves the time by days while a reading waits launches with a `look` as long as the move, as
-`launch({ look: { millis: 86_400_000 } })`, or the clock steps through a look for each second.
+`effect/testing/TestClock` beside the database, and moves the time with `TestClock.adjust({ days: 21 })`. A runner's
+`Effect.retry` waits on the same clock, so a test moves the time for a runner's retries too.
 
 The work a step starts runs on its own, after `create` or `send` has answered. A test waits for it with
 `runtime.settled`, which ends once no operation runs in the process, no step a commit given as failed left is owed,

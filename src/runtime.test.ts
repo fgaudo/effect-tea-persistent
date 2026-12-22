@@ -574,15 +574,13 @@ test('an id or a request id that is no such value is the caller’s defect', () 
     yield* die
   })))
 
-test('a retry, a sweep or a look that is no positive integer of milliseconds is the launcher’s defect', () =>
+test('a retry or a sweep that is no positive integer of milliseconds is the launcher’s defect', () =>
   run(Effect.gen(function*() {
     const launched = Effect.scoped(launch({ retry: { millis: 0 } }))
     expect(yield* defect(launched)).toBe('the retry is {"millis":0}, which is no positive integer of millis')
     const swept = Effect.scoped(launch({ sweep: { millis: 1.5 } }))
     expect(yield* defect(swept))
       .toBe('the sweep is {"millis":1.5}, which is no positive integer of millis')
-    const looked = Effect.scoped(launch({ look: { millis: 0 } }))
-    expect(yield* defect(looked)).toBe('the look is {"millis":0}, which is no positive integer of millis')
   })))
 
 /** A counter whose projection is its count times `factor`, indexed by what callers read of it. */
@@ -1100,7 +1098,7 @@ test('inspect reads an entity of another process through the migrations, and act
     TestClock.layer(),
   )))
 
-test('a reindex ends no wait, at once or at the next look', () =>
+test('a reindex ends no wait', () =>
   run(Effect.provide(
     Effect.gen(function*() {
       const before = yield* processWith(tally(1))
@@ -1112,7 +1110,6 @@ test('a reindex ends no wait, at once or at the next look', () =>
       const waiting = yield* Effect.forkChild(after.handle.readAfter('a', step))
       yield* quiet
       expect(yield* after.handle.reindex).toEqual({ written: 1, failed: [] })
-      yield* TestClock.adjust(1_000)
       yield* quiet
       expect(waiting.pollUnsafe()).toBeUndefined()
       expect(yield* after.handle.read('a')).toEqual({ step, projection: { count: 2 } })

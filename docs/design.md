@@ -63,12 +63,11 @@ flowchart LR
   project -->|a row where the projection changes| outbox
 ```
 
-A program is declared in one place, `program(schemas)(…)`. The schemas give every type, and the rest is inferred:
-the keys `work` may use, the messages each operation answers, the names a query orders by, the services the
-operations run in. A piece left out is empty: an `internal`, `operation` or `rejection` schema is `Schema.Never`,
-the sender's `Schema.Null`, `keys` `[]`, and `operations` and `indexes` `{}`. `work` is left out only where no key
-is declared, `operations` only where there is no operation, and `update` only where there is no own message, so a
-program says what work it holds.
+A program is declared by `program(schemas)(…)`. The schemas give every type, and the rest is inferred: the keys `work`
+may use, the messages each operation answers, the names a query orders by, the services the operations run in. A piece
+left out is empty: an `internal`, `operation` or `rejection` schema is `Schema.Never`, the sender's `Schema.Null`,
+`keys` `[]`, and `operations` and `indexes` `{}`. `work` is left out only where no key is declared, `operations` only
+where there is no operation, and `update` only where there is no own message, so a program says what work it holds.
 
 Everything that leaves the process has a schema, and every schema encodes to JSON. An operation is data, as
 effect-tea's commands are, and its runner sees it, never the state. A state is an object. One state machine per
@@ -167,11 +166,10 @@ ends with an internal message, and expected failures become messages.
   ends, under the same idempotency key. Then the runner delivers a message that says so, and the state decides: a new
   attempt behind a timer, counted in the state, or an end. The runtime counts no retries. An attempt after a lost answer
   carries a key of the program's own, since the service may have acted.
-- **The runner says what a crash does.** An idempotent one is given an **idempotency key**, the entity's program and
-  id, the key and its incarnation, so a restart gets the same key and a later attempt another. One that may act twice
-  runs again. One that acts at most once is not run again, and delivers its `unknown` message. `operation.digest`
-  gives the key's SHA-256 in 43 characters of base64url. The key's form is stored with the operation, so a deploy
-  cannot change it.
+- **The runner says what a crash does.** An idempotent one is given an **idempotency key**, the entity's program and id,
+  the key and its incarnation, so a restart gets the same key and a later attempt another. One that may act twice runs
+  again. One that acts at most once is not run again, and delivers its `unknown` message. `operation.digest` gives the
+  key's SHA-256 in 43 characters of base64url. The key's form is stored, so a deploy cannot change it.
 - **An operation leaves the state only by its completion**, since an act in the world cannot be cut halfway. A step
   that drops one still running is a defect. So is one that changes it, since a restart from the stored state would
   act with other parameters under the same idempotency key. The rule holds until `update` is given the message.
@@ -274,11 +272,10 @@ sweep bounds the file's growth and shrinks nothing. A test or a rehearsal calls 
 
 ## Schemas that change
 
-`migrations` reads the versions before, in order, and **the program's version is how many migrations it carries,
-plus one**. A migration is a record of pure functions **from the JSON a version wrote to the JSON the next reads**,
-by kind: `state`, `operation`, `internal`, `rejection` and `projection`. A kind left out is unchanged. Nothing reads
-back an inbound message, the flags or a sender: only the outbox stores a message, and nothing reads it. The types of
-a version before do not live on.
+`migrations` reads the versions before, in order, and **the program's version is how many migrations it carries, plus
+one**. A migration is a record of pure functions **from the JSON a version wrote to the JSON the next reads**, by kind:
+`state`, `operation`, `internal`, `rejection` and `projection`. A kind left out is unchanged. Nothing reads back the
+flags, a sender or an inbound message, which only the outbox stores. The types of a version before do not live on.
 
 - **A row is migrated when it is read**, and decoded by the program's schema, so the machine sees one version. An
   event writes only what it changed, so a row is migrated at every read until it is written again. A deploy that
@@ -318,11 +315,10 @@ stores nothing of a browser, so no migration stands between the two, and one sch
 | `children`                            | holds a child's keys, messages, operations and reasons as its own, under the child's name. A child added, removed, named or placed otherwise changes each as its row above says                                                             | sends and reads a child's values wrapped, as the rows above say                                                  |
 | `migrations`                          | is read by a migration added. A migration removed, or a deploy of a version before, leaves rows of a version the program does not have. Each fails the call that meets it, and the process serves the rest. A fire that dies, on such a row or in a migration, is logged once, and the waker reads that entity again only when a new process deploys the program, which fires its timers if it reads the row. A deploy that must restart such an entity dies, and its process serves no call of the program | reads no version                                                                                                 |
 
-**No migration reads a stored key.** A key is its name and its parameter's JSON, which the idempotency key of a run
-and the requests the run sent are made of. A key read otherwise would run the operation again under another
-idempotency key, and ask the other entities again. A parameter whose type changes and whose JSON stays keeps its key.
-A version that keys an operation otherwise declares the new key beside the old one, and its state says which work is
-under which, until none is under the old.
+**No migration reads a stored key.** A key is its name and its parameter's JSON, which the idempotency key of a run and
+the requests the run sent are made of. A key read otherwise would run the operation again under another idempotency key,
+and ask the other entities again. A parameter whose type changes and whose JSON stays keeps its key. A version that keys
+an operation otherwise declares the new key beside the old one, and its state says which work is under which.
 
 **A stored value that still decodes is read as the new version reads it.** So a tag given another meaning needs a
 migration, as an own message named like a child the new version adds. The composed schema refuses such a value where
@@ -429,14 +425,14 @@ waits for the creation. So a caller that follows an entity asks for the reading 
 while the projection stands, and misses no change. A cut-off caller asks again after the same step. A reading gives the
 projection that stands, and the outbox holds each one. [`examples/seat`](../examples/seat) follows a hold so, over HTTP.
 
-The wait has no time limit. The caller's interruption ends it and leaves nothing, and the closing of the runtime's scope
-ends every wait. A `step` that is no non-negative integer is the caller's defect. So is a `readAfter` within a
-transaction of the runtime's client, even one that needs no wait. A wait there would hold the connection, and on SQLite
-the writer the awaited step needs. A step of the runtime ends the wait as it commits. A commit given as failed, or a
-step of a newer launch, ends it at the next look: every `look` of `launch`, `{ millis }`, 1 000 by default, plain SQL
-that reads the steps of the entities waited for. A wait holds no connection, transaction or lock, only a fiber and an
-entry in memory, so readings wait in any number beside a small pool, and none costs nothing. How many wait, and how
-long, is the boundary's to bound.
+The wait has no time limit. The caller's interruption ends it, and the closing of the runtime's scope ends every wait. A
+`step` that is no non-negative integer is the caller's defect. So is a `readAfter` within a transaction of the runtime's
+client, even one that needs no wait. A wait there would hold the connection, and on SQLite the writer the awaited step
+needs. A step of the runtime ends the wait as it commits, and one whose commit was given as failed ends it once the
+waker has taken the step it owes the entity. In a process a newer launch replaced, a wait goes on until that process
+next steps, which fails the reading with `Unavailable`, or closes. No wait reads the database at an interval, since a
+process that steps nothing stores nothing. A wait holds no connection, transaction or lock, only a fiber and an entry in
+memory, so readings wait in any number beside a small pool. How many wait, and how long, is the boundary's to bound.
 
 **A query** reads the rows of many entities. `indexes` gives pure functions from the projection to a scalar, which a
 query filters and orders by, so nothing is queried that a caller cannot read. An index that gives anything but null, a
@@ -453,10 +449,10 @@ between pages, so a row no step changes is given once, and a moved row where it 
 ascending one reversed, so rows with no value come last. Values of mixed kinds have no promised order.
 
 A question added is an index, a deploy and a `reindex`. Any other question, as a count or a search, is a **report**,
-built from the outbox in a store made for it. **`reindex`** writes every row from the stored states.
-It writes a row only if its state is still the one stored, in one statement that locks the entity's row first, as a
-step does, so no cycle of locks comes of it. An entity whose row cannot be computed keeps its row, and `reindex` names
-it with its cause. What the runtime throws fails the call.
+built from the outbox in a store made for it. **`reindex`** writes each row from its stored state, and only if that
+state is still the one stored, in one statement that locks the entity's row first, as a step does, so no cycle of locks
+comes of it. An entity whose row cannot be computed keeps its row, and `reindex` names it with its cause. What the
+runtime throws fails the call.
 
 ## Publishing what happened
 
@@ -521,21 +517,19 @@ deploys. Each act holds the world's lock, so acts from two fibers step one after
 ## Where it runs
 
 On one database, of SQLite or PostgreSQL, which holds the mailbox, the states and the timers, so each step is one
-transaction. `launch` gives a runtime, and `deploy(program, { keep })` a handle: `create`, `send`, `read`,
-`readAfter`, `query`, `reindex` and `expire`, and `suspended`, `inspect` and `resume` for an operator. The operations
-run with the services of the deploy ([`src/runtime.ts`](../src/runtime.ts)). `runtime.settled` ends once no operation
-runs in the process, no stored timer is due, save one the waker passed over, and no step is owed, so a test waits for
-it before it reads.
+transaction. `launch` gives a runtime, and `deploy(program, { keep })` a handle: `create`, `send`, `read`, `readAfter`,
+`query`, `reindex` and `expire`, and `suspended`, `inspect` and `resume` for an operator. The operations run with the
+services of the deploy ([`src/runtime.ts`](../src/runtime.ts)). `runtime.settled` ends once no operation runs in the
+process, no stored timer is due, save one the waker passed over, and no step is owed, so a test waits for it.
 
 **A database has one runtime: the newest launch holds it.** Two runtimes would start each other's operations, and an
 older version would suspend an entity whose operation a newer one started. So a launch raises a number the database
 keeps, and a process whose number is behind is refused at its next step. A call that steps or waits there fails with
 `Unavailable`, since the same request succeeds at the newer process, and a deploy dies. The process then stops as a
-closing with no drain stops it, since its work is the newer launch's. It learns of the launch at that step alone, with
-no reading at an interval: until then it stores and starts nothing, it still reads, and its look ends its waits. Its
-operations run on until then, beside those the newer process ran again, as an operation may still act after a crash,
-which the idempotency key is for. So a launcher that wants no `unknown`, and no operation run twice at once, stops the
-old process first, by a [planned stop](#deployments).
+closing with no drain stops it, since its work is the newer launch's. It learns of the launch at that step alone: until
+then it stores and starts nothing, it still reads, and its readings that wait go on waiting. Its operations run on until
+then, beside those the newer process ran again, which the idempotency key is for. So a launcher that wants no `unknown`,
+and no operation run twice at once, stops the old process first, by a [planned stop](#deployments).
 
 A launch runs the tables' migrations not yet recorded in `effecttea_migrations`, with Effect's `Migrator`, in one
 transaction, so two launches run each once. A deploy makes the indexes of its program that are missing.
@@ -575,10 +569,10 @@ chose on 2026-12-22 to keep both: SQLite needs no server, and gives a rehearsal 
 
 ### Deployments
 
-A deployment's waker, sweep, look and operations stop when the runtime's scope closes. A deploy registers the
-program and starts its waker, its look and its sweep in one region no interruption divides, before it restarts the
-entities a crash interrupted. So a deploy whose caller gives up leaves the program deployed whole, or not deployed.
-A process deploys a name once, so a new version, a fix included, is deployed by a new process.
+A deployment's waker, sweep and operations stop when the runtime's scope closes. A deploy registers the program and
+starts its waker and its sweep in one region no interruption divides, before it restarts the entities a crash
+interrupted. So a deploy whose caller gives up leaves the program deployed whole, or not deployed. A process deploys a
+name once, so a new version, a fix included, is deployed by a new process.
 
 **A planned stop** is the closing of a runtime launched with `drain: { millis }`. The timers and the sweeps stop
 first. The closing then waits, up to `millis`, for the at-most-once operations under way and for those their steps
@@ -596,9 +590,8 @@ The library exports what a program, a test and an operator use, and the machine 
 notice. The package `@fgaudo/effect-tea-persistent` has three entries:
 
 - `.`, [`src/index.ts`](../src/index.ts), gives what a program, its boundary and an operator use;
-- `./program`, [`src/index.program.ts`](../src/index.program.ts), gives what declares a program and the schemas a
-  boundary and a browser share, and nothing that runs a program or reaches a module of Node. A module that declares
-  a program imports from it;
+- `./program`, [`src/index.program.ts`](../src/index.program.ts), gives what declares a program, the schemas a boundary
+  and a browser share, and nothing that runs a program or reaches Node. A program's module imports from it;
 - `./testing`, [`src/index.testing.ts`](../src/index.testing.ts), gives `rehearse`, `accepted`, `rejected`,
   `EntitySuspended`, `projectionViolations`, `migrationViolations` and `digestOf`, with their types.
 
@@ -622,11 +615,10 @@ value is encoded once. The machine holds no reply: the runtime reads the one sto
 before the step. A reply's row is keyed by its request's text alone, which no version writes, so a reply is found
 across a deploy, and its `version` says how the reason is read.
 
-**What another entity was given** is deleted in the transaction that ends the work that asked, or in the one that
-stores it if that work has ended, since only the storage sees another entity's keys. An answer no entity stores lies
-in `effecttea_answers`, keyed by the receiver, the request and whether it was a creation, and is kept before the
-operation is given it. A wait for a resumption lies in `effecttea_waiting`, one row per run and name, and is written
-once however often it is answered.
+**What another entity was given** is deleted in the transaction that ends the work that asked, or in the one that stores
+it if that work has ended, since only the storage sees another entity's keys. An answer no entity stores lies in
+`effecttea_answers`, keyed by the receiver, the request and whether it was a creation, and is kept before the operation
+is given it. A wait for a resumption lies in `effecttea_waiting`, one row per run and name, written once.
 
 **A statement that writes on a condition reads it from a row it has locked**, `FOR UPDATE` on PostgreSQL by
 `lockingTheCondition` of [`src/storage/held.ts`](../src/storage/held.ts). On a pool it then reads the condition on the
@@ -652,14 +644,13 @@ PostgreSQL, so two creations of one id wait for each other, and `BEGIN IMMEDIATE
 shares an advisory lock keyed by the table `effecttea_launch`, which a launch takes alone to raise its number, as
 SQLite's one writer orders them. So a step has committed before a launch, or reads its number. Otherwise it could store
 an operation after the newer deploy read what to restart, which no process would run. A process replaced ends its
-readings, forgets its runs and interrupts its fibers, and waits for none, since the step may be a fiber's own. The
-commit and what follows are one region no interruption divides, so a caller that gives up after the commit leaves its
+readings, forgets its runs and interrupts its fibers, waiting for none, since the step may be a fiber's own. The commit
+and what follows are one region no interruption divides, so a caller that gives up after the commit leaves its
 operations running. The runs a transaction stores are claimed in the process before the commit, so a transaction between
 the commit and the fork starts none again. A fiber is forked by a set of fibers with the context of its deploy, which
 holds no transaction since a deploy refuses one. It starts interruptible, on the stack that forks it, so its finalizers
-stand before any interruption. The wakers and the sweeps are forked in one scope of the runtime's own, and every other
-fiber in a second. One finalizer closes the first, waits for the drain and closes the second, whatever order the
-launcher's scope runs in.
+stand before any interruption. The wakers and the sweeps live in one scope of the runtime's own, and the operations in a
+second. One finalizer closes the first, drains and closes the second, whatever order the launcher's scope runs in.
 
 **A process holds facts, and the machine decides from them.** The facts are the runs the process started, each with
 the event it ended with, and the entities it activated. A transaction gives them to the machine's `meet` with what
@@ -672,14 +663,15 @@ may make a fiber yield between any two of its steps. So all a step does after it
 runs it ended, stops each droppable run no key stored holds, whoever dropped it, as only the process knows the run's
 delivery then, pokes the waker, tells the senders and the readings, and forks last each run still held, since a fiber
 starts on the stack that forks it. A deploy checks the name and registers the deployment in one step, so two deploys of
-one name take it once. A sender's wait, a reading's and `settled`'s take their signal before they read, so a step that
-commits in between ends the wait. One `Effect.acquireUseRelease` enlists and delists a reading, so an interruption
-leaves nothing. The look waits on a latch that the first reading opens and the last closes, and wakes a reading only
-past its step, so a wait costs one read.
+one name take it once. A sender's wait, a reading's, a drain's and `settled`'s take their signal before they read, so a
+step that commits in between ends the wait. One `Effect.acquireUseRelease` enlists and delists a reading, so an
+interruption leaves nothing. A reading reads as it begins and at each signal, so a wait costs nothing between.
 
 The waker takes the steps owed before it reads what is due. One that fails is owed again after `retry`, and one that
 dies is passed over, as a fire is. A step owed is done once it commits and no commit of its entity was lost after its
-lock, so `settled` waits for it. Only a new step owed wakes the waker, so one whose own commit is lost waits for
+lock, so `settled` waits for it. The waker then signals the entity's readings, which the lost commit did not. A signal
+at the loss itself could come before a commit the server is still making, which the owed step's lock waits for, and a
+reading would fail with the database. Only a new step owed wakes the waker, so one whose own commit is lost waits for
 `retry`. The waker sleeps by `Effect.sleep`, then reads the clock and the due timers again, so a clock set back fires
 nothing early. Every timer armed while it reads wakes it again, since on a pool another entity's step may commit after
 its snapshot. The keys' table refuses a time that is no integer of milliseconds within 2^53, so a row written by hand
@@ -687,7 +679,7 @@ cannot stop the waker. Effect sets a sleep past 2^31 − 1 milliseconds as sever
 
 ### Who may act, and when
 
-The table crosses eight actors with six moments: three of a step another fiber began, and three states of the process.
+The table crosses seven actors with six moments: three of a step another fiber began, and three states of the process.
 
 - **Before the lock**: the step has checked its call, and holds nothing of the entity.
 - **In the transaction**: from the lock to the commit. The step gives the machine the facts of the process as it
@@ -698,21 +690,19 @@ The table crosses eight actors with six moments: three of a step another fiber b
 - **In the drain**: the closing has stopped the timers and the sweeps, refuses a deploy, and waits.
 - **Once closed**: the scope has closed. A deploy and a step are refused, and a fork runs nothing.
 
-Each cell names the files of the tests that reach it, and each of those tests says so in a comment, as `// Who may act:
-the waker, in a wait.`, with `at a step` for the first three moments. A crossing is a test of
-`runtime.interruption.test.ts`, on SQLite, whose step is a caller's, or that of a fiber of the runtime that yields
-after each of its steps. The test "a crossing reaches a step before its lock, in its transaction, and after its commit
-before the process acts" holds that a crossing reaches the three moments. Of the other names, `runtime` is
-`runtime.test.ts`, and any other is `runtime.<name>.test.ts`. "No entry" is a cell where the actor cannot act: the
-closing stops the waker and the sweep first, the look and the operations last, and a scope closes once. A crossing
-orders two fibers on one connection. `runtime.pool.test.ts` runs two that overlap on a pool.
+Each cell names the files of the tests that reach it, each marked by a comment, as `// Who may act: the waker, in a
+wait.`, with `at a step` for the first three moments. A crossing is a test of `runtime.interruption.test.ts`, on SQLite,
+whose step is a caller's, or that of a fiber of the runtime, and yields after each of its own steps. The test "a
+crossing reaches a step before its lock, in its transaction, and after its commit before the process acts" is what the
+crossings rest on. `runtime` is `runtime.test.ts`, and any other name `runtime.<name>.test.ts`. "No entry" is a cell
+where the actor cannot act: the closing stops the waker and the sweep first, the operations last, and a scope closes
+once. A crossing orders two fibers on one connection, and `runtime.pool.test.ts` overlaps two on a pool.
 
 |                          | Before the lock | In the transaction | After the commit | In a wait                | In the drain | Once closed      |
 | ------------------------ | --------------- | ------------------ | ---------------- | ------------------------ | ------------ | ---------------- |
 | A caller                 | crossings       | crossings          | crossings        | `read`, `talk`           | `launch`     | `read`, `launch` |
 | An operation's fiber     | crossings       | crossings          | crossings        | `read`, `runtime`        | `launch`     | no entry         |
 | The waker                | crossings       | crossings          | crossings        | `read`, `runtime`        | no entry     | no entry         |
-| The look                 | crossings       | crossings          | crossings        | `read`                   | `launch`     | no entry         |
 | The sweep                | crossings       | crossings          | crossings        | `talk`                   | no entry     | no entry         |
 | A deploy                 | crossings       | crossings          | crossings        | `talk`                   | `launch`     | `launch`         |
 | The closing of the scope | crossings       | crossings          | crossings        | `read`, `launch`         | `launch`     | no entry         |

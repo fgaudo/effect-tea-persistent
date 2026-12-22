@@ -80,12 +80,6 @@ roadmap that waits for it.
   answer shows, and in whether the boundary bounds the wait. It would be decided by:
   - step 47 of the [roadmap](roadmap.md), whose page says what of the two screens is the same;
   - a boundary that pushes over a socket or server-sent events, and what it writes around `readAfter` to do so.
-- **What a look costs beside the steps.** While a reading waits, a runtime reads the steps of the entities waited
-  for at each `look`, one statement for every 256 of them, though only a commit given as failed, or a newer launch,
-  steps an entity without telling its readings. `looking` of `src/runtime.ts` does it, and no measurement holds its
-  cost. It would be decided by:
-  - step 33 of the [roadmap](roadmap.md), which takes the look out;
-  - the step Several machines, parked in the [roadmap](roadmap.md), where most steps are another runner's.
 - **A reading that waits across a deploy that changes `project`.** `reindex` writes a row again and leaves its
   step, so a reading that waits is not answered, and its caller holds the projection of the version before until a
   step changes the projection. The closing of the old process interrupts its readings, and a caller that asks
@@ -193,12 +187,12 @@ roadmap that waits for it.
   - a test of the runtime whose operation sends to one entity, crashes, and sends to another once run again;
   - whether an operator is misled by such a wait, or reads it as the history of the run;
   - whether a run's wait could be dropped by the run's next send, at the cost of a write per send.
-- **One primitive for a look that waits.** Two places of `src/runtime.ts` take a signal before they look, so that no
-  change between the look and the wait is missed: `settled`, on `changed`, and `answered` in `entitiesOf`, on
-  `resumed`. The waker takes a sliding queue, `poke`, that a step offers to. Each is written by hand. It would be
-  decided by:
+- **One primitive for a check that waits.** Three places of `src/runtime.ts` take a signal before they check, so that
+  no change between the check and the wait is missed: `until`, on `changed`, which `settled` and a drain wait by,
+  `answered` in `entitiesOf`, on `resumed`, and `awaited`, on a signal of each reading. The waker takes a sliding queue,
+  `poke`, that a step offers to. Each is written by hand. It would be decided by:
   - whether a module of Effect at the version pinned does the same, among the unstable ones too;
-  - whether the three take their signal alike, or the waker's queue needs another form.
+  - whether they take their signal alike, or the waker's queue needs another form.
 
 ## Programs
 

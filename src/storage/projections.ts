@@ -142,7 +142,7 @@ export const rowOf =
 /** The part of the storage of one program that reads and writes its read model. */
 export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
   Storage<T>,
-  'indexed' | 'query' | 'projected' | 'steps' | 'reindex'
+  'indexed' | 'query' | 'projected' | 'reindex'
 > => {
   const { program, sql, name, version, dialect, rows, up, snapshot, lockingTheCondition } = held
   const { state, projection } = held.codecs
@@ -377,11 +377,6 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
         : { step: held.step, projection: projection.read(held.projection, up('projection', held.version)) }
     }).pipe(Effect.orDie)
 
-  const steps = (ids: ReadonlyArray<string>) =>
-    rows('effecttea_projections', Rows.step)(
-      sql`SELECT id, step FROM effecttea_projections WHERE name = ${name} AND ${sql.in('id', ids)}`,
-    ).pipe(Effect.orDie)
-
   const reindex = Effect.gen(function*() {
     let cursor = ''
     let written = 0
@@ -433,5 +428,5 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
     }
   }).pipe(Effect.orDie)
 
-  return { indexed, query, projected, steps, reindex }
+  return { indexed, query, projected, reindex }
 }

@@ -99,11 +99,6 @@ export interface Storage<T extends Types> {
   /** `Handle.read`: the projection of the entity's row with its step, or null for none. */
   readonly projected: (id: string) => Effect.Effect<Reading<T> | null>
   /**
-   * The step of the projection of each entity of `ids` that has a row, as `projected` gives it, in one statement:
-   * what the readings that wait are compared with. The caller gives at most `batch` ids.
-   */
-  readonly steps: (ids: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<Readonly<{ id: string; step: number }>>>
-  /**
    * `Handle.reindex`. Each row is a write of its own, so a crash leaves the rest to the next run, and an entity whose
    * row the program cannot compute keeps its row.
    */

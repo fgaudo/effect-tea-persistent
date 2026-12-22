@@ -7,7 +7,6 @@
  * A reading that steps nothing, as `query` or `inspect`, reads the storage outside any lock of an entity. A reading
  * that waits holds nothing of the database while it waits: the process holds its signal, by entity.
  */
-import * as Arr from 'effect/Array'
 import * as Cause from 'effect/Cause'
 import * as Data from 'effect/Data'
 import * as DateTime from 'effect/DateTime'
@@ -16,7 +15,6 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as FiberSet from 'effect/FiberSet'
-import * as Latch from 'effect/Latch'
 import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
 import * as Scope from 'effect/Scope'
@@ -118,12 +116,6 @@ export interface Options {
    * one runs at the next interval.
    */
   readonly sweep?: Readonly<{ millis: number }> | 'none'
-  /**
-   * How often the runtime looks for the steps of another runtime on its database, while a reading waits: every
-   * `millis`, a positive integer, 1 000 by default. A step of this runtime ends the wait of a reading at once, and a
-   * step of another runtime ends it at the next look. Nothing looks while no reading waits.
-   */
-  readonly look?: Readonly<{ millis: number }>
   /**
    * How long the closing of the scope waits for the operations under way that act at most once, so that a planned
    * stop gives none `unknown`: up to `millis`, a non-negative integer, 0 by default. The timers and the sweep stop
@@ -299,7 +291,7 @@ type Fork = (effect: Effect.Effect<void>) => Fiber.Fiber<void>
 export interface Deployment<T extends Types> {
   readonly program: Program<T>
   readonly storage: Storage<T>
-  /** Forks an operation's fiber, and the look's, with the context of the deploy, which holds the program's services. */
+  /** Forks an operation's fiber with the context of the deploy, which holds the program's services. */
   readonly fork: Fork
   /** Wakes the fiber that fires the stored timers, once a step arms one due before the time it sleeps until. */
   readonly poke: Queue.Queue<void>
@@ -316,16 +308,8 @@ export interface Deployment<T extends Types> {
    * holds the entity's lock, and to true again where a commit of the entity is given as failed after that lock.
    */
   readonly lost: Map<string, boolean>
-  /** The readings that wait, by entity: each with the step it waits past, and the signal that ends its wait. */
-  readonly waits: Map<string, Set<Waiter>>
-  /** Open while a reading waits, and closed otherwise. The fiber that looks for another runtime's steps waits on it. */
-  readonly waited: Latch.Latch
-}
-
-/** A reading that waits for a step of its entity past `after`. `woken` is done once the entity may have one. */
-interface Waiter {
-  readonly after: number
-  readonly woken: Deferred.Deferred<void>
+  /** The signals of the readings that wait, by entity: each is done once the entity may have a step they wait for. */
+  readonly waits: Map<string, Set<Deferred.Deferred<void>>>
 }
 
 /**
@@ -349,7 +333,6 @@ interface Process {
   /** Interrupts the fibers of the process, and waits for none: the fiber that calls it may be one of them. */
   readonly stop: () => void
   readonly retry: number
-  readonly look: number
   readonly probe: (point: Point, entity: Address) => Effect.Effect<void>
   readonly driver: Driver | undefined
   // The types of each deployment are those of its program, which a map by name cannot say.
@@ -658,74 +641,42 @@ const persisting = <A>(p: Process, effect: Effect.Effect<A>): Effect.Effect<A> =
     (cause) => Effect.andThen(retried(cause), Effect.andThen(Effect.sleep(`${p.retry} millis`), persisting(p, effect))),
   )
 
-/** Ends the wait of each reading of the entity `id` whose `after` is before `step`, or of every one without it. */
-const wake = <T extends Types>(d: Deployment<T>, id: string, step?: number) => {
-  for (const waiter of d.waits.get(id) ?? []) {
-    if (step === undefined || waiter.after < step) Deferred.doneUnsafe(waiter.woken, Effect.void)
-  }
+/** Has each reading of the entity `id` that waits read again. One that finds no step past its own waits again. */
+const wake = <T extends Types>(d: Deployment<T>, id: string) => {
+  for (const woken of d.waits.get(id) ?? []) Deferred.doneUnsafe(woken, Effect.void)
 }
 
 /**
- * `Handle.readAfter`: the reading of the entity `id` once its step is past `after`. The reading enlists its
- * signal before it reads, so that a step that commits between the reading and the wait ends the wait. One
- * `acquireUseRelease` enlists and delists it, so that a reading interrupted at any point leaves nothing in the
- * process. A set of the waiters of each entity is all the process keeps. Effect's `RcMap` counts the uses of a
- * resource by key, and gives no look at a key that acquires nothing, which a step needs to find no waiter at no cost.
+ * `Handle.readAfter`: the reading of the entity `id` once its step is past `after`. The reading enlists its signal
+ * before it reads, so that a step that commits between the reading and the wait ends the wait. One `acquireUseRelease`
+ * enlists and delists it, so that a reading interrupted at any point leaves nothing in the process. Effect's `RcMap`
+ * gives no look at a key that acquires nothing, which a step needs to find no waiter at no cost.
  */
-const awaited = <T extends Types>(p: Process, d: Deployment<T>, id: string, after: number): Effect.Effect<Reading<T>> =>
-  Effect.suspend(() => {
-    // A runtime that stopped steps nothing, so a reading would wait for ever. The reading looks and enlists in one
-    // synchronous step, so that no closing of the scope falls between the two and misses it.
-    const enlisted = Effect.suspend((): Effect.Effect<Waiter> => {
-      if (p.phase === 'Closed') return Effect.interrupt
-      if (p.phase === 'Replaced') return Effect.die(new Replaced())
-      const waiter: Waiter = { after, woken: Deferred.makeUnsafe<void>() }
-      const waiters = d.waits.get(id) ?? new Set<Waiter>()
-      waiters.add(waiter)
-      d.waits.set(id, waiters)
-      Latch.openUnsafe(d.waited)
-      return Effect.succeed(waiter)
-    })
-    const delisted = (waiter: Waiter) =>
-      Effect.sync(() => {
-        const waiters = d.waits.get(id)
-        waiters?.delete(waiter)
-        if (waiters?.size === 0) d.waits.delete(id)
-        if (d.waits.size === 0) Latch.closeUnsafe(d.waited)
-      })
-    const once = Effect.acquireUseRelease(
-      enlisted,
-      (waiter) =>
-        Effect.flatMap(d.storage.projected(id), (read) =>
-          read !== null && read.step > after ? Effect.succeed(read) : Effect.as(Deferred.await(waiter.woken), null)),
-      delisted,
-    )
-    return Effect.flatMap(once, (read) => read === null ? awaited(p, d, id, after) : Effect.succeed(read))
+const awaited = <T extends Types>(p: Process, d: Deployment<T>, id: string, after: number): Effect.Effect<Reading<T>> => {
+  // A runtime that stopped steps nothing, so a reading would wait for ever. The reading looks and enlists in one
+  // synchronous step, so that no closing of the scope falls between the two and misses it.
+  const enlisted = Effect.suspend((): Effect.Effect<Deferred.Deferred<void>> => {
+    if (p.phase === 'Closed') return Effect.interrupt
+    if (p.phase === 'Replaced') return Effect.die(new Replaced())
+    const woken = Deferred.makeUnsafe<void>()
+    d.waits.set(id, (d.waits.get(id) ?? new Set()).add(woken))
+    return Effect.succeed(woken)
   })
-
-/**
- * Ends the waits of the readings whose entity another runtime stepped: the one fiber of a deployment that looks at
- * the database on a clock. A step of this process wakes its entity's readings itself, after its commit, and a step
- * of another runtime tells this process nothing. So while a reading waits, the fiber reads the steps of the
- * entities waited for, every `look`, in statements of `batch` entities, and wakes each reading whose entity is past
- * the step it waits past. It reads the entities this process steps too, so a step whose commit was given as failed,
- * and that told no reading, ends their wait at the next look. A look that fails in the database wakes nothing, and
- * the next one reads again.
- */
-const looking = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<never> =>
-  Effect.forever(Effect.gen(function*() {
-    // Nothing is read while no reading waits.
-    yield* Latch.await(d.waited)
-    yield* Effect.sleep(`${p.look} millis`)
-    for (const ids of Arr.chunksOf([...d.waits.keys()], batch)) {
-      const found = yield* Effect.catchCauseIf(
-        d.storage.steps(ids),
-        failedInDatabase,
-        (cause) => Effect.as(retried(cause, 'a reading of the steps waited for'), []),
-      )
-      for (const { id, step } of found) wake(d, id, step)
-    }
-  }))
+  const delisted = (woken: Deferred.Deferred<void>) =>
+    Effect.sync(() => {
+      const waiters = d.waits.get(id)
+      waiters?.delete(woken)
+      if (waiters?.size === 0) d.waits.delete(id)
+    })
+  const once = Effect.acquireUseRelease(
+    enlisted,
+    (woken) =>
+      Effect.flatMap(d.storage.projected(id), (read) =>
+        read !== null && read.step > after ? Effect.succeed(read) : Effect.as(Deferred.await(woken), null)),
+    delisted,
+  )
+  return Effect.flatMap(once, (read) => read === null ? awaited(p, d, id, after) : Effect.succeed(read))
+}
 
 /**
  * Ends every reading that waits in the process with `end`, and refuses every one that begins after, and every step:
@@ -735,7 +686,7 @@ const halt = (p: Process, phase: 'Closed' | 'Replaced' = 'Closed', end: Effect.E
   p.phase = phase
   for (const d of p.deployments.values()) {
     for (const waiters of d.waits.values()) {
-      for (const waiter of waiters) Deferred.doneUnsafe(waiter.woken, end)
+      for (const woken of waiters) Deferred.doneUnsafe(woken, end)
     }
   }
 }
@@ -986,6 +937,8 @@ const waking = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<ne
         () => Effect.sync(() => d.lost.get(id) === false && d.lost.delete(id)),
       )
       yield* guarded(d, id, 'a step', owed)
+      // The lost commit told no reading. The owed step took the lock after it, so what it stored is there to read.
+      if (!d.lost.has(id)) wake(d, id)
     }
     const now = yield* DateTime.now
     // A reading that fails in the database fires nothing, and is read again after `retry`, or sooner at a poke.
@@ -1097,19 +1050,18 @@ const given = (what: string, option: unknown, least: 0 | 1, otherwise?: number):
 /** The time a caller's reply is kept, in milliseconds, or undefined for ever. A `keep` left out is a defect. */
 export const keptFor = (keep: Keep): number | undefined => keep === 'forever' ? undefined : given('keep', keep, 0)
 
-/** Ends once the process holds no run that acts at most once. It takes its signal before it looks, as `settled`. */
-const drained = (p: Process): Effect.Effect<void> =>
+/** Ends once `check` gives true. It takes its signal before it checks, so that what changes meanwhile is checked. */
+const until = (p: Process, check: Effect.Effect<boolean>): Effect.Effect<void> =>
   Effect.suspend(() => {
     const next = p.changed
-    for (const runs of p.operations.values()) {
-      for (const run of runs.values()) {
-        if (run.delivery === 'AtMostOnce') return Effect.andThen(Deferred.await(next), drained(p))
-      }
-    }
-    return Effect.void
+    return Effect.flatMap(check, (is) => is ? Effect.void : Effect.flatMap(Deferred.await(next), () => until(p, check)))
   })
 
-const processOf = (given: Pick<Process, 'sql' | 'launch' | 'stop' | 'retry' | 'look' | 'probe' | 'driver'>): Process => ({
+/** Whether the process holds no run that acts at most once, which is what a drain waits for. */
+const drained = (p: Process): Effect.Effect<boolean> =>
+  Effect.sync(() => ![...p.operations.values()].some((runs) => [...runs.values()].some((run) => run.delivery === 'AtMostOnce')))
+
+const processOf = (given: Pick<Process, 'sql' | 'launch' | 'stop' | 'retry' | 'probe' | 'driver'>): Process => ({
   ...given,
   deployments: new Map(),
   operations: new Map(),
@@ -1142,7 +1094,6 @@ const deployed = <T extends Types>(
       passed: new Set(),
       lost: new Map(),
       waits: new Map(),
-      waited: Latch.makeUnsafe(),
     }
     yield* d.storage.indexed
     // The checks, the deployment and its fibers are one synchronous step, so that two deploys of one name take it
@@ -1205,7 +1156,7 @@ export const drive = (sql: SqlClient.SqlClient, driver: Driver) => {
     throw new Error('a driven process forks no fiber')
   }
   // A driven process takes no number. Its world holds a database of its own, and kills it before it drives the next.
-  const p = processOf({ sql, launch: Infinity, stop: () => {}, retry: 1, look: 1, probe: () => Effect.void, driver })
+  const p = processOf({ sql, launch: Infinity, stop: () => {}, retry: 1, probe: () => Effect.void, driver })
   return {
     /** The process is killed: its readings that wait are interrupted and its steps refused, as a closed runtime's. */
     stop: () => halt(p),
@@ -1252,7 +1203,6 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
   Effect.gen(function*() {
     const retry = given('retry', options.retry, 1, 50)
     const sweep = options.sweep === 'none' ? 'none' : given('sweep', options.sweep, 1, 300_000)
-    const look = given('look', options.look, 1, 1_000)
     const drain = given('drain', options.drain, 0, 0)
     const sql = yield* SqlClient.SqlClient
     yield* createTables([])
@@ -1262,7 +1212,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
     const sets: Array<Iterable<Fiber.Fiber<void, unknown>>> = []
     const stop = () => sets.forEach((set) => [...set].forEach((fiber) => fiber.interruptUnsafe()))
     const probe = options.probe ?? (() => Effect.void)
-    const p = processOf({ sql, launch, stop, retry, look, probe, driver: undefined })
+    const p = processOf({ sql, launch, stop, retry, probe, driver: undefined })
     // The fibers live in two scopes of the runtime's own, which one finalizer closes in its order, whatever order
     // the launcher's scope runs its finalizers in. The timers and the sweeps stop first, so that the wait is for
     // what already runs and what it starts. A reading that waits runs on its caller's fiber, which `halt` interrupts.
@@ -1270,7 +1220,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
       Effect.gen(function*() {
         p.phase = 'Closing'
         yield* Scope.close(clocks, exit)
-        if (drain > 0) yield* Effect.timeoutOption(drained(p), `${drain} millis`)
+        if (drain > 0) yield* Effect.timeoutOption(until(p, drained(p)), `${drain} millis`)
         halt(p)
         yield* Scope.close(work, exit)
       }))
@@ -1290,17 +1240,10 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
         const clock = yield* forksIn(clocks)
         // The deployment is whole before the restarts, so that a deploy whose restarts wait on the database, or whose
         // caller gives up, leaves the program deployed with its waker and its sweep.
-        const d = yield* deployed(
-          p,
-          program,
-          options.outbox === true,
-          fork,
-          (d) => {
-            clock(waking(p, d))
-            fork(looking(p, d))
-            if (sweep !== 'none') clock(sweeping(d, sweep))
-          },
-        )
+        const d = yield* deployed(p, program, options.outbox === true, fork, (d) => {
+          clock(waking(p, d))
+          if (sweep !== 'none') clock(sweeping(d, sweep))
+        })
         // An operation a crash interrupted is one this process does not run, so a transaction of its entity starts it.
         yield* restarting(p, d)
         return handleOf(p, d, keep)
@@ -1315,19 +1258,13 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
       }
       return true
     })
-    // The signal is taken before the look, so whatever ends after the look completes it, and `settled` looks again.
-    const settled: Effect.Effect<void> = Effect.suspend(() => {
-      const next = p.changed
-      return Effect.flatMap(quiet, (is) => is ? Effect.void : Effect.flatMap(Deferred.await(next), () => settled))
-    })
-
-    return { deploy, settled }
+    return { deploy, settled: until(p, quiet) }
   })
 
 /**
  * Launches the runtime on the client. It creates the tables of the storage, and holds the database from then on: it
- * waits for the steps under way of an older launch, whose process then steps nothing more. A retry, a sweep or a look
- * that is no positive integer of milliseconds is the launcher's defect, and so is a drain that is no non-negative one.
+ * waits for the steps under way of an older launch, whose process then steps nothing more. A retry or a sweep that is
+ * no positive integer of milliseconds is the launcher's defect, and so is a drain that is no non-negative one.
  */
 export const launch = (options: Options = {}): Effect.Effect<Runtime, never, SqlClient.SqlClient | Scope.Scope> =>
   launchProbed(options)

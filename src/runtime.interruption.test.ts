@@ -4,8 +4,8 @@
  * of Effect, so the interruption reaches it wherever a budget's yield or a database's wait could. The tests run on
  * SQLite alone, which answers with no wait, so that the yields of a call are the same at each attempt.
  *
- * The crossings run a second actor instead, at each yield of a step: a caller, an operation's fiber, the waker, the
- * look, the sweep, a deploy, the closing of the scope and a newer launch. The step is a caller's, and the second
+ * The crossings run a second actor instead, at each yield of a step: a caller, an operation's fiber, the waker,
+ * the sweep, a deploy, the closing of the scope and a newer launch. The step is a caller's, and the second
  * act runs whole, or wakes a fiber of the runtime that runs beside the step. In the other direction the step is
  * that of a fiber of the runtime, which yields after each step. Either way the second act finds the process as the
  * step leaves it between any two of its steps. Each attempt has a database of its own, and reads the promises of a
@@ -515,37 +515,28 @@ const lost = (point: Point) =>
     return Effect.die('the commit was given as failed')
   })
 
-// A reading waits for a step past the one it read, and the look reads the entity's step from the database. In the
-// first crossing a step changed the projection and its commit was given as failed, so the process told no reading.
-// The step under way leaves the projection, so only the look ends the wait. In the second the step wakes the reading
-// too after its commit, and the reading ends once.
-const looks: Readonly<Record<string, Crossing>> = {
-  'a commit given as failed changed the projection, and the step leaves it': (w) =>
-    Effect.gen(function*() {
-      const waited = yield* stepPast(w)
-      losing.now = true
-      yield* Effect.exit(w.send(w.handle, start('d', 'other')))
-      yield* idle
-      return {
-        one: w.send(w.handle, { _tag: 'Refuse', nonce: 'one' }),
-        other: TestClock.adjust(5),
-        then: Effect.map(w.broken(w.handle), (broken) => [...broken, ...read(waited)]),
-      }
-    }),
-  'the step changes the projection': (w) =>
-    Effect.gen(function*() {
-      const waited = yield* stepPast(w)
-      return {
-        one: w.send(w.handle, start('d', 'one')),
-        other: TestClock.adjust(5),
-        then: Effect.map(w.broken(w.handle), (broken) => [...broken, ...read(waited)]),
-      }
-    }),
-}
-// Who may act: the look, at a step.
-for (const [name, crossing] of Object.entries(looks)) {
-  test(`the look at each yield of a step: ${name}`, () =>
-    swept(crossings({ look: { millis: 5 }, probe: lost }, crossing)), 60_000)
+/** A reading of the entity past the step it has, begun at each yield of a step that changes the projection. */
+const begun = (loses: boolean): Crossing => (w) =>
+  Effect.gen(function*() {
+    const after = (yield* w.handle.read(id))?.step ?? 0
+    let waited: Effect.Success<ReturnType<typeof stepPast>> | undefined
+    losing.now = loses
+    return {
+      one: Effect.exit(w.send(w.handle, start('d', 'one'))),
+      other: Effect.map(Effect.forkScoped(w.handle.readAfter(id, after)), (reading) => (waited = { after, reading })),
+      then: Effect.map(
+        w.broken(w.handle),
+        (broken) => [...broken, ...(waited === undefined ? ['no reading began'] : read(waited))],
+      ),
+    }
+  })
+
+// The process tells the readings of a step once it has committed. Where the commit is given as failed, the process
+// tells none, and the step the waker owes the entity tells them. The clock never moves.
+// Who may act: a caller, at a step.
+for (const [name, loses] of [['commits', false], ['commits, and its commit is given as failed', true]] as const) {
+  test(`a reading that begins at each yield of a step is given what the step leaves: the step ${name}`, () =>
+    swept(crossings({ probe: lost }, begun(loses))), 60_000)
 }
 
 // The sweep deletes the reply of `brief`, whose time has passed, and no reply a step still reads: the first call's

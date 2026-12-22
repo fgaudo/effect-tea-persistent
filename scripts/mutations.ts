@@ -731,8 +731,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a reading begun in a process replaced waits',
     file: runtime,
-    from: "      if (p.phase === 'Closed') return Effect.interrupt\n      if (p.phase === 'Replaced') return Effect.die(new Replaced())\n",
-    to: "      if (p.phase === 'Closed') return Effect.interrupt\n",
+    from: "    if (p.phase === 'Closed') return Effect.interrupt\n    if (p.phase === 'Replaced') return Effect.die(new Replaced())\n",
+    to: "    if (p.phase === 'Closed') return Effect.interrupt\n",
     killedBy: [
       ['src/runtime.launch.test.ts', 'a newer launch holds the database: the older process is refused at its next step and stops, and the newer is served'],
     ],
@@ -922,7 +922,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: '      if (published) wake(d, id)\n',
     to: '',
     killedBy: [
-      ['src/runtime.test.ts', 'a reindex ends no wait, at once or at the next look'],
+      ['src/runtime.test.ts', 'a reindex ends no wait'],
       ['src/runtime.read.test.ts', 'a reading after no step waits for the creation of its entity'],
     ],
   },
@@ -961,7 +961,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a reading waits past the closing of the scope',
     file: runtime,
-    from: "      if (p.phase === 'Closed') return Effect.interrupt\n",
+    from: "    if (p.phase === 'Closed') return Effect.interrupt\n",
     to: '',
     killedBy: [
       ['src/runtime.read.test.ts', 'the closing of the scope the runtime was launched in interrupts a reading that waits, and one begun after'],
@@ -973,63 +973,35 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: 'read !== null && read.step > after ?',
     to: 'read !== null && read.step >= after ?',
     killedBy: [
-      ['src/runtime.test.ts', 'a reindex ends no wait, at once or at the next look'],
+      ['src/runtime.test.ts', 'a reindex ends no wait'],
       ['src/runtime.test.ts', 'fires at once a timer armed at a time that has passed'],
     ],
   },
   {
     name: 'a reading that ends stays enlisted',
     file: runtime,
-    from: '        waiters?.delete(waiter)\n',
+    from: '      waiters?.delete(woken)\n',
     to: '',
     killedBy: [
-      ['src/runtime.read.test.ts', 'nothing looks at the database, nor sleeps, while no reading waits, and a reading interrupted leaves none'],
+      ['src/runtime.read.test.ts', 'a reading interrupted as it waits leaves nothing in the process, and another of its entity waits on'],
     ],
   },
   {
-    name: 'the look goes on once no reading waits',
+    name: 'an entity that no reading waits for any more stays in the process',
     file: runtime,
-    from: '        if (d.waits.size === 0) Latch.closeUnsafe(d.waited)\n',
+    from: '      if (waiters?.size === 0) d.waits.delete(id)\n',
     to: '',
     killedBy: [
-      ['src/runtime.read.test.ts', 'nothing looks at the database, nor sleeps, while no reading waits, and a reading interrupted leaves none'],
-    ],
-  },
-  {
-    name: 'a look that finds a step past the one waited past ends no wait',
-    file: runtime,
-    from: '      for (const { id, step } of found) wake(d, id, step)\n',
-    to: '',
-    killedBy: [
-      ['src/runtime.read.test.ts', 'a step of a newer launch ends the wait of the older process at its next look, and not before'],
-      ['src/runtime.read.test.ts', 'a look that fails in the database ends no wait, and the next look ends it'],
-    ],
-  },
-  {
-    name: 'a look ends the wait of a reading at the step it waits past',
-    file: runtime,
-    from: '    if (step === undefined || waiter.after < step) Deferred.doneUnsafe(waiter.woken, Effect.void)',
-    to: '    Deferred.doneUnsafe(waiter.woken, Effect.void)',
-    killedBy: [
-      ['src/runtime.read.test.ts', 'a look that finds the entity at the step a reading waits past leaves the wait, and reads nothing more'],
-    ],
-  },
-  {
-    name: 'a look that fails in the database ends the look',
-    file: runtime,
-    from: "        (cause) => Effect.as(retried(cause, 'a reading of the steps waited for'), []),",
-    to: "        (cause) => Effect.die(cause),",
-    killedBy: [
-      ['src/runtime.read.test.ts', 'a look that fails in the database ends no wait, and the next look ends it'],
+      ['src/runtime.read.test.ts', 'a reading interrupted as it waits leaves nothing in the process, and another of its entity waits on'],
     ],
   },
   {
     name: 'the closing of the scope interrupts no reading',
     file: runtime,
-    from: '      for (const waiter of waiters) Deferred.doneUnsafe(waiter.woken, end)\n',
+    from: '      for (const woken of waiters) Deferred.doneUnsafe(woken, end)\n',
     to: '',
     killedBy: [
-      ['src/runtime.launch.test.ts', 'the closing of the scope stops the waker, the sweep, the look and the operations'],
+      ['src/runtime.launch.test.ts', 'the closing of the scope stops the waker, the sweep and the operations'],
       ['src/runtime.read.test.ts', 'the closing of the scope the runtime was launched in interrupts a reading that waits, and one begun after'],
     ],
   },
@@ -1294,6 +1266,25 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
+    name: 'a step owed ends the wait of no reading',
+    file: runtime,
+    from: '      if (!d.lost.has(id)) wake(d, id)\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.read.test.ts', 'a commit given as failed ends the wait of a reading, with no other call and no move of the clock'],
+      ['src/runtime.read.test.ts', 'a step owed that dies, whose entity is passed over, ends the wait of a reading'],
+    ],
+  },
+  {
+    name: 'a step owed that failed has the readings read',
+    file: runtime,
+    from: 'if (!d.lost.has(id)) wake(d, id)',
+    to: 'wake(d, id)',
+    killedBy: [
+      ['src/runtime.read.test.ts', 'a step owed that fails in the database leaves the reading waiting, and ends its wait at the retry'],
+    ],
+  },
+  {
     name: 'an owed step forgets a commit given as failed after its lock',
     file: runtime,
     from: 'd.lost.get(id) === false && d.lost.delete(id)',
@@ -1318,7 +1309,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: 'const after = DateTime.toEpochMillis(now)',
     killedBy: [
       ['src/runtime.test.ts', 'fires a timer whose time passes while the waker reads what is due'],
-      ['src/runtime.launch.test.ts', 'the closing of the scope stops the waker, the sweep, the look and the operations'],
+      ['src/runtime.launch.test.ts', 'the closing of the scope stops the waker, the sweep and the operations'],
     ],
   },
   {
@@ -1505,7 +1496,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: "given('retry', options.retry, 1, 50)",
     to: 'options.retry?.millis ?? 50',
     killedBy: [
-      ['src/runtime.test.ts', 'a retry, a sweep or a look that is no positive integer of milliseconds is the launcher’s defect'],
+      ['src/runtime.test.ts', 'a retry or a sweep that is no positive integer of milliseconds is the launcher’s defect'],
     ],
   },
   {
@@ -1514,16 +1505,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: "given('sweep', options.sweep, 1, 300_000)",
     to: '(options.sweep?.millis ?? 300_000)',
     killedBy: [
-      ['src/runtime.test.ts', 'a retry, a sweep or a look that is no positive integer of milliseconds is the launcher’s defect'],
-    ],
-  },
-  {
-    name: 'a look that is no positive integer is taken',
-    file: runtime,
-    from: "given('look', options.look, 1, 1_000)",
-    to: '(options.look?.millis ?? 1_000)',
-    killedBy: [
-      ['src/runtime.test.ts', 'a retry, a sweep or a look that is no positive integer of milliseconds is the launcher’s defect'],
+      ['src/runtime.test.ts', 'a retry or a sweep that is no positive integer of milliseconds is the launcher’s defect'],
     ],
   },
   {
@@ -1532,7 +1514,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: '        halt(p)\n        yield* Scope.close(work, exit)',
     to: '        yield* Scope.close(work, exit)',
     killedBy: [
-      ['src/runtime.launch.test.ts', 'the closing of the scope stops the waker, the sweep, the look and the operations'],
+      ['src/runtime.launch.test.ts', 'the closing of the scope stops the waker, the sweep and the operations'],
       ['src/runtime.read.test.ts', 'the closing of the scope the runtime was launched in interrupts a reading that waits, and one begun after'],
     ],
   },
@@ -1549,8 +1531,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'settled takes its signal after its look',
     file: runtime,
-    from: '      const next = p.changed\n      return Effect.flatMap(quiet, (is) => is ? Effect.void : Effect.flatMap(Deferred.await(next), () => settled))',
-    to: '      return Effect.flatMap(quiet, (is) => is ? Effect.void : Effect.flatMap(Deferred.await(p.changed), () => settled))',
+    from: 'Effect.flatMap(Deferred.await(next), () => until(p, check))',
+    to: 'Effect.flatMap(Deferred.await(p.changed), () => until(p, check))',
     killedBy: [
       ['src/runtime.test.ts', 'settled ends when the waker fires a timer while settled reads what is due'],
     ],
@@ -1677,7 +1659,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a planned stop waits for no operation',
     file: runtime,
-    from: '        if (drain > 0) yield* Effect.timeoutOption(drained(p), `${drain} millis`)\n',
+    from: '        if (drain > 0) yield* Effect.timeoutOption(until(p, drained(p)), `${drain} millis`)\n',
     to: '',
     killedBy: [
       ['src/runtime.launch.test.ts', 'the closing of a runtime with a drain waits for the at-most-once operation under way, fires no timer and serves a call meanwhile'],
@@ -1688,8 +1670,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a planned stop waits past its time',
     file: runtime,
-    from: 'yield* Effect.timeoutOption(drained(p), `${drain} millis`)',
-    to: 'yield* drained(p)',
+    from: 'yield* Effect.timeoutOption(until(p, drained(p)), `${drain} millis`)',
+    to: 'yield* until(p, drained(p))',
     killedBy: [
       ['src/runtime.launch.test.ts', 'a drain ends at its time, and an at-most-once operation still under way then stops as in a crash'],
     ],
@@ -1697,8 +1679,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a planned stop waits for an operation that may run again',
     file: runtime,
-    from: "if (run.delivery === 'AtMostOnce') return",
-    to: 'if (run !== undefined) return',
+    from: "(run) => run.delivery === 'AtMostOnce')",
+    to: '() => true)',
     killedBy: [
       ['src/runtime.launch.test.ts', 'a drain waits for no operation that may run again'],
     ],

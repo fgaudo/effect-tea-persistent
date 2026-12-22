@@ -19,10 +19,9 @@ so.
   holds its work under `<child>.<key>`, and runs its operations under `<child>.<tag>`.
 - **Crash.** The process dies at a point of the crash table. A transaction that fails rolls back, and stores
   nothing of its event.
-- **Crossing.** A test that runs an actor's act at each yield of a step in turn: a second call, the end of an
-  operation, a fire, a look, a sweep, a deploy, the closing of the scope, a newer launch, or the
-  interruption of the step's own caller. The table Who may act, and when, of
-  [`design.md`](design.md#who-may-act-and-when) names the actors and the moments.
+- **Crossing.** A test that runs an actor's act at each yield of a step in turn: a second call, the end of an operation,
+  a fire, a sweep, a deploy, the closing of the scope, a newer launch, or the interruption of the step's own caller. The
+  table Who may act, and when, of [`design.md`](design.md#who-may-act-and-when) names the actors and the moments.
 - **Defect.** What the program does that it should not: a function or a schema of its that throws, or a rule of the
   design it breaks. A defect on an inbound message fails its request alone, and is given to whoever sent the
   message. A defect in the entity's own work suspends the entity. A bug of the runtime's rolls back its transaction
@@ -65,10 +64,6 @@ so.
   with no drain stops it. For an entity a newer launch is a crash of the older process.
 - **Lock.** What a step's transaction takes of its entity first: an advisory lock of the transaction on PostgreSQL,
   and the one writer on SQLite. The process holds no lock of an entity of its own.
-- **Look.** What a runtime does while a reading waits, at the interval `launch`'s `look` gives: it reads the steps
-  of the entities waited for, and ends the wait of each reading whose entity is past the step it waits past. A step
-  of the runtime ends a wait as it commits, with no look. A step whose commit was given as failed ends it at a look,
-  and so does a step of a newer launch, in a process that has not learned of it.
 - **Machine.** The runtime's semantics as a pure state machine, in [`src/machine.ts`](../src/machine.ts): from an event
   to the next machine and the rows it writes. `rehearse` runs it, and the runtime interprets it.
 - **Mailbox.** The entity's stored queue of internal messages, in order. A message is received and handled in the

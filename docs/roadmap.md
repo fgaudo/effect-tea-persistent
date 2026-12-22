@@ -13,23 +13,6 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-33. **The look goes.** (Opus 5.5 · high) It depends on nothing. Since step 27 a database has one runtime, the newest
-    launch's, and the look ends two waits alone. The first is the wait after a step whose commit was given as failed
-    and had committed. The step gives that to the step itself: a transaction that fails wakes the readings of its
-    entity, which costs each one read. Since step 35 the waker owes such an entity a step of no event, so the step
-    weighs waking the readings in that step instead. The second is the wait of a reading in an older process, at a
-    step of a newer launch. Step 27 chose that an older process learns of a newer launch at its next step alone, with
-    no reading at an interval, since a process that steps nothing stores and starts nothing. So once the look goes,
-    such a reading waits until its boundary's bound, or until the older process steps or closes. The step says so in
-    `design.md`, or chooses otherwise by a new fact. It takes out the option `look` of `launch`, `looking` and the
-    latch of `src/runtime.ts`, `steps` of the storage, the word of the glossary, the row The look of Who may act, and
-    when, the paragraph of the guide on a look under the test's clock, and the question What a look costs beside the
-    steps. The tests of the look that step 27 kept go with it, or hold the new rule: the three of a step of a newer
-    launch, in `src/runtime.launch.test.ts` and `src/runtime.read.test.ts`, the look that fails in the database, and
-    the crossings of the look. Step 27 raised two budgets of `AGENTS.md` for the number of a launch, and the step
-    lowers them again: the runtime and the storage under 3,100 lines, and `design.md` under 720. It is done when no
-    reading of the database runs at an interval for a reading that waits, and a test holds that a commit given as
-    failed ends the wait.
 45. **The query is weighed again.** (Fable 5.2 · high) It depends on nothing. The owner chose on 2026-12-22 to keep
     both dialects. The read model costs paging by ranges of an index, an index of three expressions on PostgreSQL, and
     the promise that both dialects find and order the same rows. The examples use `=`, `<>`, `<` and `<=`, an order
@@ -97,10 +80,12 @@ once what it waits for holds. Several machines is parked too, though it was neve
     `src/machine.ts` is given a third fact, that the process does not hold the shard, and then starts nothing. A
     holder runs again, or gives `unknown` to, an operation started that it runs no fiber of, as after a crash. It
     starts one not started, an at-most-once one too. This ends two runtimes that start each other's operations.
-  - **The holder learns of another runtime's step at a look**, which its waker makes too. No `LISTEN` of PostgreSQL
-    ends the waits. `NOTIFY` takes a lock of the database at each commit, it is a premise of one driver, it needs a
-    connection of its own, and a notice is lost at a reconnection, so the look would stay beside it. The cost is an
-    operation that starts at the holder's next look, and a reading at each look on one machine too.
+  - **The holder learns of another runtime's step at a look**, a reading of the database at an interval, which the
+    step builds for its waker and for the readings that wait. Step 33 took out the one that ended the waits of
+    readings, `looking` of `src/runtime.ts`, as one runtime needs none. No `LISTEN` of PostgreSQL ends the waits.
+    `NOTIFY` takes a lock of the database at each commit, it is a premise of one driver, it needs a connection of its
+    own, and a notice is lost at a reconnection, so the look would stay beside it. The cost is an operation that starts
+    at the holder's next look, and a reading at each look on one machine too.
   - **A program on one machine runs without Cluster.** The runtime learns its shards from a service with a default
     that holds every shard, as `Context.Reference` gives. The newest launch on a database holds them, and an older
     process becomes no holder. Cluster's layer is a fourth entry, `./cluster`, so that one machine imports no
