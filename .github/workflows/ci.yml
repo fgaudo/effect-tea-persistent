@@ -57,6 +57,19 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run test:spikes
 
+  # A search of the orders of the runtime's fibers, from a new seed at each run, over worlds without the forms of the
+  # open bugs. It prints the world and the seed of a bug it finds, which may be older than the push.
+  orders:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run test:orders --without=open
+
   # The tests of the storage and of the runtime on a server of PostgreSQL with a pool.
   postgres:
     runs-on: ubuntu-latest

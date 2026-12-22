@@ -10,8 +10,8 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
   once a change fixes it. The fix makes that test a `test`. A bug of the types has `@ts-expect-error` in its place,
   so that `bun run typecheck` fails once a change fixes it.
 - A bug that a drawn world finds has a world in [`src/runtime.worlds.test.ts`](../src/runtime.worlds.test.ts) too,
-  under its number. The fix declares the world by `kept` in place of `open`, and takes the bug's line out of `forms`
-  in [`scripts/worlds.ts`](../scripts/worlds.ts).
+  under its number, which the fix declares by `kept` in place of `open`. A bug that only an order of the fibers shows
+  has none. The form of either is in `forms` of [`scripts/worlds.ts`](../scripts/worlds.ts), and the fix takes it out.
 - The agent that fixes a bug chooses its fix by the values of [`AGENTS.md`](../AGENTS.md), and says the choice in a
   line of the commit. A bug is fixed where its cause goes. The step of the [roadmap](roadmap.md) that holds a bug
   names the cause the bug shares with others. A third bug of one cause gets no fix of its own: a step takes out or
@@ -24,7 +24,8 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 A hunt of 2026-12-22 found every bug below, at `7a3e5e5`, with a reviewer for each area. Each was run again by the
 session that wrote it here. PostgreSQL was PGlite throughout, so no bug was seen on a server. The number of a bug
 stands above its test, in `src/runtime.bugs.test.ts` for 135 to 144, `src/rehearse.bugs.test.ts` for 145 to 151, and
-`src/storage.bugs.test.ts` for 152 to 157. Drawn worlds found 135, 142 to 148, 150 and 157 again.
+`src/storage.bugs.test.ts` for 152 to 157. Drawn worlds found 135, 142 to 148, 150 and 157 again, and the search of
+orders, `bun run test:orders`, found 138 and 151.
 
 ### High
 

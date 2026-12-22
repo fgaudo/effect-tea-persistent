@@ -27,6 +27,10 @@ and fails where it finds one. It finds bugs that are open today, so no other com
 [`scripts/worlds.ts`](scripts/worlds.ts) says how to leave out the forms that show an open bug, and how to play one
 world again.
 
+`bun run test:orders` plays each world on the runtime over SQLite or on a rehearsal, in an order of its fibers that a
+seed decides. It prints the seed with the world. The CI runs it with `--without=open`, which leaves out every form that
+shows an open bug, so a kind of fault it finds there is a new bug, though maybe not of the commit pushed.
+
 `bun test` runs PostgreSQL on PGlite, which runs one statement at a time on one session. `bun run test:postgres`
 runs the storage's tests and the runtime's on a server of PostgreSQL instead, with the tests of
 [`src/postgres.test.ts`](src/postgres.test.ts) that only a server with many connections runs. Its role makes and

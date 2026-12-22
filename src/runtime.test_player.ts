@@ -4,10 +4,11 @@
  * reads a line for each world. It writes a line as each host begins, one for the faults found, and one at each beat of
  * a timer, which stops where the process hangs.
  */
-import type { HostName } from './runtime.test_hosts.ts'
+import type { HostName, InOrder } from './runtime.test_hosts.ts'
 import type { Fault, World } from './runtime.test_worlds.ts'
 
-type Asked = Readonly<{ world: World; hosts: ReadonlyArray<HostName> }>
+/** A world to play on each of `hosts`, or on `host` in the order of `seed`. */
+type Asked = Readonly<{ world: World } & ({ hosts: ReadonlyArray<HostName> } | { host: InOrder; seed: number })>
 type Told =
   | Readonly<{ worlds: 'ready' }>
   | Readonly<{ worlds: 'alive' }>
@@ -45,15 +46,24 @@ export class Player {
   }
 
   /** The promises `world` breaks on `hosts`, and where a host shows otherwise than the first, as `faultsOf` says. */
-  async play(world: World, hosts: ReadonlyArray<HostName>): Promise<ReadonlyArray<Fault>> {
+  play(world: World, hosts: ReadonlyArray<HostName>): Promise<ReadonlyArray<Fault>> {
+    return this.#ask({ world, hosts }, hosts[0]!)
+  }
+
+  /** The promises `world` breaks on `host` in the order of `seed`. */
+  playInOrder(world: World, host: InOrder, seed: number): Promise<ReadonlyArray<Fault>> {
+    return this.#ask({ world, host, seed }, host)
+  }
+
+  async #ask(asked: Asked, first: HostName): Promise<ReadonlyArray<Fault>> {
     // The first line says that the hosts are made. Making them holds the process, which is no hang.
     if (this.#process === undefined) {
       this.#start()
       if ((await this.#lines!.next()).done === true) throw new Error('the process that plays the worlds did not start')
     }
-    this.#process!.stdin.write(`${JSON.stringify({ world, hosts } satisfies Asked)}\n`)
+    this.#process!.stdin.write(`${JSON.stringify(asked)}\n`)
     await this.#process!.stdin.flush()
-    let host = hosts[0]!
+    let host = first
     const begun = performance.now()
     while (true) {
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -66,13 +76,13 @@ export class Player {
       }
       if (told.done === true) {
         this.stop()
-        throw new Error(`the process that plays the worlds ended on ${host}, playing ${JSON.stringify(world)}`)
+        throw new Error(`the process that plays the worlds ended on ${host}, playing ${JSON.stringify(asked)}`)
       }
       const line = told.value
       if (line.worlds === 'host') host = line.host
       else if (line.worlds === 'faults') return line.faults
       else if (line.worlds === 'failure') {
-        throw new Error(`the player failed on ${host}, playing ${JSON.stringify(world)}: ${line.text}`)
+        throw new Error(`the player failed on ${host}, playing ${JSON.stringify(asked)}: ${line.text}`)
       }
     }
   }
@@ -84,15 +94,19 @@ export class Player {
 }
 
 if (import.meta.main) {
-  const { faultsOf } = await import('./runtime.test_hosts.ts')
+  const { faultsInOrder, faultsOf } = await import('./runtime.test_hosts.ts')
   await faultsOf([], ['sqlite', 'rehearsal', 'pg'])
   const tell = (told: Told) => process.stdout.write(`${JSON.stringify(told)}\n`)
   setInterval(tell, beat, { worlds: 'alive' })
   tell({ worlds: 'ready' })
   for await (const line of console) {
-    const { world, hosts } = JSON.parse(line) as Asked
+    const asked = JSON.parse(line) as Asked
+    const playing = async () =>
+      'seed' in asked
+        ? faultsInOrder(asked.world, asked.host, asked.seed)
+        : faultsOf(asked.world, asked.hosts, (host) => tell({ worlds: 'host', host }))
     tell(
-      await faultsOf(world, hosts, (host) => tell({ worlds: 'host', host })).then(
+      await playing().then(
         (faults): Told => ({ worlds: 'faults', faults }),
         (thrown): Told => ({ worlds: 'failure', text: thrown instanceof Error ? `${thrown.stack}` : String(thrown) }),
       ),

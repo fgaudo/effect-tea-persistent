@@ -699,9 +699,10 @@ rows before it to the rows after it, and the storage's tests that it writes them
 [`src/machine.test_histories.ts`](../src/machine.test_histories.ts) are played on the machine, a rehearsal and the
 runtime. The worlds of [`src/runtime.test_worlds.ts`](../src/runtime.test_worlds.ts) hold three entities of two
 programs that send to each other. The runtime over SQLite, the runtime over PostgreSQL and a rehearsal must show a
-caller and a runner the same after each act, until acts forked at once whose order may change what they do. The
-promises are checked after every act. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts) kills a process at
-each line of [what survives a crash](#what-survives-a-crash), by a `probe`, and
+caller and a runner the same after each act, until acts forked at once whose order may change what they do, or a
+commit given as failed. The promises are checked after every act. `bun run test:orders` plays worlds in orders of the
+fibers that a seed decides, and checks the promises alone. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts)
+kills a process at each line of [what survives a crash](#what-survives-a-crash), by a `probe`, and
 [one](../src/runtime.interruption.test.ts) interrupts a `send`, a `create` and a `deploy` at each of their yields in
 turn, and runs each actor of [Who may act, and when](#who-may-act-and-when) at each yield of a step. A test waits for
 `settled`.

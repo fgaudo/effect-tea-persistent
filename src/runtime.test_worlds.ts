@@ -5,8 +5,8 @@
  *
  * A history of `machine.test_histories.ts` plays one entity, its acts one after another, on integers and strings. A
  * world adds what two entities do to each other, acts forked at once, readings that wait, a `reindex`, a deploy that
- * moves a timer or reads nothing of what is stored, and values drawn from the schemas, with dates and nulls at their
- * ends.
+ * moves a timer or reads nothing of what is stored, commits given as failed, and values drawn from the schemas, with
+ * dates and nulls at their ends.
  */
 import * as Arbitrary from 'effect/Arbitrary'
 import * as Cause from 'effect/Cause'
@@ -19,11 +19,13 @@ import * as Schema from 'effect/Schema'
 import type * as Scope from 'effect/Scope'
 import fc from 'fast-check'
 import {
+  create,
   defect,
   type Entities,
   index,
   isTimer,
   type Json,
+  noWork,
   operation,
   ordered,
   program,
@@ -34,7 +36,7 @@ import {
   timer,
   type TypesOf,
 } from './program.ts'
-import { type Handle, Unanswered } from './runtime.ts'
+import { type Handle, Unanswered, Unavailable } from './runtime.ts'
 
 /** The unit of a world's time. The times a world draws are whole ticks, and so is the runtime's retry. */
 export const tick = 1_000
@@ -63,8 +65,11 @@ const Slot = Schema.Literals(['once', 'often'])
 type Slot = typeof Slot.Type
 const slots: ReadonlyArray<Slot> = ['once', 'often']
 
-/** What a run says to its receiver: a message applied, rejected, or that an unmended receiver dies on. */
-const Word = Schema.Literals(['Hear', 'Refuse', 'Break'])
+/**
+ * What a run says to its receiver: a message applied, rejected, or that an unmended receiver dies on. `Pair` says
+ * nothing to it, and creates two entities of `late` at once.
+ */
+const Word = Schema.Literals(['Hear', 'Refuse', 'Break', 'Pair'])
 
 /** An operation: it says its words one after another to `to`. A guarded one handles the defects it is given. */
 const Errand = Schema.Struct({
@@ -216,6 +221,22 @@ export const programOf = (which: Which, { mended, shift, unread }: Version, run:
 export type Declared = ReturnType<typeof programOf>
 export type T = TypesOf<Declared>
 
+/** A program that a run is the first to reach, so that a rehearsal deploys it at a request of a run. */
+export const late = program({
+  state: Schema.Struct({}),
+  flags: Schema.Null,
+  inbound: Schema.TaggedStruct('Hear', {}),
+  projection: Schema.Null,
+})({
+  name: 'Late',
+  keys: [],
+  init: () => ({}),
+  update: () => (state) => state,
+  work: () => noWork,
+  operations: {},
+  project: () => null,
+})
+
 /** How a run ends once its words are said. `Die` dies of a text, and `DieBare` of a value that no text shows. */
 export type Then = 'End' | 'Again' | 'Break' | 'Die' | 'DieBare'
 
@@ -233,9 +254,17 @@ export type Forked =
   | Readonly<{ act: 'Release'; pick: number; then: Then }>
   | Readonly<{ act: 'Reindex'; program: Which }>
 
+/** What became of a transaction whose commit is given as failed. */
+export type Lost = 'rolled back' | 'committed'
+
 export type Act =
   | Forked
   | Readonly<{ act: 'Together'; acts: ReadonlyArray<Forked> }>
+  /**
+   * Acts at once, and as many commits given as failed as `commits` holds: the runtime's first ones from there. The act
+   * ends a tick after them, by which the runtime has made up for each.
+   */
+  | Readonly<{ act: 'Lossy'; commits: ReadonlyArray<Lost>; acts: ReadonlyArray<Forked> }>
   | Readonly<{ act: 'Advance'; ticks: number }>
   | Readonly<{ act: 'Restart' }>
   | Readonly<{ act: 'Deploy'; program: Which; version: Version }>
@@ -281,7 +310,7 @@ const say: fc.Arbitrary<Said> = fc.oneof(
       _tag: fc.constant('Errand' as const),
       slot: fc.constantFrom(...slots),
       to: member,
-      words: fc.array(fc.constantFrom('Hear', 'Hear', 'Refuse', 'Break'), { maxLength: 2 }),
+      words: fc.array(fc.constantFrom('Hear', 'Hear', 'Refuse', 'Break', 'Pair'), { maxLength: 2 }),
       guarded: fc.boolean(),
     }),
   },
@@ -310,11 +339,18 @@ const version: fc.Arbitrary<Version> = fc.record({
   unread: fc.constantFrom(false, false, false, true),
 })
 
+const atOnce = fc.array(forked, { minLength: 2, maxLength: 3 })
+
 const act: fc.Arbitrary<Act> = fc.oneof(
   { weight: 12, arbitrary: forked },
+  { weight: 3, arbitrary: fc.record({ act: fc.constant('Together' as const), acts: atOnce }) },
   {
-    weight: 3,
-    arbitrary: fc.record({ act: fc.constant('Together' as const), acts: fc.array(forked, { minLength: 2, maxLength: 3 }) }),
+    weight: 2,
+    arbitrary: fc.record({
+      act: fc.constant('Lossy' as const),
+      commits: fc.array(fc.constantFrom<Lost>('rolled back', 'committed'), { minLength: 1, maxLength: 3 }),
+      acts: atOnce,
+    }),
   },
   { weight: 3, arbitrary: fc.record({ act: fc.constant('Advance' as const), ticks: fc.integer({ min: 1, max: 12 }) }) },
   { weight: 1, arbitrary: fc.record({ act: fc.constant('Restart' as const) }) },
@@ -397,6 +433,14 @@ export const makeStage = () => {
         const receiver = members[errand.to]
         for (const [at, word] of errand.words.entries()) {
           yield* reached(at)
+          if (word === 'Pair') {
+            const made = yield* Effect.all(
+              ['a', 'b'].map((twin) => create(late, `${run}@${at}${twin}`, `word ${at}`)),
+              { concurrency: 'unbounded' },
+            )
+            replies.push(made.map(({ _tag }) => _tag).join('+'))
+            continue
+          }
           const carried = { nonce: `${run}@${at}` }
           const sending = send(
             receivers[receiver.program]!,
@@ -452,6 +496,8 @@ export interface Host {
   /** The process dies, and a new one runs both programs at the versions given, of which `deployed` is new. */
   readonly restart: (versions: readonly [Version, Version], deployed: Which | null) => Effect.Effect<void>
   readonly advance: (ticks: number) => Effect.Effect<void>
+  /** Has the next commits given as failed, each once it did what it is told. A rehearsal loses none. */
+  readonly losing: (commits: ReadonlyArray<Lost>) => Effect.Effect<void>
   /** Ends once every fiber waits for a run to be let past, for time, or for a step. */
   readonly settled: Effect.Effect<void>
   /** Whether a deploy died that should not have, so that a program has no handle, and the world ends there. */
@@ -473,12 +519,25 @@ export type Look = Readonly<{ answers: Json; running: Json; entities: ReadonlyAr
 /** What a host showed: the promises broken, and a look after each act, until acts at once that fibers may order. */
 export type Played = Readonly<{ faults: ReadonlyArray<Fault>; looks: ReadonlyArray<Look> }>
 
-type Request = { readonly to: Member; readonly nonce: string; readonly message: Inbound; reply: string | null }
+type Request = {
+  readonly to: Member
+  readonly nonce: string
+  readonly message: Inbound
+  reply: string | null
+  /** Whether a commit given as failed answered it, so that it may be applied with no reply known. */
+  unsure: boolean
+}
 /** What a caller read of an entity: the projection, and the step that left it. */
 type Shown = Readonly<{ step: number; projection: Json }>
 type Waiting = { readonly on: Member; readonly after: number; readonly life: number; status: 'waits' | 'cut' | Shown }
 
 const messageOf = Schema.decodeUnknownSync(Inbound)
+
+/**
+ * What the cause of a suspension says where a world gave it: a message that an unmended version dies on, a state that
+ * an unread one does not read, or the death of a run.
+ */
+const causes = ['broken', 'the migration reads nothing', 'the run died']
 
 const same = (one: Json, other: Json) => JSON.stringify(ordered(one)) === JSON.stringify(ordered(other))
 
@@ -502,6 +561,8 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
     const last = new Map<Member, Shown>()
     // A date noted near the last one, which a `Postpone` may move past it.
     let nearLast = false
+    // Whether the commits of the act under way may be given as failed.
+    let losing = false
 
     /**
      * Whether a caller may be given a defect for `message`: an unmended version dies on `Break`, and a value that
@@ -523,6 +584,7 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
     ): Effect.Effect<string> =>
       Effect.map(Effect.exit(call), (exit) => {
         if (Exit.isSuccess(exit)) return read(exit.value)
+        if (losing && Cause.squash(exit.cause) instanceof Unavailable) return 'Unavailable'
         if (!may) fault(`${what} dies: ${textOf(Cause.squash(exit.cause))}`, Cause.pretty(exit.cause))
         return 'Failed'
       })
@@ -533,7 +595,8 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
       const may = refusable(request.to, request.message)
       return Effect.map(answered('a send', call, (answer) => JSON.stringify(answer), may), (answer) => {
         met.add(request.to)
-        if (answer === 'Failed' || answer === '{"_tag":"Suspended"}') return answer
+        if (answer === 'Unavailable') request.unsure = true
+        if (answer === 'Unavailable' || answer === 'Failed' || answer === '{"_tag":"Suspended"}') return answer
         if (request.reply !== null && request.reply !== answer) {
           fault('a retry is answered otherwise', `${request.reply}, then ${answer}`)
         }
@@ -566,7 +629,7 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
             if (unread(act.to)) return Effect.succeed('unread')
             const at = sent++
             const nonce = `n${at}`
-            const request: Request = { to: act.to, nonce, message: messageOf({ ...act.say, nonce }), reply: null }
+            const request: Request = { to: act.to, nonce, message: messageOf({ ...act.say, nonce }), reply: null, unsure: false }
             requests[at] = request
             const noted = request.message._tag === 'Note' ? request.message.value.when : null
             if (noted !== null && DateTime.toEpochMillis(noted) > lastDate - 100 * tick) nearLast = true
@@ -598,6 +661,19 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
         switch (act.act) {
           case 'Together':
             return Effect.all(act.acts.map(forkedAct), { concurrency: 'unbounded' })
+          case 'Lossy':
+            return Effect.gen(function*() {
+              losing = true
+              yield* host.losing(act.commits)
+              const answers = yield* Effect.all(act.acts.map(forkedAct), { concurrency: 'unbounded' })
+              yield* host.settled
+              yield* host.losing([])
+              losing = false
+              // What failed is tried again after `retry`, which is a tick.
+              now += tick
+              yield* host.advance(1)
+              return answers
+            })
           case 'Advance':
             now += act.ticks * tick
             return Effect.as(host.advance(act.ticks), 'advanced')
@@ -680,7 +756,11 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
         const run = runOf({ by: id, slot: message.slot, gen: message.gen })
         if (host.dropped.has(run)) fault('a completion told as dropped is kept', run)
       }
-      if (found.suspension !== null) return
+      if (found.suspension !== null) {
+        const { cause } = found.suspension
+        if (!causes.some((known) => cause.includes(known))) fault(`an entity is suspended by no act: ${textOf(cause)}`, id)
+        return
+      }
       const running = stage.waiting()
       for (const { work } of found.work) {
         if (isTimer(work)) {
@@ -723,7 +803,7 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
         const one = all[on]
         if (one) checked(on, one, all)
       }
-      if (act.act === 'Together' && !commute(act.acts)) alike = false
+      if (act.act === 'Lossy' || (act.act === 'Together' && !commute(act.acts))) alike = false
       if (alike) looks.push({ answers, running: stage.waiting(), entities: all.map(shownOf) })
     }
 
@@ -734,6 +814,7 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
       if (new Set(applied).size < applied.length) fault('a message is applied twice', applied)
       for (const request of requests) {
         if (request?.to !== on) continue
+        if (request.reply === null && request.unsure) continue
         const accepted = request.reply === '{"_tag":"Accepted"}'
         if (accepted === applied.includes(request.nonce)) continue
         fault(accepted ? 'a message accepted is not applied' : 'a message not accepted is applied', request.nonce)

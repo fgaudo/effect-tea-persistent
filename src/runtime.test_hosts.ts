@@ -2,6 +2,10 @@
  * The hosts that play the worlds of `runtime.test_worlds.ts`: the runtime over SQLite and over PostgreSQL, and a
  * rehearsal. Each host does by itself what the runtime does by itself. So the rehearsal's test runs each operation a
  * step starts, fires each timer once it is due, and runs again a run whose receiver had no reply.
+ *
+ * A world is played under Effect's own scheduler, or in the order of a seed, by `runtime.test_scheduler.ts`. PGlite
+ * answers on turns of the host, so only the runtime over SQLite and a rehearsal are played in an order. SQLite holds one
+ * connection, so no order overlaps two transactions there.
  */
 import { PGlite } from '@electric-sql/pglite'
 import { PgliteClient } from '@effect/sql-pglite'
@@ -11,16 +15,19 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
 import * as Scope from 'effect/Scope'
-import { SqlClient } from 'effect/sql'
+import { SqlClient, SqlError } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { EntitySuspended, type Member as Rehearsed, type Pending, watched } from './rehearse.ts'
 import { type Handle, launch, Unanswered } from './runtime.ts'
+import { scheduled } from './runtime.test_scheduler.ts'
 import { clientOf, quiet, quietly } from './runtime.test_shared.ts'
 import {
   differences,
   type Fault,
   first,
   type Host,
+  late,
+  type Lost,
   makeStage,
   members,
   play,
@@ -41,10 +48,38 @@ export type HostName = 'sqlite' | 'rehearsal' | 'pg'
 
 const programs: ReadonlyArray<Which> = [0, 1]
 
-/** The runtime, whose process a restart kills and launches again on the same database, on the test's clock. */
-const onRuntime = (name: string, stage: Stage) =>
+/**
+ * `real`, whose next transactions have their commits given as failed, as many as `lost` holds. Each yields before it
+ * fails, since a server's answer comes over a network, and another connection may commit before it comes.
+ */
+const losing = (real: SqlClient.SqlClient, lost: Array<Lost>): SqlClient.SqlClient => {
+  const failed = Effect.andThen(
+    Effect.yieldNow,
+    Effect.fail(new SqlError.SqlError({ reason: new SqlError.ConnectionError({ cause: null }) })),
+  )
+  const withTransaction = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | SqlError.SqlError, R> =>
+    Effect.suspend(() => {
+      const next = lost.shift()
+      if (next === undefined) return real.withTransaction(effect)
+      if (next === 'committed') return Effect.andThen(real.withTransaction(effect), failed)
+      // A failure of the effect itself is its own, and the client gives it as it is.
+      const undone = Effect.flip(real.withTransaction(Effect.andThen(Effect.mapError(effect, (own) => ({ own })), Effect.fail(null))))
+      return Effect.flatMap(undone, (why): Effect.Effect<never, E | SqlError.SqlError> =>
+        why !== null && 'own' in why ? Effect.fail(why.own) : failed)
+    })
+  return new Proxy(real, {
+    get: (target, property) => property === 'withTransaction' ? withTransaction : Reflect.get(target, property),
+  })
+}
+
+/**
+ * The runtime, whose process a restart kills and launches again on the same database, on the test's clock. `quiet`
+ * ends once the runtime has nothing left to do but wait.
+ */
+const onRuntime = (name: string, stage: Stage, quiet: Effect.Effect<void>) =>
   Effect.gen(function*() {
-    const sql = yield* SqlClient.SqlClient
+    const lost: Array<Lost> = []
+    const sql = losing(yield* SqlClient.SqlClient, lost)
     const faults: Array<Fault> = []
     const handles: Array<Handle<T> | undefined> = []
     let ended = false
@@ -52,6 +87,7 @@ const onRuntime = (name: string, stage: Stage) =>
     const start = (versions: readonly [Version, Version]) =>
       Effect.gen(function*() {
         const runtime = yield* launch({ retry: { millis: tick }, sweep: 'none' })
+        yield* runtime.deploy(late, { keep: 'forever' })
         for (const which of programs) {
           const deployed = yield* Effect.exit(
             runtime.deploy(programOf(which, versions[which], stage.runner), { keep: 'forever' }),
@@ -88,6 +124,7 @@ const onRuntime = (name: string, stage: Stage) =>
         }),
       // A tick at a time, since a step on PostgreSQL ends after the clock would have moved on.
       advance: (ticks) => Effect.replicateEffect(Effect.andThen(TestClock.adjust(tick), quiet), ticks, { discard: true }),
+      losing: (commits) => Effect.sync(() => void lost.splice(0, lost.length, ...commits)),
       settled: quiet,
       ended: () => ended,
       faults,
@@ -100,8 +137,12 @@ const onRuntime = (name: string, stage: Stage) =>
 /** A run that a step of the rehearsal started, with the process the step ran in. */
 type Begun = Readonly<{ on: number; pending: Pending; life: number }>
 
-/** Gives `body` a rehearsal's world as a host. */
-const onRehearsal = (stage: Stage, body: (host: Host) => Effect.Effect<void, never, Scope.Scope>) => {
+/** Gives `body` a rehearsal's world as a host. `quiet` ends once every fiber of the world waits. */
+const onRehearsal = (
+  stage: Stage,
+  quiet: Effect.Effect<void>,
+  body: (host: Host) => Effect.Effect<void, never, Scope.Scope>,
+) => {
   const name = 'rehearsal'
   const faults: Array<Fault> = []
   const begun: Array<Begun> = []
@@ -195,6 +236,7 @@ const onRehearsal = (stage: Stage, body: (host: Host) => Effect.Effect<void, nev
               : acted('a deploy', world.deploy(programOf(deployed, next[deployed], stage.runner)))
           }),
         advance: (ticks) => acted('time', world.advance(ticks * tick)),
+        losing: () => Effect.void,
         settled,
         ended: () => false,
         faults,
@@ -219,21 +261,31 @@ const databaseOf = (dialect: Dialect): Layer.Layer<SqlClient.SqlClient> =>
       return PgliteClient.layer({ liveClient })
     })))
 
-const playedOn = async (world: World, name: HostName): Promise<Played> => {
-  const stage = makeStage()
-  if (name !== 'rehearsal') {
-    return Effect.runPromise(
-      Effect.scoped(Effect.flatMap(onRuntime(name, stage), (host) => play(world, host, stage))).pipe(
+/** Plays `world` on the host `name`, whose fibers all wait once `quiet` ends. */
+const playedOn = (world: World, name: HostName, quiet: Effect.Effect<void>): Effect.Effect<Played> =>
+  Effect.suspend(() => {
+    const stage = makeStage()
+    if (name !== 'rehearsal') {
+      return Effect.scoped(Effect.flatMap(onRuntime(name, stage, quiet), (host) => play(world, host, stage))).pipe(
         Effect.provide([databaseOf(name), TestClock.layer()]),
-        quietly,
-      ),
+      )
+    }
+    let played: Played | undefined
+    return Effect.map(
+      onRehearsal(stage, quiet, (host) => Effect.map(play(world, host, stage), (all) => void (played = all))),
+      () => played!,
     )
-  }
-  let played: Played | undefined
-  await Effect.runPromise(
-    quietly(onRehearsal(stage, (host) => Effect.map(play(world, host, stage), (all) => void (played = all)))),
-  )
-  return played!
+  })
+
+/** The hosts whose statements end within the turn that makes them, so that a world is played on them in an order. */
+export type InOrder = Exclude<HostName, 'pg'>
+
+/** The promises `world` breaks on `host` in the order of `seed`. */
+export const faultsInOrder = (world: World, host: InOrder, seed: number): ReadonlyArray<Fault> => {
+  const exit = scheduled((idle) => playedOn(world, host, idle), seed)
+  if (exit === undefined) return [{ kind: `${host}: the world waits for ever`, detail: '' }]
+  if (Exit.isFailure(exit)) throw Cause.squash(exit.cause)
+  return exit.value.faults
 }
 
 /**
@@ -249,7 +301,7 @@ export const faultsOf = async (
   let reference: Played | undefined
   for (const host of hosts) {
     before(host)
-    const played = await playedOn(world, host)
+    const played = await Effect.runPromise(quietly(playedOn(world, host, quiet)))
     faults.push(...played.faults)
     if (reference === undefined) reference = played
     else faults.push(...differences(host, world, reference.looks, played.looks))

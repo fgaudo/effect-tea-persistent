@@ -135,7 +135,8 @@ its third agent or fails its third review, or when every open step waits for the
   `docs/design.md`, and [`src/machine.test.ts`](src/machine.test.ts) has a test that fails without it.
 - A history of [`src/machine.test_histories.ts`](src/machine.test_histories.ts) that fails is played again by the
   `HISTORY_SEED` and `HISTORY_PATH` it prints, on the machine first. One that showed a bug joins `fixed` there. A
-  world that `bun run test:worlds` prints joins [`src/runtime.worlds.test.ts`](src/runtime.worlds.test.ts).
+  world that `bun run test:worlds` prints joins [`src/runtime.worlds.test.ts`](src/runtime.worlds.test.ts). An order
+  that `bun run test:orders` prints becomes a test that a gate decides, and never one by its seed.
 - A spike is a test in `spikes/`, run by `bun run test:spikes` and by a job of the CI, never by `bun test`. It
   checks what a rule rests on, never a detail of a version, so a move of Bun or Effect fails it only where that fell.
 - A fact about Effect is looked up first in the JSDoc of the pinned version, and a promise of a stable API there is
@@ -151,12 +152,11 @@ its third agent or fails its third review, or when every open step waits for the
   new major reads every rule that rests on Effect again.
 - The workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the checks on Linux on every push and pull
   request: `bun audit`, `bun run typecheck`, `bun run links`, and the audit and the build of the site. It runs
-  `bun test` in four jobs, each with `--shard`, and jobs of their own run `bun run test:spikes` and
-  `bun run test:postgres` against a container of PostgreSQL. A test of `src/form.test.ts` checks that the jobs run
+  `bun test` in four jobs, each with `--shard`, and jobs of their own run `bun run test:spikes`, `bun run test:orders`
+  and `bun run test:postgres` on a container of PostgreSQL. A test of `src/form.test.ts` checks that the jobs run
   every shard and every script. A change of the storage or of a statement passes the job of PostgreSQL once the owner
-  pushes `main`, since PGlite runs one session and hides what a pool does. Where no `POSTGRES_URL` names a server,
-  the report of the step says that the job is owed at the push. Run by hand from the repository's Actions, the
-  workflow also runs `bun run test:release`, and every case of `bun run test:postgres` on the server.
+  pushes `main`, since PGlite hides what a pool does. Where no `POSTGRES_URL` names a server, the step's report says
+  that the job is owed at the push. Run by hand, it also runs `bun run test:release`, and every case on the server.
 
 ## The documents
 

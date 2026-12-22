@@ -523,8 +523,8 @@ type Workflow = Readonly<Record<string, unknown>>
  * What the workflow `ci.yml` does not keep, given as parsed. It runs on every push and
  * pull request, and by hand. The jobs `test` and `release` run `bun test` and `bun run test:release`, each divided by
  * its matrix into every shard. The jobs `spikes` and `postgres` run `bun run test:spikes` and
- * `bun run test:postgres`, and the job `release-postgres` runs `bun run test:postgres` too. The job `check` runs no
- * test.
+ * `bun run test:postgres`, and the job `release-postgres` runs `bun run test:postgres` too. The job `orders` searches
+ * the orders of the runtime's fibers. The job `check` runs no test.
  * Every key the workflow holds is one of `keysRead`, and a job's `if` is the one `conditions` gives it.
  */
 export const workflowRefused = (workflow: Workflow): ReadonlyArray<string> => {
@@ -554,7 +554,7 @@ export const workflowRefused = (workflow: Workflow): ReadonlyArray<string> => {
     keys(`${name}.strategy.matrix`, strategy['matrix'], keysRead.matrix)
     steps(name).forEach((step, at) => keys(`${name}.steps[${at}]`, step, keysRead.step))
   }
-  for (const name of [...Object.keys(conditions), 'test', 'check', 'spikes', 'postgres']) {
+  for (const name of [...Object.keys(conditions), 'test', 'check', 'spikes', 'orders', 'postgres']) {
     if (!(name in jobs)) found.push(`${name}: missing`)
   }
   const divided = (name: string, command: string) => {
@@ -573,6 +573,7 @@ export const workflowRefused = (workflow: Workflow): ReadonlyArray<string> => {
     for (const command of commands) if (!runs(name).includes(command)) found.push(`${name}: does not run ${command}`)
   }
   ran('spikes', ['bun run test:spikes'])
+  ran('orders', ['bun run test:orders --without=open'])
   ran('postgres', ['bun run test:postgres'])
   ran('release-postgres', ['bun run test:postgres'])
   for (const run of runs('check')) if (run.includes('test')) found.push(`check: runs ${run}`)
