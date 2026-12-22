@@ -610,7 +610,8 @@ test('a deploy at each yield of a step: a second program is deployed, and both p
     }))), 60_000)
 
 // The closing of the scope stops the process as a crash does, wherever the step is. The step's caller is no fiber
-// of the runtime, so its step ends, and the next process runs what the step stored and answers its retry.
+// of the runtime, so a step under way ends, and the next process runs what the step stored and answers its retry. A
+// call that has not begun its step is refused, and its retry is applied by the next process.
 const closings: Readonly<Record<string, readonly [ReadonlyArray<Inbound>, Inbound]>> = {
   'the step starts a run': [[], start('d', 'one')],
   'the step drops a run': [[start('d', 'd')], stop('d', 'one')],
@@ -624,7 +625,10 @@ for (const [name, [before, one]] of Object.entries(closings)) {
         for (const message of before) yield* w.send(w.handle, message)
         yield* idle
         return {
-          one: w.send(w.handle, one),
+          one: Effect.catchDefect(w.send(w.handle, one), (died) =>
+            died instanceof InvariantDefect && died.reason === 'the runtime has closed, and steps no entity'
+              ? Effect.void
+              : Effect.die(died)),
           other: Scope.close(w.scope, Exit.void),
           then: Effect.gen(function*() {
             const next = yield* w.process()

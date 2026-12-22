@@ -269,10 +269,10 @@ the closing of the scope the runtime was launched in waits up to ten seconds for
 way, and for those their completions start. The timers and the sweep stop first, and fire again in the next process.
 An operation that may run again is not waited for. Whatever still runs after the wait stops as in a crash.
 
-The runtime serves calls while it waits, and an at-most-once operation that a call starts after the wait is cut as in
-a crash. So the boundary closes before the runtime, as it does where its layer is built over the runtime's. A
-process stopped by a signal drains too, since `runMain` of Effect interrupts the program and closes its scopes. Give
-`millis` less than the time the platform waits before it kills the process.
+The runtime serves calls while it waits, and refuses a `deploy`. Once the scope has closed, a `create`, a `send` or a
+`resume` dies of a defect and stores nothing. So the boundary closes before the runtime, as it does where its layer is
+built over the runtime's. A process stopped by a signal drains too, since `runMain` of Effect interrupts the program
+and closes its scopes. Give `millis` less than the time the platform waits before it kills the process.
 
 ## The calls that keep the database small
 

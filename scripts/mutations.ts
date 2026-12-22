@@ -886,7 +886,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a reading waits past the closing of the scope',
     file: runtime,
-    from: '      if (p.stopped) return Effect.interrupt\n',
+    from: "      if (p.phase === 'Closed') return Effect.interrupt\n",
     to: '',
     killedBy: [
       ['src/runtime.read.test.ts', 'the closing of the scope the runtime was launched in interrupts a reading that waits, and one begun after'],
@@ -1314,8 +1314,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a query that is no object is read',
     file: runtime,
-    from: "    if (typeof query !== 'object' || query === null) {",
-    to: '    if (false) {',
+    from: "    if (typeof query !== 'object' || query === null) return",
+    to: '    if (false) return',
     killedBy: [
       ['src/runtime.test.ts', 'a query reads the read model by its indexes, and a reindex writes it again with the program deployed'],
     ],
@@ -1400,8 +1400,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a program is deployed twice',
     file: runtime,
-    from: '      if (p.deployments.has(program.name)) {',
-    to: '      if (false) {',
+    from: '      if (p.deployments.has(program.name)) return',
+    to: '      if (false) return',
     killedBy: [
       ['src/runtime.interruption.test.ts', 'a deploy whose caller gives up anywhere leaves the program deployed whole, or not at all'],
     ],
@@ -1409,8 +1409,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a deploy checks the name a yield before it registers the deployment',
     file: runtime,
-    from: '    return yield* Effect.suspend(() => {\n      if (p.deployments.has(program.name)) {',
-    to: '    const taken = p.deployments.has(program.name)\n    yield* Effect.yieldNow\n    return yield* Effect.suspend(() => {\n      if (taken) {',
+    from: "    return yield* Effect.suspend(() => {\n      if (p.phase !== 'Running') return defect(`the runtime closes, and does not deploy '${program.name}'`)\n      if (p.deployments.has(program.name)) return",
+    to: "    const taken = p.deployments.has(program.name)\n    yield* Effect.yieldNow\n    return yield* Effect.suspend(() => {\n      if (p.phase !== 'Running') return defect(`the runtime closes, and does not deploy '${program.name}'`)\n      if (taken) return",
     killedBy: [
       ['src/runtime.interruption.test.ts', 'two deploys of one name at once deploy the program once, and the other is refused'],
     ],
@@ -1567,6 +1567,35 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: '  return\n',
     killedBy: [
       ['src/runtime.launch.test.ts', 'a process remembers the last 10 000 entities it stepped, and activates again one it forgot'],
+    ],
+  },
+  // What a runtime that closes refuses.
+  {
+    name: 'a closed runtime steps an entity',
+    file: runtime,
+    from: "    if (p.phase === 'Closed') return defect('the runtime has closed, and steps no entity')\n",
+    to: '',
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'once the scope has closed a call that steps is its caller’s defect and runs no statement, and a read is served'],
+    ],
+  },
+  {
+    name: 'a runtime that closes takes a deploy',
+    file: runtime,
+    from: "      if (p.phase !== 'Running') return defect(`the runtime closes, and does not deploy '${program.name}'`)\n",
+    to: '',
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'a deploy during a drain is the launcher’s defect, and the drain goes on'],
+      ['src/runtime.launch.test.ts', 'a deploy once the scope has closed is the launcher’s defect'],
+    ],
+  },
+  {
+    name: 'a drain takes a deploy',
+    file: runtime,
+    from: "        p.phase = 'Closing'\n",
+    to: '',
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'a deploy during a drain is the launcher’s defect, and the drain goes on'],
     ],
   },
   // A planned stop.

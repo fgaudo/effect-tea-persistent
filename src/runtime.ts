@@ -126,7 +126,7 @@ export interface Options {
   /**
    * How long the closing of the scope waits for the operations under way that act at most once, so that a planned
    * stop gives none `unknown`: up to `millis`, a non-negative integer, 0 by default. The timers and the sweep stop
-   * first, and calls are served meanwhile. Whatever still runs once the wait ends stops as in a crash.
+   * first. Calls are served meanwhile, and a deploy is refused. What still runs after the wait stops as in a crash.
    */
   readonly drain?: Readonly<{ millis: number }>
 }
@@ -158,8 +158,9 @@ export class Unavailable extends Data.TaggedError('Unavailable')<Readonly<{ caus
  * What a caller does with one program's entities. An id that is empty or no text a database holds is the caller's
  * defect, and so is a request id that is no such text. Nothing is read or stored for a call refused. `create`, `send`,
  * `readAfter` and `resume` are refused within a transaction of the runtime's client: a step commits on a connection of
- * its own, and a wait would hold the connection that step may need. Each call fails with `Unavailable` where the
- * database failed it for a reason that passes.
+ * its own, and a wait would hold the connection that step may need. Once the scope the runtime was launched in has
+ * closed, `create`, `send` and `resume` are the caller's defect, since an operation they stored would run nowhere.
+ * Each call fails with `Unavailable` where the database failed it for a reason that passes.
  *
  * A request is its request id alone, among the requests to one entity. The boundary makes a request id unique among
  * the callers of an entity, as a UUID is, or as an id a caller chose is once the boundary puts the caller's identity
@@ -233,7 +234,8 @@ export interface Runtime {
   /**
    * Deploys a program with its services, restarts the operations a crash interrupted, and gives its handle. The
    * program's timers fire from the start of the restarts, and a restart that fails in the database is tried again
-   * after the launch's retry, so a deploy that ends leaves no entity it did not restart.
+   * after the launch's retry, so a deploy that ends leaves no entity it did not restart. A deploy is the deployer's
+   * defect once the scope the runtime was launched in has begun to close, since no timer of the program would fire.
    *
    * `keep` is the time the callers' protocol retries for, counted to the last retry's step: the reply to each `send`
    * of the handle is kept for `keep.millis` from the step that answers. A `keep.millis` of 0 says the protocol sends
@@ -348,8 +350,8 @@ interface Process {
   changed: Deferred.Deferred<void>
   /** Done when an entity is resumed or a program deployed, and then made anew: what a sender's retry waits on. */
   resumed: Deferred.Deferred<void>
-  /** Whether the scope the runtime was launched in has closed: no reading waits past it. */
-  stopped: boolean
+  /** `Closing` from the start of the closing, which refuses a deploy. `Closed` refuses a step and a wait too. */
+  phase: 'Running' | 'Closing' | 'Closed'
 }
 
 const addressOf = (entity: Address) => JSON.stringify([entity.name, entity.id])
@@ -416,6 +418,8 @@ const inEntity = <T extends Types, A>(
   body: (tx: Transaction<T>) => Effect.Effect<A>,
 ): Effect.Effect<A> =>
   Effect.suspend(() => {
+    // An operation this step stored would run nowhere, and the next process would give `unknown` to one never run.
+    if (p.phase === 'Closed') return defect('the runtime has closed, and steps no entity')
     const entity: Address = { name: d.program.name, id }
     const address = addressOf(entity)
     const outputs: Array<Machine.Output<T>> = []
@@ -653,7 +657,7 @@ const awaited = <T extends Types>(p: Process, d: Deployment<T>, id: string, afte
     // A runtime that stopped steps nothing, so a reading would wait for ever. The reading looks and enlists in one
     // synchronous step, so that no closing of the scope falls between the two and misses it.
     const enlisted = Effect.suspend((): Effect.Effect<Waiter> => {
-      if (p.stopped) return Effect.interrupt
+      if (p.phase === 'Closed') return Effect.interrupt
       const waiter: Waiter = { after, woken: Deferred.makeUnsafe<void>() }
       const waiters = d.waits.get(id) ?? new Set<Waiter>()
       waiters.add(waiter)
@@ -703,11 +707,11 @@ const looking = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<n
   }))
 
 /**
- * Interrupts every reading that waits in the process, and every one that begins after: what the closing of the
- * runtime's scope does, and the kill of a rehearsal's process. No step of the process would end their wait.
+ * Interrupts every reading that waits in the process, and every one that begins after, and refuses every step: what
+ * the closing of the runtime's scope does, and the kill of a rehearsal's process. No step would end their wait.
  */
 const halt = (p: Process) => {
-  p.stopped = true
+  p.phase = 'Closed'
   for (const d of p.deployments.values()) {
     for (const waiters of d.waits.values()) {
       for (const waiter of waiters) Deferred.doneUnsafe(waiter.woken, Effect.interrupt)
@@ -1015,15 +1019,12 @@ const inspected = <T extends Types>(
 })
 
 /**
- * Runs `read` on a query the caller gave, once the query is an object whose limit is a non-negative integer. The
- * types do not hold a call from JavaScript. `read` reads the query's fields as it is called, so it is called only
- * after the check, inside the effect.
+ * Runs `read` on a query once it is an object whose limit is a non-negative integer, since the types do not hold a
+ * call from JavaScript. `read` reads the query's fields as it is called, so it is called only after the check.
  */
 const asked = <T extends Types, A>(query: Query<T>, read: (query: Query<T>) => Effect.Effect<A>): Effect.Effect<A> =>
   Effect.suspend(() => {
-    if (typeof query !== 'object' || query === null) {
-      return defect(`the query is ${String(query)}, which is no object`)
-    }
+    if (typeof query !== 'object' || query === null) return defect(`the query is ${String(query)}, which is no object`)
     if (!Number.isSafeInteger(query.limit) || query.limit < 0) {
       return defect(`the limit is ${query.limit}, which is no non-negative integer`)
     }
@@ -1081,7 +1082,7 @@ const processOf = (given: Pick<Process, 'sql' | 'retry' | 'look' | 'probe' | 'dr
   activated: new Set(),
   changed: Deferred.makeUnsafe<void>(),
   resumed: Deferred.makeUnsafe<void>(),
-  stopped: false,
+  phase: 'Running',
 })
 
 /** Deploys `program` in the process once it is checked, and starts the fibers `start` forks with it. */
@@ -1110,12 +1111,11 @@ const deployed = <T extends Types>(
       waited: Latch.makeUnsafe(),
     }
     yield* d.storage.indexed
-    // The check of the name, the deployment and its fibers are one synchronous step, so that two deploys of one
-    // name take it once, and a deploy refused as deployed already finds a whole deployment.
+    // The checks, the deployment and its fibers are one synchronous step, so that two deploys of one name take it
+    // once, a deploy refused as deployed already finds a whole deployment, and no waker is forked once they stop.
     return yield* Effect.suspend(() => {
-      if (p.deployments.has(program.name)) {
-        return defect(`the program '${program.name}' is deployed already`)
-      }
+      if (p.phase !== 'Running') return defect(`the runtime closes, and does not deploy '${program.name}'`)
+      if (p.deployments.has(program.name)) return defect(`the program '${program.name}' is deployed already`)
       p.deployments.set(program.name, d)
       tell(p, 'resumed')
       start(d)
@@ -1171,7 +1171,7 @@ export const drive = (sql: SqlClient.SqlClient, driver: Driver) => {
   }
   const p = processOf({ sql, retry: 1, look: 1, probe: () => Effect.void, driver })
   return {
-    /** The process is killed: its readings that wait are interrupted, as the closing of a runtime's scope does. */
+    /** The process is killed: its readings that wait are interrupted and its steps refused, as a closed runtime's. */
     stop: () => halt(p),
     deploy: <T extends Types>(program: Program<T>) =>
       deployed(p, program, false, unforked),
@@ -1228,6 +1228,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
     // what already runs and what it starts. A reading that waits runs on its caller's fiber, which `halt` interrupts.
     yield* Effect.addFinalizer((exit) =>
       Effect.gen(function*() {
+        p.phase = 'Closing'
         yield* Scope.close(clocks, exit)
         if (drain > 0) yield* Effect.timeoutOption(drained(p), `${drain} millis`)
         halt(p)

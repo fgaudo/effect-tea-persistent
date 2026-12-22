@@ -150,10 +150,9 @@ that its time has passed, and `update` never compares `meta.at` with the deadlin
 
 **A creation** is a request of its own, `create(id, { flags, requestId, sender })`, answered `Created` once and
 `AlreadyExists` after. A retry of the creating request is answered `Created`, whatever its flags, so flags are stored
-nowhere. A message to an entity that does not exist is answered `NotFound`. A creation and a message are answered
-apart, and `init` sees no sender. `init` may reject the flags with the program's reasons, for a rule the flags' schema
-cannot hold, as one that reads the time. A rejected creation, or a defect at creation, stores nothing, so a retry runs
-`init` again.
+nowhere. A message to an entity that does not exist is answered `NotFound`. A creation and a message are answered apart,
+and `init` sees no sender. `init` may reject the flags with the program's reasons, for a rule their schema cannot hold,
+as one that reads the time. A rejected creation, or a defect at creation, stores nothing, and a retry runs `init` again.
 
 ## Work
 
@@ -245,10 +244,9 @@ projection changed and the program is deployed with it. It stores the state, not
 changes what happens next, never what happened.
 
 **What a step costs.** A step writes the state whole, and the projection where it changed. The spike
-`spikes/large-states.test.ts` saw about 5 ms for a state of 48 KB, 21 ms for 0.5 MB and 240 ms for 5 MB, with the
-state as projection. `spikes/many-children.test.ts` saw 3.5 ms for 1 000 children by id and 10 ms for 10 000. A step
-is synchronous and holds the process's other entities, so the program splits a large state, and the runtime refuses
-no state for its size.
+`spikes/large-states.test.ts` saw about 5 ms for a state of 48 KB, 21 ms for 0.5 MB and 240 ms for 5 MB, with the state
+as projection. `spikes/many-children.test.ts` saw 3.5 ms for 1 000 children by id and 10 ms for 10 000. A step is
+synchronous and holds the process's other entities, so the program splits a large state, and no size is refused.
 
 ### The tables
 
@@ -567,9 +565,8 @@ chose on 2026-12-22 to keep both: SQLite needs no server, and gives a rehearsal 
   the storage, 2,048 bytes, must fit the 2,704 bytes of an entry of an index of PostgreSQL. Otherwise a step whose row
   PostgreSQL refuses would be tried again for ever. A text that breaks a rule is the defect of whoever gave it: the
   caller's, the operation's, which suspends the sender, or the program's, which suspends the entity.
-- **Ids** are not empty, since the waker and `reindex` page from the empty id up. A request id may be empty. The
-  schemas `Id` and `RequestId` of `./program` decode what a handle takes, so a boundary refuses the rest as a bad
-  request, not a defect.
+- **Ids** are not empty, since the waker and `reindex` page from the empty id up. A request id may be empty. The schemas
+  `Id` and `RequestId` of `./program` decode what a handle takes, so a boundary refuses the rest as a bad request.
 
 ### Deployments
 
@@ -580,10 +577,13 @@ A process deploys a name once, so a new version, a fix included, is deployed by 
 
 **A planned stop** is the closing of a runtime launched with `drain: { millis }`. The timers and the sweeps stop
 first. The closing then waits, up to `millis`, for the at-most-once operations under way and for those their steps
-start, so that a deploy gives none of them `unknown`. Calls and deploys are served meanwhile, and a program deployed
-meanwhile fires no timer. No other operation is waited for, since the next process runs it again. Whatever runs when the
-wait ends stops as in a crash, and so does what a later call or deploy starts, so a boundary closes before its
-runtime. Without `drain`, the closing is a crash.
+start, so that a deploy gives none of them `unknown`. Calls are served meanwhile. No other operation is waited for,
+since the next process runs it again. What runs when the wait ends, or at once without `drain`, stops as in a crash.
+
+**A runtime that closes refuses what it could not carry out.** From the start of the closing a deploy is the launcher's
+defect, since no timer of the program would fire. Once the scope has closed, a call that steps an entity is its
+caller's defect and runs no statement, since an operation it stored would run nowhere. So a boundary closes before its
+runtime. A step under way as the scope closes ends, and what it stored is left to the next process, as by a crash.
 
 ### The public surface
 
@@ -685,8 +685,8 @@ The table crosses eight actors with six moments: three of a step another fiber b
 - **After the commit**: the step is stored, and the process has not acted on it yet. Its runs have no fiber, the ends
   it stepped are still held, and no waker, sender or reading is told.
 - **In a wait**: a reading waits for a step, a sender for its retry, or `settled` for the process.
-- **In the drain**: the closing has stopped the timers and the sweeps, and waits.
-- **Once closed**: the scope has closed, and a fork runs nothing.
+- **In the drain**: the closing has stopped the timers and the sweeps, refuses a deploy, and waits.
+- **Once closed**: the scope has closed. A deploy and a step are refused, and a fork runs nothing.
 
 Each cell names the files of the tests that reach it, and each of those tests says so in a comment, as `// Who may act:
 the waker, in a wait.`, with `at a step` for the first three moments. A crossing is a test of

@@ -408,55 +408,70 @@ test('a step of another runtime during a drain gives unknown to the run the drai
     expect([closed.now, yield* seenBy(handle, 'e')]).toEqual([true, ['Unknown']])
   })))
 
-// The waker of a program deployed during a drain is forked among the timers, which have stopped.
+/** The reason of the defect that `effect` dies of, or what it gave instead. */
+const refusal = (effect: Effect.Effect<unknown, unknown>) =>
+  Effect.map(Effect.exit(effect), (exit) => {
+    const died = Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit.value
+    return died instanceof InvariantDefect ? died.reason : died
+  })
+
+// The timers have stopped, so a program deployed during a drain would have no waker.
 // Who may act: a deploy, in the drain.
-test('a program deployed during a drain is served, fires no timer, and the drain waits for its at-most-once operation', () =>
+test('a deploy during a drain is the launcher’s defect, and the drain goes on', () =>
   run(Effect.gen(function*() {
     const answer = yield* Deferred.make<void>()
-    const { runtime, closed, close } = yield* draining(() => Effect.never)
+    const { handle, runtime, closed, close } = yield* draining(answeredBy(answer))
     yield* close
     yield* quiet
-    const second = yield* runtime.deploy({ ...toy(firstToy, answeredBy(answer)), name: 'Second' }, { keep: 'forever' })
-    yield* second.create('f', { requestId: 'creation' })
-    yield* second.send('f', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't' })
-    yield* TestClock.adjust(100)
-    yield* quiet
-    expect([closed.now, yield* seenBy(second, 'f')]).toEqual([false, []])
+    const second = runtime.deploy({ ...toy(firstToy, () => Effect.never), name: 'Second' }, { keep: 'forever' })
+    expect(yield* refusal(second)).toBe("the runtime closes, and does not deploy 'Second'")
+    expect(closed.now).toBe(false)
     yield* Deferred.succeed(answer, undefined)
     yield* quiet
-    expect(yield* seenBy(second, 'f')).toEqual(['Done'])
-    yield* TestClock.adjust(1_000)
-    yield* quiet
-    expect(closed.now).toBe(true)
+    expect([closed.now, yield* seenBy(handle, 'e')]).toEqual([true, ['Done']])
   })))
 
-// A fiber forked once the scope has closed runs nothing, so the process holds the run as one under way, as a crash
-// after the commit leaves it.
-// Who may act: a caller, once closed.
 // Who may act: a deploy, once closed.
-// Who may act: another runtime, once closed.
-test('a call and a deploy once the scope has closed are served, and the runs they start run in the next process alone', () =>
+test('a deploy once the scope has closed is the launcher’s defect', () =>
   run(Effect.gen(function*() {
-    const runs: Array<string> = []
-    const runner: Runner = (operation) => Effect.andThen(Effect.sync(() => runs.push(operation.key)), Effect.never)
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
-    const handle = yield* runtime.deploy(toy(firstToy, runner), { keep: 'forever' })
+    yield* Scope.close(scope, Exit.void)
+    expect(yield* refusal(runtime.deploy(first, { keep: 'forever' })))
+      .toBe(`the runtime closes, and does not deploy '${first.name}'`)
+  })))
+
+// An operation that a closed runtime stored would run nowhere, and the next process would give `unknown` to an
+// at-most-once one that never ran. The next process finds nothing of the calls refused, and is served.
+// Who may act: a caller, once closed.
+// Who may act: another runtime, once closed.
+test('once the scope has closed a call that steps is its caller’s defect and runs no statement, and a read is served', () =>
+  run(Effect.gen(function*() {
+    let statements = 0
+    const counting: Statement.Transformer = (statement) => Effect.sync(() => (statements++, statement))
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
+    const handle = yield* runtime.deploy(toy(firstToy, () => Effect.never), { keep: 'forever' })
     yield* handle.create('e', { requestId: 'creation' })
     yield* Scope.close(scope, Exit.void)
-    expect(yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'd' }, { requestId: 'd' }))
-      .toEqual({ _tag: 'Accepted' })
-    const second = yield* runtime.deploy({ ...toy(firstToy, runner), name: 'Second' }, { keep: 'forever' })
-    expect(yield* second.create('f', { requestId: 'creation' })).toEqual({ _tag: 'Created' })
+    const start = { _tag: 'Start', key: 'd', nonce: 'd' } as const
+    const calls: ReadonlyArray<Effect.Effect<unknown, unknown>> = [
+      handle.create('f', { requestId: 'creation' }),
+      handle.send('e', start, { requestId: 'd' }),
+      handle.resume('e'),
+    ]
+    for (const call of calls) {
+      expect(yield* refusal(Effect.provideService(call, Statement.CurrentTransformer, counting)))
+        .toBe('the runtime has closed, and steps no entity')
+    }
+    expect(statements).toBe(0)
+    const read = Effect.provideService(handle.read('e'), Statement.CurrentTransformer, counting)
+    expect((yield* read)?.projection.applied).toEqual([])
+    expect(statements).toBeGreaterThan(0)
+    const next = yield* (yield* launch()).deploy(toy(firstToy, () => Effect.never), { keep: 'forever' })
     yield* quiet
-    expect(runs).toEqual(['b'])
-    // The next process starts the droppable run that never ran, and gives `unknown` to the at-most-once ones.
-    const next = yield* launch()
-    yield* next.deploy(toy(firstToy, runner), { keep: 'forever' })
-    const after = yield* next.deploy({ ...toy(firstToy, runner), name: 'Second' }, { keep: 'forever' })
-    yield* quiet
-    expect(runs).toEqual(['b', 'd'])
-    expect(yield* seenBy(after, 'f')).toEqual(['Unknown'])
+    expect(yield* next.read('f')).toBeNull()
+    expect(yield* next.send('e', start, { requestId: 'd' })).toEqual({ _tag: 'Accepted' })
   })))
 
 test('a drain that is no non-negative integer of milliseconds is the launcher’s defect', () =>
