@@ -220,7 +220,9 @@ work before its parent drops it.** A reserved line that is removed first release
 the release's answer moves it to `Removed`. The cart drops it in that step. Had the line raised `Removed` while
 releasing, the cart would have dropped a key whose operation still runs, and that is a defect. Had the line raised
 `Removed` and stayed in `Releasing`, the release already done would still be its work, and a cart that kept the line
-would run it again. `Removed` holds no work, so the cart may keep a line or drop it, and nothing runs twice.
+would run it again. `Removed` holds no work, so the cart may keep a line or drop it, and nothing runs twice. Only an operation has to end
+first. A timer or a [droppable operation](README.md#an-operation-that-acts-on-nothing-may-be-dropped) of a child ends
+with the child, whenever the parent drops it.
 
 A line removed and added again comes back under new **incarnations**, so an answer of its earlier run is dropped.
 
@@ -293,7 +295,7 @@ defect.
    its raised events and never reads to decide. Otherwise it is a field of the parent's state.
 3. **What a parent tells a child is an external message**, which no caller can send, and which the child takes in
    every state: a child that rejects one is a defect.
-4. **A child leaves its work before its parent drops it.** It raises the event that asks for its removal in a
-   step whose next state holds no work.
+4. **A child leaves its work before its parent drops it**, save its timers and its droppable operations. It raises
+   the event that asks for its removal in a step whose next state holds no other work.
 5. **A child's messages, keys, operations and reasons are the parent's**, under the child's name, with the id for
    a child by id.

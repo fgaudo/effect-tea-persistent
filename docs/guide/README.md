@@ -17,6 +17,7 @@ Read the [README](../../README.md) first: its sections The problem and How a pro
 - [Messages, and who sends them](#messages-and-who-sends-them)
 - [The work a state holds](#the-work-a-state-holds)
 - [An operation leaves the state only by its completion](#an-operation-leaves-the-state-only-by-its-completion)
+- [An operation that acts on nothing may be dropped](#an-operation-that-acts-on-nothing-may-be-dropped)
 - [A projection reads no clock](#a-projection-reads-no-clock)
 - [A reply carries no data](#a-reply-carries-no-data)
 - [The boundary](#the-boundary)
@@ -34,6 +35,7 @@ A city rents bikes by the minute. The requirement, as the business writes it:
 - A customer who finds the bike unfit cancels within two minutes, and pays nothing. After two minutes the ride
   is paid by the minute begun.
 - The customer gets an email when the ride starts. A second copy of it is worse than none.
+- A customer on a ride may name the station they ride to, change it at any time, and see the minutes to it.
 - The application already has its customers, each with an email address.
 
 ## What is an entity, and what is a row
@@ -82,6 +84,7 @@ const State = Schema.Union([
     // reads it and no clock.
     cancellableUntil: Schema.NullOr(Schema.DateTimeUtcFromMillis),
     email: Email,
+    destination: Schema.NullOr(Destination),
   }),
   // The ride is over, and its cost known: only the bike's reply to the dock leaves it.
   Schema.TaggedStruct('Docking', { ride: Ride, costInCents: Schema.Int, email: Email }),
@@ -129,7 +132,7 @@ export const ride = program({
   projection: Projection,
 })({
   name: 'Ride',
-  keys: ['unlock', 'cancellation', 'email', 'dock'],
+  keys: ['unlock', 'cancellation', 'email', 'route', 'dock'],
   init: (ride) => ({ _tag: 'Unlocking', ride }),
   update: (message, { from, at }) => (state) => …,
   work: (state) => …,
@@ -150,6 +153,7 @@ const Operation = Schema.TaggedUnion({
   Unlock: { bike: Schema.String, centsPerMinute: Rate },
   Dock: { bike: Schema.String },
   EmailStart: { to: Schema.String, bike: Schema.String },
+  FindRoute: { bike: Schema.String, station: Schema.String },
 })
 ```
 
@@ -167,6 +171,7 @@ A ride receives two kinds of **message**:
 const Inbound = Schema.Union([
   Schema.TaggedStruct('EndRequested', {}),
   Schema.TaggedStruct('CancelRequested', {}),
+  Schema.TaggedStruct('DestinationSet', { station: Schema.String }),
 ])
 
 const Internal = Schema.Union([
@@ -176,6 +181,7 @@ const Internal = Schema.Union([
   Schema.TaggedStruct('Docked', {}),
   Schema.TaggedStruct('StartEmailed', {}),
   Schema.TaggedStruct('StartEmailUnsure', {}),
+  Schema.TaggedStruct('RouteFound', { minutes: Schema.Int }),
 ])
 ```
 
@@ -250,7 +256,7 @@ There are no commands. A ride does not "start a timer" in `update`. Instead, `wo
 under the **keys** the program declares:
 
 ```ts
-keys: ['unlock', 'cancellation', 'email', 'dock'],
+keys: ['unlock', 'cancellation', 'email', 'route', 'dock'],
 
 // …
 
@@ -260,11 +266,12 @@ work: (state) =>
       unlock: Operation.cases.Unlock.make({ bike: ride.bike, centsPerMinute: ride.centsPerMinute }),
     }),
     Refused: () => noWork,
-    Riding: ({ ride, cancellableUntil, email }) => ({
+    Riding: ({ ride, cancellableUntil, email, destination }) => ({
       ...(cancellableUntil === null
         ? noWork
         : { cancellation: timer(cancellableUntil, { _tag: 'CancellationClosed' }) }),
       ...emailing(ride, email),
+      ...routing(ride, destination),
     }),
     // …
   }),
@@ -283,11 +290,13 @@ operations: {
   Dock: operation.atLeastOnce(dock),
   // Sent at most once: a second email is worse than none, and the state says when it is not known.
   EmailStart: operation.atMostOnce(emailStart, (): Internal => ({ _tag: 'StartEmailUnsure' })),
+  // It only reads, so a state may drop it or change it while it runs.
+  FindRoute: operation.droppable(findRoute),
 },
 ```
 
 A runner is a function from the operation to an effect that ends with one of the program's internal messages. It
-asks for the services it needs, here a `Mailer`, declared by the application with `Context.Service`. It sees the
+asks for the services it needs, here a `Mailer` and the `Routes` of the city, each declared by the application with `Context.Service`. It sees the
 operation, never the state. No piece of a program is given its entity's id, apart from the idempotency key a runner
 passes on to a service: `init` gets the flags and the time, `update` the message and its `meta`. A runner that must tell a service which entity it acts for finds the id in the
 operation, which the state holds, from flags that carry it.
@@ -322,8 +331,9 @@ This one is the order's, of [`examples/order`](../../examples/order/order.ts). A
 from is retried inside the runner, with `Effect.retry` and a schedule that ends, under the same key. An expected
 failure, such as a declined card, becomes an internal message, and the state decides what follows. One declared
 `atMostOnce` is not run again, and delivers the message given beside it instead. The requirement says that a second
-email is worse than none, so the email is at most once, and the state records `Unsure` when a crash leaves it
-unknown.
+email is worse than none, so the email is at most once, and the state records `Unsure` when a crash leaves it unknown.
+An operation that only reads or computes is declared `droppable`, and runs again too. What a state may do with it is
+the subject of [a section below](#an-operation-that-acts-on-nothing-may-be-dropped).
 
 ## An operation leaves the state only by its completion
 
@@ -337,6 +347,7 @@ const emailing = (ride: Ride, email: Email) =>
   email === 'Sending' ? { email: Operation.cases.EmailStart.make({ to: ride.email, bike: ride.bike }) } : noWork
 
 // …
+// The email is carried, and the look-up of the route is dropped.
 Docking: ({ ride, email }) => ({
   dock: Operation.cases.Dock.make({ bike: ride.bike }),
   ...emailing(ride, email),
@@ -344,7 +355,7 @@ Docking: ({ ride, email }) => ({
 Ended: ({ ride, email }) => emailing(ride, email),
 ```
 
-**An operation under way leaves the state only by its completion.** A step whose next state drops the key of an
+**An operation under way leaves the state only by its completion**, unless it is declared droppable. A step whose next state drops the key of an
 operation still running is a defect, and so is a step that changes the operation under the key. The operation may
 have acted on the world already, and the runtime cannot take that back. So a state that follows an operation
 carries it as a field, here `email`, and `work` returns the same operation under the same key until its answer
@@ -356,7 +367,64 @@ before the mail server has answered, and the ride cannot end until a fix is depl
 `a ride whose end drops the email under way fails the end with the defect, and is not suspended` of
 [`scenarios.test.ts`](../../examples/rental/scenarios.test.ts) shows the defect.
 
-A timer is the exception: it has done nothing yet, so a state may drop it at any time.
+A timer has done nothing yet, so a state may drop it at any time.
+
+## An operation that acts on nothing may be dropped
+
+The customer names a station, and the ride looks up the minutes to it. The customer may name another station before
+the answer arrives, or end the ride. Nobody needs the first answer then, and nothing in the world has to be taken
+back, since the look-up only read. So its runner is declared with `operation.droppable`, and the ride holds the
+look-up only while it needs it:
+
+```ts
+const findRoute = Effect.fn('FindRoute')(
+  function*({ bike, station }: Extract<Operation, { _tag: 'FindRoute' }>) {
+    const routes = yield* Routes
+    return { _tag: 'RouteFound', minutes: yield* routes.minutes({ bike, station }) } satisfies Internal
+  },
+)
+
+// …
+// The look-up under way, only while the minutes are not known. It acts on nothing, so any state may drop it, and
+// another station under the same key starts it anew.
+const routing = (ride: Ride, destination: Destination | null) =>
+  destination !== null && destination.minutes === null
+    ? { route: Operation.cases.FindRoute.make({ bike: ride.bike, station: destination.station }) }
+    : noWork
+
+// in update:
+DestinationSet: ({ station }) =>
+  state._tag === 'Riding' && isCustomer(from, state.ride)
+    ? { ...state, destination: { station, minutes: null } }
+    : reject,
+```
+
+**A droppable operation is a read or a computation, which a state may drop or change while it runs.** What happens
+to a look-up under way follows from the work of the next state:
+
+- **Another station** changes the operation under the key `route`. The runtime interrupts the first look-up, and
+  starts another. For an operation of any other delivery, the same step is a defect.
+- **The end of the ride** gives a state whose work holds no `route`. The runtime interrupts the look-up, and
+  `Docking` carries no field for it, as it must for the email.
+- **The same station again**, while its minutes are looked up, gives the same operation under the same key. The
+  look-up goes on.
+- **A crash** loses the look-up, and the next process runs it again.
+
+An answer that comes from a look-up dropped or changed is dropped too, so `RouteFound` always answers for the
+station the state holds. A rehearsal shows it:
+
+```ts
+yield* rehearsal.send({ _tag: 'DestinationSet', station: 'station-3' }, { sender: ann })
+const first = yield* rehearsal.pending('route')
+// Another station changes the operation under its key: the look-up starts anew, and the first answer is dropped.
+yield* rehearsal.send({ _tag: 'DestinationSet', station: 'station-4' }, { sender: ann })
+expect(yield* rehearsal.answer(first, { _tag: 'RouteFound', minutes: 5 })).toBe('Dropped')
+```
+
+A droppable runner must change nothing outside, since the runtime may cut it at any point and run it any number of
+times. A request to another entity is an act on that entity, so a droppable runner that calls `send` or `create`
+does not compile. The library cannot see any other act, such as a write to a service, so that rule is yours to keep.
+The runtime interrupts the runner's effect and waits for none of its finalizers.
 
 ## A projection reads no clock
 
@@ -582,13 +650,27 @@ expect(yield* rehearsal.send({ _tag: 'EndRequested' }, end)).toEqual(accepted)
 ```
 
 Sent under a new request id, the same end is a new request, and the ride, docking already, rejects it. So a caller
-that retries sends the same request id, and a boundary derives an entity's id from it. The test
-`a rent sent twice creates one ride, which unlocks the bike` of
-[`runtime.test.ts`](../../examples/rental/runtime.test.ts) checks the boundary's id on the runtime. A test that answers for the bike cannot tell whether the bike agrees, so
-`rehearse.together` runs the ride and the bike in one world, where `run('unlock')` runs the ride's runner against
-the bike's real `update`. A service a test never runs, the mailer here, is provided with `Layer.mock(Mailer, {})`,
-whose members die if they are called. [`scenarios.test.ts`](../../examples/rental/scenarios.test.ts) holds the
-rehearsals of each rule of this guide.
+that retries sends the same request id, and a boundary derives an entity's id from it. The test `a rent sent twice
+creates one ride, which unlocks the bike` of [`runtime.test.ts`](../../examples/rental/runtime.test.ts) checks the
+boundary's id on the runtime. A test that answers for the bike cannot tell whether the bike agrees, so
+`rehearse.together` runs the ride and the bike in one world, where `run('unlock')` runs the ride's runner against the
+bike's real `update`. A service a test never runs, as the mailer, is provided with `Layer.mock(Mailer, {})`, whose
+members die if they are called. A world is given its time, and makes each entity from its program, its id and its
+flags:
+
+```ts
+Effect.runPromise(rehearse.together(
+  at,
+  Effect.fnUntraced(function*(world) {
+    const bike7 = yield* world.create(bike, 'bike-7', { centsPerMinute: 20 })
+    const annRide = yield* world.create(ride, 'ride-1', flags)
+    yield* annRide.run('unlock')
+    // …
+  }),
+).pipe(Effect.provide(services))))
+```
+
+[`scenarios.test.ts`](../../examples/rental/scenarios.test.ts) holds the rehearsals of each rule of this guide.
 
 Then the program runs on the runtime, with a database:
 
@@ -599,14 +681,14 @@ const sql = yield* SqlClient.SqlClient
 yield* createCustomers
 yield* sql`INSERT INTO customers (id, email) VALUES ('ann', 'ann@example.com')`
 const bikes = yield* runtime.deploy(bike)
-const rides = yield* Effect.provide(runtime.deploy(ride), mailer)
+const rides = yield* Effect.provide(runtime.deploy(ride), services)
 ```
 
 `launch` creates the runtime's tables on the `SqlClient` it is given. `deploy` gives a **handle** to one program's
-entities, with `create`, `send`, `read` and the queries. A program's runners ask for services, the mailer here, and
-the deploy is where they are provided. `create` answers a `Creation`, `Created`, `AlreadyExists` or `Rejected`, and
-`read` gives the projection with its step, or null for no such entity. A retry of the request that created an entity
-is answered `Created`, whatever flags it carries.
+entities, with `create`, `send`, `read` and the queries. A program's runners ask for services, the mailer and the
+routes here, and the deploy is where they are provided. `create` answers a `Creation`, `Created`, `AlreadyExists` or
+`Rejected`, and `read` gives the projection with its step, or null for no such entity. A retry of the request that
+created an entity is answered `Created`, whatever flags it carries.
 
 The runtime reads time from Effect's `Clock`. A test of a timer days away provides `TestClock.layer()` of
 `effect/testing/TestClock` beside the database, and moves the time with `TestClock.adjust({ days: 21 })`. A
@@ -635,8 +717,8 @@ expect(first._tag === 'Rented' ? (yield* rides.read(first.ride))?.projection : n
 2. **Each state is named for what is under way**, and holds what that case needs.
 3. **An inbound message that does not apply is rejected; an internal message that cannot arrive is a defect.**
 4. **Work is derived from the state.** A state that holds no timer has no timer, and nothing cancels anything.
-5. **An operation under way leaves the state only by its completion.** A state that follows it carries it as a
-   field, with its key.
+5. **An operation under way leaves the state only by its completion**, unless it is droppable. A state that follows
+   it carries it as a field, with its key.
 6. **A projection reads no clock.** An action allowed until or from a time is a field of the state, which a timer
    changes.
 7. **A reply carries no data.** A value one entity needs of another travels with the request, and the receiver
@@ -645,7 +727,7 @@ expect(first._tag === 'Rented' ? (yield* rides.read(first.ride))?.projection : n
    The boundary makes a request id unique among the callers of an entity.
 9. **A delivery is chosen by what a second run would do**: an idempotency key for a service that takes one, at
    least once for a request to another entity, at most once for what must not happen twice, with the state saying
-   when it is not known.
+   when it is not known, and droppable for a read or a computation, which a state may drop or change.
 
 The pages of this guide by topic are read when a program needs them. [Children](children.md) holds items inside
 an entity, each with a life of its own. [The outbox](outbox.md) tells other systems what an entity did.

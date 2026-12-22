@@ -2,7 +2,7 @@
  * What a role of PostgreSQL that may only read and write rows does with the storage's tables, at
  * `@effect/sql-pglite` 4.1.3 and the `@electric-sql/pglite` it pins. The owner creates the
  * tables, and the role is granted the rows of each. The role may not create a table, runs `createTables` where every
- * migration is recorded, and steps a runtime launched with `tables: 'existing'`.
+ * migration is recorded, steps a runtime, and checks a program.
  */
 import { PgliteClient } from '@effect/sql-pglite'
 import { expect, test } from 'bun:test'
@@ -11,6 +11,7 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Schema from 'effect/Schema'
 import { SqlClient } from 'effect/sql'
+import { check } from '../src/check.ts'
 import { program } from '../src/program.ts'
 import { launch } from '../src/runtime.ts'
 import { createTables } from '../src/storage.ts'
@@ -27,7 +28,7 @@ const counter = program({
   project: (state) => state.count,
 })
 
-test('a role that may only read and write rows creates no table, runs migrations recorded, and steps a runtime', () =>
+test('a role that may only read and write rows creates no table, runs migrations recorded, steps a runtime and checks a program', () =>
   Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     yield* createTables
@@ -46,4 +47,5 @@ test('a role that may only read and write rows creates no table, runs migrations
     expect(yield* counters.create('c', { flags: { at }, requestId: 'made', sender })).toEqual({ _tag: 'Created' })
     expect(yield* counters.send('c', { _tag: 'Add' }, { requestId: 'added', sender, keep: 'forever' })).toEqual({ _tag: 'Accepted' })
     expect((yield* counters.read('c'))?.projection).toBe(1)
+    expect((yield* check(counter, { limit: 10 })).active).toEqual({ checked: 1, failing: 0, failed: [] })
   })).pipe(Effect.provide(PgliteClient.layer({})))))

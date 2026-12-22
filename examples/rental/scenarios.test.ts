@@ -11,7 +11,7 @@ import * as Layer from 'effect/Layer'
 import type { Address } from '@fgaudo/effect-tea-persistent'
 import { accepted, rehearse, rejected } from '@fgaudo/effect-tea-persistent/testing'
 import { bike } from './bike.ts'
-import { Mailer, ride, type Sender } from './ride.ts'
+import { Mailer, ride, Routes, type Sender } from './ride.ts'
 
 const at = DateTime.makeUnsafe('2026-11-08T10:00:00Z')
 
@@ -143,6 +143,46 @@ describe('ride', () => {
     ))
   })
 
+  // The look-up of a route acts on nothing, so a step may change it or drop it while it runs.
+  test('another station named starts the look-up anew, and the end of the ride drops it', () =>
+    Effect.runPromise(rehearse(
+      ride,
+      start,
+      Effect.fnUntraced(function*(rehearsal) {
+        yield* rehearsal.answer('unlock', { _tag: 'Unlocked' })
+        yield* rehearsal.send({ _tag: 'DestinationSet', station: 'station-3' }, { sender: ann })
+        const first = yield* rehearsal.pending('route')
+        // Another station changes the operation under its key: the look-up starts anew, and the first answer is dropped.
+        yield* rehearsal.send({ _tag: 'DestinationSet', station: 'station-4' }, { sender: ann })
+        expect(yield* rehearsal.answer(first, { _tag: 'RouteFound', minutes: 5 })).toBe('Dropped')
+        const second = yield* rehearsal.pending('route')
+        expect(second.work).toMatchObject({ _tag: 'FindRoute', station: 'station-4' })
+        // The end of the ride drops the look-up under way, and no state carries it.
+        expect(yield* rehearsal.send({ _tag: 'EndRequested' }, { sender: ann })).toEqual(accepted)
+        expect(yield* rehearsal.underWay('route')).toBeNull()
+        expect(yield* rehearsal.answer(second, { _tag: 'RouteFound', minutes: 9 })).toBe('Dropped')
+      }),
+    )))
+
+  test('the minutes found are shown, and a station named again is looked up again', () =>
+    Effect.runPromise(rehearse(
+      ride,
+      start,
+      Effect.fnUntraced(function*(rehearsal) {
+        yield* rehearsal.answer('unlock', { _tag: 'Unlocked' })
+        const named = { _tag: 'DestinationSet', station: 'station-3' } as const
+        yield* rehearsal.send(named, { sender: ann })
+        const first = yield* rehearsal.pending('route')
+        // The same station named while the look-up runs is the same work, which goes on.
+        yield* rehearsal.send(named, { sender: ann })
+        expect(yield* rehearsal.pending('route')).toEqual(first)
+        expect(yield* rehearsal.answer('route', { _tag: 'RouteFound', minutes: 7 })).toBe('Delivered')
+        expect((yield* rehearsal.projection).destination).toEqual({ station: 'station-3', minutes: 7 })
+        yield* rehearsal.send(named, { sender: ann })
+        expect((yield* rehearsal.pending('route')).idempotencyKey).not.toBe(first.idempotencyKey)
+      }),
+    )))
+
   test('an email under way when the process dies is not sent again', () =>
     Effect.runPromise(rehearse(
       ride,
@@ -191,8 +231,8 @@ describe('bike', () => {
 })
 
 describe('ride and bike together', () => {
-  // The email's runner is never run here: a mailer whose members die fails the test if it is.
-  const mailer = Layer.mock(Mailer, {})
+  // Neither the email's runner nor the route's is run here: a service whose members die fails the test if it is.
+  const services = Layer.mergeAll(Layer.mock(Mailer, {}), Layer.mock(Routes, {}))
 
   test('a ride unlocks its bike, and docks it at the end', () =>
     Effect.runPromise(rehearse.together(
@@ -208,7 +248,7 @@ describe('ride and bike together', () => {
         expect(yield* bike7.projection).toMatchObject({ status: 'Docked', rides: 1, canUnlock: true })
         expect((yield* annRide.state)._tag).toBe('Ended')
       }),
-    ).pipe(Effect.provide(mailer))))
+    ).pipe(Effect.provide(services))))
 
   test('a ride at a rate the bike no longer has is refused, and the bike stays docked', () =>
     Effect.runPromise(rehearse.together(
@@ -221,7 +261,7 @@ describe('ride and bike together', () => {
         expect(yield* annRide.state).toMatchObject({ _tag: 'Refused', reason: 'RateChanged' })
         expect(yield* bike7.projection).toMatchObject({ status: 'Docked' })
       }),
-    ).pipe(Effect.provide(mailer))))
+    ).pipe(Effect.provide(services))))
 
   test('a ride of a bike that does not exist is refused', () =>
     Effect.runPromise(rehearse.together(
@@ -231,5 +271,5 @@ describe('ride and bike together', () => {
         yield* annRide.run('unlock')
         expect(yield* annRide.state).toMatchObject({ _tag: 'Refused', reason: 'NoSuchBike' })
       }),
-    ).pipe(Effect.provide(mailer))))
+    ).pipe(Effect.provide(services))))
 })

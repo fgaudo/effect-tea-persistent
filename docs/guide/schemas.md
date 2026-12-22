@@ -104,20 +104,29 @@ entities whose row it cannot.
 
 ## Work under way
 
-A bike has no operation. A ride has three, and a deploy may find one under way, stored by the version before. **An
-operation under way, migrated, must be the one the new `work` computes from the migrated state.** A ride whose
+A bike has no operation. A ride has four, and a deploy may find one under way, stored by the version before. **An
+operation under way, migrated, must be the one the new `work` computes from the migrated state**, unless it is
+[droppable](README.md#an-operation-that-acts-on-nothing-may-be-dropped). A ride whose
 email is under way holds `EmailStart` under the key `email`. A version 2 that added a `subject` to `EmailStart`
 would migrate the stored operation to the same `subject` its `work` computes. A migration that gives anything
 else suspends the entity when it is activated, since the runtime would otherwise run a second, different email.
 
-A timer has done nothing yet, so a timer the new `work` computes differently is new work, which starts again. A
-message waiting in the mailbox of a suspended entity is an internal message, read through its `internal`
-migration.
+A timer has done nothing yet, and a droppable operation acts on nothing. So one that the new `work` computes
+differently is new work, which starts again, and one that the new `work` leaves out ends. Both are still read before
+they are compared. So a stored timer's message or a droppable operation that the new schema cannot decode needs its
+migration as any other does. **An operation under way that does not decode makes the deploy die**, since the deploy
+reads each entity that holds one, and the process then serves no entity of the program. `check` gives it before the
+deploy, [as a failure on `Load`](operator.md#checking-a-fix-before-its-deploy).
+
+A migration of `operation` or of `internal` is given the JSON of every case, so it reads the `_tag` and changes the
+cases it is for. A message waiting in the mailbox of a suspended entity is an internal message, read through its
+`internal` migration.
 
 **A key is its name and its parameter's JSON, and no migration reads one.** An operation's idempotency key is made
 of its key, so a key read otherwise would run the operation again under another idempotency key. A version that
-renames a key, or encodes its parameter otherwise, holds another key. A timer under the old key starts again under
-the new one, and an operation under way under the old key is dropped, which suspends the entity. A parameter whose
+renames a key, or encodes its parameter otherwise, holds another key. A timer or a droppable operation under the old
+key starts again under the new one. Any other operation under way under the old key is dropped, which suspends the
+entity. A parameter whose
 type changes while its JSON stays keeps its key.
 
 **An entity meets the new version when it is activated.** A deploy activates at once the entities that hold an
@@ -173,7 +182,8 @@ what version 2 wrote.
    program's version is how many migrations it carries, plus one.
 3. **A migration gives only what the old version knew**, and the projection's migration gives what `project` gives
    of the migrated state.
-4. **An operation under way, migrated, is the one the new `work` computes.** Anything else suspends the entity.
+4. **An operation under way, migrated, is the one the new `work` computes.** Anything else suspends the entity, save
+   for a droppable operation, which starts again. One that does not decode makes the deploy die, droppable or not.
 5. **A key is its name and its parameter's JSON, and no migration reads one.** A key named or encoded otherwise is
    another key.
 6. **An entity meets the new version when it is activated**: at the deploy where it holds an operation, and at its

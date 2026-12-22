@@ -35,7 +35,7 @@ for one with no message of its own. [A program](design.md#a-program) says what e
 | `operation.digest(run)`                | as above, with the key's SHA-256, for a service that caps a key's length         | it runs again, with the same digest              |
 | `operation.atLeastOnce(run)`           | runs `run(operation)`, as a request to another entity                            | it runs again                                    |
 | `operation.atMostOnce(run, unknown)`   | runs `run(operation)`, as an email a second copy of is worse than none            | it is not run again, and `unknown` is delivered  |
-| `operation.droppable(run)`             | runs a computation or a read, which acts on nothing                              | it runs again                                    |
+| `operation.droppable(run)`             | runs a computation or a read, which a state may drop or change while it runs     | it runs again                                    |
 
 Each run of work under a key has an **incarnation**. The runtime drops an answer whose incarnation is no longer the
 current one, so a late answer of a first attempt never reaches the second. [Work](design.md#work) says the rules.

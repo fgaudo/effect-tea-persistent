@@ -29,7 +29,14 @@ const state: fc.Arbitrary<State> = fc.oneof(
     ride: aRide,
     reason: fc.constantFrom('RateChanged', 'InUse', 'NoSuchBike'),
   }),
-  fc.record({ _tag: fc.constant('Riding'), ride: aRide, startedAt: time, cancellableUntil: fc.option(time), email }),
+  fc.record({
+    _tag: fc.constant('Riding'),
+    ride: aRide,
+    startedAt: time,
+    cancellableUntil: fc.option(time),
+    email,
+    destination: fc.option(fc.record({ station: fc.constant('station-3'), minutes: fc.option(fc.nat()) })),
+  }),
   fc.record({ _tag: fc.constant('Docking'), ride: aRide, costInCents: fc.nat(), email }),
   fc.record({ _tag: fc.constant('Ended'), ride: aRide, costInCents: fc.nat(), email }),
 )
@@ -40,12 +47,14 @@ describe('ride', () => {
     const check = projectionViolations(ride, {
       EndRequested: (projection) => projection.canEnd,
       CancelRequested: (projection) => projection.canCancel,
+      DestinationSet: (projection) => projection.canSetDestination,
     })
     fc.assert(fc.property(state, (state) => {
       const customer: Sender = { _tag: 'Customer', id: state.ride.customer }
       expect(check(state, [
         { message: { _tag: 'EndRequested' }, sender: customer },
         { message: { _tag: 'CancelRequested' }, sender: customer },
+        { message: { _tag: 'DestinationSet', station: 'station-4' }, sender: customer },
       ], at)).toEqual([])
     }))
   })

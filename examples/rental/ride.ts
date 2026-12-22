@@ -1,7 +1,8 @@
 /**
  * A ride of the rental, from the unlock of its bike to its dock. The customer pays the rate per minute they were
  * shown when they end the ride. A customer who finds the bike unfit cancels the ride within two minutes, and pays
- * nothing. An email tells them the ride has started. The guide's running example, with `bike.ts`.
+ * nothing. An email tells them the ride has started. A customer may name the station they ride to, and is shown the
+ * minutes to it. The guide's running example, with `bike.ts`.
  */
 import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
@@ -45,6 +46,10 @@ type Ride = typeof Ride.Type
 const Email = Schema.Literals(['Sending', 'Sent', 'Unsure'])
 type Email = typeof Email.Type
 
+// The station the customer rides to, with the minutes to it, null while they are looked up.
+const Destination = Schema.Struct({ station: Schema.String, minutes: Schema.NullOr(Schema.Int) })
+type Destination = typeof Destination.Type
+
 const State = Schema.Union([
   // Only the bike's reply leaves it.
   Schema.TaggedStruct('Unlocking', { ride: Ride }),
@@ -56,6 +61,7 @@ const State = Schema.Union([
     // reads it and no clock.
     cancellableUntil: Schema.NullOr(Schema.DateTimeUtcFromMillis),
     email: Email,
+    destination: Schema.NullOr(Destination),
   }),
   // The ride is over, and its cost known: only the bike's reply to the dock leaves it.
   Schema.TaggedStruct('Docking', { ride: Ride, costInCents: Schema.Int, email: Email }),
@@ -66,6 +72,7 @@ export type State = typeof State.Type
 const Inbound = Schema.Union([
   Schema.TaggedStruct('EndRequested', {}),
   Schema.TaggedStruct('CancelRequested', {}),
+  Schema.TaggedStruct('DestinationSet', { station: Schema.String }),
 ])
 
 const Internal = Schema.Union([
@@ -75,6 +82,7 @@ const Internal = Schema.Union([
   Schema.TaggedStruct('Docked', {}),
   Schema.TaggedStruct('StartEmailed', {}),
   Schema.TaggedStruct('StartEmailUnsure', {}),
+  Schema.TaggedStruct('RouteFound', { minutes: Schema.Int }),
 ])
 type Internal = typeof Internal.Type
 
@@ -89,14 +97,21 @@ const Projection = Schema.Struct({
   refusal: Schema.NullOr(Schema.Literals(['RateChanged', 'InUse', 'NoSuchBike'])),
   cancellableUntil: Schema.NullOr(Schema.Number),
   costInCents: Schema.NullOr(Schema.Int),
+  destination: Schema.NullOr(Destination),
   canEnd: Schema.Boolean,
   canCancel: Schema.Boolean,
+  canSetDestination: Schema.Boolean,
 })
 export type Projection = typeof Projection.Type
 
 export class Mailer extends Context.Service<Mailer, {
   readonly send: (email: Readonly<{ to: string; subject: string }>) => Effect.Effect<void>
 }>()('Mailer') {}
+
+export class Routes extends Context.Service<Routes, {
+  /** The minutes from where the bike is now to a station. */
+  readonly minutes: (route: Readonly<{ bike: string; station: string }>) => Effect.Effect<number>
+}>()('Routes') {}
 
 const cancellationWindow = { minutes: 2 }
 
@@ -110,6 +125,7 @@ const Operation = Schema.TaggedUnion({
   Unlock: { bike: Schema.String, centsPerMinute: Rate },
   Dock: { bike: Schema.String },
   EmailStart: { to: Schema.String, bike: Schema.String },
+  FindRoute: { bike: Schema.String, station: Schema.String },
 })
 type Operation = typeof Operation.Type
 
@@ -117,6 +133,13 @@ type Operation = typeof Operation.Type
 // a state that dropped it while it runs would be a defect.
 const emailing = (ride: Ride, email: Email) =>
   email === 'Sending' ? { email: Operation.cases.EmailStart.make({ to: ride.email, bike: ride.bike }) } : noWork
+
+// The look-up under way, only while the minutes are not known. It acts on nothing, so any state may drop it, and
+// another station under the same key starts it anew.
+const routing = (ride: Ride, destination: Destination | null) =>
+  destination !== null && destination.minutes === null
+    ? { route: Operation.cases.FindRoute.make({ bike: ride.bike, station: destination.station }) }
+    : noWork
 
 // A request is the run of the operation and the name it gives, so an unlock run again after a crash is given the
 // stored reply, and unlocks once. It may run at least once.
@@ -152,6 +175,13 @@ const emailStart = Effect.fn('EmailStart')(
   },
 )
 
+const findRoute = Effect.fn('FindRoute')(
+  function*({ bike, station }: Extract<Operation, { _tag: 'FindRoute' }>) {
+    const routes = yield* Routes
+    return { _tag: 'RouteFound', minutes: yield* routes.minutes({ bike, station }) } satisfies Internal
+  },
+)
+
 export const ride = program({
   state: State,
   flags: Ride,
@@ -163,7 +193,7 @@ export const ride = program({
 })({
   name: 'Ride',
 
-  keys: ['unlock', 'cancellation', 'email', 'dock'],
+  keys: ['unlock', 'cancellation', 'email', 'route', 'dock'],
 
   init: (ride) => ({ _tag: 'Unlocking', ride }),
 
@@ -187,6 +217,12 @@ export const ride = program({
             ? { _tag: 'Docking', ride: state.ride, costInCents: 0, email: state.email }
             : reject,
 
+        // A station named again while its minutes are looked up is the same work, which runs on.
+        DestinationSet: ({ station }) =>
+          state._tag === 'Riding' && isCustomer(from, state.ride)
+            ? { ...state, destination: { station, minutes: null } }
+            : reject,
+
         Unlocked: () =>
           state._tag === 'Unlocking'
             ? {
@@ -195,6 +231,7 @@ export const ride = program({
               startedAt: at,
               cancellableUntil: DateTime.add(at, cancellationWindow),
               email: 'Sending',
+              destination: null,
             }
             : defect('a bike was unlocked while nothing was unlocking it'),
 
@@ -223,6 +260,11 @@ export const ride = program({
           (state._tag === 'Riding' || state._tag === 'Docking' || state._tag === 'Ended') && state.email === 'Sending'
             ? { ...state, email: 'Unsure' }
             : defect('a start email was unsure while nothing was sending it'),
+
+        RouteFound: ({ minutes }) =>
+          state._tag === 'Riding' && state.destination !== null && state.destination.minutes === null
+            ? { ...state, destination: { ...state.destination, minutes } }
+            : defect('a route was found while nothing was looking for it'),
       }),
     ),
 
@@ -232,12 +274,14 @@ export const ride = program({
         unlock: Operation.cases.Unlock.make({ bike: ride.bike, centsPerMinute: ride.centsPerMinute }),
       }),
       Refused: () => noWork,
-      Riding: ({ ride, cancellableUntil, email }) => ({
+      Riding: ({ ride, cancellableUntil, email, destination }) => ({
         ...(cancellableUntil === null
           ? noWork
           : { cancellation: timer(cancellableUntil, { _tag: 'CancellationClosed' }) }),
         ...emailing(ride, email),
+        ...routing(ride, destination),
       }),
+      // The email is carried, and the look-up of the route is dropped.
       Docking: ({ ride, email }) => ({
         dock: Operation.cases.Dock.make({ bike: ride.bike }),
         ...emailing(ride, email),
@@ -250,6 +294,8 @@ export const ride = program({
     Dock: operation.atLeastOnce(dock),
     // Sent at most once: a second email is worse than none, and the state says when it is not known.
     EmailStart: operation.atMostOnce(emailStart, (): Internal => ({ _tag: 'StartEmailUnsure' })),
+    // It only reads, so a state may drop it or change it while it runs.
+    FindRoute: operation.droppable(findRoute),
   },
 
   project: (state) => ({
@@ -260,7 +306,9 @@ export const ride = program({
       ? DateTime.toEpochMillis(state.cancellableUntil)
       : null,
     costInCents: state._tag === 'Docking' || state._tag === 'Ended' ? state.costInCents : null,
+    destination: state._tag === 'Riding' ? state.destination : null,
     canEnd: state._tag === 'Riding',
     canCancel: state._tag === 'Riding' && state.cancellableUntil !== null,
+    canSetDestination: state._tag === 'Riding',
   }),
 })

@@ -7,17 +7,23 @@ import { expect, test } from 'bun:test'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Queue from 'effect/Queue'
 import type * as Scope from 'effect/Scope'
 import { SqlClient } from 'effect/sql'
+import { TestClock } from 'effect/testing'
 import { check, type Handle, launch, type TypesOf } from '@fgaudo/effect-tea-persistent'
 import { defect } from '@fgaudo/effect-tea-persistent/program'
 import { bike } from './bike.ts'
 import { createCustomers, rent, rideOf } from './boundary.ts'
-import { Mailer, ride } from './ride.ts'
+import { Mailer, ride, Routes } from './ride.ts'
 
 const operator = { _tag: 'Operator' } as const
 
 const mailer = Layer.succeed(Mailer, Mailer.of({ send: () => Effect.void }))
+
+const routes = Layer.succeed(Routes, Routes.of({ minutes: () => Effect.succeed(7) }))
+
+const services = Layer.mergeAll(mailer, routes)
 
 const database = <A, E>(test: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>) =>
   Effect.runPromise(
@@ -35,7 +41,7 @@ const rental = Effect.gen(function*() {
   yield* createCustomers
   yield* sql`INSERT INTO customers (id, email) VALUES ('ann', 'ann@example.com')`
   const bikes = yield* runtime.deploy(bike)
-  const rides = yield* Effect.provide(runtime.deploy(ride), mailer)
+  const rides = yield* Effect.provide(runtime.deploy(ride), services)
   yield* bikes.create('bike-7', { flags: { centsPerMinute: 20 }, requestId: 'add-bike-7', sender: operator })
   return { runtime, bikes, rides }
 })
@@ -111,6 +117,43 @@ test('a rent at a rate no bike can hold dies at the boundary, and creates no rid
     expect(yield* rides.query({ limit: 10 })).toHaveLength(0)
   })))
 
+// A droppable operation is cut by the step that drops it or changes it: the runtime interrupts its fiber.
+test('a route under way is interrupted when another station is named, and when the ride ends', () =>
+  database(Effect.gen(function*() {
+    const ann = { _tag: 'Customer', id: 'ann' } as const
+    const started = yield* Queue.unbounded<string>()
+    const cut = yield* Queue.unbounded<string>()
+    // The service never answers, so only an interruption ends a look-up.
+    const slow = Layer.succeed(
+      Routes,
+      Routes.of({
+        minutes: ({ station }) =>
+          Queue.offer(started, station).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Queue.offer(cut, station)),
+          ),
+      }),
+    )
+    const runtime = yield* launch()
+    const bikes = yield* runtime.deploy(bike)
+    const rides = yield* Effect.provide(runtime.deploy(ride), Layer.merge(mailer, slow))
+    yield* bikes.create('bike-7', { flags: { centsPerMinute: 20 }, requestId: 'add-bike-7', sender: operator })
+    const flags = { customer: 'ann', email: 'ann@example.com', bike: 'bike-7', centsPerMinute: 20 }
+    yield* rides.create('ride-1', { flags, requestId: 'r-1', sender: ann })
+    yield* runtime.settled
+    const heading = (station: string) =>
+      rides.send('ride-1', { _tag: 'DestinationSet', station }, { requestId: station, sender: ann, keep: 'forever' })
+    yield* heading('station-3')
+    expect(yield* Queue.take(started)).toBe('station-3')
+    yield* heading('station-4')
+    expect(yield* Queue.take(cut)).toBe('station-3')
+    expect(yield* Queue.take(started)).toBe('station-4')
+    yield* rides.send('ride-1', { _tag: 'EndRequested' }, { requestId: 'end-1', sender: ann, keep: 'forever' })
+    expect(yield* Queue.take(cut)).toBe('station-4')
+    yield* runtime.settled
+    expect((yield* rides.read('ride-1'))?.projection).toMatchObject({ status: 'Ended', destination: null })
+  })))
+
 // The ride as one would write it at first: a start email is thought sent while the ride runs, so its completion after
 // the ride's end is a defect, and suspends the ride.
 const hasty: typeof ride = {
@@ -141,7 +184,7 @@ test('a ride the first version suspends is inspected, and resumed by the fix', (
       yield* createCustomers
       yield* sql`INSERT INTO customers (id, email) VALUES ('ann', 'ann@example.com')`
       const bikes = yield* runtime.deploy(bike)
-      const rides = yield* Effect.provide(runtime.deploy(hasty), slow)
+      const rides = yield* Effect.provide(runtime.deploy(hasty), Layer.merge(slow, routes))
       yield* bikes.create('bike-7', { flags: { centsPerMinute: 20 }, requestId: 'add-bike-7', sender: operator })
       yield* rent(rides)(request)
       yield* Deferred.await(mailing)
@@ -174,7 +217,7 @@ test('a ride the first version suspends is inspected, and resumed by the fix', (
     yield* Effect.scoped(Effect.gen(function*() {
       const runtime = yield* launch()
       const bikes = yield* runtime.deploy(bike)
-      const rides = yield* Effect.provide(runtime.deploy(ride), mailer)
+      const rides = yield* Effect.provide(runtime.deploy(ride), services)
       expect((yield* rides.suspended).map((suspension) => suspension.id)).toEqual([id])
       expect(yield* rides.resume(id)).toEqual({ _tag: 'Resumed' })
       yield* runtime.settled
@@ -185,3 +228,53 @@ test('a ride the first version suspends is inspected, and resumed by the fix', (
       expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Accepted' })
     }))
   })))
+
+// A version of the bike whose `work` dies on every state, so a bike stored before it is suspended as it is activated.
+const careless: typeof bike = { ...bike, work: () => defect('a bike has no such work') }
+
+test('a bike suspended holds up the ride that waits to unlock it, until the bike is resumed', () =>
+  database(Effect.gen(function*() {
+    const sender = { _tag: 'Customer', id: 'ann' } as const
+    const flags = { customer: 'ann', email: 'ann@example.com', bike: 'bike-7', centsPerMinute: 20 }
+    yield* Effect.scoped(Effect.gen(function*() {
+      const bikes = yield* (yield* launch()).deploy(bike)
+      yield* bikes.create('bike-7', { flags: { centsPerMinute: 20 }, requestId: 'add-bike-7', sender: operator })
+    }))
+
+    yield* Effect.scoped(Effect.gen(function*() {
+      // The ride asks again every second, not every 50 ms, while its bike has no reply.
+      const runtime = yield* launch({ retry: { millis: 1_000 } })
+      const bikes = yield* runtime.deploy(careless)
+      const rides = yield* Effect.provide(runtime.deploy(ride), services)
+      yield* rides.create('ride-1', { flags, requestId: 'r-1', sender })
+      const [held] = yield* Effect.repeat(bikes.suspended, { until: (listed) => listed.length > 0 })
+      expect(held).toMatchObject({ id: 'bike-7', on: { _tag: 'Activation' } })
+      // The ride is not suspended: its unlock waits for the bike, under the name it sent its request with.
+      expect(held?.waiting).toMatchObject([{ entity: { name: 'Ride', id: 'ride-1' }, key: { name: 'unlock' }, name: 'unlock' }])
+      expect(yield* rides.suspended).toEqual([])
+      expect((yield* rides.read('ride-1'))?.projection).toMatchObject({ status: 'Unlocking' })
+    }))
+
+    yield* Effect.scoped(Effect.gen(function*() {
+      const runtime = yield* launch()
+      const bikes = yield* runtime.deploy(bike)
+      const rides = yield* Effect.provide(runtime.deploy(ride), services)
+      expect(yield* bikes.resume('bike-7')).toEqual({ _tag: 'Resumed' })
+      yield* runtime.settled
+      expect((yield* rides.read('ride-1'))?.projection).toMatchObject({ status: 'Riding' })
+    }))
+  })))
+
+test('an operator expires the replies at an hour of their own, where no sweep runs', () =>
+  Effect.runPromise(
+    Effect.scoped(Effect.gen(function*() {
+      const runtime = yield* launch({ sweep: 'none' })
+      const bikes = yield* runtime.deploy(bike)
+      yield* bikes.create('bike-7', { flags: { centsPerMinute: 20 }, requestId: 'add-bike-7', sender: operator })
+      const kept = { requestId: 'rate-1', sender: operator, keep: { millis: 60_000 } }
+      yield* bikes.send('bike-7', { _tag: 'RateSet', centsPerMinute: 25 }, kept)
+      yield* TestClock.adjust({ hours: 1 })
+      expect(yield* bikes.expire).toBe(1)
+      expect(yield* bikes.expire).toBe(0)
+    })).pipe(Effect.provide([SqliteClient.layer({ filename: ':memory:' }), TestClock.layer()])),
+  ))

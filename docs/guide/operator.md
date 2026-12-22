@@ -1,9 +1,10 @@
 # The operator's calls
 
 This page is for whoever runs a program in production: what a defect does, what to do with an entity a defect
-suspended, how a process stops for a deploy, and the calls that keep the database from growing. Its code is the test `a ride the first version
-suspends is inspected, and resumed by the fix` of [`examples/rental/runtime.test.ts`](../../examples/rental/runtime.test.ts),
-which `bun test` runs. Read the guide's
+suspended, how a process stops for a deploy, the calls that keep the database from growing, and who makes the tables.
+Its code is the tests of [`examples/rental/runtime.test.ts`](../../examples/rental/runtime.test.ts) and of
+[`examples/rental/tables.test.ts`](../../examples/rental/tables.test.ts), which `bun test` runs. Most of it is the
+test `a ride the first version suspends is inspected, and resumed by the fix`. Read the guide's
 [first page](README.md) before it: this page uses its words for a step, an operation and a delivery. The words in
 bold are defined in [`glossary.md`](../glossary.md), and [`design.md`](../design.md#defects) is the specification
 behind each rule.
@@ -14,18 +15,21 @@ behind each rule.
 - [A defect on the entity's own work suspends it](#a-defect-on-the-entitys-own-work-suspends-it)
 - [What a caller is told](#what-a-caller-is-told)
 - [Finding the suspended entities](#finding-the-suspended-entities)
+- [What a suspension holds up](#what-a-suspension-holds-up)
 - [Reading one before deciding](#reading-one-before-deciding)
 - [Checking a fix before its deploy](#checking-a-fix-before-its-deploy)
 - [Resuming with a fix](#resuming-with-a-fix)
 - [What a resume answers](#what-a-resume-answers)
 - [Stopping a process for a deploy](#stopping-a-process-for-a-deploy)
 - [The calls that keep the database small](#the-calls-that-keep-the-database-small)
+- [How often a wait is tried again](#how-often-a-wait-is-tried-again)
+- [Tables made by their owner](#tables-made-by-their-owner)
 - [The rules, in one list](#the-rules-in-one-list)
 
 ## A defect on a caller's message fails its request
 
 A defect is what the program does: what one of its functions or schemas throws, or a rule of the design it breaks,
-such as an operation dropped while it runs. What the runtime itself throws, such as a write that fails, is no defect.
+such as an email dropped while it is sent. What the runtime itself throws, such as a write that fails, is no defect.
 Its event rolls back, and its caller is given what was thrown.
 
 **A defect on a caller's message fails that request alone.** The first page warns that a ride whose end drops its
@@ -100,11 +104,40 @@ expect(suspension?.cause).toContain('a start email was sent after the ride')
 
 `suspended` lists the program's suspended entities, the longest suspended first. Each gives what it died `on`: an
 internal message, an operation with its key and incarnation, or its activation. It gives the cause, as rendered when
-the entity suspended, and `since` when. Its `waiting` lists the operations of other entities whose `send` waits for
-the resumption. It reads what is stored, so it lists an entity this process does not hold too.
+the entity suspended, and `since` when. Its `waiting` is the subject of the next section. It reads what is stored, so it lists an entity this process does not hold too.
 
 **Nobody is told on a clock.** A sender waits as long as it takes. A deployment that wants an alarm reads
 `suspended` at an interval of its own, and alerts on what it finds.
+
+## What a suspension holds up
+
+An entity that sends to a suspended one is not suspended itself. Its operation waits for a reply, and the entity
+stays in the state that holds the operation. A ride whose bike is suspended stays `Unlocking`, and nothing on the ride
+says why. The test shows it with a version of the bike whose `work` dies:
+
+```ts
+// A version of the bike whose `work` dies on every state, so a bike stored before it is suspended as it is activated.
+const careless: typeof bike = { ...bike, work: () => defect('a bike has no such work') }
+```
+
+A bike holds no operation, so the deploy of this version suspends no bike. Each is suspended when a ride first asks to
+unlock it, and is listed from then on. `check` finds them all before the deploy. The bike's suspension says what it
+holds up, in `waiting`:
+
+```ts
+const [held] = yield* Effect.repeat(bikes.suspended, { until: (listed) => listed.length > 0 })
+expect(held).toMatchObject({ id: 'bike-7', on: { _tag: 'Activation' } })
+// The ride is not suspended: its unlock waits for the bike, under the name it sent its request with.
+expect(held?.waiting).toMatchObject([{ entity: { name: 'Ride', id: 'ride-1' }, key: { name: 'unlock' }, name: 'unlock' }])
+```
+
+**`waiting` lists the operations of other entities that a suspension holds up.** Each gives the `entity` that sent,
+the `key` and the `incarnation` of its operation, and the `name` the operation gave `send`. An operator reads it for
+two things. The suspension that holds up the most entities is the one to fix first. The entities it lists are the ones
+whose customers wait, here Ann, whose bike does not unlock. A caller's `send` is not listed, since a caller is
+answered `Suspended` and does not wait.
+
+Once the bike is resumed, the ride's request is answered, and the ride goes on with no act of the operator on it.
 
 ## Reading one before deciding
 
@@ -141,7 +174,7 @@ It gives the entities that are not suspended and the suspended ones apart. For e
 `checked`, how many are `failing`, and the first `limit` of them in `failed`, each with its `id`, where it fails
 and the `cause`. A failure `on: 'Load'` is a migration or a schema that does not read a stored row, so every call
 that loads the entity would die. A failure `on: 'Activation'` is a program that dies on the stored state, or that
-changes an operation under way, so its activation would suspend the entity. A suspended entity is checked as a
+changes or drops an operation under way that is not droppable, so its activation would suspend the entity. A suspended entity is checked as a
 `resume` by the new program would activate it. The message it died on is not handled, so a fix that dies on that
 message still passes the check. The check is a reading of a moment: an operation under way at the check may have
 ended by the deploy.
@@ -158,7 +191,7 @@ memory goes with its client:
 ```ts
 const runtime = yield* launch()
 const bikes = yield* runtime.deploy(bike)
-const rides = yield* Effect.provide(runtime.deploy(ride), mailer)
+const rides = yield* Effect.provide(runtime.deploy(ride), services)
 expect((yield* rides.suspended).map((suspension) => suspension.id)).toEqual([id])
 expect(yield* rides.resume(id)).toEqual({ _tag: 'Resumed' })
 yield* runtime.settled
@@ -221,9 +254,67 @@ these calls too, each from the handle of one program:
 
 A step that stores a reply deletes its own entity's replies past their time, so `expire` frees the rows of the
 entities that answer no message. The sweep is an option of `launch`. `sweep: { millis: 60_000 }` sweeps every
-minute, and `sweep: 'none'` runs no sweep. A sweep that fails logs a warning, and the next one runs at the next
+minute, and `sweep: 'none'` runs no sweep. An operator who wants the sweep's load at a quiet hour launches so, and
+calls `expire` then, which gives how many rows it deleted:
+
+```ts
+const runtime = yield* launch({ sweep: 'none' })
+const bikes = yield* runtime.deploy(bike)
+// …
+expect(yield* bikes.expire).toBe(1)
+```
+
+The option moves the sweep, and not every deletion. A step still deletes its own entity's replies past their time,
+and a step that ends an operation deletes the replies kept for that operation's requests. No option defers either,
+and each touches the rows of one entity's requests alone.
+
+A sweep that fails logs a warning, and the next one runs at the next
 interval. A sweep frees rows in the database, and SQLite gives no room back to the volume, so the file stops
 growing and does not shrink.
+
+## How often a wait is tried again
+
+The runtime tries two things again by itself: an operation's `send` or `create` whose receiver has no reply yet, since
+the receiver is suspended or its program is not deployed, and a transaction of its own that failed in the database, as
+a deadlock. **`retry` of `launch` is the time between two tries**, `{ millis: 50 }` by default:
+
+```ts
+// The ride asks again every second, not every 50 ms, while its bike has no reply.
+const runtime = yield* launch({ retry: { millis: 1_000 } })
+```
+
+Each operation that waits tries by itself, and each try is a transaction. So a long suspension that holds up many entities is a steady load, which a longer `retry`
+lightens. Its cost is a delay after a failure of the database, since the transaction waits that long before its next
+try. A `resume` or a deploy in the same process ends the wait of a `send` at once, whatever the `retry`. The option
+has nothing to do with a runner's own retries of a service, which `Effect.retry` makes inside the runner.
+
+## Tables made by their owner
+
+`launch` makes the runtime's tables, and runs the migrations of a new release of the library. So by default the server
+logs in to the database as a role that may create tables. Where the server's role may only read and write rows, the
+owner of the database makes the tables first. **`createTables` makes the runtime's tables, and is what the owner runs
+at each release**, on the owner's own `SqlClient`, before the new version of the server starts. It is imported from the main entry:
+
+```ts
+/** What the owner runs at each release, before the server's new version starts. */
+const release = Effect.gen(function*() {
+  const sql = yield* SqlClient.SqlClient
+  yield* createTables
+  yield* createCustomers
+  // A release may add a table, so the role is granted the rows of every table again.
+  yield* sql`GRANT USAGE ON SCHEMA public TO rental_server`
+  yield* sql`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO rental_server`
+})
+```
+
+The server then calls `launch` as always, which finds every migration recorded and makes nothing. Run again,
+`createTables` makes only what a new release of the library adds. It runs outside any transaction of its client, and
+dies within one. The test takes the server's role with `SET ROLE` on `@effect/sql-pglite`, a PostgreSQL in memory
+with one session. A launch before the owner has run it dies under such a role, since the role may not make the tables.
+
+On PostgreSQL such a role deploys only a program that declares no `indexes`. A deploy makes its program's indexes, and
+PostgreSQL lets only the owner of a table do so. It is [bug 134](../bugs.md). Until it is fixed, a server that deploys
+a program with an index logs in as the role that owns the tables.
 
 ## The rules, in one list
 
@@ -232,9 +323,11 @@ growing and does not shrink.
 2. **A defect on the entity's own work suspends the entity**, with its state and message as they were. Its
    operations run to their end, and nothing else is handled.
 3. **`Suspended` says only that the request has no reply yet**, and the caller retries under the same request id.
-4. **Nobody is told on a clock.** A deployment that wants an alarm reads `suspended`.
+4. **Nobody is told on a clock.** A deployment that wants an alarm reads `suspended`, whose `waiting` lists what each
+   suspension holds up.
 5. **An operator reads `inspect` before deciding**, and it activates nothing.
 6. **A new program is checked before its deploy**, and the check writes nothing.
 7. **A fix is a deploy, and a resume follows it.** No call drops the message an entity died on.
 8. **The runtime sweeps.** The sweep runs `expire` at an interval.
-9. **A deploy stops the old process with a drain**, so that an at-most-once operation that ends within it is known.
+9. **A server that may not make tables runs on the ones its owner made**, with `createTables`, at each release.
+10. **A deploy stops the old process with a drain**, so that an at-most-once operation that ends within it is known.

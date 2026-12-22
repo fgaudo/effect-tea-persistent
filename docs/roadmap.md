@@ -13,16 +13,13 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-36. **The guide teaches what the design holds and no page names.** (Opus 5.5 · medium) It depends on nothing. Step 32
-    found features that no page and no example shows. The owner said on 2026-12-22 that a feature that makes sense
-    stays, whether or not an example uses it, so each is taught with the use that keeps it. A droppable operation is
-    a read or a computation that a step cuts, or starts anew when its input changes, where any other operation holds
-    its key to its end. `waiting` of `suspended` shows what a suspension holds up. `createTables` serves a role that
-    only reads and writes rows. `sweep` and `retry` of `launch` are an operator's. The step writes each into its
-    page, with code of an example, which it extends where none holds the form. It mends the sentences that are false
-    of a droppable operation, under Work of `docs/guide/README.md` and in `schemas.md`, `operator.md` and
-    `children.md`. A reader of `guide-reader` then checks the pages changed. It is done when each of the five has its
-    use on a page, and the reader built a droppable operation from the guide alone.
+46. **A role that only reads and writes rows deploys a program with an index.** (Opus 5.5 · high) It depends on
+    nothing. It is bug 134. Step 36 found it as it taught `createTables`. A deploy that finds its indexes made has
+    nothing to make, so it may read the catalogue first, and make only the missing ones. That leaves the owner no way
+    to make a program's indexes but a deploy, which starts the program's operations. So the step decides how the owner
+    makes them, as by giving `createTables` the programs, and what a deploy does where one is missing and the role may
+    not make it. It takes the paragraph on the bug out of `operator.md`, and the sentence out of `design.md`. It is
+    done when the `test.failing` of the bug is a `test`, and `operator.md` shows the owner making an index.
 39. **`probe` leaves the options of `launch`.** (Opus 5.5 · medium) It depends on nothing. `probe` runs at each point
     of an event's transaction, for the library's tests of a crash and of a crossing. It is no feature of a user's: a
     test of a program crashes by a rehearsal's `restart`, and `Options` names a type, `Point`, that no entry exports.
@@ -55,7 +52,7 @@ come first, since no feature is built while more than ten bugs are open.
     is done when a test drops a connection during a `send`, the caller is given the error, and a retry under the
     same request id is applied once.
 44. **An application is written as an example, from the documentation alone.** (Opus 5.5 · high) It depends on steps
-    36, 41 and 42. The owner has no application to give, and chose on 2026-12-22 an example done well. The review of
+    41 and 42. The owner has no application to give, and chose on 2026-12-22 an example done well. The review of
     2026-11 says the library's measure is an application that runs on it, and agents wrote every page that names a
     use. The example is a parcel from its quote to its delivery. It holds a quote that starts anew when the address
     changes, a label bought once, a courier booked at most once, a deadline for the pickup, a depot that parcels

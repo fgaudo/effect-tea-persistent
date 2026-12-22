@@ -136,10 +136,6 @@ roadmap that waits for it. No question waits today.
   No test reaches it yet. It would be decided by:
   - what a deploy does when the index it would keep has a name of another hash;
   - whether the name takes a hash the library computes itself.
-- **A check under a role of rows alone.** `check` reads `effecttea_migrations` through `tablesMade` of
-  `src/storage/tables.ts`. `spikes/pglite-role-without-ddl.test.ts` runs `createTables` and a runtime under a role
-  that may only read and write rows, and does not run `check`.
-  - A case of that spike that runs `check` would decide it.
 
 ## Running
 
@@ -364,7 +360,3 @@ promises of the documents. The rest is not decided, and is listed here.
   - whether the library is tested on Windows at all, or the CI's Linux is the only platform the tests promise;
   - a measure of where the time goes, the clock of the test or the database, which could take the three timeouts
     out.
-- **A spike whose comment names an option that is gone.** The header comment of
-  `spikes/pglite-role-without-ddl.test.ts` says a runtime is launched with `tables: 'existing'`, and `launch` takes no
-  such option since the restart. It would be decided by:
-  - a reading of the spike against `launch`, which either rewrites the comment or finds the spike checks nothing now.

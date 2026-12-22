@@ -88,3 +88,23 @@ test.skipIf(server !== undefined)(
       yield* Scope.close(scope, Exit.void)
     }).pipe(Effect.provide(client('pg')), quietly)),
 )
+
+// Bug 134: PostgreSQL refuses `CREATE INDEX IF NOT EXISTS` to a role that does not own the table, though it exists.
+// It runs on PGlite alone, as the test above.
+;(server === undefined ? test.failing : test.skip)(
+  'on PostgreSQL a role that may only read and write rows deploys a program with an index its owner made',
+  () =>
+    Effect.runPromise(Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      const deployed = Effect.scoped(Effect.gen(function*() {
+        const runtime = yield* launch()
+        yield* runtime.deploy({ ...toy(first), indexes: { held: () => 1 } } as ReturnType<typeof toy>)
+      }))
+      yield* deployed
+      yield* sql.unsafe('CREATE ROLE effecttea_rows NOLOGIN')
+      yield* sql.unsafe('GRANT USAGE ON SCHEMA public TO effecttea_rows')
+      yield* sql.unsafe('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO effecttea_rows')
+      yield* sql.unsafe('SET ROLE effecttea_rows')
+      yield* deployed
+    }).pipe(Effect.provide(client('pg')), quietly)),
+)
