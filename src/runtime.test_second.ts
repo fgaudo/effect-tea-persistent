@@ -1,7 +1,7 @@
 /**
  * The second process of `runtime.processes.test.ts`. It launches a runtime on the file the first process runs on,
- * and says it is ready. Then, for each line of its input, it sends a desk one message and says it sent, as many
- * times as it is told to.
+ * which holds the database from then on, and says it is ready. Then, for each line of its input, it sends a desk one
+ * message and says it sent, as many times as it is told to.
  */
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import * as Effect from 'effect/Effect'
@@ -23,7 +23,6 @@ await Effect.runPromise(
     yield* Effect.sync(() => process.stdout.write('ready\n'))
     const lines = console[Symbol.asyncIterator]()
     for (let sent = 0; sent < Number(count); sent++) {
-      // The first process sends its own message of the round as it writes this line.
       const line = yield* Effect.promise(() => lines.next())
       if (line.done === true) return
       yield* desks.send('d', { _tag: 'Added' }, { requestId: `second-${sent}` })

@@ -6,7 +6,7 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { Migrator, SqlClient, SqlError } from 'effect/sql'
 import { defect } from '../program.ts'
-import { Count } from './rows.ts'
+import { Count, Rows } from './rows.ts'
 
 /** The dialects the storage speaks. */
 export type Dialect = 'sqlite' | 'pg'
@@ -41,6 +41,27 @@ export const transaction = <A, E, R>(
     ? Effect.provideService(run, SqlClient.BeginTransaction, `BEGIN ISOLATION LEVEL ${level}`)
     : run
 }
+
+/**
+ * The key of the advisory lock of PostgreSQL that holds the database: the id of the table of the launch, one key of
+ * eight bytes, held apart from the two keys of four bytes that hold an entity. Every step shares it, and a launch
+ * takes it alone.
+ */
+export const launchLock = `'effecttea_launch'::regclass::oid::bigint`
+
+/**
+ * Raises the number of the newest launch, and gives it: what a launch holds the database by. On PostgreSQL it waits
+ * for the steps under way, which share the lock it takes alone, as the one writer of SQLite makes it wait. So a step
+ * of an older launch has committed before the number moves, or reads the number moved.
+ */
+export const raise: Effect.Effect<number, never, SqlClient.SqlClient> = Effect.gen(function*() {
+  const sql = yield* SqlClient.SqlClient
+  const raised = sql`UPDATE effecttea_launch SET newest = newest + 1 RETURNING newest`
+  const alone = sql`SELECT pg_advisory_xact_lock(${sql.literal(launchLock)})`
+  const held = transaction(sql, dialectOf(sql) === 'pg' ? Effect.andThen(alone, raised) : raised)
+  const [launch] = yield* Effect.flatMap(held, Rows.launch)
+  return launch.newest
+}).pipe(Effect.orDie)
 
 /**
  * The codes of the failures of PostgreSQL that pass and that Effect's driver gives as unknown, for no retry: a server
@@ -285,6 +306,9 @@ const tables = Effect.gen(function*() {
       PRIMARY KEY (name, id, sender_name, sender_id, sender_key, sender_parameter, sender_incarnation, request)
     )
   `
+  // The number of the newest launch, in one row. A launch raises it, and a step reads it under its entity's lock.
+  yield* sql`CREATE TABLE effecttea_launch (newest ${integer} NOT NULL)`
+  yield* sql`INSERT INTO effecttea_launch (newest) VALUES (0)`
 })
 
 /** The migrations that make the tables, each by the name `Migrator` records it under. */

@@ -7,7 +7,8 @@
  * - `copied` starts each test's database from the data of an empty one, as the library's tests do.
  * - `copied with tables` starts it from the data of a database that holds the library's tables.
  * - `shared, a schema each` keeps one database for the file, and gives each test a schema of its own.
- * - `shared, emptied` keeps one database for the file, and empties the library's tables before each test.
+ * - `shared, emptied` keeps one database for the file, and empties the library's tables before each test, but the
+ *   two a launch reads whole: the migrations recorded, and the number of the newest launch.
  *
  * `RUNS=50` changes how many rehearsals of each are timed.
  */
@@ -139,7 +140,8 @@ test('the time of a rehearsal on SQLite in memory and on PGlite', async () => {
   rows.push(await timed('pglite, copied with tables', pglite({ loadDataDir: withTables }), 'pglite'))
 
   const { rows: found } = await shared.query<{ name: string }>(
-    `SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'effecttea_migrations'`,
+    `SELECT tablename AS name FROM pg_tables
+     WHERE schemaname = 'public' AND tablename NOT IN ('effecttea_migrations', 'effecttea_launch')`,
   )
   expect(found.length).toBeGreaterThan(0)
   const truncate = `TRUNCATE ${found.map(({ name }) => name).join(', ')}`

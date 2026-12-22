@@ -5,7 +5,7 @@
  * SQLite alone, which answers with no wait, so that the yields of a call are the same at each attempt.
  *
  * The crossings run a second actor instead, at each yield of a step: a caller, an operation's fiber, the waker, the
- * look, the sweep, a deploy, the closing of the scope and another runtime. The step is a caller's, and the second
+ * look, the sweep, a deploy, the closing of the scope and a newer launch. The step is a caller's, and the second
  * act runs whole, or wakes a fiber of the runtime that runs beside the step. In the other direction the step is
  * that of a fiber of the runtime, which yields after each step. Either way the second act finds the process as the
  * step leaves it between any two of its steps. Each attempt has a database of its own, and reads the promises of a
@@ -26,7 +26,6 @@ import { SqlClient, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import {
   type Answer,
-  atMostOnce,
   first,
   type Inbound,
   type Operation,
@@ -38,7 +37,16 @@ import {
   violations,
 } from './machine.test_histories.ts'
 import { InvariantDefect } from './program.ts'
-import { type Handle, type Keep, launch, launchProbed, type Options, type Point, type Probed } from './runtime.ts'
+import {
+  type Handle,
+  type Keep,
+  launch,
+  launchProbed,
+  type Point,
+  type Probed,
+  Replaced,
+  Unavailable,
+} from './runtime.ts'
 import { clientOf, quiet, quietly } from './runtime.test_shared.ts'
 
 /**
@@ -267,7 +275,7 @@ const world = (options: Probed = {}, yielding = false, keep: Keep = 'forever') =
       return made
     }
     const started: Array<Operation> = []
-    // The runs under way, each as the process that runs it holds it: two processes may run one run.
+    // The runs under way, each as the process that runs it holds it: an older process runs on until its next step.
     const waiting = new Set<Readonly<{ run: Operation }>>()
     // A run is under way from its first step to its end, in one region, so that a run interrupted at any of its
     // yields leaves the list.
@@ -285,8 +293,6 @@ const world = (options: Probed = {}, yielding = false, keep: Keep = 'forever') =
         (held) => Effect.sync(() => waiting.delete(held)),
       )
     const sent: Array<Played['sent'][number]> = []
-    // The handle of each process of the world, in the order of their launches.
-    const handles: Array<Handle<T>> = []
     /** A process of the world, in a scope of its own, which the end of the attempt closes if the test did not. */
     const process = (launched: Probed = options) =>
       Effect.gen(function*() {
@@ -298,7 +304,6 @@ const world = (options: Probed = {}, yielding = false, keep: Keep = 'forever') =
           Effect.provideService(Scope.Scope, scope),
           yielding ? Effect.provideService(Scheduler.MaxOpsBeforeYield, 1) : (deploy) => deploy,
         )
-        handles.push(handle)
         return { scope, runtime, handle }
       })
     const one = yield* process()
@@ -322,29 +327,18 @@ const world = (options: Probed = {}, yielding = false, keep: Keep = 'forever') =
         }),
       /**
        * The promises of a history that the world breaks once it is quiet, read through `handle`, and a timer that
-       * is due and did not fire. `beside` is for a world of several runtimes. A runtime stops a droppable run that
-       * another one dropped at its next step of the entity, so each runtime first steps the entity once, by a
-       * `Refuse` that changes nothing. `beside` then leaves out an at-most-once run that is under way and that the
-       * state does not hold. A second runtime gives `unknown` to such a run while the first one runs it, as
-       * `docs/design.md` says under Where it runs. `stopped` leaves out an `unknown` given to a run that
-       * never started. A process stopped after a commit and before the work it started leaves an at-most-once run
-       * not known, as the table of What survives a crash says, and a history stops a process only once it is quiet.
+       * is due and did not fire. `stopped` leaves out an `unknown` given to a run that never started. A process
+       * stopped after a commit and before the work it started leaves an at-most-once run not known, as the table of
+       * What survives a crash says, and a history stops a process only once it is quiet.
        */
-      broken: (handle: Handle<T>, beside = false, stopped = false) =>
+      broken: (handle: Handle<T>, stopped = false) =>
         Effect.gen(function*() {
           yield* idle
-          for (const [at, each] of beside ? handles.entries() : []) {
-            yield* each.send(id, { _tag: 'Refuse', nonce: `beside${at}` }, { requestId: `beside${at}` })
-            yield* idle
-          }
           const read = yield* handle.read(id)
           if (read === null) return ['the entity is not stored']
           const state = read.projection
           const suspended = (yield* handle.suspended).some((entity) => entity.id === id)
           const running = [...waiting].map(({ run }) => run)
-          const unknown = new Set(
-            running.filter(atMostOnce).map((run) => `${JSON.stringify(run)} runs, and the state does not hold it`),
-          )
           // Two calls that crossed end in an order that is not the order of their steps. So the send whose message
           // was applied is read as the first of its request id, which leaves the promise whole: one message of a
           // request id is applied, and every send under it is given one reply.
@@ -352,7 +346,6 @@ const world = (options: Probed = {}, yielding = false, keep: Keep = 'forever') =
             Number(state.applied.includes(b.nonce)) - Number(state.applied.includes(a.nonce))
           )
           const broken = violations({ sent: ordered, failed: [], started, state, running, suspended, version: first })
-            .filter((sentence) => !beside || !unknown.has(sentence))
             .filter((sentence) => !stopped || !sentence.endsWith('was given unknown, and never started'))
           const now = yield* Clock.currentTimeMillis
           return !suspended && state.want.includes('t') && state.due <= now
@@ -390,7 +383,7 @@ type Crossing = (w: World) => Effect.Effect<
  * of its yields in turn, or wakes a fiber of the runtime that then runs beside the first. With `yielding`, the
  * first call wakes a fiber of the runtime that yields after each step, and waits for its step.
  */
-const crossings = (options: Options, crossing: Crossing, yielding = false, keep: Keep = 'forever') =>
+const crossings = (options: Probed, crossing: Crossing, yielding = false, keep: Keep = 'forever') =>
   sweep((at) =>
     Effect.scoped(Effect.gen(function*() {
       const { one, other, then } = yield* crossing(yield* world(options, yielding, keep))
@@ -513,20 +506,30 @@ const read = ({ after, reading }: Effect.Success<ReturnType<typeof stepPast>>) =
   return step > after ? [] : [`the reading waited past ${after}, and was given ${step}`]
 }
 
+/** Armed by a crossing: the next commit is given to the process as failed, which then acts on nothing of it. */
+const losing = { now: false }
+const lost = (point: Point) =>
+  Effect.suspend(() => {
+    if (point !== 'AfterCommit' || !losing.now) return Effect.void
+    losing.now = false
+    return Effect.die('the commit was given as failed')
+  })
+
 // A reading waits for a step past the one it read, and the look reads the entity's step from the database. In the
-// first crossing a second runtime has stepped the entity, and the step under way leaves the projection, so only the
-// look ends the wait. In the second the step wakes the reading too after its commit, and the reading ends once.
+// first crossing a step changed the projection and its commit was given as failed, so the process told no reading.
+// The step under way leaves the projection, so only the look ends the wait. In the second the step wakes the reading
+// too after its commit, and the reading ends once.
 const looks: Readonly<Record<string, Crossing>> = {
-  'a second runtime changed the projection, and the step leaves it': (w) =>
+  'a commit given as failed changed the projection, and the step leaves it': (w) =>
     Effect.gen(function*() {
-      const second = yield* w.process()
       const waited = yield* stepPast(w)
-      yield* w.send(second.handle, start('d', 'other'))
+      losing.now = true
+      yield* Effect.exit(w.send(w.handle, start('d', 'other')))
       yield* idle
       return {
         one: w.send(w.handle, { _tag: 'Refuse', nonce: 'one' }),
         other: TestClock.adjust(5),
-        then: Effect.map(w.broken(w.handle, true), (broken) => [...broken, ...read(waited)]),
+        then: Effect.map(w.broken(w.handle), (broken) => [...broken, ...read(waited)]),
       }
     }),
   'the step changes the projection': (w) =>
@@ -541,7 +544,8 @@ const looks: Readonly<Record<string, Crossing>> = {
 }
 // Who may act: the look, at a step.
 for (const [name, crossing] of Object.entries(looks)) {
-  test(`the look at each yield of a step: ${name}`, () => swept(crossings({ look: { millis: 5 } }, crossing)), 60_000)
+  test(`the look at each yield of a step: ${name}`, () =>
+    swept(crossings({ look: { millis: 5 }, probe: lost }, crossing)), 60_000)
 }
 
 // The sweep deletes the reply of `brief`, whose time has passed, and no reply a step still reads: the first call's
@@ -633,32 +637,55 @@ for (const [name, [before, one]] of Object.entries(closings)) {
           then: Effect.gen(function*() {
             const next = yield* w.process()
             yield* w.send(next.handle, one)
-            return yield* w.broken(next.handle, false, true)
+            return yield* w.broken(next.handle, true)
           }),
         }
       }))), 120_000)
 }
 
-// A second runtime on the database holds none of the first one's facts. Its step activates the entity as after a
-// crash: it gives `unknown` to the at-most-once run that the first runtime still runs, and starts the rest again.
-const besides: Readonly<
-  Record<string, (w: World, second: Handle<T>) => Effect.Effect<unknown, unknown, Scope.Scope | SqlClient.SqlClient>>
-> = {
-  'a message': (w, second) => w.send(second, start('t', 'other')),
-  'the retry of the first call': (w, second) => w.send(second, stop('d', 'one')),
-  'a timer that comes due': () => TestClock.adjust(10),
-  'the deploy of a third runtime': (w) => w.process(),
+/** Whether `exit` is the failure of a call in a process that a newer launch replaced. */
+const refused = (exit: Exit.Exit<unknown, unknown>) => {
+  if (Exit.isSuccess(exit)) return false
+  const failed = Cause.squash(exit.cause)
+  return failed instanceof Unavailable && failed.cause instanceof Replaced
 }
-// Who may act: another runtime, at a step.
-for (const [name, other] of Object.entries(besides)) {
-  test(`another runtime at each yield of a step: ${name}`, () =>
+
+// A newer launch holds none of the older process's facts, wherever the older one's step is. The step has committed
+// before the launch, and the deploy of the newer process reads what it stored as a crash left it, or the step is
+// refused, and its retry is applied by the newer process. The older process then stops at its next step.
+const launches: Readonly<
+  Record<string, (w: World, newer: Handle<T>) => Effect.Effect<unknown, unknown, Scope.Scope | SqlClient.SqlClient>>
+> = {
+  'alone': () => Effect.void,
+  'and a message to the newer process': (w, newer) => w.send(newer, start('t', 'other')),
+  'and the retry of the first call to the newer process': (w, newer) => w.send(newer, stop('d', 'one')),
+  'and a timer that comes due': () => TestClock.adjust(10),
+}
+// Who may act: a newer launch, at a step.
+for (const [name, other] of Object.entries(launches)) {
+  test(`a newer launch at each yield of a step: ${name}`, () =>
     swept(crossings({}, (w) =>
       Effect.gen(function*() {
         yield* w.send(w.handle, start('d', 'd'))
         yield* w.send(w.handle, start('t', 't'))
-        const second = yield* w.process()
         yield* idle
-        return { one: w.send(w.handle, stop('d', 'one')), other: other(w, second.handle), then: w.broken(w.handle, true) }
+        const newer: Array<Handle<T>> = []
+        return {
+          one: Effect.flatMap(Effect.exit(w.send(w.handle, stop('d', 'one'))), (exit): Effect.Effect<unknown, unknown> =>
+            refused(exit) ? Effect.void : exit),
+          other: Effect.flatMap(w.process(), (next) => {
+            newer.push(next.handle)
+            return other(w, next.handle)
+          }),
+          then: Effect.gen(function*() {
+            const next = newer[0]!
+            yield* w.send(next, stop('d', 'one'))
+            // The older process's next step is refused, which stops the runs it still holds.
+            const later = yield* Effect.exit(w.handle.send(id, { _tag: 'Refuse', nonce: 'older' }, { requestId: 'older' }))
+            const broken = yield* w.broken(next, true)
+            return refused(later) ? broken : [...broken, 'the older process was served after a newer launch']
+          }),
+        }
       }))), 120_000)
 }
 
@@ -701,7 +728,7 @@ test('the closing of the scope at each yield of a step of an operation’s fiber
         other: Scope.close(w.scope, Exit.void),
         then: Effect.gen(function*() {
           const next = yield* w.process()
-          return yield* w.broken(next.handle, false, true)
+          return yield* w.broken(next.handle, true)
         }),
       }
     }), true)), 120_000)

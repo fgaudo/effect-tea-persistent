@@ -19,7 +19,7 @@ import { inventory } from './fixtures/inventory.ts'
 import { first, type T, toy } from './machine.test_histories.ts'
 import { type Address, operation, type Program, send, type Types } from './program.ts'
 import { server } from './storage.test_databases.ts'
-import { type Handle, launchProbed, type Point, type Probed, Unavailable } from './runtime.ts'
+import { type Handle, launchProbed, type Point, type Probed, Replaced, Unavailable } from './runtime.ts'
 import { clientOf, fixed, quiet, quietly } from './runtime.test_shared.ts'
 
 const onServer = test.skipIf(server === undefined)
@@ -96,6 +96,39 @@ onServer('readings that wait hold no connection of the pool, however many they a
     const read = yield* Effect.forEach(waiting, (fiber) => Fiber.join(fiber))
     expect(read.map((reading) => reading?.projection.applied)).toEqual(read.map(() => ['n1']))
     yield* die
+  })))
+
+// A launch takes alone the lock that every step shares. So it waits for a step under way of the older process, which
+// commits, and the deploy of the newer process reads what that step stored. A step of another entity that begins
+// while the launch waits takes its place behind it, and reads the number the launch raised.
+onServer('a launch waits for a step under way of the older process, and a step begun meanwhile is refused', () =>
+  run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const { held, release, state, probe } = gate('e')
+    const older = yield* toyOn({ probe })
+    yield* older.handle.create('e', { requestId: 'creation' })
+    yield* older.handle.create('f', { requestId: 'creation' })
+    yield* quiet
+    state.armed = true
+    const start = (id: string, nonce: string) =>
+      older.handle.send(id, { _tag: 'Start', key: 'd', nonce }, { requestId: nonce })
+    const one = yield* Effect.forkChild(start('e', 'n1'))
+    yield* Deferred.await(held)
+    const launching = yield* Effect.forkChild(toyOn({}))
+    yield* someoneWaits(sql)
+    expect(launching.pollUnsafe()).toBeUndefined()
+    const two = yield* Effect.forkChild(Effect.flip(start('f', 'n2')))
+    yield* Deferred.succeed(release, undefined)
+    expect(yield* Fiber.join(one)).toEqual({ _tag: 'Accepted' })
+    const newer = yield* Fiber.join(launching)
+    const refused = yield* Fiber.join(two)
+    expect(refused).toBeInstanceOf(Unavailable)
+    expect(refused.cause).toBeInstanceOf(Replaced)
+    yield* quiet
+    expect((yield* newer.handle.read('e'))?.projection.applied).toEqual(['n1'])
+    expect((yield* newer.handle.read('f'))?.projection.applied).toEqual([])
+    yield* newer.die
+    yield* older.die
   })))
 
 onServer('a step of an entity waits for another step of the entity, and reads what that step wrote', () =>

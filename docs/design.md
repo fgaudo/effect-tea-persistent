@@ -86,9 +86,6 @@ The library checks nothing of the rules below. A rule that no type and no defect
   flags, messages, operations, timers and projections, and for what the library gives back. A new value is a new
   object. The library relies on the rule. A step whose next state is the same object stores nothing callers read,
   and an operation changed in place is never seen to change.
-- **One version of a program runs on a database at a time.** A deploy stops the processes of the version before. A
-  process activates an entity by its own program, and sees no other's. So an older one would suspend an entity whose
-  operation a newer one started, and would read no row of a version it does not have.
 - **Only the library writes its tables.** An application reads them, and deletes the rows of the outbox it handled.
   The library reads a row as it wrote it, and promises nothing of a row written by hand.
 
@@ -435,11 +432,11 @@ projection that stands, and the outbox holds each one. [`examples/seat`](../exam
 The wait has no time limit. The caller's interruption ends it and leaves nothing, and the closing of the runtime's scope
 ends every wait. A `step` that is no non-negative integer is the caller's defect. So is a `readAfter` within a
 transaction of the runtime's client, even one that needs no wait. A wait there would hold the connection, and on SQLite
-the writer the awaited step needs. A step of the same runtime ends the wait as it commits. A step of another runtime, or
-a commit given as failed, ends it at the next look: every `look` of `launch`, `{ millis }`, 1 000 by default, plain SQL
-that reads the steps of the entities waited for. A notice between processes would be a premise of each dialect. A wait
-holds no connection, transaction or lock, only a fiber and an entry in memory, so readings wait in any number beside a
-small pool, and none costs nothing. How many wait, and how long, is the boundary's to bound.
+the writer the awaited step needs. A step of the runtime ends the wait as it commits. A commit given as failed, or a
+step of a newer launch, ends it at the next look: every `look` of `launch`, `{ millis }`, 1 000 by default, plain SQL
+that reads the steps of the entities waited for. A wait holds no connection, transaction or lock, only a fiber and an
+entry in memory, so readings wait in any number beside a small pool, and none costs nothing. How many wait, and how
+long, is the boundary's to bound.
 
 **A query** reads the rows of many entities. `indexes` gives pure functions from the projection to a scalar, which a
 query filters and orders by, so nothing is queried that a caller cannot read. An index that gives anything but null, a
@@ -524,13 +521,21 @@ deploys. Each act holds the world's lock, so acts from two fibers step one after
 ## Where it runs
 
 On one database, of SQLite or PostgreSQL, which holds the mailbox, the states and the timers, so each step is one
-transaction. Several runtimes may launch on one database and lose no step, since a step locks its entity first. Each
-starts the operations of the other, which it does not run itself, so an at-most-once operation is recorded `unknown`
-while it still runs elsewhere, and never runs twice. `launch` gives a runtime, and `deploy(program, { keep })` a
-handle: `create`, `send`, `read`, `readAfter`, `query`, `reindex` and `expire`, and `suspended`, `inspect` and `resume`
-for an operator. The operations run with the services of the deploy ([`src/runtime.ts`](../src/runtime.ts)).
-`runtime.settled` ends once no operation runs in the process, no stored timer is due, save one the waker passed
-over, and no step is owed, so a test waits for it before it reads.
+transaction. `launch` gives a runtime, and `deploy(program, { keep })` a handle: `create`, `send`, `read`,
+`readAfter`, `query`, `reindex` and `expire`, and `suspended`, `inspect` and `resume` for an operator. The operations
+run with the services of the deploy ([`src/runtime.ts`](../src/runtime.ts)). `runtime.settled` ends once no operation
+runs in the process, no stored timer is due, save one the waker passed over, and no step is owed, so a test waits for
+it before it reads.
+
+**A database has one runtime: the newest launch holds it.** Two runtimes would start each other's operations, and an
+older version would suspend an entity whose operation a newer one started. So a launch raises a number the database
+keeps, and a process whose number is behind is refused at its next step. A call that steps or waits there fails with
+`Unavailable`, since the same request succeeds at the newer process, and a deploy dies. The process then stops as a
+closing with no drain stops it, since its work is the newer launch's. It learns of the launch at that step alone, with
+no reading at an interval: until then it stores and starts nothing, it still reads, and its look ends its waits. Its
+operations run on until then, beside those the newer process ran again, as an operation may still act after a crash,
+which the idempotency key is for. So a launcher that wants no `unknown`, and no operation run twice at once, stops the
+old process first, by a [planned stop](#deployments).
 
 A launch runs the tables' migrations not yet recorded in `effecttea_migrations`, with Effect's `Migrator`, in one
 transaction, so two launches run each once. A deploy makes the indexes of its program that are missing.
@@ -642,19 +647,24 @@ statement of PostgreSQL parses the program's JSON, which may escape U+0000.
 
 ### Fibers and locks
 
-The database's lock of the entity is the only lock: `pg_advisory_xact_lock` of the name and the id on PostgreSQL, so two
-creations of one id wait for each other, and `BEGIN IMMEDIATE` on SQLite. The commit and what follows are one region no
-interruption divides, so a caller that gives up after the commit leaves its operations running. The runs a transaction
-stores are claimed in the process before the commit, so a transaction between the commit and the fork starts none again.
-A fiber is forked by a set of fibers with the context of its deploy, which holds no transaction since a deploy refuses
-one. It starts interruptible, on the stack that forks it, so its finalizers stand before any interruption. The wakers
-and the sweeps are forked in one scope of the runtime's own, and every other fiber in a second. One finalizer closes the
-first, waits for the drain and closes the second, whatever order the launcher's scope runs in.
+The database's lock of the entity is the only lock of a step alone: `pg_advisory_xact_lock` of the name and the id on
+PostgreSQL, so two creations of one id wait for each other, and `BEGIN IMMEDIATE` on SQLite. On PostgreSQL a step then
+shares an advisory lock keyed by the table `effecttea_launch`, which a launch takes alone to raise its number, as
+SQLite's one writer orders them. So a step has committed before a launch, or reads its number. Otherwise it could store
+an operation after the newer deploy read what to restart, which no process would run. A process replaced ends its
+readings, forgets its runs and interrupts its fibers, and waits for none, since the step may be a fiber's own. The
+commit and what follows are one region no interruption divides, so a caller that gives up after the commit leaves its
+operations running. The runs a transaction stores are claimed in the process before the commit, so a transaction between
+the commit and the fork starts none again. A fiber is forked by a set of fibers with the context of its deploy, which
+holds no transaction since a deploy refuses one. It starts interruptible, on the stack that forks it, so its finalizers
+stand before any interruption. The wakers and the sweeps are forked in one scope of the runtime's own, and every other
+fiber in a second. One finalizer closes the first, waits for the drain and closes the second, whatever order the
+launcher's scope runs in.
 
 **A process holds facts, and the machine decides from them.** The facts are the runs the process started, each with
 the event it ended with, and the entities it activated. A transaction gives them to the machine's `meet` with what
 it read, and the runtime chooses no event from what it lacks: a stored operation with no fiber may have died, may
-run in another process, or may never have started. A run's end is stepped by the entity's next transaction, whoever
+run in an older process, or may never have started. A run's end is stepped by the entity's next transaction, whoever
 began it, and again until the process forgets the run after a commit, since the machine drops an end stepped again.
 
 **A check of what another fiber may change, and the act it guards, are one synchronous step**, as in effect-tea. Effect
@@ -697,16 +707,16 @@ before the process acts" holds that a crossing reaches the three moments. Of the
 closing stops the waker and the sweep first, the look and the operations last, and a scope closes once. A crossing
 orders two fibers on one connection. `runtime.pool.test.ts` runs two that overlap on a pool.
 
-|                          | Before the lock | In the transaction | After the commit | In a wait         | In the drain | Once closed      |
-| ------------------------ | --------------- | ------------------ | ---------------- | ----------------- | ------------ | ---------------- |
-| A caller                 | crossings       | crossings          | crossings        | `read`, `talk`    | `launch`     | `read`, `launch` |
-| An operation's fiber     | crossings       | crossings          | crossings        | `read`, `runtime` | `launch`     | no entry         |
-| The waker                | crossings       | crossings          | crossings        | `read`, `runtime` | no entry     | no entry         |
-| The look                 | crossings       | crossings          | crossings        | `read`            | `launch`     | no entry         |
-| The sweep                | crossings       | crossings          | crossings        | `talk`            | no entry     | no entry         |
-| A deploy                 | crossings       | crossings          | crossings        | `talk`            | `launch`     | `launch`         |
-| The closing of the scope | crossings       | crossings          | crossings        | `read`, `launch`  | `launch`     | no entry         |
-| Another runtime          | crossings       | crossings          | crossings        | `read`, `talk`    | `launch`     | `launch`         |
+|                          | Before the lock | In the transaction | After the commit | In a wait                | In the drain | Once closed      |
+| ------------------------ | --------------- | ------------------ | ---------------- | ------------------------ | ------------ | ---------------- |
+| A caller                 | crossings       | crossings          | crossings        | `read`, `talk`           | `launch`     | `read`, `launch` |
+| An operation's fiber     | crossings       | crossings          | crossings        | `read`, `runtime`        | `launch`     | no entry         |
+| The waker                | crossings       | crossings          | crossings        | `read`, `runtime`        | no entry     | no entry         |
+| The look                 | crossings       | crossings          | crossings        | `read`                   | `launch`     | no entry         |
+| The sweep                | crossings       | crossings          | crossings        | `talk`                   | no entry     | no entry         |
+| A deploy                 | crossings       | crossings          | crossings        | `talk`                   | `launch`     | `launch`         |
+| The closing of the scope | crossings       | crossings          | crossings        | `read`, `launch`         | `launch`     | no entry         |
+| A newer launch           | crossings       | crossings          | crossings        | `read`, `talk`, `launch` | `launch`     | `launch`         |
 
 ### How the machine and the runtime are tested
 

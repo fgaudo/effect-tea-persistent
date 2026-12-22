@@ -9,7 +9,15 @@ sentence of [`design.md`](design.md) or a step of the roadmap decides it.
 
 What only the owner decides, as [`AGENTS.md`](../AGENTS.md) lists under Deciding. A question gives the agent's choice
 first, what each answer changes for a user of the library, and whether it can be undone. It names the step of the
-roadmap that waits for it. No question waits today.
+roadmap that waits for it.
+
+- **Several machines: build it now, or leave it parked?** The agent's choice is to leave it parked until an
+  application needs a second machine. The owner parked the step on 2026-12-20, to choose on it once step 27 was done,
+  and step 27 left the roadmap on 2026-12-22. Built, the library would add Effect Cluster as a dependency, a fourth
+  entry `./cluster`, and a shard on each entity's row, and a user could run one program on several machines. Parked,
+  a user runs one process on a database, and a deploy is a planned stop and a launch. The review of 2026-11 found
+  Cluster the largest source of bugs before the restart, and no example needs a second machine. Either answer can be
+  undone: the proposal stays in the [roadmap](roadmap.md) under Parked, and no step of Next waits for it.
 
 ## Storage and reading
 
@@ -33,20 +41,6 @@ roadmap that waits for it. No question waits today.
   given a row twice or not at all.
   - Whether the guide says that a query paged across such a deploy may repeat or skip a row, or a test that pages
     across `reindex` and counts the rows given, would decide it.
-- **A reading on SQLite that waits for another runtime's write lock.** A runtime holds no database, and another may
-  run on the same file. `query`, `inspect`, `suspended` and the readings of `check` run in `snapshot` of
-  `src/storage/held.ts`, a transaction. A transaction of a writable `SqliteClient` takes the write lock for its
-  length, though it only reads, as the client's JSDoc says. So a reading that waits past the busy timeout of 5 s for
-  the other runtime's transaction fails with `SQLITE_BUSY`, which a call of a handle gives as `Unavailable`.
-  - A test of two runtimes on one file, one of which holds a step at its commit by `probe` while the other reads a
-    page, would decide it.
-- **Two runtimes of one process on one file of SQLite.** Each `launch` runs `createTables`, which begins with
-  `BEGIN IMMEDIATE`, and each step does too. Under bun:sqlite the call is synchronous, so a second client's
-  `BEGIN IMMEDIATE` blocks the event loop for the busy timeout while the first client holds the write lock, and the
-  first cannot reach its commit meanwhile. `src/runtime.processes.test.ts` runs its two runtimes in two processes,
-  and the spike `spikes/migrator-two-runs-at-once.test.ts` runs its second run in a child process.
-  - A test that launches two runtimes at once in one process on a file with no tables, and times the second, would
-    decide it.
 - **A `PgClient` given `transformQueryNames`.** The function would change the name `effecttea_migrations` where
   `Migrator` names it as an identifier, and so the name of the table made. It would not change the name in the SQL
   text of `tablesMade` and of `onFirstSchema`, in `src/storage/tables.ts`, which write the name as text. So
@@ -87,12 +81,10 @@ roadmap that waits for it. No question waits today.
   - step 47 of the [roadmap](roadmap.md), whose page says what of the two screens is the same;
   - a boundary that pushes over a socket or server-sent events, and what it writes around `readAfter` to do so.
 - **What a look costs beside the steps.** While a reading waits, a runtime reads the steps of the entities waited
-  for at each `look`, one statement for every 256 of them, whether another runtime runs on the database or not.
-  `looking` of `src/runtime.ts` does it, and no measurement holds its cost. A version of the file, as SQLite's
-  `PRAGMA data_version`, would tell a runtime that no other connection committed, and a `LISTEN` on PostgreSQL would
-  tell it which entity another runtime stepped. Each is a fact of one driver, and so a premise. It would be decided
-  by:
-  - a spike of `spikes/runtime-cost.test.ts` with ten thousand readings that wait, beside the steps of a second;
+  for at each `look`, one statement for every 256 of them, though only a commit given as failed, or a newer launch,
+  steps an entity without telling its readings. `looking` of `src/runtime.ts` does it, and no measurement holds its
+  cost. It would be decided by:
+  - step 33 of the [roadmap](roadmap.md), which takes the look out;
   - the step Several machines, parked in the [roadmap](roadmap.md), where most steps are another runner's.
 - **A reading that waits across a deploy that changes `project`.** `reindex` writes a row again and leaves its
   step, so a reading that waits is not answered, and its caller holds the projection of the version before until a
@@ -157,22 +149,27 @@ roadmap that waits for it. No question waits today.
   - a test of the runtime under `TestClock.adjust(Duration.micros(1500n))` that arms a timer from the time of a
     message;
   - a guard that floors the time where `inEntity` reads it, or refuses a clock that is not whole.
-- **Two versions of a program, or two releases of the library, on one database at once.** `docs/design.md` leaves
-  it to the launcher that one version of a program runs on a database at a time, under What is left to you, and
-  nothing checks it. A runtime holds no database, so a rolling deploy runs an older and a newer runtime on one
-  database all the same. An older release of the library steps on tables a newer release migrated, since
-  `tablesMade` makes `check` die there and a launch does not. No test runs two versions at once. It would be decided
-  by:
-  - a test of two runtimes of two versions on one file, of what the older one does at an entity the newer stepped;
-  - whether a launch records what it runs beside its version, so that an older process is refused;
-  - step 27 of the [roadmap](roadmap.md), which refuses the older of two launches on one database.
-- **An operation's kept answer under two runs at once.** An answer no entity stores, a creation rejected or a
-  `NotFound`, is kept for the operation that was given it, and a run after a crash is given it again. `send` and
-  `create` of `src/runtime.ts` read the kept answer before they take the receiver's lock. Each runtime on a database
-  restarts the operations of the other, so two runs of one incarnation may run at once. The second may then read no
-  answer before the first keeps one, and act on another answer. It would be decided by:
-  - whether two runs at once may act on different answers, as they may act twice on any answer;
-  - or whether the answer is read and kept under the receiver's lock, and a test of two runtimes that holds it.
+- **An older release of the library launched on tables a newer release migrated.** The newest launch holds the
+  database, whatever release of the library it runs. A release rolled back launches after the newer one, and steps
+  on tables the newer one migrated, since `tablesMade` of `src/storage/tables.ts` makes `check` die there and a launch
+  does not. The storage has one migration today, so no release meets the case yet. It would be decided by:
+  - the first migration after `0001_tables`, and whether a launch dies where `effecttea_migrations` records a
+    migration it does not have, as `check` does.
+- **A launch that waits for a step whose connection hangs.** On PostgreSQL a launch takes alone the advisory lock
+  that every step shares, by `raise` of `src/storage/tables.ts`, and so waits for each step under way. A step whose
+  connection hangs with its transaction open holds the launch until the server ends that session. It holds its
+  entity alike today. No test holds a launch against such a session, and no time bounds the wait. It would be
+  decided by:
+  - whether a launch gives up after a time, as by a `lock_timeout`, and dies, so that its platform starts it again;
+  - a test on the CI's server of a launch beside a session left idle in its transaction.
+- **A run that sends again at every `retry` to a suspended receiver.** A run whose receiver is suspended, or not
+  deployed, sends again every `retry`, 50 ms by default, by `answered` of `entitiesOf` in `src/runtime.ts`, and each
+  send is a transaction of the receiver. A resumption or a deploy in its process ends the wait sooner. Since one
+  runtime holds a database, every resumption is in that process, save one whose commit was given as failed, of which
+  the process acts on nothing. So the sends at each `retry` serve that case alone, for as long as an operator takes.
+  It would be decided by:
+  - whether the step the waker owes after such a commit tells the senders, so that a run waits for the signal alone;
+  - a spike of `spikes/runtime-cost.test.ts` with a thousand runs that wait for one suspended receiver.
 - **A statement whose condition PostgreSQL reads from its snapshot.** At `READ COMMITTED`, PostgreSQL reads a row a
   concurrent transaction updated again against the outer `WHERE` of an `UPDATE` or a `DELETE`, and a subquery's rows
   stay those of the statement's snapshot. The storage locks the rows a statement reads its condition from, by
@@ -188,12 +185,6 @@ roadmap that waits for it. No question waits today.
   beside the next step. It would be decided by:
   - whether a runner may be declared droppable and act in its finalizer, which no type and no check refuses;
   - whether a step waits for the finalizers of the operations it drops, at the cost of a wait in its transaction.
-- **An act on the outside world beside another runtime's run.** Each runtime on a database restarts the operations
-  of the other, so an idempotent operation may run in two processes at once, and an at-most-once operation is recorded
-  `unknown` while it still runs in the other, as `docs/design.md` says. The library cannot refuse what such a run does
-  to a service. It would be decided by:
-  - whether an operation is given an epoch of its run, which a service downstream may use to refuse the older run, as
-    it may use the idempotency key.
 - **A wait whose operation, run again, sends elsewhere.** A step that answers an operation `Suspended` stores its
   wait, and `suspended` lists it while the run that sent holds, by `waitingOf` of `src/storage/entities.ts`. An
   operation run again after a crash keeps its incarnation, and may send to another entity than the first time, since

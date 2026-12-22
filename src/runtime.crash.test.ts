@@ -154,9 +154,9 @@ test('after a timer fired, before its message is handled: the timer fires again 
     expect(await settled(files)).toMatchObject({ alarm: null, rang: 1 })
   }), 30_000)
 
-// The first process is alive, inside the world, with its mail sent and not recorded. A second runtime on the file
+// The first process is alive, inside the world, with its mail sent and not recorded. A newer launch on the file
 // holds no fiber of the mail, so it takes the mail as a crash left it. It never sends the mail again.
-test('a second runtime beside a process that still runs a mail: the mail is not sent twice, and is not known', () =>
+test('a newer launch beside a process that still runs a mail: the mail is not sent twice, and is not known', () =>
   inDirectory(async (files) => {
     const kill = await stoppedAt(files, 'mail', 'World')
     try {

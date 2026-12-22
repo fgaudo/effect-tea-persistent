@@ -13,48 +13,23 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-27. **A database has one runtime: the newest launch holds it, and an older one is refused.** (Fable 5.2 · high) It
-    depends on step 34. The owner left the choice to the agent on 2026-12-21. `design.md` says under Where it runs that
-    several runtimes may launch on one database, that each starts the operations of the other, and that an at-most-once
-    operation is recorded `unknown` while it still runs elsewhere. No one chose the rule, and no use needs it: the
-    guide makes a fix a deploy by a new process, and gives an operator no script beside the server. It costs the look,
-    an `unknown` for work that runs, a droppable run that another runtime dropped and that runs on until its own
-    runtime steps the entity, and four open questions. A second runtime that deploys beside a server gives `unknown` to
-    the server's operations today, in silence. The step replaces the rule. A table of one row holds a number, which a
-    launch raises in a transaction and keeps. A step reads the number after its entity's lock. A process whose number
-    is below it is refused: its caller is given a defect of a class of its own, which a boundary maps, and the process
-    stops as a closing with no drain stops it, since its work is the newer launch's. It then refuses a step and a
-    deploy as a closed runtime does since step 34, by `phase` of `Process` in `src/runtime.ts`. The runtime and the
-    storage are one line under their budget, so the step takes code out before it adds any. The table joins the first
-    migration, since no database of the library exists outside its tests. A reading takes no hold. For an entity, a
-    newer launch is a crash of the older process, so a launcher that wants no `unknown` stops the old process first, by
-    a planned stop. The rule One version of a program runs on a database at a time leaves What is left to you, since it
-    is checked. The operator's page says that a script launches no runtime, since two runtimes share the operations,
-    and its reason becomes that the launch would stop the server. The database orders the launches, so `launch` takes
-    no `release`, which the text of this step asked for until 2026-12-21. A newer process has passed over no entity, so
-    nothing is kept of a fire that died. The step decides the name of the defect, whether a process that steps nothing
-    learns of a newer launch by a read at an interval, and whether a driven process of `rehearse` takes a number. It
-    weighs `Unavailable` for the refusal too, the error a call of a handle has for a failure that passes: the same
-    request succeeds at the newer process, which a retry through the boundary reaches. The tests that run two runtimes
-    at once become tests of the older one refused: `src/runtime.processes.test.ts`, the last test of
-    `src/runtime.crash.test.ts`, those of another process in `src/runtime.talk.test.ts`, and the crossings and the
-    tests of a drain marked for another runtime. The row Another runtime of Who may act, and when, becomes A newer
-    launch. Step 31 made `beside` of `broken` in `src/runtime.interruption.test.ts` step the entity once in each
-    runtime of a world, which an older runtime refused can no longer do. The histories gain the act of a launch beside
-    a process that still runs. The step keeps the sixth of the review's six rules, and answers in `open-questions.md`
-    Two versions of a program, An act on the outside world beside another runtime's run, and the two questions of
-    SQLite and a second runtime. It is done when a test of two launches on one database shows the older one refused at
-    its next step, with its fibers stopped, and the newer one served, on both dialects, and when no sentence says that
-    runtimes share a database.
-33. **The look goes.** (Opus 5.5 · high) It depends on step 27. The look ends the wait of a reading at a step of another
-    runtime, and after step 27 no other runtime steps. It also ends the wait after a step whose commit was given as
-    failed and had committed. The step gives that to the step itself: a transaction that fails wakes the readings of its
+33. **The look goes.** (Opus 5.5 · high) It depends on nothing. Since step 27 a database has one runtime, the newest
+    launch's, and the look ends two waits alone. The first is the wait after a step whose commit was given as failed
+    and had committed. The step gives that to the step itself: a transaction that fails wakes the readings of its
     entity, which costs each one read. Since step 35 the waker owes such an entity a step of no event, so the step
-    weighs waking the readings in that step instead. It takes out the option `look` of `launch`, `looking` and the latch
-    of `src/runtime.ts`, `steps` of the storage, the word of the glossary, the row The look of Who may act, and when,
-    the paragraph of the guide on a look under the test's clock, and the question What a look costs beside the steps. It
-    is done when no reading of the database runs at an interval for a reading that waits, and a test holds that a commit
-    given as failed ends the wait.
+    weighs waking the readings in that step instead. The second is the wait of a reading in an older process, at a
+    step of a newer launch. Step 27 chose that an older process learns of a newer launch at its next step alone, with
+    no reading at an interval, since a process that steps nothing stores and starts nothing. So once the look goes,
+    such a reading waits until its boundary's bound, or until the older process steps or closes. The step says so in
+    `design.md`, or chooses otherwise by a new fact. It takes out the option `look` of `launch`, `looking` and the
+    latch of `src/runtime.ts`, `steps` of the storage, the word of the glossary, the row The look of Who may act, and
+    when, the paragraph of the guide on a look under the test's clock, and the question What a look costs beside the
+    steps. The tests of the look that step 27 kept go with it, or hold the new rule: the three of a step of a newer
+    launch, in `src/runtime.launch.test.ts` and `src/runtime.read.test.ts`, the look that fails in the database, and
+    the crossings of the look. Step 27 raised two budgets of `AGENTS.md` for the number of a launch, and the step
+    lowers them again: the runtime and the storage under 3,100 lines, and `design.md` under 720. It is done when no
+    reading of the database runs at an interval for a reading that waits, and a test holds that a commit given as
+    failed ends the wait.
 45. **The query is weighed again.** (Fable 5.2 · high) It depends on nothing. The owner chose on 2026-12-22 to keep
     both dialects. The read model costs paging by ranges of an index, an index of three expressions on PostgreSQL, and
     the promise that both dialects find and order the same rows. The examples use `=`, `<>`, `<` and `<=`, an order
@@ -102,8 +77,10 @@ Step 4 took each piece out, and git keeps it at `pre-restart`. A piece comes bac
 once what it waits for holds. Several machines is parked too, though it was never built since the restart.
 
 - **Several machines, on Effect Cluster and PostgreSQL**, step 22. (Fable 5.2 · high) The owner parked it on
-  2026-12-20, to choose on it once step 27 is done. Nothing is decided. Step 27 builds the number of a launch for
-  the whole database, which is the fence below with one shard. The proposal of that day is below, and
+  2026-12-20, to choose on it once step 27 was done. Step 27 left this file on 2026-12-22, and the question is under
+  For the owner of [`open-questions.md`](open-questions.md). Nothing is decided. Step 27 built the number of a launch
+  for the whole database, in `effecttea_launch`, which is the fence below with one shard. A step reads it under an
+  advisory lock that every step shares and a launch takes alone. The proposal of 2026-12-20 is below, and
   [`cluster.md`](cluster.md) holds what was read of Cluster 4.2.1 for it. Before it begins, the step reads the first
   run of the job `release-postgres` of `ci.yml`, which only the owner starts. On 2026-12-20 no run is there, since
   the three runs started by hand, in November, are older than the job.
@@ -132,8 +109,9 @@ once what it waits for holds. Several machines is parked too, though it was neve
     runtimes pass the histories of `src/machine.test_histories.ts` with a runner killed and a shard moved during
     them, by a layer of the test's that moves a shard at a word, on two connections of the CI's server. The second
     is Cluster's layer, with a spike of each fact of `cluster.md` it rests on.
-  - **What a rolling deploy needs** is step 27. On 2026-12-20 Cluster has no fix for one, only a draft with no
-    review since 2026-11-13, [Effect-TS/effect#10430](https://github.com/Effect-TS/effect/pull/10430).
+  - **What a rolling deploy needs** was step 27: a newer launch refuses the older process. On 2026-12-20 Cluster has
+    no fix for one, only a draft with no review since 2026-11-13,
+    [Effect-TS/effect#10430](https://github.com/Effect-TS/effect/pull/10430).
   - Of the review's six rules the runtime of one machine keeps the first, the third for a request, and the fourth.
     It breaks the second where the storage does, and in no place of its own. Step 27 keeps the sixth.
 - **The consumers of the log**: topics by reader, partitions, cursors, `fetch`, `consume`, `prune`. They wait for a

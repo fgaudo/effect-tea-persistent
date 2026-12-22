@@ -1,5 +1,5 @@
 /**
- * Rules of `runtime.ts` that the histories of one process do not reach: two runtimes on one database, an entity
+ * Rules of `runtime.ts` that the histories of one process do not reach: an entity
  * that suspends between the waker's reading and its fire, what a caller or a launcher gives that the runtime
  * refuses, the readings and the sweep, which step nothing, and what each call of the handle stores and answers. Each
  * test runs on SQLite and on PostgreSQL.
@@ -61,28 +61,6 @@ const processOn = processKeeping('forever')
 
 const run = <A>(body: Effect.Effect<A, unknown, SqlClient.SqlClient>) =>
   onEach(dialects, (dialect) => Effect.runPromise(body.pipe(Effect.provide(clientOf(dialect)), quietly)))
-
-test('an operation whose process died runs again at the next step of a process that remembers its entity', () =>
-  run(Effect.gen(function*() {
-    // The first process creates the entity, so it remembers having activated it.
-    const remembering = yield* processOn
-    yield* remembering.handle.create('e', { requestId: 'creation' })
-    yield* quiet
-    // A second process starts the droppable run under `d`, and dies with it, so no process holds its fiber.
-    const other = yield* processOn
-    expect(yield* other.handle.send('e', { _tag: 'Start', key: 'd', nonce: 'n1' }, { requestId: 'r1' }))
-      .toEqual({ _tag: 'Accepted' })
-    yield* quiet
-    expect(other.runs.map((started) => started.key)).toContain('d')
-    yield* other.die
-    // The first process holds no fiber of the run, and runs it again in its next step of the entity.
-    yield* remembering.handle.send('e', { _tag: 'Start', key: 'b', nonce: 'n2' }, { requestId: 'r2' })
-    yield* quiet
-    expect(remembering.runs.filter((started) => started.key === 'd')).toEqual([
-      { _tag: 'D', key: 'd', gen: 1, shift: 0 },
-    ])
-    yield* remembering.die
-  })))
 
 // Bug 113 of docs/bugs.md. On a server the waker's reading of what is due waits on the network, and the test moves
 // the clock while it waits. A waker that slept from the time it read before that reading would sleep past the timer,
@@ -1430,30 +1408,6 @@ test('a droppable operation a step drops is interrupted', () =>
     yield* quiet
     expect(interrupted).toBe(1)
     yield* die
-  })))
-
-// The second runtime drops the run, and the first one, which runs it, holds a run that the state no longer holds.
-// Its next step of the entity stops the run once it has committed.
-test('a droppable operation another runtime dropped is interrupted at the next step of the process that runs it', () =>
-  run(Effect.gen(function*() {
-    let interrupted = 0
-    const runner: Runner = (run) =>
-      run.key === 'd' ? Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++)) : Effect.never
-    const one = yield* processWith(toy(first, runner))
-    const other = yield* processWith(toy(first, () => Effect.never))
-    yield* one.handle.create('e', { requestId: 'creation' })
-    yield* one.handle.send('e', { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start' })
-    yield* quiet
-    yield* other.handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop' })
-    yield* quiet
-    // Nothing tells the first process of the other's step.
-    expect(interrupted).toBe(0)
-    expect((yield* one.handle.read('e'))?.projection.want).not.toContain('d')
-    yield* one.handle.send('e', { _tag: 'Refuse', nonce: 'refuse' }, { requestId: 'refuse' })
-    yield* quiet
-    expect(interrupted).toBe(1)
-    yield* other.die
-    yield* one.die
   })))
 
 // The step that drops the run commits, and its commit is given as failed. The caller does not send again, so the

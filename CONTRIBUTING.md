@@ -86,10 +86,9 @@ flowchart TB
   check["check.ts: the check of a program against the stored entities,<br/>before its deploy, stepped by the machine, which writes nothing"]
   subgraph storage["the storage"]
     store["storage.ts: the storage of one program, made of its parts"]
-    tables["storage/tables.ts: the dialects, the transaction,<br/>and the migrations that make every table, each named with effecttea_"]
-    entities["storage/entities.ts: entities, entity_keys, mailbox, replies,<br/>answers and waiting, and the write of a step"]
+    tables["storage/tables.ts: the dialects, the transaction,<br/>the migrations that make every table, each named with effecttea_,<br/>and launch, the number of the newest launch"]
+    entities["storage/entities.ts: entities, entity_keys, mailbox, replies,<br/>answers and waiting, the write of a step, and the outbox,<br/>one row for each step that changes what callers read"]
     projections["storage/projections.ts: projections, their indexes, and the queries"]
-    outbox["storage/outbox.ts: the outbox, one row for each step<br/>that changes what callers read"]
     held["storage/held.ts: what the storage of one program holds,<br/>which its modules share"]
     rows["storage/rows.ts: the rows as the runtime writes them,<br/>and the codecs of their JSON"]
   end

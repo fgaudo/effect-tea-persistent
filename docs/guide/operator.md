@@ -99,9 +99,10 @@ a status its clients do not retry at once, since the entity waits for a person.
 ## How a script reaches the entities
 
 The operator's calls are calls of a handle, and a handle is what `deploy` gives. **An operator's script asks the
-server, and launches no runtime of its own.** A second runtime on the database starts the operations of the first one
-again, and gives `unknown` to an at-most-once operation that still runs in the server. So the server's boundary
-answers the operator too, on routes that only the operator's key opens, and the script is their client. The script of
+server, and launches no runtime of its own.** A database has one runtime, the newest launch's, so the launch of a
+script would stop the server: the server's next call would fail with `Unavailable`, and its operations would stop as
+in a crash. So the server's boundary answers the operator too, on routes that only the operator's key opens, and the
+script is their client. The script of
 [`examples/parcel`](../../examples/parcel/operator.ts) lists the parcels that are suspended so:
 
 ```ts
@@ -274,6 +275,12 @@ The runtime serves calls while it waits, and refuses a `deploy`. Once the scope 
 built over the runtime's. A process stopped by a signal drains too, since `runMain` of Effect interrupts the program
 and closes its scopes. Give `millis` less than the time the platform waits before it kills the process.
 
+**The new process launches once the old one has stopped.** A launch holds the database from then on, and a process
+launched beside the old one stops it as a crash does. The old process's next call that steps an entity fails with
+`Unavailable`, which its caller sends again and the new process serves. Its operations stop there, and the new process
+has given `unknown` to each that acts at most once. A platform that starts the new process first loses no request so,
+and leaves those operations not known.
+
 ## The calls that keep the database small
 
 The runtime sweeps each program at an interval, every five minutes by default: it runs `expire`. An operator runs
@@ -375,6 +382,7 @@ program, and the server starts again. The rows stored before a new index hold no
 8. **The runtime sweeps.** The sweep runs `expire` at an interval.
 9. **A server that may not make tables runs on what its owner made**, the tables and the indexes, with
    `createTables`, at each release.
-10. **A deploy stops the old process with a drain**, so that an at-most-once operation that ends within it is known.
-11. **An operator's script asks the server**, and launches no runtime of its own. Only `check` reads the database by
-    itself.
+10. **A deploy stops the old process with a drain**, and launches the new one after it, so that an at-most-once
+    operation that ends within the drain is known.
+11. **An operator's script asks the server**, and launches no runtime of its own, since a launch would stop the
+    server. Only `check` reads the database by itself.

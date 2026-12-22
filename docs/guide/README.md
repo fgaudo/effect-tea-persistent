@@ -640,11 +640,12 @@ step. The reply to each `send` is kept for that time from the step that answers.
 request, and is applied again. A protocol that sends no retry gives `{ millis: 0 }`, and no reply is stored.
 `keep: 'forever'` keeps the replies for ever. A program served over two protocols gives the longer time.
 
-**A call the database failed for now fails with `Unavailable`**, the one error in the types of a handle. The
-connection dropped, or the server restarts, and the same call may succeed later. The runtime does not try the call
-again, since only the boundary knows how long its caller waits. The call may have been applied, since the answer to its
-commit may be what was lost. So the boundary answers that its caller may retry, as `503` over HTTP, and the caller
-sends the same request id, within the `keep`. The ride's `rent` lets the error through to its handler, and
+**A call that failed for now fails with `Unavailable`**, the one error in the types of a handle. The connection
+dropped, or the server restarts, and the same call may succeed later. Or a newer process was launched on the
+database, as by a deploy, and serves the request sent again. The runtime does not try the call again, since only the
+boundary knows how long its caller waits. The call may have been applied, since the answer to its commit may be what
+was lost. So the boundary answers that its caller may retry, as `503` over HTTP, and the caller sends the same request
+id, within the `keep`. The ride's `rent` lets the error through to its handler, and
 [`examples/seat`](../../examples/seat/boundary.ts) maps it. Any other failure of the database is a defect.
 
 The ride's id is derived from the request id:
@@ -800,8 +801,8 @@ created an entity is answered `Created`, whatever flags it carries.
 
 The runtime reads time from Effect's `Clock`. A test of a timer days away provides `TestClock.layer()` of
 `effect/testing/TestClock` beside the database, and moves the time with `TestClock.adjust({ days: 21 })`. A
-runner's `Effect.retry` waits on the same clock, so a test moves the time for a runner's retries too. A reading that
-waits looks for other runtimes' steps every `look` of `launch`, a second by default, on the same clock. So a test
+runner's `Effect.retry` waits on the same clock, so a test moves the time for a runner's retries too. While a reading
+waits, the runtime looks at the database every `look` of `launch`, a second by default, on the same clock. So a test
 that moves the time by days while a reading waits launches with a `look` as long as the move, as
 `launch({ look: { millis: 86_400_000 } })`, or the clock steps through a look for each second.
 

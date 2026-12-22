@@ -12,7 +12,7 @@ import type { Storage } from '../storage.ts'
 import type { Held } from './held.ts'
 import { rowOf } from './projections.ts'
 import { batch, type Guard, keyOfRow, keyRow, reasonOf, Rows, unguarded } from './rows.ts'
-import { transaction } from './tables.ts'
+import { launchLock, transaction } from './tables.ts'
 
 /**
  * A suspended entity, as an operator sees it: what it died on, the cause as it was rendered when the entity
@@ -150,13 +150,18 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
       }
     })
 
-  // An advisory lock holds an entity that has no row yet, so that two creations wait for each other. Its two keys
-  // of four bytes are held apart from the one key of eight bytes that holds a database. The transaction is at
-  // `READ COMMITTED`, so each statement after the lock reads what the transaction that held it committed.
+  // An advisory lock holds an entity that has no row yet, so that two creations wait for each other. The step shares
+  // the lock of the database after it, and then reads the number: a launch that raised it meanwhile has committed.
+  // The transaction is at `READ COMMITTED`, so each statement after the locks reads what their holders committed.
   const lock = (id: string) =>
-    dialect === 'pg'
-      ? Effect.orDie(Effect.asVoid(sql`SELECT pg_advisory_xact_lock(hashtext(${name}), hashtext(${id}))`))
-      : Effect.void
+    Effect.gen(function*() {
+      if (dialect === 'pg') {
+        const shared = sql.literal(`pg_advisory_xact_lock_shared(${launchLock})`)
+        yield* sql`SELECT pg_advisory_xact_lock(hashtext(${name}), hashtext(${id})), ${shared}`
+      }
+      const [launch] = yield* rows('effecttea_launch', Rows.launch)(sql`SELECT newest FROM effecttea_launch`)
+      return launch.newest
+    }).pipe(Effect.orDie)
 
   const load = (id: string) => entity(id).pipe(Effect.map((found) => found?.stored ?? null), Effect.orDie)
 

@@ -227,6 +227,8 @@ export type Act =
    */
   | Readonly<{ _tag: 'Lost'; key: Key }>
   | Readonly<{ _tag: 'Restart'; deploy: Deploy }>
+  /** A newer launch beside the process that runs, which is refused at its next step and stops. */
+  | Readonly<{ _tag: 'Launch'; deploy: Deploy }>
   | Readonly<{ _tag: 'Resume'; deploy: Deploy }>
 
 const key = fc.constantFrom(...keys)
@@ -257,6 +259,7 @@ export const act: fc.Arbitrary<Act> = fc.oneof(
   { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Advance' as const), millis: fc.integer({ min: 0, max: 25 }) }) },
   { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Lost' as const), key }) },
   { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Restart' as const), deploy }) },
+  { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Launch' as const), deploy }) },
   { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Resume' as const), deploy }) },
 )
 
@@ -327,6 +330,11 @@ export interface Target {
   readonly advance: (millis: number) => Effect.Effect<void>
   /** The process dies, and the entity is activated again, by `version` when one is given. */
   readonly restart: (version: Version | null) => Effect.Effect<void, unknown>
+  /**
+   * A new process is launched while the one before it still runs, and activates the entity as `restart` does. The
+   * older process is refused at its next step, and stops with whatever it runs. A target of one process restarts it.
+   */
+  readonly launch: (version: Version | null) => Effect.Effect<void, unknown>
   /** An operator resumes the entity, after a deploy of `version` when one is given. */
   readonly resume: (version: Version | null) => Effect.Effect<void, unknown>
   /** The projection, which is the state whole. */
@@ -414,6 +422,9 @@ export const play = (acts: ReadonlyArray<Act>, target: Target): Effect.Effect<Pl
         }
         case 'Restart':
           yield* target.restart(deployed(act.deploy))
+          break
+        case 'Launch':
+          yield* target.launch(deployed(act.deploy))
           break
         case 'Resume':
           yield* target.resume(deployed(act.deploy))

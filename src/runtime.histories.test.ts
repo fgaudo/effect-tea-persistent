@@ -1,8 +1,9 @@
 /**
  * The histories of `machine.test_histories.ts`, played on the runtime of `runtime.ts` over SQLite and over
  * PostgreSQL. Each history has a database of its own, the test's clock, and a process that a restart kills and
- * launches again on the same database. PostgreSQL is PGlite, or a pool of the server `POSTGRES_URL` names, and plays
- * fewer histories, since each makes a database.
+ * launches again on the same database. A launch of a history leaves the process running beside the new one, until
+ * its next step is refused. PostgreSQL is PGlite, or a pool of the server `POSTGRES_URL` names, and plays fewer
+ * histories, since each makes a database.
  *
  * The toy's runner waits for the answer the history gives its run. An answer is kept by run, so a run started
  * again after a crash, or answered late, is given it at once.
@@ -33,7 +34,7 @@ import {
 } from './machine.test_histories.ts'
 import { InvariantDefect } from './program.ts'
 import { type Dialect, storage } from './storage.ts'
-import { type Handle, launchProbed, type Point } from './runtime.ts'
+import { type Handle, launchProbed, type Point, Replaced, Unavailable } from './runtime.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
 
 const id = 'history'
@@ -54,14 +55,15 @@ const onRuntime = Effect.gen(function*() {
   // A process restarts only once it is quiet, so every run a committed step stored has called its runner by then.
   // So the runs whose runner was called are the runs started, as the checks count them.
   const started: Array<Operation> = []
-  const waiting = new Map<string, Operation>()
+  // The runs under way, each as its process holds it: an older process runs one beside a newer launch's.
+  const waiting = new Set<Readonly<{ run: Operation }>>()
   const runner: Runner = (run) =>
     Effect.suspend(() => {
       started.push(run)
-      const text = JSON.stringify(run)
-      waiting.set(text, run)
+      const held = { run }
+      waiting.add(held)
       return Deferred.await(answerOf(run)).pipe(
-        Effect.ensuring(Effect.sync(() => waiting.delete(text))),
+        Effect.ensuring(Effect.sync(() => waiting.delete(held))),
         Effect.flatMap((answer) =>
           answer === 'Die' ? Effect.die('the run died') : Effect.succeed({ _tag: 'Done', run, then: answer } as const)
         ),
@@ -100,16 +102,27 @@ const onRuntime = Effect.gen(function*() {
    * entity is activated by the new version, as the machine activates it at the deploy. Without the retry, an entity
    * that holds no operation would meet the new version at its next transaction, as `docs/design.md` says under
    * What a deploy may change, and a history would read the work of the version before meanwhile.
+   *
+   * With `beside`, the process does not die first. The new one is launched while it runs, and its next step, a
+   * caller's, is refused, which stops it with whatever it runs.
    */
-  const restart = (deployed: Version | null) =>
+  const relaunch = (deployed: Version | null, beside: boolean) =>
     Effect.gen(function*() {
-      yield* Scope.close(scope, Exit.void)
+      const older = { scope, handle: launched() }
+      if (!beside) yield* Scope.close(older.scope, Exit.void)
       scope = yield* Scope.make()
       yield* start(deployed ?? version)
+      if (beside) {
+        const refused = yield* Effect.flip(older.handle.send(id, { _tag: 'Refuse', nonce: 'older' }, { requestId: 'older' }))
+        if (!(refused instanceof Unavailable && refused.cause instanceof Replaced)) return yield* Effect.die(refused)
+        yield* quiet
+        yield* Scope.close(older.scope, Exit.void)
+      }
       if (deployed === null) return
       yield* launched().create(id, { requestId: 'creation' })
       yield* quiet
     })
+  const restart = (deployed: Version | null) => relaunch(deployed, false)
   const deployed = (next: Version | null) => next === null ? Effect.void : restart(next)
 
   yield* start(first)
@@ -144,12 +157,13 @@ const onRuntime = Effect.gen(function*() {
         losing.now = false
         yield* quiet
       }),
-    running: Effect.sync(() => [...waiting.values()]),
+    running: Effect.sync(() => [...waiting].map(({ run }) => run)),
     started: Effect.sync(() => [...started]),
     complete: (run, then) => answered(run, then),
     die: (run) => answered(run, 'Die'),
     advance: (millis) => Effect.andThen(TestClock.adjust(millis), quiet),
     restart,
+    launch: (next) => relaunch(next, true),
     resume: (next) =>
       Effect.gen(function*() {
         yield* deployed(next)

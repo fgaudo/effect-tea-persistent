@@ -98,6 +98,8 @@ const played = (acts: Parameters<typeof play>[0]) =>
             }),
           advance: (millis) => unless(world.advance(millis), undefined),
           restart: (version) => version === null ? unless(world.restart, undefined) : deployed(version),
+          // A world drives one process, and kills it before it drives the next.
+          launch: (version) => version === null ? unless(world.restart, undefined) : deployed(version),
           resume: (version) => Effect.andThen(deployed(version), Effect.asVoid(entity.resume)),
           read: entity.projection as Effect.Effect<T['projection']>,
           suspended: Effect.map(entity.suspension, (suspension) => suspension !== null),

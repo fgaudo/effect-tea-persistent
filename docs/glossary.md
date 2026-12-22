@@ -20,7 +20,7 @@ so.
 - **Crash.** The process dies at a point of the crash table. A transaction that fails rolls back, and stores
   nothing of its event.
 - **Crossing.** A test that runs an actor's act at each yield of a step in turn: a second call, the end of an
-  operation, a fire, a look, a sweep, a deploy, the closing of the scope, a step of another runtime, or the
+  operation, a fire, a look, a sweep, a deploy, the closing of the scope, a newer launch, or the
   interruption of the step's own caller. The table Who may act, and when, of
   [`design.md`](design.md#who-may-act-and-when) names the actors and the moments.
 - **Defect.** What the program does that it should not: a function or a schema of its that throws, or a rule of the
@@ -59,11 +59,16 @@ so.
   *parameter* of a key declared with a schema for it. Two parameters are one when they encode alike. The names are
   finite, and one the program does not declare is a defect. A key is stored as its name and its parameter's JSON,
   which no migration reads.
+- **Launch, newest launch.** `launch(options)` starts a runtime on a database, and holds the database from then on:
+  it raises a number the database keeps, which every step reads under its entity's lock. The process of an older
+  launch is *replaced*: it is refused at its next step, its call fails with `Unavailable`, and it stops as a closing
+  with no drain stops it. For an entity a newer launch is a crash of the older process.
 - **Lock.** What a step's transaction takes of its entity first: an advisory lock of the transaction on PostgreSQL,
   and the one writer on SQLite. The process holds no lock of an entity of its own.
 - **Look.** What a runtime does while a reading waits, at the interval `launch`'s `look` gives: it reads the steps
-  of the entities waited for, and ends the wait of each reading whose entity another runtime stepped. A step of the
-  same runtime ends a wait as it commits, with no look.
+  of the entities waited for, and ends the wait of each reading whose entity is past the step it waits past. A step
+  of the runtime ends a wait as it commits, with no look. A step whose commit was given as failed ends it at a look,
+  and so does a step of a newer launch, in a process that has not learned of it.
 - **Machine.** The runtime's semantics as a pure state machine, in [`src/machine.ts`](../src/machine.ts): from an event
   to the next machine and the rows it writes. `rehearse` runs it, and the runtime interprets it.
 - **Mailbox.** The entity's stored queue of internal messages, in order. A message is received and handled in the
@@ -149,9 +154,10 @@ so.
 - **Types, `TypesOf`.** Of a program: the type of its state, flags, messages, operations, keys and their
   parameters, reasons, sender, projection, indexes and services, which `Program`, `Handle` and `Rehearsal` take.
   `TypesOf<typeof p>` gives them, of a program or of a reference to it.
-- **Unavailable.** The error of a call of a handle that the database failed for a reason that passes, as a connection
-  that dropped, a server that restarts or a deadlock. The same call may succeed later. It may have been applied, so a
-  `create` or a `send` is called again under the same request id. Any other failure of the database is a defect.
+- **Unavailable.** The error of a call of a handle that failed for a reason that passes: the database failed it, as
+  by a connection that dropped, a server that restarts or a deadlock, or a newer launch holds the database. The same
+  call may succeed later, at the newer process in the second case. It may have been applied, so a `create` or a `send`
+  is called again under the same request id. Any other failure of the database is a defect.
 - **Version.** Of a program: how many migrations it carries, plus one. Every row carries the version that wrote it,
   and is read by migrating its JSON to the program's.
 - **Waker.** The fiber of a deployment that reads the entities with a timer due, fires each timer in a transaction

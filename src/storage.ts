@@ -31,15 +31,15 @@ export {
   type Reading,
   type Reindexed,
 } from './storage/projections.ts'
-export { type Dialect, dialectOf, migrate, passes, tablesMade, transaction } from './storage/tables.ts'
+export { type Dialect, dialectOf, migrate, passes, raise, tablesMade, transaction } from './storage/tables.ts'
 
 export interface Storage<T extends Types> {
   /**
-   * Takes the lock of the entity `id` until the transaction it runs in ends, whether the entity is stored or not.
-   * A step of the transactional runtime runs it first. On SQLite the transaction's `BEGIN IMMEDIATE` already holds
-   * the one writer, and it does nothing.
+   * Takes the lock of the entity `id` until the transaction it runs in ends, whether the entity is stored or not,
+   * and gives the number of the newest launch, read under it. A step of the runtime runs it first. On SQLite the
+   * transaction's `BEGIN IMMEDIATE` already holds the one writer, and it only reads the number.
    */
-  readonly lock: (id: string) => Effect.Effect<void>
+  readonly lock: (id: string) => Effect.Effect<number>
   /** What is stored for the entity `id`, its replies left out, or null when there is none. */
   readonly load: (id: string) => Effect.Effect<Machine.Stored<T> | null>
   /**

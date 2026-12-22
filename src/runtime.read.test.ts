@@ -140,13 +140,14 @@ test('a reading after no step waits for the creation of its entity', () =>
     expect(yield* Fiber.join(waiting)).toEqual({ step: 1, projection: 'a' })
   })))
 
+// The older process steps nothing after the newer launch, so it is not refused, and its look reads the newer one's step.
 // Who may act: the look, in a wait.
-// Who may act: another runtime, in a wait.
-test('a step of another runtime ends the wait at the next look, and not before', () =>
+// Who may act: a newer launch, in a wait.
+test('a step of a newer launch ends the wait of the older process at its next look, and not before', () =>
   run(Effect.gen(function*() {
     const notes = yield* (yield* launch({ look: { millis: 500 } })).deploy(first, { keep: 'forever' })
-    const others = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     yield* notes.create('n', { requestId: 'c' })
+    const others = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))
     yield* quiet
     yield* others.send('n', set('b'), { requestId: 'r' })
@@ -239,8 +240,8 @@ test('a look that fails in the database ends no wait, and the next look ends it'
     const notes = yield* (yield* launch({ look: { millis: 500 } })).deploy(first, { keep: 'forever' }).pipe(
       Effect.provideService(Statement.CurrentTransformer, once),
     )
-    const others = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     yield* notes.create('n', { requestId: 'c' })
+    const others = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))
     yield* quiet
     yield* others.send('n', set('b'), { requestId: 'r' })

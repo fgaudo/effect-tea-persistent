@@ -182,6 +182,8 @@ export const Rows = {
   earliest: decoder(Schema.Struct({ at: Schema.NullOr(Integer) })),
   /** An aggregate over no rows is null. */
   last: decoder(Schema.Struct({ seq: Schema.NullOr(Count) })),
+  /** The one row of `effecttea_launch`. */
+  launch: Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ newest: Count })])),
 } as const
 
 /**

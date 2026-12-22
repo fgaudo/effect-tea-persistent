@@ -1,7 +1,8 @@
 /**
  * What `launch` takes: the defaults of its `retry`, `look` and `sweep`, the warnings its fibers log, what the closing
- * of its scope stops and what its `drain` waits for, the bound of the entities a process remembers activating, and the dialects it speaks. Each
- * test runs under the test's clock, so that only a move of the clock lets the runtime's fibers wake.
+ * of its scope stops and what its `drain` waits for, the bound of the entities a process remembers activating, and
+ * the dialects it speaks. And what it holds: the database, which a newer launch takes from it. Each test runs under
+ * the test's clock, so that only a move of the clock lets the runtime's fibers wake.
  */
 import { expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
@@ -17,7 +18,16 @@ import { SqlClient, SqlError, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { first as firstToy, type Runner, type T, toy } from './machine.test_histories.ts'
 import { InvariantDefect, program, reject, timer } from './program.ts'
-import { type Handle, type Keep, launch, launchProbed, type Options, type Point } from './runtime.ts'
+import {
+  type Handle,
+  type Keep,
+  launch,
+  launchProbed,
+  type Options,
+  type Point,
+  Replaced,
+  Unavailable,
+} from './runtime.ts'
 import { first } from './runtime.test_note.ts'
 import { clientOf, dialects, quiet, quietBeside, quietly } from './runtime.test_shared.ts'
 import { client, onEach } from './storage.test_databases.ts'
@@ -26,11 +36,15 @@ import { client, onEach } from './storage.test_databases.ts'
 /** The warnings logged while a test runs, each its message and the cause it was logged with. */
 const warnings: Array<Readonly<{ message: string; cause: string }>> = []
 
-/** A logger that keeps the warnings, so that a test reads what the runtime's fibers logged. */
+/** The errors logged while a test runs, each its message. */
+const errors: Array<string> = []
+
+/** A logger that keeps the warnings and the errors, so that a test reads what the runtime's fibers logged. */
 const kept = Logger.make(({ logLevel, message, cause }) => {
-  if (logLevel !== 'Warn') return
   const parts = Array.isArray(message) ? message : [message]
   const texts = parts.filter((part): part is string => typeof part === 'string')
+  if (logLevel === 'Error') errors.push(texts.join(' '))
+  if (logLevel !== 'Warn') return
   const causes = parts.filter(Cause.isCause)
   warnings.push({ message: texts.join(' '), cause: [cause, ...causes].map((held) => Cause.pretty(held)).join('\n') })
 })
@@ -40,6 +54,7 @@ const run = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>)
     Effect.runPromise(
       Effect.scoped(Effect.orDie(Effect.suspend(() => {
         warnings.length = 0
+        errors.length = 0
         return body
       }))).pipe(Effect.provide([clientOf(dialect), TestClock.layer(), Logger.layer([kept])]), quietly),
     ))
@@ -110,11 +125,12 @@ test('a caller’s call whose transaction fails in the database is not tried aga
     expect(warnings).toEqual([])
   })))
 
-test('a step of another runtime ends a wait at the look 1 000 milliseconds after, by default, and not before', () =>
+// The older process steps nothing after the newer launch, so nothing but its look tells it of the newer one's step.
+test('a step of a newer launch ends a wait at the look 1 000 milliseconds after, by default, and not before', () =>
   run(Effect.gen(function*() {
     const notes = yield* (yield* launch()).deploy(first, { keep: 'forever' })
-    const others = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     yield* notes.create('n', { requestId: 'c' })
+    const others = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))
     yield* quiet
     yield* others.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'r' })
@@ -372,7 +388,7 @@ test('a drain waits where an interrupted fiber closes the scope', () =>
 
 // The look runs with the operations, since a reading is a call, and the sweep stops with the timers.
 // Who may act: the look, in the drain.
-test('during a drain the look ends the wait of a reading at a step of another runtime, and the sweep deletes nothing', () =>
+test('during a drain the look ends the wait of a reading at a step of a newer launch, and the sweep deletes nothing', () =>
   run(Effect.gen(function*() {
     const answer = yield* Deferred.make<void>()
     const options = { look: { millis: 100 }, sweep: { millis: 100 } }
@@ -391,10 +407,11 @@ test('during a drain the look ends the wait of a reading at a step of another ru
     expect(closed.now).toBe(true)
   })))
 
-// One version of a program runs on a database at a time, which is left to the launcher. A second runtime holds no
-// run of the first, so its step reads the run under `b` as one a crash interrupted.
-// Who may act: another runtime, in the drain.
-test('a step of another runtime during a drain gives unknown to the run the drain waits for, whose end is then dropped', () =>
+// A launcher that wants no `unknown` launches once the planned stop has ended. A launch during the drain holds no
+// run of the older process, so its deploy reads the run under `b` as one a crash interrupted. The older process
+// learns of the launch as its run ends, at the step of the end, which is refused and ends the drain.
+// Who may act: a newer launch, in the drain.
+test('a newer launch during a drain gives unknown to the run the drain waits for, whose end is then refused', () =>
   run(Effect.gen(function*() {
     const answer = yield* Deferred.make<void>()
     const { handle, closed, close } = yield* draining(answeredBy(answer))
@@ -402,10 +419,136 @@ test('a step of another runtime during a drain gives unknown to the run the drai
     yield* quiet
     yield* (yield* launch()).deploy(toy(firstToy, () => Effect.never), { keep: 'forever' })
     yield* quiet
-    expect([closed.now, yield* seenBy(handle, 'e')]).toEqual([false, ['Unknown']])
+    expect([closed.now, yield* seenBy(handle, 'e'), errors]).toEqual([false, ['Unknown'], []])
     yield* Deferred.succeed(answer, undefined)
     yield* quiet
-    expect([closed.now, yield* seenBy(handle, 'e')]).toEqual([true, ['Unknown']])
+    expect([closed.now, yield* seenBy(handle, 'e'), errors]).toEqual([true, ['Unknown'], [new Replaced().message]])
+  })))
+
+/** What `call` failed with, where a newer launch holds the database, or what it gave instead. */
+const replacedIn = (call: Effect.Effect<unknown, unknown>) =>
+  Effect.map(Effect.exit(call), (exit) => {
+    if (Exit.isSuccess(exit)) return exit.value
+    const failed = Cause.squash(exit.cause)
+    return failed instanceof Unavailable && failed.cause instanceof Replaced ? 'Unavailable' : failed
+  })
+
+/**
+ * An older process and a newer launch on one database. The older one runs the toy, whose creation of `e` starts the
+ * at-most-once run under `b`, and has armed the timer under `t`. Its runs wait until they are interrupted, which
+ * `interrupted.count` counts. The newer launch deploys the toy with runs that wait for ever. Each statement of the
+ * older process and of its fibers passes through `transformer`.
+ */
+const replacing = (options: Options = {}, transformer: Statement.Transformer = (statement) => Effect.succeed(statement)) =>
+  Effect.gen(function*() {
+    const interrupted = { count: 0 }
+    const runner: Runner = () => Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted.count++))
+    const older = yield* launch(options)
+    const before = yield* older.deploy(toy(firstToy, runner), { keep: { millis: 10 } }).pipe(
+      Effect.provideService(Statement.CurrentTransformer, transformer),
+    )
+    yield* before.create('e', { requestId: 'creation' })
+    yield* before.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't' })
+    yield* quiet
+    const after = yield* (yield* launch({ sweep: 'none' })).deploy(toy(firstToy, () => Effect.never), { keep: 'forever' })
+    yield* quiet
+    return { older, before, after, interrupted }
+  })
+
+// The newer launch's deploy takes the run under `b` as a crash left it. Nothing tells the older process, which
+// steps nothing, so its run runs on and its reading waits until its next step.
+// Who may act: a newer launch, in a wait.
+test('a newer launch holds the database: the older process is refused at its next step and stops, and the newer is served', () =>
+  run(Effect.gen(function*() {
+    const { older, before, after, interrupted } = yield* replacing()
+    const waiting = yield* Effect.forkChild(replacedIn(before.readAfter('e', 1_000)))
+    yield* quiet
+    expect([yield* seenBy(after, 'e'), interrupted.count, waiting.pollUnsafe(), errors]).toEqual([['Unknown'], 0, undefined, []])
+    const start = { _tag: 'Start', key: 'd', nonce: 'd' } as const
+    expect(yield* replacedIn(before.send('e', start, { requestId: 'd' }))).toBe('Unavailable')
+    // The refusal stopped the process: its run is interrupted, and its reading fails as its step did.
+    yield* quiet
+    expect([interrupted.count, yield* Fiber.join(waiting), errors]).toEqual([1, 'Unavailable', [new Replaced().message]])
+    // Every later call that steps or waits fails alike, a deploy dies, and a reading that does not wait is served.
+    const calls: ReadonlyArray<Effect.Effect<unknown, unknown>> = [
+      before.create('f', { requestId: 'creation' }),
+      before.send('e', start, { requestId: 'd' }),
+      before.resume('e'),
+      before.readAfter('e', 0),
+    ]
+    for (const call of calls) expect(yield* replacedIn(call)).toBe('Unavailable')
+    const deploy = older.deploy({ ...toy(firstToy, () => Effect.never), name: 'Second' }, { keep: 'forever' })
+    expect(yield* replacedIn(deploy)).toBeInstanceOf(Replaced)
+    expect((yield* before.read('e'))?.projection.applied).toEqual(['t'])
+    // Nothing of the calls refused is stored, and the newer process applies the request sent again to it.
+    expect(yield* after.read('f')).toBeNull()
+    expect(yield* after.send('e', start, { requestId: 'd' })).toEqual({ _tag: 'Accepted' })
+    expect((yield* after.read('e'))?.projection.applied).toEqual(['t', 'd'])
+    expect(errors).toEqual([new Replaced().message])
+  })))
+
+// The older process's next step is its waker's, at the time of the timer under `t`. The waker of each process reads
+// the timer as due, and the newer one alone fires it.
+test('a timer that comes due after a newer launch fires once, in the newer process, and the fire of the older stops it', () =>
+  run(Effect.gen(function*() {
+    let statements = 0
+    const counting: Statement.Transformer = (statement) => Effect.sync(() => (statements++, statement))
+    const options = { sweep: { millis: 100 }, look: { millis: 100 } }
+    const { before, after, interrupted } = yield* replacing(options, counting)
+    const waiting = yield* Effect.forkChild(replacedIn(before.readAfter('e', 1_000)))
+    yield* TestClock.adjust(10)
+    yield* quiet
+    expect(yield* seenBy(after, 'e')).toEqual(['Unknown', 'Rang'])
+    expect([interrupted.count, yield* Fiber.join(waiting), errors]).toEqual([1, 'Unavailable', [new Replaced().message]])
+    // The newer process drops the timer, which would fire again. The waker, the sweep and the look of the older
+    // process have stopped: it runs no statement at any time.
+    yield* after.send('e', { _tag: 'Stop', key: 't', nonce: 'stop' }, { requestId: 'stop' })
+    expect(statements).toBeGreaterThan(0)
+    statements = 0
+    yield* TestClock.adjust('1 hour')
+    yield* quiet
+    expect(statements).toBe(0)
+  })))
+
+// The older process's next step is the end of its droppable run, which the newer launch runs again.
+test('the end of a run of the older process after a newer launch is refused, and stops the process', () =>
+  run(Effect.gen(function*() {
+    const answer = yield* Deferred.make<void>()
+    const older = yield* launch()
+    const before = yield* older.deploy(toy(firstToy, (operation) =>
+      operation.key === 'd'
+        ? Effect.as(Deferred.await(answer), { _tag: 'Done', run: operation, then: 'End' } as const)
+        : Effect.never), { keep: 'forever' })
+    yield* before.create('e', { requestId: 'creation' })
+    yield* before.send('e', { _tag: 'Start', key: 'd', nonce: 'd' }, { requestId: 'd' })
+    yield* quiet
+    const runs: Array<string> = []
+    const after = yield* (yield* launch()).deploy(
+      toy(firstToy, (operation) => Effect.andThen(Effect.sync(() => runs.push(operation.key)), Effect.never)),
+      { keep: 'forever' },
+    )
+    yield* quiet
+    expect([runs, errors]).toEqual([['d'], []])
+    yield* Deferred.succeed(answer, undefined)
+    yield* quiet
+    expect([yield* seenBy(after, 'e'), errors]).toEqual([['Unknown'], [new Replaced().message]])
+    expect((yield* after.read('e'))?.projection.want).toEqual(['d'])
+  })))
+
+// A process that launched and has not deployed yet deploys after a newer launch: its restart of the entity is its
+// first step, and the deploy dies of the refusal.
+test('a deploy of an older process that must restart an entity dies, since a newer launch holds the database', () =>
+  run(Effect.gen(function*() {
+    const creator = yield* Scope.make()
+    const created = yield* Effect.provideService(launch(), Scope.Scope, creator)
+    yield* (yield* created.deploy(toy(firstToy, () => Effect.never), { keep: 'forever' })).create('e', { requestId: 'creation' })
+    yield* Scope.close(creator, Exit.void)
+    const older = yield* launch()
+    const newer = yield* launch()
+    expect(yield* replacedIn(older.deploy(toy(firstToy, () => Effect.never), { keep: 'forever' }))).toBeInstanceOf(Replaced)
+    const after = yield* newer.deploy(toy(firstToy, () => Effect.never), { keep: 'forever' })
+    yield* quiet
+    expect([yield* seenBy(after, 'e'), errors]).toEqual([['Unknown'], [new Replaced().message]])
   })))
 
 /** The reason of the defect that `effect` dies of, or what it gave instead. */
@@ -444,7 +587,7 @@ test('a deploy once the scope has closed is the launcher’s defect', () =>
 // An operation that a closed runtime stored would run nowhere, and the next process would give `unknown` to an
 // at-most-once one that never ran. The next process finds nothing of the calls refused, and is served.
 // Who may act: a caller, once closed.
-// Who may act: another runtime, once closed.
+// Who may act: a newer launch, once closed.
 test('once the scope has closed a call that steps is its caller’s defect and runs no statement, and a read is served', () =>
   run(Effect.gen(function*() {
     let statements = 0

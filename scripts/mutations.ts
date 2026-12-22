@@ -672,7 +672,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a transaction takes no lock',
     file: runtime,
-    from: '      yield* d.storage.lock(id)\n',
+    from: '      if ((yield* d.storage.lock(id)) > p.launch) return yield* replaced(p)\n',
     to: '',
     killedBy: [
       ['src/runtime.test.ts', 'a step is at the time its transaction holds the lock of its entity, after the wait for it'],
@@ -681,10 +681,87 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the time is read before the lock',
     file: runtime,
-    from: '      yield* d.storage.lock(id)\n      const now = yield* DateTime.now\n',
-    to: '      const now = yield* DateTime.now\n      yield* d.storage.lock(id)\n',
+    from: '      if ((yield* d.storage.lock(id)) > p.launch) return yield* replaced(p)\n      const now = yield* DateTime.now\n',
+    to: '      const now = yield* DateTime.now\n      if ((yield* d.storage.lock(id)) > p.launch) return yield* replaced(p)\n',
     killedBy: [
       ['src/runtime.test.ts', 'a step is at the time its transaction holds the lock of its entity, after the wait for it'],
+    ],
+  },
+  // The launch that holds the database.
+  {
+    name: 'a launch raises no number',
+    file: runtime,
+    from: 'const launch = yield* raise\n',
+    to: 'const launch = 0\n',
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'a newer launch holds the database: the older process is refused at its next step and stops, and the newer is served'],
+      ['src/runtime.processes.test.ts', 'a launch of a second process on one file holds the database: the first is refused, and the second is served'],
+    ],
+  },
+  {
+    name: 'a step reads no number of a newer launch',
+    file: runtime,
+    from: '      if ((yield* d.storage.lock(id)) > p.launch) return yield* replaced(p)\n',
+    to: '      yield* d.storage.lock(id)\n',
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'a newer launch holds the database: the older process is refused at its next step and stops, and the newer is served'],
+      ['src/runtime.launch.test.ts', 'a timer that comes due after a newer launch fires once, in the newer process, and the fire of the older stops it'],
+      ['src/runtime.interruption.test.ts', 'a newer launch at each yield of a step: alone'],
+    ],
+  },
+  {
+    name: 'a process replaced interrupts no fiber',
+    file: runtime,
+    from: '(p.stop(), Effect.die(new Replaced()))',
+    to: 'Effect.die(new Replaced())',
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'a newer launch holds the database: the older process is refused at its next step and stops, and the newer is served'],
+      ['src/runtime.launch.test.ts', 'a timer that comes due after a newer launch fires once, in the newer process, and the fire of the older stops it'],
+    ],
+  },
+  {
+    name: 'a process replaced ends no reading that waits',
+    file: runtime,
+    from: "    halt(p, 'Replaced', Effect.die(new Replaced()))\n",
+    to: "    p.phase = 'Replaced'\n",
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'a newer launch holds the database: the older process is refused at its next step and stops, and the newer is served'],
+    ],
+  },
+  {
+    name: 'a reading begun in a process replaced waits',
+    file: runtime,
+    from: "      if (p.phase === 'Closed') return Effect.interrupt\n      if (p.phase === 'Replaced') return Effect.die(new Replaced())\n",
+    to: "      if (p.phase === 'Closed') return Effect.interrupt\n",
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'a newer launch holds the database: the older process is refused at its next step and stops, and the newer is served'],
+    ],
+  },
+  {
+    name: 'a process replaced keeps its runs',
+    file: runtime,
+    from: '    p.operations.clear()\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'a newer launch during a drain gives unknown to the run the drain waits for, whose end is then refused'],
+    ],
+  },
+  {
+    name: 'a deploy in a process replaced is refused as in one that closes',
+    file: runtime,
+    from: "      if (p.phase === 'Replaced') return Effect.die(new Replaced())\n      if (p.phase !== 'Running')",
+    to: "      if (p.phase !== 'Running')",
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'a newer launch holds the database: the older process is refused at its next step and stops, and the newer is served'],
+    ],
+  },
+  {
+    name: 'the refusal of a process replaced is a defect of the call',
+    file: runtime,
+    from: 'const again = passes(thrown) || thrown instanceof Replaced',
+    to: 'const again = passes(thrown)',
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'a newer launch holds the database: the older process is refused at its next step and stops, and the newer is served'],
     ],
   },
   {
@@ -712,7 +789,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: 'const held = runs',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a resumption between the answer Suspended and the wait of the hold ends the wait'],
-      ['src/runtime.talk.test.ts', 'a hold whose inventory another process resumes sends again at the retry, and is answered'],
+      ['src/runtime.talk.test.ts', 'a hold whose inventory a commit given as failed resumed sends again at the retry, and is answered'],
     ],
   },
   {
@@ -816,10 +893,8 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: "if (run.delivery === 'Droppable' && false) dropped.push(run)",
     killedBy: [
       ['src/runtime.test.ts', 'a droppable operation a step drops is interrupted'],
-      ['src/runtime.test.ts', 'a droppable operation another runtime dropped is interrupted at the next step of the process that runs it'],
       ['src/runtime.test.ts', 'a droppable operation dropped by a step whose commit was given as failed stops with no other step'],
       ['src/runtime.histories.test.ts', 'a history on the runtime over SQLite keeps the promises of the design'],
-      ['src/runtime.interruption.test.ts', 'another runtime at each yield of a step: a message'],
     ],
   },
   {
@@ -921,12 +996,12 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'a step of another runtime ends no wait',
+    name: 'a look that finds a step past the one waited past ends no wait',
     file: runtime,
     from: '      for (const { id, step } of found) wake(d, id, step)\n',
     to: '',
     killedBy: [
-      ['src/runtime.read.test.ts', 'a step of another runtime ends the wait at the next look, and not before'],
+      ['src/runtime.read.test.ts', 'a step of a newer launch ends the wait of the older process at its next look, and not before'],
       ['src/runtime.read.test.ts', 'a look that fails in the database ends no wait, and the next look ends it'],
     ],
   },
@@ -951,7 +1026,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the closing of the scope interrupts no reading',
     file: runtime,
-    from: '      for (const waiter of waiters) Deferred.doneUnsafe(waiter.woken, Effect.interrupt)\n',
+    from: '      for (const waiter of waiters) Deferred.doneUnsafe(waiter.woken, end)\n',
     to: '',
     killedBy: [
       ['src/runtime.launch.test.ts', 'the closing of the scope stops the waker, the sweep, the look and the operations'],
@@ -1070,7 +1145,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a failure of the database that passes is a defect of the call',
     file: runtime,
-    from: 'return passes(thrown) ? Effect.fail(new Unavailable({ cause: thrown })) : Effect.failCause(cause)',
+    from: 'return again ? Effect.fail(new Unavailable({ cause: thrown })) : Effect.failCause(cause)',
     to: 'return Effect.failCause(cause)',
     killedBy: [
       ['src/runtime.unavailable.test.ts', 'each call of a handle fails with Unavailable where the failure passes, and dies of any other'],
@@ -1080,8 +1155,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'every failure of the database passes',
     file: runtime,
-    from: 'return passes(thrown) ? ',
-    to: 'return SqlError.isSqlError(thrown) ? ',
+    from: 'const again = passes(thrown) || ',
+    to: 'const again = SqlError.isSqlError(thrown) || ',
     killedBy: [
       ['src/runtime.unavailable.test.ts', 'each call of a handle fails with Unavailable where the failure passes, and dies of any other'],
     ],
@@ -1409,7 +1484,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a deploy checks the name a yield before it registers the deployment',
     file: runtime,
-    from: "    return yield* Effect.suspend(() => {\n      if (p.phase !== 'Running') return defect(`the runtime closes, and does not deploy '${program.name}'`)\n      if (p.deployments.has(program.name)) return",
+    from: "    return yield* Effect.suspend(() => {\n      if (p.phase === 'Replaced') return Effect.die(new Replaced())\n      if (p.phase !== 'Running') return defect(`the runtime closes, and does not deploy '${program.name}'`)\n      if (p.deployments.has(program.name)) return",
     to: "    const taken = p.deployments.has(program.name)\n    yield* Effect.yieldNow\n    return yield* Effect.suspend(() => {\n      if (p.phase !== 'Running') return defect(`the runtime closes, and does not deploy '${program.name}'`)\n      if (taken) return",
     killedBy: [
       ['src/runtime.interruption.test.ts', 'two deploys of one name at once deploy the program once, and the other is refused'],
@@ -1527,7 +1602,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: '  if (whole) return',
     killedBy: [
       ['src/machine.test.ts', 'the machine > a process that has not activated the entity activates it as a restart does, by the program it runs'],
-      ['src/runtime.talk.test.ts', 'a hold whose inventory another process resumes sends again at the retry, and is answered'],
+      ['src/runtime.talk.test.ts', 'a hold whose inventory a commit given as failed resumed sends again at the retry, and is answered'],
     ],
   },
   {
@@ -1537,7 +1612,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: '  if (runs !== null) return',
     killedBy: [
       ['src/machine.test.ts', 'the machine > a process that does not run an operation the entity holds starts it, and keeps those it runs'],
-      ['src/runtime.test.ts', 'an operation whose process died runs again at the next step of a process that remembers its entity'],
+      ['src/runtime.test.ts', 'an operation started by a step whose commit was given as failed runs with no other step, and settled waits'],
     ],
   },
   {

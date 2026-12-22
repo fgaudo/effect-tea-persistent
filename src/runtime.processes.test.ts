@@ -1,25 +1,21 @@
 /**
- * Two runtimes on one file of SQLite lose no step. Two processes each send one desk the same number of messages, at
- * once, and the desk counts every one of them. Each step reads the desk under the file's write lock before it
- * writes, so neither process writes over a step of the other. The two processes send by rounds: in each round both
- * send one message at once, and a round begins once both sends of the one before it ended. So the steps of the two
- * overlap by construction, whatever the host's speed.
+ * Two launches on one file of SQLite, in two processes. The launch of the second process holds the database from
+ * then on. The first process is refused at its next step, and still reads, and the second one is served.
  */
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { expect, test } from 'bun:test'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
-import { SqlClient } from 'effect/sql'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TypesOf } from './index.program.ts'
 import { desk, World } from './runtime.test_desk.ts'
-import { type Handle, launch } from './runtime.ts'
+import { type Handle, launch, Replaced, Unavailable } from './runtime.ts'
 
 const world = Layer.succeed(World, World.of({ act: () => Effect.void }))
 
-const each = 100
+const each = 3
 
 /** The lines a stream gives, one for each call of `next`, without their newline. */
 const lined = (stream: ReadableStream<Uint8Array>) => {
@@ -42,11 +38,11 @@ const lined = (stream: ReadableStream<Uint8Array>) => {
 }
 
 /**
- * The desk's count, how the second process ended, and how many times the steps passed from one process to the
- * other, once both processes sent `each` messages on one file.
+ * What the first process is given once the second one launched on its file: the error of its next step, the count
+ * it reads once the second process sent `each` messages, and how the second process ended.
  */
-const counted = async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'effect-tea-persistent-two-runtimes-'))
+const replaced = async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'effect-tea-persistent-two-launches-'))
   const filename = join(directory, 'store.db')
   try {
     return await Effect.runPromise(
@@ -56,6 +52,7 @@ const counted = async () => {
           world,
         )
         yield* desks.create('d', { requestId: 'create' })
+        yield* desks.send('d', { _tag: 'Added' }, { requestId: 'first' })
         const second = Bun.spawn(
           ['bun', join(import.meta.dir, 'runtime.test_second.ts'), filename, String(each)],
           { stdin: 'pipe', stdout: 'pipe', stderr: 'ignore' },
@@ -63,23 +60,17 @@ const counted = async () => {
         const lines = lined(second.stdout)
         // The second process says it launched, or ends without launching.
         yield* Effect.promise(() => lines.next())
+        const refused = yield* Effect.flip(desks.send('d', { _tag: 'Added' }, { requestId: 'refused' }))
         for (let sent = 0; sent < each; sent++) {
-          // A round: the second process is told to send, both send, and the round ends once the second has replied.
           yield* Effect.sync(() => {
             second.stdin.write('send\n')
             second.stdin.flush()
           })
-          yield* desks.send('d', { _tag: 'Added' }, { requestId: `first-${sent}` })
           yield* Effect.promise(() => lines.next())
         }
         yield* Effect.sync(() => second.stdin.end())
         const code = yield* Effect.promise(() => second.exited)
-        // Each step stored its request's reply: the replies, in the order of their writing, say whose step was when.
-        const sql = yield* SqlClient.SqlClient
-        const replies = yield* sql<{ request: string }>`SELECT request FROM effecttea_replies ORDER BY rowid`
-        const writers = replies.map(({ request }) => request.includes('first-'))
-        const turns = writers.filter((first, at) => at > 0 && first !== writers[at - 1]).length
-        return { code, count: (yield* desks.read('d'))?.projection.count, turns }
+        return { refused, code, count: (yield* desks.read('d'))?.projection.count }
       })).pipe(Effect.provide(SqliteClient.layer({ filename }))),
     )
   } finally {
@@ -87,9 +78,9 @@ const counted = async () => {
   }
 }
 
-test('two runtimes on one file lose no step', async () => {
-  const { turns, ...ended } = await counted()
-  expect(ended).toEqual({ code: 0, count: 2 * each })
-  // Each round holds a step of each process, so the steps passed from one process to the other once a round at least.
-  expect(turns).toBeGreaterThanOrEqual(each)
+test('a launch of a second process on one file holds the database: the first is refused, and the second is served', async () => {
+  const { refused, ...ended } = await replaced()
+  expect(refused).toBeInstanceOf(Unavailable)
+  expect(refused.cause).toBeInstanceOf(Replaced)
+  expect(ended).toEqual({ code: 0, count: 1 + each })
 }, 60_000)

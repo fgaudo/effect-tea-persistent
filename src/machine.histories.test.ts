@@ -179,6 +179,8 @@ const onMachine = (): Target => {
         now = DateTime.max(now, until)
       }),
     restart: (version) => Effect.sync(() => restart(version)),
+    // For an entity, a newer launch is a crash of the older process.
+    launch: (version) => Effect.sync(() => restart(version)),
     resume: (version) =>
       Effect.sync(() => {
         if (version !== null) restart(version)

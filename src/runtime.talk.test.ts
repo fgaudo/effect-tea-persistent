@@ -146,42 +146,81 @@ test('a resumption between the answer Suspended and the wait of the hold ends th
   })))
 
 /**
- * A hold to an inventory another process resumes, in a process launched with `options`, which sends the hold again
- * after `millis` and not before.
+ * A hold to an inventory resumed by a step whose commit is given as failed, in a process launched with `options`,
+ * which sends the hold again after `millis` and not before. The process acts on nothing of such a commit, so nothing
+ * tells the hold of the resumption.
  */
-const resumedElsewhere = (millis: number, options?: Options) =>
+const resumedUntold = (millis: number, options?: Options) =>
   run(Effect.gen(function*() {
-    const retry = { millis }
     const broken = { now: true }
+    const losing = { now: false }
     yield* gigBefore
-    const first = yield* launched(options)
-    const inventories = yield* first.deploy(breakable(broken))
-    const bookings = yield* first.deploy(booking)
+    const { deploy, die } = yield* launched({
+      ...options,
+      probe: (point, entity) =>
+        Effect.suspend(() => {
+          if (point !== 'AfterCommit' || entity.name !== 'Inventory' || !losing.now) return Effect.void
+          losing.now = false
+          return Effect.die('the commit was given as failed')
+        }),
+    })
+    const inventories = yield* deploy(breakable(broken))
+    const bookings = yield* deploy(booking)
     yield* bookings.create('b1', b1)
     yield* quiet
-    // The other process resumes the inventory with the mended program, and the fix reaches the first one too, which
-    // steps the hold sent again. Nothing tells the first one of the resumption.
     broken.now = false
-    const second = yield* launched()
-    expect(yield* (yield* second.deploy(inventory)).resume('gig')).toEqual({ _tag: 'Resumed' })
+    losing.now = true
+    expect(Exit.isFailure(yield* Effect.exit(inventories.resume('gig')))).toBe(true)
     yield* quiet
-    yield* TestClock.adjust(retry.millis - 1)
+    expect(losing.now).toBe(false)
+    yield* TestClock.adjust(millis - 1)
     yield* quiet
     expect(yield* statusOf(bookings.read('b1'))).toBe('Holding')
     yield* TestClock.adjust(1)
     yield* quiet
     expect(yield* statusOf(bookings.read('b1'))).toBe('Held')
     expect(yield* availableIn(inventories.read('gig'))).toBe(7)
-    yield* second.die
-    yield* first.die
+    yield* die
   }))
 
-// Who may act: another runtime, in a wait.
-test('a hold whose inventory another process resumes sends again at the retry, and is answered', () =>
-  resumedElsewhere(100, { retry: { millis: 100 } }))
+test('a hold whose inventory a commit given as failed resumed sends again at the retry, and is answered', () =>
+  resumedUntold(100, { retry: { millis: 100 } }))
 
-test('a hold whose inventory another process resumes sends again at the retry of 50 ms by default', () =>
-  resumedElsewhere(50))
+test('a hold whose inventory a commit given as failed resumed sends again at the retry of 50 ms by default', () =>
+  resumedUntold(50))
+
+// The hold waits for its retry in the older process. Its send at the retry is the older process's next step, which
+// is refused. The newer launch has run the hold again at its deploy, under the same request, so the seats are held
+// once.
+// Who may act: a newer launch, in a wait.
+test('a hold that waits for its retry across a newer launch is refused at the retry, and the newer process holds the seats once', () =>
+  run(Effect.gen(function*() {
+    const broken = { now: true }
+    yield* gigBefore
+    const older = yield* launched()
+    yield* older.deploy(breakable(broken))
+    const before = yield* older.deploy(booking)
+    yield* before.create('b1', b1)
+    yield* quiet
+    const newer = yield* launched(hour)
+    const inventories = yield* newer.deploy(inventory)
+    const bookings = yield* newer.deploy(booking)
+    yield* quiet
+    expect(yield* statusOf(bookings.read('b1'))).toBe('Holding')
+    expect(Exit.isSuccess(yield* Effect.exit(before.readAfter('b1', 0)))).toBe(true)
+    // The older process's hold sends again, which stops its process: a reading that would wait there is refused.
+    // An hour of the newer one's retry has not passed.
+    yield* TestClock.adjust(50)
+    yield* quiet
+    expect(Exit.isSuccess(yield* Effect.exit(before.readAfter('b1', 0)))).toBe(false)
+    broken.now = false
+    expect(yield* inventories.resume('gig')).toEqual({ _tag: 'Resumed' })
+    yield* quiet
+    expect(yield* statusOf(bookings.read('b1'))).toBe('Held')
+    expect(yield* availableIn(inventories.read('gig'))).toBe(7)
+    yield* newer.die
+    yield* older.die
+  })))
 
 // Who may act: a deploy, in a wait.
 test('a hold whose inventory is not deployed yet is answered once the inventory is deployed', () =>

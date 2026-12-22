@@ -53,6 +53,7 @@ import {
   type Found,
   passes,
   type Query,
+  raise,
   type Reading,
   type Reindexed,
   type Storage,
@@ -144,14 +145,23 @@ export interface Probed extends Options {
 const remembered = 10_000
 
 /**
- * The error of a call of a handle that the database failed for a reason that passes, as a connection that dropped, a
- * server that restarts or a deadlock. The same call may succeed later, and any other failure of the database is a
- * defect. The call may have been applied, since the answer to its commit may be what was lost. So `create` and `send`
- * are called again under the same request id, which applies them once while the reply is kept. Within a transaction
- * the caller left open, the caller runs the whole transaction again.
+ * The error of a call of a handle that failed for a reason that passes. The database failed it, as by a connection
+ * that dropped, a server that restarts or a deadlock, and any other failure of the database is a defect. Or a newer
+ * launch holds the database, and the call succeeds at its process. The call may have been applied, since the answer to
+ * its commit may be what was lost. So `create` and `send` are called again under the same request id, which applies
+ * them once while the reply is kept. Within a transaction the caller left open, the caller runs the whole transaction
+ * again.
  */
 export class Unavailable extends Data.TaggedError('Unavailable')<Readonly<{ cause: unknown }>> {
-  override readonly message = 'the database failed the call for a reason that passes'
+  override readonly message = 'the call failed for a reason that passes'
+}
+
+/**
+ * The defect of a step, a wait or a deploy in a process whose database a newer launch holds. A call of a handle gives
+ * it as the cause of `Unavailable`, since the same call succeeds at the process of the newer launch.
+ */
+export class Replaced extends Error {
+  override readonly message = 'a newer launch holds the database, and this runtime has stopped'
 }
 
 /**
@@ -160,7 +170,8 @@ export class Unavailable extends Data.TaggedError('Unavailable')<Readonly<{ caus
  * `readAfter` and `resume` are refused within a transaction of the runtime's client: a step commits on a connection of
  * its own, and a wait would hold the connection that step may need. Once the scope the runtime was launched in has
  * closed, `create`, `send` and `resume` are the caller's defect, since an operation they stored would run nowhere.
- * Each call fails with `Unavailable` where the database failed it for a reason that passes.
+ * Each call fails with `Unavailable` where the database failed it for a reason that passes. So does a `create`, a
+ * `send`, a `readAfter` or a `resume` where a newer launch holds the database, and any other call is served there.
  *
  * A request is its request id alone, among the requests to one entity. The boundary makes a request id unique among
  * the callers of an entity, as a UUID is, or as an id a caller chose is once the boundary puts the caller's identity
@@ -236,6 +247,7 @@ export interface Runtime {
    * program's timers fire from the start of the restarts, and a restart that fails in the database is tried again
    * after the launch's retry, so a deploy that ends leaves no entity it did not restart. A deploy is the deployer's
    * defect once the scope the runtime was launched in has begun to close, since no timer of the program would fire.
+   * It dies where its restart of an entity finds that a newer launch holds the database, and in a process stopped so.
    *
    * `keep` is the time the callers' protocol retries for, counted to the last retry's step: the reply to each `send`
    * of the handle is kept for `keep.millis` from the step that answers. A `keep.millis` of 0 says the protocol sends
@@ -332,6 +344,10 @@ interface Held {
 
 interface Process {
   readonly sql: SqlClient.SqlClient
+  /** The number the launch raised the database's to. A step that reads a higher one is a newer launch's to do. */
+  readonly launch: number
+  /** Interrupts the fibers of the process, and waits for none: the fiber that calls it may be one of them. */
+  readonly stop: () => void
   readonly retry: number
   readonly look: number
   readonly probe: (point: Point, entity: Address) => Effect.Effect<void>
@@ -350,8 +366,11 @@ interface Process {
   changed: Deferred.Deferred<void>
   /** Done when an entity is resumed or a program deployed, and then made anew: what a sender's retry waits on. */
   resumed: Deferred.Deferred<void>
-  /** `Closing` from the start of the closing, which refuses a deploy. `Closed` refuses a step and a wait too. */
-  phase: 'Running' | 'Closing' | 'Closed'
+  /**
+   * `Closing` from the start of the closing, which refuses a deploy. `Closed` refuses a step and a wait too.
+   * `Replaced` refuses a deploy and a wait, from the step that read the number of a newer launch.
+   */
+  phase: 'Running' | 'Closing' | 'Closed' | 'Replaced'
 }
 
 const addressOf = (entity: Address) => JSON.stringify([entity.name, entity.id])
@@ -430,7 +449,7 @@ const inEntity = <T extends Types, A>(
     let published = false
     let reached = false // A failure once the transaction reached its commit is a commit given as failed.
     const stepped = Effect.gen(function*() {
-      yield* d.storage.lock(id)
+      if ((yield* d.storage.lock(id)) > p.launch) return yield* replaced(p)
       const now = yield* DateTime.now
       const millis = DateTime.toEpochMillis(now)
       const stored = yield* d.storage.load(id)
@@ -619,7 +638,8 @@ const failedInDatabase = (cause: Cause.Cause<never>) => SqlError.isSqlError(Caus
 const answering = <A>(call: Effect.Effect<A>): Effect.Effect<A, Unavailable> =>
   Effect.catchCause(call, (cause) => {
     const thrown = Cause.squash(cause)
-    return passes(thrown) ? Effect.fail(new Unavailable({ cause: thrown })) : Effect.failCause(cause)
+    const again = passes(thrown) || thrown instanceof Replaced
+    return again ? Effect.fail(new Unavailable({ cause: thrown })) : Effect.failCause(cause)
   })
 
 /** Logs a transaction, or another reading, that failed in the database and is tried again, with its cause. */
@@ -658,6 +678,7 @@ const awaited = <T extends Types>(p: Process, d: Deployment<T>, id: string, afte
     // synchronous step, so that no closing of the scope falls between the two and misses it.
     const enlisted = Effect.suspend((): Effect.Effect<Waiter> => {
       if (p.phase === 'Closed') return Effect.interrupt
+      if (p.phase === 'Replaced') return Effect.die(new Replaced())
       const waiter: Waiter = { after, woken: Deferred.makeUnsafe<void>() }
       const waiters = d.waits.get(id) ?? new Set<Waiter>()
       waiters.add(waiter)
@@ -707,17 +728,30 @@ const looking = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<n
   }))
 
 /**
- * Interrupts every reading that waits in the process, and every one that begins after, and refuses every step: what
- * the closing of the runtime's scope does, and the kill of a rehearsal's process. No step would end their wait.
+ * Ends every reading that waits in the process with `end`, and refuses every one that begins after, and every step:
+ * what the closing of the runtime's scope does, and the kill of a rehearsal's process. No step would end their wait.
  */
-const halt = (p: Process) => {
-  p.phase = 'Closed'
+const halt = (p: Process, phase: 'Closed' | 'Replaced' = 'Closed', end: Effect.Effect<never> = Effect.interrupt) => {
+  p.phase = phase
   for (const d of p.deployments.values()) {
     for (const waiters of d.waits.values()) {
-      for (const waiter of waiters) Deferred.doneUnsafe(waiter.woken, Effect.interrupt)
+      for (const waiter of waiters) Deferred.doneUnsafe(waiter.woken, end)
     }
   }
 }
+
+/**
+ * Stops the process whose step read the number of a newer launch, and gives the step's refusal. The process stops as
+ * a closing with no drain stops it, since its work is the newer launch's: its readings end, it forgets its runs, and
+ * it steps nothing more. It says so in the log before it interrupts its fibers, since the step may be one of theirs.
+ */
+const replaced = (p: Process): Effect.Effect<never> =>
+  Effect.suspend(() => {
+    const told = p.phase === 'Replaced' ? Effect.void : Effect.logError(new Replaced().message)
+    halt(p, 'Replaced', Effect.die(new Replaced()))
+    p.operations.clear()
+    return Effect.andThen(told, Effect.suspend(() => (p.stop(), Effect.die(new Replaced()))))
+  })
 
 /** The last output of a transaction that `pick` reads an answer from. */
 const answerOf = <T extends Types, A>(tx: Transaction<T>, pick: (output: Machine.Output<T>) => A | undefined): A => {
@@ -1075,7 +1109,7 @@ const drained = (p: Process): Effect.Effect<void> =>
     return Effect.void
   })
 
-const processOf = (given: Pick<Process, 'sql' | 'retry' | 'look' | 'probe' | 'driver'>): Process => ({
+const processOf = (given: Pick<Process, 'sql' | 'launch' | 'stop' | 'retry' | 'look' | 'probe' | 'driver'>): Process => ({
   ...given,
   deployments: new Map(),
   operations: new Map(),
@@ -1114,6 +1148,7 @@ const deployed = <T extends Types>(
     // The checks, the deployment and its fibers are one synchronous step, so that two deploys of one name take it
     // once, a deploy refused as deployed already finds a whole deployment, and no waker is forked once they stop.
     return yield* Effect.suspend(() => {
+      if (p.phase === 'Replaced') return Effect.die(new Replaced())
       if (p.phase !== 'Running') return defect(`the runtime closes, and does not deploy '${program.name}'`)
       if (p.deployments.has(program.name)) return defect(`the program '${program.name}' is deployed already`)
       p.deployments.set(program.name, d)
@@ -1169,7 +1204,8 @@ export const drive = (sql: SqlClient.SqlClient, driver: Driver) => {
   const unforked: Fork = () => {
     throw new Error('a driven process forks no fiber')
   }
-  const p = processOf({ sql, retry: 1, look: 1, probe: () => Effect.void, driver })
+  // A driven process takes no number. Its world holds a database of its own, and kills it before it drives the next.
+  const p = processOf({ sql, launch: Infinity, stop: () => {}, retry: 1, look: 1, probe: () => Effect.void, driver })
   return {
     /** The process is killed: its readings that wait are interrupted and its steps refused, as a closed runtime's. */
     stop: () => halt(p),
@@ -1220,9 +1256,13 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
     const drain = given('drain', options.drain, 0, 0)
     const sql = yield* SqlClient.SqlClient
     yield* createTables([])
+    const launch = yield* raise
     const work = yield* Scope.make()
     const clocks = yield* Scope.make()
-    const p = processOf({ sql, retry, look, probe: options.probe ?? (() => Effect.void), driver: undefined })
+    const sets: Array<Iterable<Fiber.Fiber<void, unknown>>> = []
+    const stop = () => sets.forEach((set) => [...set].forEach((fiber) => fiber.interruptUnsafe()))
+    const probe = options.probe ?? (() => Effect.void)
+    const p = processOf({ sql, launch, stop, retry, look, probe, driver: undefined })
     // The fibers live in two scopes of the runtime's own, which one finalizer closes in its order, whatever order
     // the launcher's scope runs its finalizers in. The timers and the sweeps stop first, so that the wait is for
     // what already runs and what it starts. A reading that waits runs on its caller's fiber, which `halt` interrupts.
@@ -1237,7 +1277,11 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
 
     const forksIn = (scope: Scope.Scope): Effect.Effect<Fork> =>
       // Forks from the deploy's context: the deploy refuses a transaction before its first fork.
-      Effect.flatMap(Effect.provideService(FiberSet.make<void>(), Scope.Scope, scope), (set) => FiberSet.runtime(set)())
+      Effect.flatMap(Effect.provideService(FiberSet.make<void>(), Scope.Scope, scope), (set) => {
+        sets.push(set)
+        // Forks from the deploy's context: the deploy refuses a transaction before its first fork.
+        return FiberSet.runtime(set)()
+      })
 
     const deploy = <T extends Types>(program: Program<T>, options: Readonly<{ keep: Keep; outbox?: boolean }>) =>
       Effect.gen(function*() {
@@ -1281,9 +1325,9 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
   })
 
 /**
- * Launches the runtime on the client. It creates the tables of the storage, and holds no database: another runtime
- * may run on the same one. A retry, a sweep or a look that is no positive integer of milliseconds is the launcher's
- * defect, and so is a drain that is no non-negative one.
+ * Launches the runtime on the client. It creates the tables of the storage, and holds the database from then on: it
+ * waits for the steps under way of an older launch, whose process then steps nothing more. A retry, a sweep or a look
+ * that is no positive integer of milliseconds is the launcher's defect, and so is a drain that is no non-negative one.
  */
 export const launch = (options: Options = {}): Effect.Effect<Runtime, never, SqlClient.SqlClient | Scope.Scope> =>
   launchProbed(options)
