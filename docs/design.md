@@ -208,8 +208,8 @@ that talk both ways import only each other's types. A program whose name is type
 
 A program that sends to its own kind writes the return type of each runner that does. Of two programs that send to
 each other, one writes the return type of each runner that sends to the other. The types of a program hold the
-services of its runners, so TypeScript finds a circle where these are inferred. A function whose result `update`
-reads, as one that compares a sender with the name of such a reference, has its return type written too.
+services of its runners, so TypeScript finds a circle where these are inferred. An `update` that compares a sender
+with the name of such a reference does so in a function of its own, whose return type is written too.
 [`examples/transfer`](../examples/transfer) shows both, with accounts that pay each other.
 
 ## Persistence

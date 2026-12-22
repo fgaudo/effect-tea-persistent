@@ -146,4 +146,5 @@ const search = async (job: number) => {
 console.log(`worlds for ${seconds}s from the seed ${seed}, in ${jobs} processes\n`)
 await Promise.all(Array.from({ length: jobs }, (_, job) => search(job)))
 console.log(`${known.size} kinds of faults in ${played} worlds`)
-process.exit(known.size === 0 ? 0 : 1)
+// A search that had no time to play a world found nothing out.
+process.exit(known.size === 0 && played > 0 ? 0 : 1)

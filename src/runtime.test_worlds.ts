@@ -454,6 +454,8 @@ export interface Host {
   readonly advance: (ticks: number) => Effect.Effect<void>
   /** Ends once every fiber waits for a run to be let past, for time, or for a step. */
   readonly settled: Effect.Effect<void>
+  /** Whether a deploy died that should not have, so that a program has no handle, and the world ends there. */
+  readonly ended: () => boolean
   /** The promises the host itself found broken. */
   readonly faults: ReadonlyArray<Fault>
   /** The runs whose completion the host said was dropped. */
@@ -714,6 +716,7 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
     let alike = true
     for (const act of world) {
       const answers = yield* played(act)
+      if (host.ended()) return { faults: [...faults, ...host.faults], looks }
       yield* host.settled
       const all = yield* Effect.forEach(everyMember, read)
       for (const on of everyMember) {
@@ -768,7 +771,9 @@ export const differences = (
     const act = world[at]!
     if (act.act === 'Deploy') versions[act.program] = act.version
     const beside = versions.some(({ unread }) => unread) ? ', beside a program that reads nothing' : ''
-    const second = other[at]!
+    const second = other[at]
+    // The world ended on this host, which says why by a fault of its own.
+    if (second === undefined) return []
     const apart = (what: string, one: Json, two: Json): ReadonlyArray<Fault> | undefined =>
       same(one, two) ? undefined : [{
         kind: `${name}: ${what} not as on the runtime${beside}`,

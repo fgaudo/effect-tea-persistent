@@ -573,7 +573,8 @@ depot that is full, or not open yet.
 The two programs name each other, so each imports only the other's types, through a **reference**:
 `reference<typeof bike>('Bike')`. Only the ride sends. Where a program sends to its own kind, each runner that does
 has its return type written, since TypeScript cannot infer types that depend on themselves. Where two programs send to
-each other, the runners of one that send to the other do. The accounts of
+each other, the runners of one that send to the other do. An `update` that asks whether a message is from such a
+program asks a function of its own, whose return type is written too. The accounts of
 [`examples/transfer`](../../examples/transfer/account.ts) pay each other this way:
 
 ```ts

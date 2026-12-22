@@ -86,7 +86,8 @@ looks first for what it can take out. The next number is 62.
   state, the work, a reason and a projection. The step measures what that costs a step, with
   `spikes/runtime-cost.test.ts`, before it chooses. `checkProgram` refuses a name that becomes an identifier or a path
   of SQL outside one grammar, and two names that differ by case alone, in place of a quoting for each dialect. The step
-  reads again the open question on the name of a long index.
+  reads again the open question on the name of a long index. It narrows `refusable` of `src/runtime.test_worlds.ts`,
+  which lets a program refuse each message of bugs 142, 143 and 157, to what each fix refuses.
 - **Step 60. A plan for each statement.** (Opus 5.5 · medium) It depends on step 57, which changes the waker's
   reading. Bug 155. A test reads the plan of each statement that a step or a round runs, on both dialects, with rows
   enough to tell a scan from an index. A test of `src/form.test.ts` checks that it leaves out no statement of

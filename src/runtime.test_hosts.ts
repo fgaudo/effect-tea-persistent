@@ -47,6 +47,7 @@ const onRuntime = (name: string, stage: Stage) =>
     const sql = yield* SqlClient.SqlClient
     const faults: Array<Fault> = []
     const handles: Array<Handle<T> | undefined> = []
+    let ended = false
     let scope = yield* Scope.make()
     const start = (versions: readonly [Version, Version]) =>
       Effect.gen(function*() {
@@ -57,6 +58,7 @@ const onRuntime = (name: string, stage: Stage) =>
           )
           handles[which] = Exit.isSuccess(deployed) ? deployed.value : undefined
           if (Exit.isFailure(deployed) && !versions[which].unread) {
+            ended = true
             faults.push({
               kind: `${name}: a deploy dies: ${textOf(Cause.squash(deployed.cause))}`,
               detail: Cause.pretty(deployed.cause),
@@ -87,6 +89,7 @@ const onRuntime = (name: string, stage: Stage) =>
       // A tick at a time, since a step on PostgreSQL ends after the clock would have moved on.
       advance: (ticks) => Effect.replicateEffect(Effect.andThen(TestClock.adjust(tick), quiet), ticks, { discard: true }),
       settled: quiet,
+      ended: () => ended,
       faults,
       dropped: new Set(),
       calledAgain: false,
@@ -193,6 +196,7 @@ const onRehearsal = (stage: Stage, body: (host: Host) => Effect.Effect<void, nev
           }),
         advance: (ticks) => acted('time', world.advance(ticks * tick)),
         settled,
+        ended: () => false,
         faults,
         dropped,
         calledAgain: true,
