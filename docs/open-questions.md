@@ -134,7 +134,7 @@ No question waits for the owner.
   rehearsal moves by whole milliseconds alone. It would be decided by:
   - a test of the runtime under `TestClock.adjust(Duration.micros(1500n))` that arms a timer from the time of a
     message;
-  - a guard that floors the time where `inEntity` reads it, or refuses a clock that is not whole.
+  - a guard that floors the time where `owned` of `src/process.ts` reads it, or refuses a clock that is not whole.
 - **An older release of the library launched on tables a newer release migrated.** The newest launch holds the
   database, whatever release of the library it runs. A release rolled back launches after the newer one, and steps
   on tables the newer one migrated, since `tablesMade` of `src/storage/tables.ts` makes `check` die there and a launch
@@ -149,7 +149,7 @@ No question waits for the owner.
   - whether a launch gives up after a time, as by a `lock_timeout`, and dies, so that its platform starts it again;
   - a test on the CI's server of a launch beside a session left idle in its transaction.
 - **A run that sends again at every `retry` to a suspended receiver.** A run whose receiver is suspended, or not
-  deployed, sends again every `retry`, 50 ms by default, by `answered` of `entitiesOf` in `src/runtime.ts`, and each
+  deployed, sends again every `retry`, 50 ms by default, by `answered` of `entitiesOf` in `src/process.ts`, and each
   send is a transaction of the receiver. A resumption or a deploy in its process ends the wait sooner. Since one
   runtime holds a database, every resumption is in that process, save one whose commit was given as failed, of which
   the process acts on nothing. So the sends at each `retry` serve that case alone, for as long as an operator takes.
@@ -165,7 +165,7 @@ No question waits for the owner.
   - a reading of every statement of `src/storage/` whose guard stands in a subquery or in an `INSERT … SELECT`;
   - a test of `reindex` against a step on the CI's server.
 - **A droppable operation dropped, whose finalizer still acts.** A step that drops or changes a droppable operation
-  forks its interruption, in `inEntity` of `src/runtime.ts`, and waits for none of its finalizers. A droppable
+  leaves its interruption to the hand of `src/runtime.ts`, and waits for none of its finalizers. A droppable
   operation acts on nothing and sends nothing, so nothing the library keeps is touched, and its late completion is
   offered under an incarnation no step draws again. A runner declared droppable that acts in its finalizer would act
   beside the next step. It would be decided by:
@@ -179,10 +179,10 @@ No question waits for the owner.
   - a test of the runtime whose operation sends to one entity, crashes, and sends to another once run again;
   - whether an operator is misled by such a wait, or reads it as the history of the run;
   - whether a run's wait could be dropped by the run's next send, at the cost of a write per send.
-- **A send given up while it waits for its lock.** The step of `send` is one region no interruption divides, in
-  `inEntity` of `src/runtime.ts`, and the wait for the entity's lock is inside it. On 2026-12-22
-  `Effect.timeoutOption(send, 200)` ended after three seconds, while another transaction held SQLite's writer, and the
-  message was applied. It would be decided by:
+- **A send given up while it waits for its lock.** A send that waits for another step of its entity in the process ends
+  as its caller gives up. The wait for the lock of the database is inside the region no interruption divides, in
+  `step` of `src/process.ts`. On 2026-12-22 `Effect.timeoutOption(send, 200)` ended after three seconds, while a
+  transaction that is none of the runtime's held SQLite's writer, and the message was applied. It would be decided by:
   - whether a boundary that bounds its caller's wait needs the send to end before its transaction begins.
 - **The sweep reads every reply kept.** `expire` of `src/storage/entities.ts` finds the replies to operations that
   ended with no index of its own. On SQLite it took 57 ms at 500,000 replies, once in each interval of the sweep. It
@@ -190,7 +190,8 @@ No question waits for the owner.
   - a measure at the replies a real program keeps, and what a partial index costs each step.
 - **A suspension told to another act of a rehearsal.** `fallen` of `src/rehearse.ts` is one list for the world. A run
   forked by a test may suspend a receiver while an act of another fiber ends, and that act may fail with it. The
-  reading of 2026-12-22 saw it in the code alone. It would be decided by:
+  drawn worlds meet it, and `onRehearsal` of `src/runtime.test_hosts.ts` calls again an act that failed so. It would be
+  decided by:
   - a test of two fibers, where the act that fails is not the one that suspended.
 
 ## Programs
@@ -236,7 +237,7 @@ No question waits for the owner.
   - A collision of SHA-256 found in public would decide it, with a move to another function.
 - **An `Entities` a runner keeps from another run.** A droppable runner whose services hold `Entities` does not
   compile, and the runtime gives `Entities` only to a run of an operation. A runner can still keep an `Entities` of
-  another run in a variable, which no type sees. `entitiesOf` of `src/runtime.ts` reads whether the run is droppable
+  another run in a variable, which no type sees. `entitiesOf` of `src/process.ts` reads whether the run is droppable
   from the run that made the `Entities`, so a droppable runner that sends through a kept one would not die, and would
   send under the other run's key.
   - A test of a droppable runner that sends through an `Entities` kept in a variable would show what the runtime
@@ -287,7 +288,7 @@ No question waits for the owner.
   - A test that makes the check a function of the text it reads, and gives it a block fenced `typescript` that no
     example holds, would decide it.
 - **A defect a receiver gives to a sender does not say whose it is.** A receiver whose program dies on an
-  operation's message gives the defect to the run, by `send` of `src/runtime.ts`, and the sender suspends on its
+  operation's message gives the defect to the run, by `send` of `src/process.ts`, and the sender suspends on its
   operation with that cause. The cause is the receiver's own, as `Error: boom`, and names neither the receiver nor
   the message. An operator who lists the sender reads a defect that no code of the sender throws. A creation's
   defect given to an operation reads the same. It would be decided by:
@@ -298,7 +299,7 @@ No question waits for the owner.
   each sender. It would be decided by:
   - a deployment whose operator meets it, and whether `resume` then takes many ids, or a deploy resumes the senders
     whose cause is a receiver's.
-- **A handle divided by who uses it.** A `Handle` of `src/runtime.ts` gives ten calls in one interface: a caller's
+- **A handle divided by who uses it.** A `Handle` of `src/process.ts` gives ten calls in one interface: a caller's
   `create`, `send`, `read`, `readAfter` and `query`, and an operator's `reindex`, `expire`, `suspended`, `inspect`
   and `resume`. A boundary that serves callers holds the operator's calls too. Whether a handle is divided into
   views is not decided. An operator's script holds no handle, since only a deploy gives one. So the server of

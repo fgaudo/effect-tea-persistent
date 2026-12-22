@@ -106,10 +106,9 @@ so.
 - **Report.** A question over the entities the read model does not answer: a count, a grouping, a disjunction, a
   search in a text, a join across programs, a series over time. It is answered by a store made for it, which a
   reader of the outbox fills.
-- **Rehearsal, `rehearse`.** A scenario run on the runtime's step over a database in memory, with no clock, where
-  the test answers or runs the operations, fires the timers or lets time pass, kills the process and deploys new
-  versions.
-  `rehearse` runs one entity, and `rehearse.together` a world.
+- **Rehearsal, `rehearse`.** A scenario run on the process the runtime runs, over a database in memory, with no clock,
+  where the test answers or runs the operations, fires the timers or lets time pass, kills the process and deploys
+  new versions. `rehearse` runs one entity, and `rehearse.together` a world.
 - **Reply.** The stored answer to a request, which a retry under the same request id reads. A caller's is kept for the
   `keep` given to `deploy`, from the step that answers, or for ever where the `keep` is `'forever'`. Another entity's is
   kept while the work that asked is stored. Another entity's `NotFound`, and its creation that `init` rejected, are kept
@@ -118,16 +117,16 @@ so.
   run of an operation and the name it gave `send`. A request is applied once, whichever retry finds it while its
   reply is kept. A request under a request id that has a stored reply is given that reply, whatever it carries, and
   changes nothing.
-- **Round.** What the waker does at each waking: it takes the steps owed, reads a page of the entities with a timer
-  due, and fires one timer of each. A rehearsal takes a round where the test moves the time.
+- **Round.** What the waker does at each waking: it takes a share of the steps owed, reads a page of the entities with a
+  timer due, and fires one timer of each. A rehearsal takes a round where the test moves the time.
 - **Runner.** Of an operation: the function in `operations` that runs its kind.
 - **Sweep.** What the runtime runs for each program at the interval `launch`'s `sweep` gives: `expire` alone, in
   batches.
 - **Sender.** Who sent an inbound message, as the program's schema types it, read in `update` as `meta.from`. A
   caller's sender is the identity the boundary authenticated, given with each call. Nothing stores it, and it is no
   part of a request.
-- **Settled.** The runtime's wait until no operation runs in the process, the waker owes no step, and no stored timer
-  is due, save one the waker passed over because its fire died, which the tests use.
+- **Settled.** The runtime's wait until no operation runs in the process, no step is owed, a restart among them, and no
+  stored timer is due, save one the waker passed over because its fire died, which the tests use.
 - **Signal, mark.** A signal is a count of the times it was told. A wait takes its mark, the counts of its signals,
   before it checks, and ends once one of them is told again.
 - **Spike.** A test in [`spikes/`](../spikes) that shows what a dependency does at the pinned version.
@@ -156,10 +155,10 @@ so.
   is called again under the same request id. Any other failure of the database is a defect.
 - **Version.** Of a program: how many migrations it carries, plus one. Every row carries the version that wrote it,
   and is read by migrating its JSON to the program's.
-- **Waker.** The fiber of a deployment that reads the entities with a timer due, fires each timer in a transaction
-  of its entity, and sleeps until the earliest time stored, or until a step arms an earlier one. A due timer whose
-  fire failed is read again after `retry`. The waker first takes the steps it owes, each to an entity whose commit was
-  given as failed.
+- **Waker.** The fiber of a deployment that takes its rounds. Between two rounds it sleeps until the earliest time
+  stored, an hour at most, or until a step arms an earlier timer or a step is owed. A step is owed to each entity that
+  a deploy restarts, and to each whose commit was given as failed. A step or a fire that failed in the database is
+  taken again after `retry`.
 - **Work.** What the state holds under its keys, operations and timers, computed by `work(state)` and compared with
   the previous state's after each step: a new key starts its work, a missing one ends it.
 - **World, member.** In a rehearsal: entities on one process together, with one time and one database for all of

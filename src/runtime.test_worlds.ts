@@ -36,7 +36,8 @@ import {
   timer,
   type TypesOf,
 } from './program.ts'
-import { type Handle, Unanswered, Unavailable } from './runtime.ts'
+import { Unanswered } from './rehearse.ts'
+import { type Handle, Unavailable } from './runtime.ts'
 
 /** The unit of a world's time. The times a world draws are whole ticks, and so is the runtime's retry. */
 export const tick = 1_000
@@ -221,7 +222,7 @@ export const programOf = (which: Which, { mended, shift, unread }: Version, run:
 export type Declared = ReturnType<typeof programOf>
 export type T = TypesOf<Declared>
 
-/** A program that a run is the first to reach, so that a rehearsal deploys it at a request of a run. */
+/** A program that no caller reaches: a run alone creates its entities, so each host deploys it by name. */
 export const late = program({
   state: Schema.Struct({}),
   flags: Schema.Null,

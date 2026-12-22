@@ -74,7 +74,7 @@ const declarations: ReadonlyArray<Declaration> = [
   ['effect', 'Effect.ts', 'forkDetach', 'stable'],
   ['effect', 'Fiber.ts', 'join', 'stable'],
   // An interruption of the fiber from outside skips what follows `exit`, and `interrupt` is a failure that `exit`
-  // holds: `operating` in `src/runtime.ts`.
+  // holds: `ran` in `src/process.ts`.
   ['effect', 'Effect.ts', 'exit', 'stable'],
   ['effect', 'Effect.ts', 'interrupt', 'stable'],
   // When a forked fiber runs beside its forker's next step. Their JSDoc promises the interruptibility above, and that

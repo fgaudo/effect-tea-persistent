@@ -94,8 +94,7 @@ test('a rehearsal keeps the promises of the design in the orders of some seeds',
   for (let seed = 0; seed < 10; seed++) expect(await player.playInOrder(resumedBeside, 'rehearsal', seed)).toEqual([])
 }, 60_000)
 
-// Bug 135.
-open('a world where two readings wait on one entity past its next step', [
+kept('a world where two readings wait on one entity past its next step', [
   { act: 'Wait', on: 0, beyond: 1 },
   { act: 'Wait', on: 0, beyond: 1 },
   { act: 'Send', to: 0, say: { _tag: 'Hear' } },
@@ -120,46 +119,40 @@ open('a world where a run dies of a value that no text shows', [
   release('DieBare'),
 ])
 
-// Bug 145.
-open('a world where a new version moves a timer later', [
+kept('a world where a new version moves a timer later', [
   { act: 'Send', to: 0, say: alarm(1_000) },
   { act: 'Deploy', program: 0, version: { ...first, shift: 1 } },
   { act: 'Advance', ticks: 3 },
 ])
 
-// Bug 146.
-open('a world where a run that handles defects sends to a suspended entity', [
+kept('a world where a run that handles defects sends to a suspended entity', [
   { act: 'Send', to: 0, say: errand('often', 0, []) },
   release('Die'),
   { act: 'Send', to: 2, say: errand('often', 0, ['Hear'], true) },
   release(),
 ])
 
-// Bug 147.
-open('a world where a process restarts while a run is under way', [
+kept('a world where a process restarts while a run is under way', [
   { act: 'Send', to: 0, say: errand('often', 0, ['Hear']) },
   { act: 'Restart' },
   release(),
 ])
 
-// Bug 148.
-open('a world where a run ends while its entity is suspended', [
+kept('a world where a run ends while its entity is suspended', [
   { act: 'Send', to: 0, say: errand('often', 0, []) },
   { act: 'Send', to: 0, say: errand('once', 0, []) },
   release('Die'),
   release(),
 ])
 
-// Bug 150.
-open('a world where time passes beside a program that reads nothing', [
+kept('a world where time passes beside a program that reads nothing', [
   { act: 'Send', to: 0, say: alarm(1_000) },
   { act: 'Send', to: 2, say: alarm(2_000) },
   { act: 'Deploy', program: 0, version: { ...first, unread: true } },
   { act: 'Advance', ticks: 3 },
 ])
 
-// Bug 150.
-open('a world where a program that reads nothing is deployed beside an operation under way', [
+kept('a world where a program that reads nothing is deployed beside an operation under way', [
   { act: 'Send', to: 0, say: errand('once', 0, []) },
   { act: 'Send', to: 2, say: errand('once', 0, []) },
   { act: 'Deploy', program: 0, version: { ...first, unread: true } },

@@ -12,6 +12,7 @@ import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
+import * as Logger from 'effect/Logger'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
@@ -36,7 +37,7 @@ import {
   type Types,
 } from './program.ts'
 import { type Handle, type Keep, launch, launchProbed, type Point } from './runtime.ts'
-import { dialectOf } from './storage.ts'
+import { batch, dialectOf } from './storage.ts'
 import { onEach } from './storage.test_databases.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
 
@@ -56,6 +57,9 @@ const processKeeping = (keep: Keep) =>
     ).pipe(Effect.provideService(Scope.Scope, scope))
     return { handle, runs, die: Scope.close(scope, Exit.void) }
   })
+
+/** A runner that records each run, which never ends. */
+const recorded = (runs: Array<Operation>): Runner => (run) => Effect.andThen(Effect.sync(() => runs.push(run)), Effect.never)
 
 /** Such a process, which keeps every reply. */
 const processOn = processKeeping('forever')
@@ -239,24 +243,38 @@ test('a resumption keeps the operations still running, and starts again the one 
     yield* Scope.close(scope, Exit.void)
   })))
 
+/**
+ * A probe that begins `second.step`, once it is set, between the next commit and what the process does for it. It
+ * goes on once every fiber waits, and `second.early` says whether the step had ended by then.
+ */
+const beside = () => {
+  const second: { step?: Effect.Effect<unknown, unknown>; early?: boolean } = {}
+  const begun = Deferred.makeUnsafe<Fiber.Fiber<unknown, unknown>>()
+  const probe = (point: Point) =>
+    Effect.gen(function*() {
+      const step = second.step
+      if (point !== 'AfterCommit' || step === undefined) return
+      delete second.step
+      const fiber = yield* Effect.forkDetach(step)
+      yield* quiet
+      second.early = fiber.pollUnsafe() !== undefined
+      yield* Deferred.succeed(begun, fiber)
+    })
+  /** The answer of the step that waited, once every fiber waits after it. */
+  const answer = Effect.flatMap(Deferred.await(begun), Fiber.join).pipe(Effect.ensuring(quiet))
+  return { second, probe, answer }
+}
+
 // The run under `b` dies, and suspends the entity while the droppable run under `d` runs on. That run dies in turn,
-// which stores nothing, and an operator resumes the entity after the commit of the transaction that stepped the
-// death, before the process forgets the run. The resumption is given the run still, with its end, and steps the end
-// again. So it starts the run again, and the process then holds the new run, which no transaction before forgets.
-test('a resumption while the process still holds a dead operation starts the operation again, once', () =>
+// which stores nothing. An operator resumes the entity after the commit of the transaction that stepped the death,
+// while the process still holds the run. The resumption waits until the process has forgotten the run, and starts it
+// again.
+test('a resumption begun while the process still holds a dead operation waits, and starts the operation again, once', () =>
   run(Effect.gen(function*() {
     const calls: Array<string> = []
     const killed = { b: yield* Deferred.make<void>(), d: yield* Deferred.make<void>() }
     const scope = yield* Scope.make()
-    let resuming: Effect.Effect<unknown, unknown> | undefined
-    const resumed: Array<unknown> = []
-    const probe = (point: Point) =>
-      Effect.suspend(() => {
-        if (point !== 'AfterCommit' || resuming === undefined) return Effect.void
-        const resume = resuming
-        resuming = undefined
-        return Effect.map(Effect.orDie(resume), (answer) => void resumed.push(answer))
-      })
+    const { second, probe, answer } = beside()
     const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
     const handle = yield* Effect.provideService(
       runtime.deploy(toy(first, (run) =>
@@ -275,10 +293,11 @@ test('a resumption while the process still holds a dead operation starts the ope
     yield* Deferred.succeed(killed.b, undefined)
     yield* quiet
     expect((yield* handle.suspended).map(({ id }) => id)).toEqual(['e'])
-    resuming = handle.resume('e')
+    second.step = handle.resume('e')
     yield* Deferred.succeed(killed.d, undefined)
     yield* quiet
-    expect(resumed).toEqual([{ _tag: 'Resumed' }])
+    expect(yield* answer).toEqual({ _tag: 'Resumed' })
+    expect(second.early).toBe(false)
     expect(yield* handle.suspended).toEqual([])
     // The resumption met both operations dead: the at-most-once one is not known, and the droppable one runs again.
     expect((yield* handle.read('e'))?.projection.seen.map(({ tag, run }) => [tag, run.key])).toEqual([['Unknown', 'b']])
@@ -332,33 +351,66 @@ test('a resumption that fails in the database leaves the death it stepped to the
     TestClock.layer(),
   )))
 
-// The step that starts the droppable run under `d` commits, and a step that drops the run commits before the
-// process starts the run's fiber.
-test('a run that a step drops before the process starts its fiber is not started', () =>
+// The wait for the step before is the caller's to give up. A step that has begun is not, as the crossings hold.
+test('a send given up while it waits for the step before it ends at once, and its message is never applied', () =>
   run(Effect.gen(function*() {
-    const calls: Array<string> = []
     const scope = yield* Scope.make()
-    let stopping: Effect.Effect<unknown, unknown> | undefined
+    const go = yield* Deferred.make<void>()
+    const held = { next: false }
     const probe = (point: Point) =>
       Effect.suspend(() => {
-        if (point !== 'AfterCommit' || stopping === undefined) return Effect.void
-        const stop = stopping
-        stopping = undefined
-        return Effect.asVoid(Effect.orDie(stop))
+        if (point !== 'BeforeCommit' || !held.next) return Effect.void
+        held.next = false
+        return Deferred.await(go)
       })
     const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
+    const handle = yield* Effect.provideService(runtime.deploy(toy(first, () => Effect.never), { keep: 'forever' }), Scope.Scope, scope)
+    yield* handle.create('e', { requestId: 'creation' })
+    held.next = true
+    const one = yield* Effect.forkChild(handle.send('e', { _tag: 'Refuse', nonce: 'one' }, { requestId: 'one' }))
+    while (held.next) yield* Effect.yieldNow
+    const two = yield* Effect.forkChild(handle.send('e', { _tag: 'Start', key: 'd', nonce: 'two' }, { requestId: 'two' }))
+    yield* Effect.yieldNow
+    const given = yield* Effect.forkChild(Fiber.interrupt(two))
+    for (let turn = 0; turn < 100 && given.pollUnsafe() === undefined; turn++) yield* Effect.yieldNow
+    expect(given.pollUnsafe()).toBeDefined()
+    yield* Deferred.succeed(go, undefined)
+    yield* Fiber.join(one)
+    yield* quiet
+    expect((yield* handle.read('e'))?.projection.applied).not.toContain('two')
+    yield* Scope.close(scope, Exit.void)
+  })))
+
+// The step that starts the droppable run under `d` commits, and a step that drops the run begins before the process
+// starts the run. The second step waits until the process has the run to start, and stops it.
+test('a step begun between the commit that starts a run and its start waits, and leaves no run that it drops', () =>
+  run(Effect.gen(function*() {
+    const running: Array<string> = []
+    const scope = yield* Scope.make()
+    const { second, probe, answer } = beside()
+    const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
     const handle = yield* Effect.provideService(
-      runtime.deploy(toy(first, (run) => Effect.andThen(Effect.sync(() => calls.push(run.key)), Effect.never)), { keep: 'forever' }),
+      runtime.deploy(
+        toy(first, ({ key }) =>
+          Effect.acquireUseRelease(
+            Effect.sync(() => void running.push(key)),
+            () => Effect.never,
+            () => Effect.sync(() => void running.splice(running.indexOf(key), 1)),
+          )),
+        { keep: 'forever' },
+      ),
       Scope.Scope,
       scope,
     )
     yield* handle.create('e', { requestId: 'creation' })
     yield* quiet
-    stopping = handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop' })
+    second.step = handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop' })
     yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start' })
     yield* quiet
+    expect(yield* answer).toEqual({ _tag: 'Accepted' })
+    expect(second.early).toBe(false)
     expect((yield* handle.read('e'))?.projection.want).toEqual(['b'])
-    expect(calls).toEqual(['b'])
+    expect(running).toEqual(['b'])
     yield* Scope.close(scope, Exit.void)
   })))
 
@@ -442,6 +494,39 @@ test('a deploy whose reading of the interrupted entities waits for the retry fir
       yield* quiet
       const handle = yield* Fiber.join(deploying)
       expect((yield* handle.read('e'))?.projection.seen.some(({ tag }) => tag === 'Rang')).toBe(true)
+      yield* Scope.close(scope, Exit.void)
+    }),
+    TestClock.layer(),
+  )))
+
+// Nothing but the retry wakes the waker here, since no timer is stored.
+test('a deploy whose reading of the interrupted entities fails in the database reads them again at the retry', () =>
+  run(Effect.provide(
+    Effect.gen(function*() {
+      const crashed = yield* processOn
+      yield* crashed.handle.create('e', { requestId: 'creation' })
+      yield* crashed.handle.send('e', { _tag: 'Start', key: 'd', nonce: 'n' }, { requestId: 'r' })
+      yield* quiet
+      yield* crashed.die
+      const fails = { now: true }
+      const failing: Statement.Transformer = (statement) =>
+        Effect.suspend(() => {
+          if (!fails.now || !statement.compile()[0].includes('due IS NULL')) return Effect.succeed(statement)
+          fails.now = false
+          return Effect.die(failure)
+        })
+      const scope = yield* Scope.make()
+      const runs: Array<Operation> = []
+      const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
+      const deploying = yield* Effect.forkChild(
+        Effect.provideService(runtime.deploy(toy(first, recorded(runs)), { keep: 'forever' }), Statement.CurrentTransformer, failing),
+      )
+      yield* quiet
+      expect([fails.now, runs, deploying.pollUnsafe()]).toEqual([false, [], undefined])
+      yield* TestClock.adjust('50 millis')
+      yield* quiet
+      yield* Fiber.join(deploying)
+      expect(runs.map(({ key }) => key)).toEqual(['d'])
       yield* Scope.close(scope, Exit.void)
     }),
     TestClock.layer(),
@@ -1201,6 +1286,30 @@ test('settled ends while a timer is armed for later and no operation runs', () =
     TestClock.layer(),
   )))
 
+// The completion of the run under `d` waits behind the message the entity is suspended on, and its key stays stored.
+test('settled ends once a run of a suspended entity has ended, whose completion waits for the resumption', () =>
+  run(Effect.gen(function*() {
+    const go = yield* Deferred.make<void>()
+    const killed = yield* Deferred.make<void>()
+    const { runtime, handle, die } = yield* processWith(toy(first, (ran) =>
+      ran.key === 'b' ? Effect.andThen(Deferred.await(killed), Effect.die('the run died')) : Effect.as(Deferred.await(go), { _tag: 'Done', run: ran, then: 'End' } as const)))
+    yield* handle.create('e', { requestId: 'creation' })
+    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'd' }, { requestId: 'd' })
+    yield* Deferred.succeed(killed, undefined)
+    yield* quiet
+    const work = Effect.map(handle.inspect('e'), (found) => [found?.suspension !== null, found?.work.map(({ key }) => key.name)])
+    const settling = yield* Effect.forkChild(runtime.settled)
+    yield* quiet
+    const before = yield* work
+    expect(settling.pollUnsafe()).toBeUndefined()
+    yield* Deferred.succeed(go, undefined)
+    yield* quiet
+    expect(yield* work).toEqual(before)
+    expect(before).toEqual([true, expect.arrayContaining(['d'])])
+    expect(settling.pollUnsafe()).toBeDefined()
+    yield* die
+  })))
+
 // Who may act: an operation's fiber, in a wait.
 test('settled waits for an operation that runs, and ends once the operation has ended', () =>
   run(Effect.gen(function*() {
@@ -1370,8 +1479,8 @@ test('a deploy of a program the check refuses is the launcher’s defect, and de
     yield* Scope.close(scope, Exit.void)
   })))
 
-// A transaction claims the runs it stores before its commit, so a commit that fails gives them back.
-test('a transaction that fails before its commit leaves no run claimed, and settled ends', () =>
+// The process holds the runs a transaction stores once it has committed, and none of one that failed.
+test('a transaction that fails before its commit leaves no run held, and settled ends', () =>
   run(Effect.gen(function*() {
     const armed = { now: true }
     const scope = yield* Scope.make()
@@ -1390,6 +1499,26 @@ test('a transaction that fails before its commit leaves no run claimed, and sett
     yield* quiet
     expect(settling.pollUnsafe()).toBeDefined()
     yield* Scope.close(scope, Exit.void)
+  })))
+
+// A run goes on the stack of the hand to its first yield, before the process has its fiber.
+test('a droppable operation whose own call drops it is interrupted', () =>
+  run(Effect.gen(function*() {
+    let interrupted = 0
+    let handle: Handle<T> | undefined
+    const stop = Effect.suspend(() => handle!.send('e', { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop' }))
+    const runner: Runner = (run) =>
+      run.key === 'd'
+        ? Effect.andThen(Effect.orDie(stop), Effect.never).pipe(Effect.onInterrupt(() => Effect.sync(() => interrupted++)))
+        : Effect.never
+    const { handle: made, die } = yield* processWith(toy(first, runner))
+    handle = made
+    yield* handle.create('e', { requestId: 'creation' })
+    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start' })
+    yield* quiet
+    expect((yield* handle.read('e'))?.projection.want).not.toContain('d')
+    expect(interrupted).toBe(1)
+    yield* die
   })))
 
 test('a droppable operation a step drops is interrupted', () =>
@@ -1504,40 +1633,37 @@ test('a step owed after a commit given as failed that fails in the database is t
     TestClock.layer(),
   )))
 
-// The owed step commits, and a caller's step that stops the droppable run commits and is given as failed before the
-// waker acts on the owed step. The waker steps the entity once more for it.
-test('a commit given as failed while the step owed to its entity commits is owed a step again, at the retry', () =>
+// The owed step commits, and a caller's step that stops the droppable run begins before the process acts on the owed
+// one. The caller's step waits, commits, and is given as failed. The waker steps the entity once more for it.
+test('a commit given as failed after it waited for the step owed to its entity is owed a step of its own', () =>
   run(Effect.provide(
     Effect.gen(function*() {
       let interrupted = 0
       let reached = 0
       const armed = { now: false }
-      let handle: Handle<T> | undefined
+      const { second, probe: begins, answer } = beside()
       const probe = (point: Point): Effect.Effect<void> =>
         Effect.suspend(() => {
           if (point !== 'AfterCommit' || !armed.now) return Effect.void
           reached++
-          if (reached === 1 || reached === 3) return Effect.die('the commit was given as failed')
-          if (reached !== 2 || handle === undefined) return Effect.void
-          const stop = { _tag: 'Stop', key: 'd', nonce: 'stop' } as const
-          return Effect.asVoid(Effect.exit(handle.send('e', stop, { requestId: 'stop' })))
+          return reached === 1 || reached === 3 ? Effect.die('the commit was given as failed') : begins(point)
         })
       const runner: Runner = (run) =>
         run.key === 'd' ? Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++)) : Effect.never
       const scope = yield* Scope.make()
       const runtime = yield* Effect.provideService(launchProbed({ probe, retry: { millis: 100 } }), Scope.Scope, scope)
-      handle = yield* Effect.provideService(runtime.deploy(toy(first, runner), { keep: 'forever' }), Scope.Scope, scope)
+      const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner), { keep: 'forever' }), Scope.Scope, scope)
       yield* handle.create('e', { requestId: 'creation' })
       yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start' })
       yield* quiet
+      second.step = handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop' })
       armed.now = true
       yield* Effect.exit(handle.send('e', { _tag: 'Refuse', nonce: 'refuse' }, { requestId: 'refuse' }))
       yield* quiet
-      // The caller's `Refuse`, the owed step, and the caller's `Stop`, which finds the entity owed a step already.
-      expect(reached).toBe(3)
-      expect(interrupted).toBe(0)
-      yield* TestClock.adjust('100 millis')
-      yield* quiet
+      // The caller's `Refuse`, the step owed for it, the caller's `Stop`, and the step owed for that one. The entity
+      // was owed nothing when `Stop` failed, so its step is a new one owed, which waits for no retry.
+      expect(Exit.isFailure(yield* Effect.exit(answer))).toBe(true)
+      expect(second.early).toBe(false)
       expect(reached).toBe(4)
       expect(interrupted).toBe(1)
       yield* Scope.close(scope, Exit.void)
@@ -1584,8 +1710,11 @@ test('a timer due before the retry fires at its time while a step owed fails in 
             armed.lost = true
             return Effect.die(failure)
           }
-          return point === 'BeforeCommit' ? Effect.die(failure) : Effect.void
+          if (point !== 'BeforeCommit') return Effect.void
+          taken++
+          return Effect.die(failure)
         })
+      let taken = 0
       const scope = yield* Scope.make()
       const launching = launchProbed({ probe, retry: { millis: 1_000 } })
       const runtime = yield* Effect.provideService(launching, Scope.Scope, scope)
@@ -1602,6 +1731,8 @@ test('a timer due before the retry fires at its time while a step owed fails in 
       yield* quiet
       const state = yield* handle.read('f')
       expect(state?.projection.seen.some(({ tag }) => tag === 'Rang')).toBe(true)
+      // The rounds that armed and fired the timer took the step owed no sooner than the retry.
+      expect(taken).toBe(1)
       yield* Scope.close(scope, Exit.void)
     }),
     TestClock.layer(),
@@ -1655,3 +1786,72 @@ test('a timer due later than the time of the transaction that fires its entity i
     }),
     TestClock.layer(),
   )))
+
+// One round fires a timer of each entity of the first page, and the next one finds the page after it empty. A waker that
+// then slept until the next timer to come would leave the second timer of each entity due.
+test('a page full of entities with two timers due has both fired, though the page after it is empty', () =>
+  run(Effect.provide(
+    Effect.gen(function*() {
+      const { handle, die } = yield* processWith(chime)
+      for (let one = 0; one < batch; one++) yield* handle.create(`c${one}`, { requestId: 'c' })
+      yield* quiet
+      yield* TestClock.adjust('2 hours')
+      yield* quiet
+      const rang = new Set<string>()
+      for (let one = 0; one < batch; one++) rang.add(JSON.stringify((yield* handle.read(`c${one}`))?.projection))
+      expect([...rang]).toEqual(['["soon","late"]'])
+      yield* die
+    }),
+    TestClock.layer(),
+  )), 60_000)
+
+// The due timers of the first page and of the second one fail alike, so no round of the pass fires one.
+test('more entities than a page whose fires fail in the database are tried again at the retry, and not at once', () =>
+  run(Effect.provide(
+    Effect.gen(function*() {
+      const armed = { now: false }
+      let tried = 0
+      const probe = (point: Point) =>
+        Effect.suspend(() => {
+          if (point !== 'BeforeCommit' || !armed.now) return Effect.void
+          tried++
+          return Effect.die(failure)
+        })
+      const scope = yield* Scope.make()
+      const runtime = yield* Effect.provideService(launchProbed({ probe, retry: { millis: 100 } }), Scope.Scope, scope)
+      const handle = yield* Effect.provideService(runtime.deploy(chime, { keep: 'forever' }), Scope.Scope, scope)
+      for (let one = 0; one <= batch; one++) yield* handle.create(`c${one}`, { requestId: 'c' })
+      yield* quiet
+      armed.now = true
+      yield* TestClock.adjust(10)
+      yield* quiet
+      expect(tried).toBe(batch + 1)
+      yield* TestClock.adjust(100)
+      yield* quiet
+      expect(tried).toBe(2 * (batch + 1))
+      yield* Scope.close(scope, Exit.void)
+    }),
+    [TestClock.layer(), Logger.layer([])],
+  )), 60_000)
+
+// Each entity of the toy holds an operation, so the deploy restarts them all, `z` the last.
+test('a timer due at a deploy fires while the deploy still restarts other entities', () =>
+  run(Effect.provide(
+    Effect.gen(function*() {
+      const crashed = yield* processOn
+      const ids = [...Array.from({ length: 40 }, (_, at) => `e${at}`), 'z']
+      for (const id of ids) yield* crashed.handle.create(id, { requestId: 'c' })
+      yield* crashed.handle.send('z', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't' })
+      yield* crashed.die
+      yield* TestClock.adjust('60 millis')
+      const stepped: Array<string> = []
+      const probe = (point: Point, { id }: Address) => Effect.sync(() => void (point === 'AfterCommit' && stepped.push(id)))
+      const scope = yield* Scope.make()
+      const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
+      yield* Effect.provideService(runtime.deploy(toy(first, () => Effect.never), { keep: 'forever' }), Scope.Scope, scope)
+      expect(new Set(stepped).size).toBe(ids.length)
+      expect(stepped.indexOf('z')).toBeLessThan(ids.length - 1)
+      yield* Scope.close(scope, Exit.void)
+    }),
+    TestClock.layer(),
+  )), 60_000)

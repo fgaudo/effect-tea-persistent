@@ -1,5 +1,5 @@
 /**
- * The process of the test of bug 135, which kills it once it hangs. Two readings of a note wait past a step the note
+ * The process of a test of `runtime.read.test.ts`, which kills it if it hangs. Two readings of a note wait past a step the note
  * has not reached, and the note steps once. A process that goes on says so on its output.
  */
 import { SqliteClient } from '@effect/sql-sqlite-bun'

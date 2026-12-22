@@ -8,6 +8,7 @@ import { expect, test } from 'bun:test'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
+import * as Scheduler from 'effect/Scheduler'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError } from 'effect/sql'
 import { TestClock } from 'effect/testing'
@@ -117,12 +118,15 @@ test('a sweep while a hold waits for its suspended inventory deletes nothing of 
   })), 60_000)
 
 // Who may act: a caller, in a wait.
-test('a resumption between the answer Suspended and the wait of the hold ends the wait', () =>
+// The hold's fiber yields after each operation, and the resumption, once its turn comes, never does. So the
+// resumption ends between the answer and the wait.
+test('a resumption begun before the hold is given Suspended waits for that step, and the hold is then answered', () =>
   run(Effect.gen(function*() {
     const broken = { now: true }
     yield* gigBefore
-    // Once armed, the probe resumes the inventory right after the transaction that suspended it commits, and before
-    // the hold is given `Suspended`.
+    // Once armed, the probe begins to resume the inventory after the transaction that suspended it commits, and
+    // before the hold is given `Suspended`.
+    let early: boolean | undefined
     let resumeNext: Effect.Effect<unknown, unknown> | null = null
     const { deploy, die } = yield* launched({
       ...hour,
@@ -132,15 +136,21 @@ test('a resumption between the answer Suspended and the wait of the hold ends th
           if (point !== 'AfterCommit' || entity.name !== 'Inventory' || resumption === null) return Effect.void
           resumeNext = null
           broken.now = false
-          return Effect.asVoid(Effect.orDie(resumption))
+          return Effect.gen(function*() {
+            const resuming = yield* Effect.forkDetach(Effect.provideService(resumption, Scheduler.MaxOpsBeforeYield, 1_000_000_000))
+            yield* quiet
+            early = resuming.pollUnsafe() !== undefined
+          })
         }),
     })
     const inventories = yield* deploy(breakable(broken))
-    const bookings = yield* deploy(booking)
+    const bookings = yield* Effect.provideService(deploy(booking), Scheduler.MaxOpsBeforeYield, 1)
     resumeNext = inventories.resume('gig')
     yield* bookings.create('b1', b1)
+    // The probe waits a turn of the host itself, and the resumption ends after it.
     yield* quiet
-    expect(resumeNext).toBeNull()
+    yield* quiet
+    expect(early).toBe(false)
     expect(yield* statusOf(bookings.read('b1'))).toBe('Held')
     yield* die
   })))

@@ -23,25 +23,12 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 A hunt of 2026-12-22 found every bug below, at `7a3e5e5`, with a reviewer for each area. Each was run again by the
 session that wrote it here. PostgreSQL was PGlite throughout, so no bug was seen on a server. The number of a bug
-stands above its test, in `src/runtime.bugs.test.ts` for 135 to 144, `src/rehearse.bugs.test.ts` for 145 to 151, and
-`src/storage.bugs.test.ts` for 152 to 157. Drawn worlds found 135, 142 to 148, 150 and 157 again, and the search of
-orders, `bun run test:orders`, found 138 and 151.
+stands above its test, in `src/runtime.bugs.test.ts` for 137 to 144, and `src/storage.bugs.test.ts` for 152 to 157.
+Drawn worlds found 142 to 144 and 157 again.
 
 ### High
 
-- **135. Two readings that wait on one entity hang the process, on SQLite.** `wake` of `src/runtime.ts` goes through
-  the live set of the signals. A reading woken reads on the same stack, finds no step past its own, and enlists a new
-  signal in that set, so with two readings the loop never ends. It takes two calls of `readAfter` past a step not
-  reached, which a client may ask for, or two readings beside a commit given as failed that left the projection. The
-  fix goes through a copy of the set. The test is `two readings that wait past a step not reached leave the process
-  running once the entity steps`.
-- **136. A chain of operations that end at once stops in silence, on SQLite.** The step that ends an operation forks
-  the next one on its own stack, in `acted` of `src/runtime.ts`. A chain whose runners and statements are synchronous
-  nests, and near 3,900 operations the stack overflows. The entity then waits for another message, with nothing
-  logged, or is suspended on the `RangeError`. Before that the host runs nothing else: a chain of 1,000 creations
-  held it for half a second. The fix starts a run on a stack of its own, and keeps the finalizers of a run standing
-  before any interruption. The test is `a chain of operations that end at once goes on to its end`.
-- **137. An operation may send within a transaction of the runtime's client.** `checked` of `src/runtime.ts` refuses
+- **137. An operation may send within a transaction of the runtime's client.** `checked` of `src/process.ts` refuses
   such a call of a handle, and `requested` of `entitiesOf` does not. If the transaction rolls back, the receiver
   stored nothing and its operation has run. If the receiver is suspended, the run waits with the transaction open,
   and on one connection no other entity steps. The fix refuses the call as the operation's defect. The test is `an
@@ -58,39 +45,9 @@ orders, `bun run test:orders`, found 138 and 151.
   out of range and refuses it back, so a state that holds one has the consequences of bug 142. The fix decodes what a
   step encoded, as `replied` does for a rejection's reason, and measures what that costs a step. The test is `a state
   whose schema does not decode what it encoded leaves its entity answering`.
-- **145. `advance` passes over a timer that a new version moves later.** `fireBy` of `src/rehearse.ts` reads the next
-  time before the fire that activates the entity, and the activation arms the timer anew. So after a deploy that moves
-  a deadline from 10 minutes to 20, `advance` by 60 fires nothing, and a test that nothing expired passes. The runtime
-  fires it at minute 20. The fix reads what is due again once an entity that was ready fired nothing. The test is
-  `advance fires at its time a timer a new version moves later`.
-- **146. A runner that handles defects is given the rehearsal's own.** In a rehearsal a send to a suspended receiver
-  dies of `Unanswered` inside the runner, in `answered` of `src/runtime.ts`. A runner with `Effect.catchDefect` takes
-  it for the receiver's defect and completes, where the runtime waits for the resumption. The fix ends the run beside
-  the runner, not through it. The test is `a runner that handles a defect is given none by a receiver that is
-  suspended`.
 
 ### Medium
 
-- **138. Two commits of one request that fail out of order leave an operation that never runs.** A retry claims the
-  run that the first step claimed, in `unclaim` of `src/runtime.ts`. If the first failure is heard of first, the
-  second one puts back the first step's dead record, and the step the waker owes finds the operation running. A pool
-  is needed, and a client whose transactions fail as told stands for one in the test. The fix voids the record that a
-  later claim replaced. The test is `an operation runs where two commits of one request fail, and the first one is
-  heard of first`.
-- **139. The timers of one entity that catch up hold back every other timer of the program.** `waking` of
-  `src/runtime.ts` fires one entity until nothing of it is due. An entity armed each second from the time before, after
-  a day without the process, fires thousands of times while no other timer does. The fix fires one timer of each entity
-  in a round, and does not begin each round at the lowest id. The test is `a timer of one entity that catches up on a
-  day holds back no timer of another`.
-- **147. A restart, a deploy or a crash during a run of a rehearsal suspends the entity of the run.** The run in
-  `src/rehearse.ts` keeps the process it began in, whose next send dies with `the runtime has closed`, and that death
-  is stepped on the new process. In the runtime the operation runs again. The fix steps nothing for a run whose process
-  was replaced. The test is `a restart while a runner is between two sends leaves its operation under way`.
-- **148. `answer` and `run` say `Dropped` of a completion that is kept.** `outcome` of `src/rehearse.ts` knows only
-  what was delivered, and a completion of a suspended entity waits behind the message it is suspended on. A run
-  that dies while its entity is suspended is told `Dropped` too, where the resumption runs it again: the form of
-  `scripts/worlds.ts` leaves that path in, so a search without the form may still show the bug. The fix tells them
-  apart. The test is `an answer kept behind the message an entity is suspended on is not told as dropped`.
 - **152. `reindex` of a process whose launch is behind undoes the newer version's.** `reindex` of
   `src/storage/projections.ts` reads no launch, where a step does. So the older process writes its rows, without the
   new index, and answers that it wrote them. The fix reads the launch in the transaction of each write. The test is
@@ -108,31 +65,10 @@ orders, `bun run test:orders`, found 138 and 151.
 
 ### Low
 
-- **140. A timer fires late by as long as the host was suspended.** `waking` of `src/runtime.ts` sleeps until the next
-  timer at once, and a sleep counts no time while the host is suspended or its clock is set forward. Before the
-  restart the clock was read again each hour, and nothing says why that went. The fix bounds the sleep. The test
-  is `the waker reads the clock again within an hour, however far the next timer is`.
-- **141. A deploy given up during its restarts leaves operations stopped.** `deploy` of `src/runtime.ts` runs
-  `restarting` on its caller's fiber. A caller that gives up while the database is down leaves the program deployed,
-  and the operations not restarted yet wait for the next process. The fix runs the restarts on a fiber of the
-  runtime. The test is `a deploy given up while its restarts wait on the database runs again every operation
-  interrupted`.
 - **144. A defect whose value no text shows wedges its entity in silence.** `render` of `src/machine.ts` calls
   `String`, which throws on an object with no prototype, as the `groups` of a match. The entity is not suspended, no
   call of it succeeds, and nothing is logged. The fix gives such a value a text of its own. The test is `an operation
   that dies of a value no text shows suspends its entity`.
-- **149. A send by a reference to a program the world does not run skips the rules of a request.** `timedEntities` of
-  `src/rehearse.ts` answers `NotFound` itself, so a name used twice passes, and the answer is not kept for the run
-  after a crash. The fix takes that answer out, and the send fails the run as `create` does. The test is `a run that
-  sends twice under one name dies, by a reference to a program the world does not run too`.
-- **150. An entity no migration reads stops the time of a rehearsal's world.** `fireBy` of `src/rehearse.ts` ends at
-  the first fire that dies, where the waker passes over the entity. A `deploy` that dies the same way leaves the
-  programs after it without their restarts. The fix goes on, and fails the act at its end. The test is `an entity
-  whose state no migration reads holds back no timer of another entity`.
-- **151. Two requests at once that are the first to reach a program may fail as deployed already.** `deployedAs` of
-  `src/rehearse.ts` looks, yields and deploys. It fails where a fiber yields within a few operations, and never did in
-  300 runs at Effect's default. The fix looks and deploys under a lock. The test is `two requests at once are the first
-  to reach a program, wherever a fiber yields`.
 - **153. On SQLite two names of an index that differ by case make one index.** SQLite compares the names of indexes
   without case, so `CREATE INDEX IF NOT EXISTS` of `src/storage/projections.ts` skips the second. An index renamed
   from `duedate` to `dueDate` is never made, and its queries read every row. The fix makes the name on SQLite tell the

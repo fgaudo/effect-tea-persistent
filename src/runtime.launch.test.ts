@@ -25,6 +25,7 @@ import {
   launchProbed,
   type Options,
   type Point,
+  type Probed,
   Replaced,
   Unavailable,
 } from './runtime.ts'
@@ -253,10 +254,10 @@ test('the closing of the scope stops the waker, the sweep and the operations', (
  * created, whose creation starts the run under `b`, which acts at most once. `close` closes the scope in a fiber, and
  * `closed.now` says whether the closing has ended.
  */
-const draining = (runner: Runner, options: Options = {}, keep: Keep = 'forever') =>
+const draining = (runner: Runner, options: Probed = {}, keep: Keep = 'forever') =>
   Effect.gen(function*() {
     const scope = yield* Scope.make()
-    const runtime = yield* Effect.provideService(launch({ ...options, drain: { millis: 1_000 } }), Scope.Scope, scope)
+    const runtime = yield* Effect.provideService(launchProbed({ ...options, drain: { millis: 1_000 } }), Scope.Scope, scope)
     const handle = yield* runtime.deploy(toy(firstToy, runner), { keep })
     yield* handle.create('e', { requestId: 'creation' })
     const closed = { now: false }
@@ -290,6 +291,23 @@ test('the closing of a runtime with a drain waits for the at-most-once operation
     yield* quiet
     expect(closed.now).toBe(true)
     expect(yield* seenBy(handle, 'e')).toEqual(['Done'])
+  })))
+
+// The waker has stopped, so the operation's own fiber takes the step of its end again.
+// Who may act: an operation's fiber, in the drain.
+test('a drain waits for the end of an at-most-once operation whose step fails in the database, and records it at the retry', () =>
+  run(Effect.gen(function*() {
+    const answer = yield* Deferred.make<void>()
+    const { armed, probe } = failingOnce()
+    const { handle, closed, close } = yield* draining(answeredBy(answer), { probe })
+    yield* close
+    armed.now = true
+    yield* Deferred.succeed(answer, undefined)
+    yield* quiet
+    expect([armed.now, closed.now, yield* seenBy(handle, 'e')]).toEqual([false, false, []])
+    yield* TestClock.adjust(50)
+    yield* quiet
+    expect([closed.now, yield* seenBy(handle, 'e')]).toEqual([true, ['Done']])
   })))
 
 // Who may act: the closing of the scope, in the drain.
@@ -467,6 +485,60 @@ test('a newer launch holds the database: the older process is refused at its nex
     expect(yield* after.send('e', start, { requestId: 'd' })).toEqual({ _tag: 'Accepted' })
     expect((yield* after.read('e'))?.projection.applied).toEqual(['t', 'd'])
     expect(errors).toEqual([new Replaced().message])
+  })))
+
+// The commit of `a` comes before the newer launch, and another step of the older process is refused before the process
+// acts on it. The run that commit stored is the newer launch's.
+test('a step whose process is replaced between its commit and its act leaves the process no run', () =>
+  run(Effect.gen(function*() {
+    const reached = yield* Deferred.make<void>()
+    const go = yield* Deferred.make<void>()
+    const armed = { now: false }
+    const probe = (point: Point) =>
+      Effect.suspend(() => {
+        if (point !== 'AfterCommit' || !armed.now) return Effect.void
+        armed.now = false
+        return Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(go))
+      })
+    const scope = yield* Scope.make()
+    const older = yield* Effect.provideService(launchProbed({ probe, drain: { millis: 1_000 } }), Scope.Scope, scope)
+    const before = yield* older.deploy(toy(firstToy, () => Effect.never), { keep: 'forever' })
+    yield* before.create('b', { requestId: 'creation' })
+    armed.now = true
+    // The creation starts the at-most-once run under `b`, which a drain would wait for.
+    const created = yield* Effect.forkChild(before.create('a', { requestId: 'creation' }))
+    yield* Deferred.await(reached)
+    yield* launch()
+    expect(yield* replacedIn(before.send('b', { _tag: 'Refuse', nonce: 'r' }, { requestId: 'r' }))).toBe('Unavailable')
+    yield* Deferred.succeed(go, undefined)
+    expect(yield* Fiber.join(created)).toEqual({ _tag: 'Created' })
+    const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+    yield* quiet
+    expect(closing.pollUnsafe()).toBeDefined()
+  })))
+
+// The commit is given as failed after the newer launch, so the step owed for it is refused, and stays owed.
+test('settled ends in a process that a newer launch replaced while it owed a step', () =>
+  run(Effect.gen(function*() {
+    const armed = { now: false }
+    const sql = yield* SqlClient.SqlClient
+    const newer = Effect.scoped(Effect.provideService(launch(), SqlClient.SqlClient, sql))
+    const probe = (point: Point) =>
+      Effect.suspend(() => {
+        if (point !== 'AfterCommit' || !armed.now) return Effect.void
+        armed.now = false
+        return Effect.andThen(newer, Effect.die(failure))
+      })
+    const older = yield* launchProbed({ probe })
+    const handle = yield* older.deploy(toy(firstToy, () => Effect.never), { keep: 'forever' })
+    yield* handle.create('e', { requestId: 'creation' })
+    armed.now = true
+    yield* Effect.exit(handle.send('e', { _tag: 'Refuse', nonce: 'r' }, { requestId: 'r' }))
+    yield* quiet
+    expect(errors).toEqual([new Replaced().message])
+    const settling = yield* Effect.forkChild(older.settled)
+    yield* quiet
+    expect(settling.pollUnsafe()).toBeDefined()
   })))
 
 // The older process's next step is its waker's, at the time of the timer under `t`. The waker of each process reads

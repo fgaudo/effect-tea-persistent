@@ -188,6 +188,7 @@ describe('booking and inventory together', () => {
     Effect.runPromise(rehearse.together(
       bookedAt,
       Effect.fnUntraced(function*(world) {
+        yield* world.deploy(inventory)
         const ada1 = yield* world.create(booking, 'booking-1', start.flags)
         yield* ada1.run('hold')
         expect(yield* ada1.state).toMatchObject({ _tag: 'Cancelled', reason: 'NoSuchEvent' })

@@ -74,10 +74,11 @@ bun run build
 
 [`src/program.ts`](src/program.ts) is the one place a program is declared, with its types and the migrations of
 its schemas. [`src/machine.ts`](src/machine.ts) is the runtime's semantics as a pure state machine, which property tests
-check. The runtime, in [`src/runtime.ts`](src/runtime.ts), runs each event as one
-transaction that locks the entity, reads it, steps the machine and writes, through Effect's `SqlClient` and the
-storage of [`src/storage.ts`](src/storage.ts). `rehearse`, in [`src/rehearse.ts`](src/rehearse.ts), drives the
-runtime's step by hand on a database of SQLite in memory. [`src/check.ts`](src/check.ts) steps the activation of every stored
+check. The process, in [`src/process.ts`](src/process.ts), runs each event as one transaction that locks the entity,
+reads it, steps the machine and writes, through Effect's `SqlClient` and the storage of
+[`src/storage.ts`](src/storage.ts). It has two hosts, which decide only when. The runtime, in
+[`src/runtime.ts`](src/runtime.ts), runs it with fibers, and `rehearse`, in [`src/rehearse.ts`](src/rehearse.ts), by
+hand on a database of SQLite in memory. [`src/check.ts`](src/check.ts) steps the activation of every stored
 entity with the machine, before a deploy, and writes nothing.
 [`src/runtime.histories.test.ts`](src/runtime.histories.test.ts) plays generated histories on the runtime and
 compares where each ends with the machine, and [`src/runtime.crash.test.ts`](src/runtime.crash.test.ts) kills a
@@ -90,9 +91,10 @@ module alone. Each module is built on the one above it:
 flowchart TB
   program["program.ts: program(schemas)(…), with init, update, work,<br/>operations, project, indexes and migrations"]
   machine["machine.ts: the pure machine, from an event<br/>to the next machine and the rows it writes"]
-  rehearse["rehearse.ts: a scenario on the runtime's step, driven by the test,<br/>over SQLite in memory, of one entity or of a world"]
+  rehearse["rehearse.ts: a scenario on the process, driven by the test,<br/>over SQLite in memory, of one entity or of a world"]
   testing["testing.ts: the checks of a program's migrations and projections"]
-  runtime["runtime.ts: launch and deploy, a deployment's handle,<br/>the transaction of each event, the fibers of the operations,<br/>the waker of the stored timers and the sweep"]
+  process["process.ts: the transaction of each event and what follows its commit,<br/>a deployment and its handle, the life of a run, a round of the timers"]
+  runtime["runtime.ts: launch and deploy, the fibers of the operations,<br/>the waker of the stored timers and the sweep"]
   check["check.ts: the check of a program against the stored entities,<br/>before its deploy, stepped by the machine, which writes nothing"]
   subgraph storage["the storage"]
     store["storage.ts: the storage of one program, made of its parts"]
@@ -107,11 +109,12 @@ flowchart TB
 
   program --> machine
   program --> testing
-  machine --> runtime
+  machine --> process
   machine --> check
   check --> storage
-  runtime --> storage
-  runtime --> rehearse
+  process --> storage
+  process --> runtime
+  process --> rehearse
   storage --> db
   rehearse --> entries
   testing --> entries

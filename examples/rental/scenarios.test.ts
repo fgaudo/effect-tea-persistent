@@ -267,6 +267,7 @@ describe('ride and bike together', () => {
     Effect.runPromise(rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
+        yield* world.deploy(bike)
         const annRide = yield* world.create(ride, 'ride-1', flags)
         yield* annRide.run('unlock')
         expect(yield* annRide.state).toMatchObject({ _tag: 'Refused', reason: 'NoSuchBike' })

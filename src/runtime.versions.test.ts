@@ -11,10 +11,10 @@ import * as Exit from 'effect/Exit'
 import * as Logger from 'effect/Logger'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
-import type { SqlClient } from 'effect/sql'
+import { type SqlClient, SqlError } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { type IdempotencyKey, type Index, index, type Json, type Migration, noWork, operation, program, timer } from './program.ts'
-import { launch, type Runtime } from './runtime.ts'
+import { launch, launchProbed, type Point, type Runtime } from './runtime.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
 import { batch } from './storage.ts'
 import { onEach } from './storage.test_databases.ts'
@@ -144,7 +144,8 @@ test('the waker reads a row whose fire died once in a deploy, however often it w
     expect(errors).toEqual(["a fire of Bell 'a' died; it waits for a deploy"])
   })))
 
-// The test steps a page of entities and one more on each dialect, which takes seconds on a fast host.
+// The test steps a page of entities and one more on each dialect, which takes seconds on a fast host. The fire of `c`
+// fails once in the database, so `c` is due past a page of entities passed over until the retry, and `settled` waits.
 test('more entities passed over than a page of the due timers hold back no other timer', () =>
   run(Effect.gen(function*() {
     const later = yield* process
@@ -152,12 +153,30 @@ test('more entities passed over than a page of the due timers hold back no other
     const ids = Array.from({ length: batch + 1 }, (_, at) => `a${String(at).padStart(4, '0')}`)
     yield* Effect.forEach(ids, (id) => laterBells.create(id, { requestId: 'c', flags: { at: 10 } }), { discard: true })
     yield* later.die
-    const before = yield* (yield* launch()).deploy(bell([]), { keep })
+    const fails = { now: false }
+    const probe = (point: Point) =>
+      Effect.suspend(() => {
+        if (point !== 'BeforeCommit' || !fails.now) return Effect.void
+        fails.now = false
+        return Effect.die(new SqlError.SqlError({ reason: new SqlError.ConnectionError({ cause: null }) }))
+      })
+    const runtime = yield* launchProbed({ probe })
+    const before = yield* runtime.deploy(bell([]), { keep })
     yield* before.create('b', { requestId: 'c', flags: { at: 20 } })
     yield* TestClock.adjust(30)
     yield* quiet
     expect((yield* before.read('b'))?.projection).toEqual({ rang: true })
     expect(errors).toHaveLength(batch + 1)
+    yield* before.create('c', { requestId: 'c', flags: { at: 40 } })
+    fails.now = true
+    yield* TestClock.adjust(10)
+    const settling = yield* Effect.forkChild(runtime.settled)
+    yield* quiet
+    expect([fails.now, settling.pollUnsafe()]).toEqual([false, undefined])
+    yield* TestClock.adjust(50)
+    yield* quiet
+    expect((yield* before.read('c'))?.projection).toEqual({ rang: true })
+    expect(settling.pollUnsafe()).toBeDefined()
   })), 60_000)
 
 type Runs = Array<Readonly<{ operation: Json; key: IdempotencyKey }>>

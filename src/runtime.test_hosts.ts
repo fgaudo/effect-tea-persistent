@@ -17,8 +17,8 @@ import * as Layer from 'effect/Layer'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError } from 'effect/sql'
 import { TestClock } from 'effect/testing'
-import { EntitySuspended, type Member as Rehearsed, type Pending, watched } from './rehearse.ts'
-import { type Handle, launch, Unanswered } from './runtime.ts'
+import { EntitySuspended, type Member as Rehearsed, type Pending, Unanswered, watched } from './rehearse.ts'
+import { type Handle, launch } from './runtime.ts'
 import { scheduled } from './runtime.test_scheduler.ts'
 import { clientOf, quiet, quietly } from './runtime.test_shared.ts'
 import {
@@ -160,6 +160,7 @@ const onRehearsal = (
       const scope = yield* Effect.scope
       let versions: readonly [Version, Version] = [first, first]
       const declared = programs.map((which) => programOf(which, first, stage.runner))
+      yield* world.deploy(late)
       const entities: Array<Rehearsed<T>> = []
       for (const { program, id } of members) entities.push(yield* world.create(declared[program]!, id, id))
 

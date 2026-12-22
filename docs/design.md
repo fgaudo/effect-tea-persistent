@@ -454,9 +454,9 @@ Most of a program is pure, so most tests need no runtime: `update`'s rules, one 
 agreement with `update`, which `projectionViolations` checks as effect-tea's `dispatchViolations` checks a view; the
 migrations, which `migrationViolations` checks against their recorded cases; and the defects.
 
-**`rehearse`** runs a scenario on the runtime's own step, over SQLite in memory through `@effect/sql-sqlite-node`, an
+**`rehearse`** runs a scenario on the runtime's own process, over SQLite in memory through `@effect/sql-sqlite-node`, an
 optional peer that only `./testing` imports. It runs an operation, fires a timer and restarts the entities by the
-runtime's own functions, and chooses only when. It steps no machine and writes no storage itself, so it is no second
+functions the runtime uses, and chooses only when. It steps no machine and writes no storage itself, so it is no second
 runtime. Nothing happens by itself: the test sends, answers an operation, fires a timer, advances time, restarts and
 deploys. Each act holds the world's lock, so acts from two fibers step one after the other.
 
@@ -464,7 +464,11 @@ deploys. Each act holds the world's lock, so acts from two fibers step one after
   order. A runner waits on the test's own `Clock`. A key armed again at no later time, and an `answer` whose step
   returns the same operation, fail the test, since the runtime would loop on either.
 - **A request** with a request id keeps its reply for ever, so a retry gets it across restarts.
-- **A suspension** fails the act that caused it with `EntitySuspended`, and so does a send to a suspended entity.
+- **A suspension** fails the act that caused it with `EntitySuspended`, and so does a send to a suspended entity. An
+  `answer` or a `run` whose end the suspension keeps for the resumption fails alike, since nothing dropped that end.
+- **The programs** a world runs are those its test names, by `create`, `handle` or `deploy`, since the runtime deploys
+  nothing by itself. A run that sends to any other program has no reply, as one that sends to a suspended entity. The
+  run then fails, its runner is told nothing, and its operation stays under way, where the runtime would send again.
 - **A world**, `rehearse.together`, runs several programs on one time and one database. `run(pending)` runs a runner
   with `Entities` from the world, and `{ crash: true }` drops its message and restarts the world. `sendFrom(message,
   address)` delivers a message as an operation of the entity at `address` would, whether or not it exists. A run asks
@@ -499,7 +503,8 @@ On one database, of SQLite or PostgreSQL, which holds the mailbox, the states an
 transaction. `launch` gives a runtime, and `deploy(program, { keep })` a handle: `create`, `send`, `read`, `readAfter`,
 `query`, `reindex` and `expire`, and `suspended`, `inspect` and `resume` for an operator. The operations run with the
 services of the deploy ([`src/runtime.ts`](../src/runtime.ts)). `runtime.settled` ends once no operation runs in the
-process, no stored timer is due, save one the waker passed over, and no step is owed, so a test waits for it.
+process, no stored timer is due, save one the waker passed over, and no step is owed, or once a newer launch has
+stopped the process. So a test waits for it.
 
 **A database has one runtime: the newest launch holds it.** Two runtimes would start each other's operations, and an
 older version would suspend an entity whose operation a newer one started. So a launch raises a number the database
@@ -528,9 +533,10 @@ keep both: SQLite needs no server, and gives a rehearsal its own database in mil
   migrations run at the role's level, since `Migrator` locks before it reads. `createTables` dies within a
   transaction of its client, where its own would be a savepoint after the caller's snapshot.
 - **Failures.** A transaction that fails in the database, as a deadlock, is tried again after the launch's `retry`, by
-  whoever owns it: a sender, an operation's fiber, the waker, a deploy. Each is logged as a warning. A commit given as
-  failed may have committed, and its event tried again is ignored. The process acts on nothing of such a commit, so the
-  waker owes the entity a step with no event, which acts on what was stored. A closing leaves it to the next process.
+  whoever owns it: a sender, an operation's fiber at its end, or the waker. Each is logged as a warning. A commit given
+  as failed may have committed, and its event tried again is ignored. The process acts on nothing of such a commit, so
+  the waker owes the entity a step with no event, which acts on what was stored. A closing leaves it to the next
+  process.
 - **A caller's call is not tried again**, since only the boundary knows how long its caller waits. It fails with
   `Unavailable` where the failure passes, and dies of any other, as a full disk. A failure passes where the same call
   may succeed later with nobody's help. It is one Effect's `SqlError` calls retryable, as a dropped connection, a
@@ -549,8 +555,9 @@ keep both: SQLite needs no server, and gives a rehearsal its own database in mil
 ### Deployments
 
 A deployment's waker, sweep and operations stop when the runtime's scope closes. A deploy registers the program and
-starts its waker and its sweep in one region no interruption divides, before it restarts the entities a crash
-interrupted. So a deploy whose caller gives up leaves the program deployed whole, or not deployed. A process deploys a
+starts its waker and its sweep in one region no interruption divides. It then waits for the waker, which restarts the
+entities a crash interrupted. So a deploy whose caller gives up leaves the program deployed whole and its entities
+restarted, or not deployed. A process deploys a
 name once, so a new version, a fix included, is deployed by a new process.
 
 **A planned stop** is the closing of a runtime launched with `drain: { millis }`. The timers and the sweeps stop
@@ -623,15 +630,12 @@ compared. No statement of PostgreSQL parses the program's JSON, which may escape
 
 ### Fibers and locks
 
-The process of [`spikes/process/`](../spikes/process/process.ts) keeps this section, and `src/` keeps it once step 57
-of the [roadmap](roadmap.md) has built it.
-
-**An entity has one owner in the process.** A step takes the owner before its transaction, and gives it back once the
-process has acted on its commit. So no two steps of an entity overlap in a process, and a fact of an entity changes
-under its owner alone. Without an owner the process acted after the database's lock had gone, and each rule that
-filled that gap, as a run claimed before its commit and given back, was found by a bug. The wait for the owner is the
-caller's to give up. From the owner on, the step is one region no interruption divides, so a caller that gives up after
-the commit leaves its operations to run.
+**An entity has one owner in the process** of [`src/process.ts`](../src/process.ts). A step takes the owner before its
+transaction, and gives it back once the process has acted on its commit. So no two steps of an entity overlap in a
+process, and a fact of an entity changes under its owner alone. Without an owner the process acted after the database's
+lock had gone, and each rule that filled that gap, as a run claimed before its commit and given back, was found by a
+bug. The wait for the owner is the caller's to give up. From the owner on, the step is one region no interruption
+divides, so a caller that gives up after the commit leaves its operations to run.
 
 **The database's lock holds off another process**: `pg_advisory_xact_lock` of the name and the id on PostgreSQL, so two
 creations of one id wait for each other, and `BEGIN IMMEDIATE` on SQLite. On PostgreSQL a step then shares an advisory
@@ -641,12 +645,12 @@ the newer deploy read what to restart, which no process would run. A process rep
 runs and interrupts its fibers, waiting for none, since the step may be a fiber's own. It acts on no commit from then
 on.
 
-**A process holds facts, and the machine decides from them.** The facts are the runs the process started, each with
-the event it ended with, and the entities it activated. A transaction gives them to the machine's `meet` with what
-it read, and the runtime chooses no event from what it lacks: a stored operation with no fiber may have died, may
-run in an older process, or may never have started. A run's end is stepped by the entity's next step, whoever began it.
-The facts change after a commit alone, in one synchronous act, as in effect-tea, since Effect may make a fiber yield
-between any two of its steps. A transaction that failed changes none.
+**A process holds facts, and the machine decides from them.** The facts are the runs the process started, each with the
+event it ended with, and the entities it activated. A transaction gives them to the machine's `meet` with what it read,
+and the runtime chooses no event from what it lacks: a stored operation with no fiber may have died, may run in an older
+process, or may never have started. A run's fiber records its end, which the entity's next step steps, whoever began it.
+Every other fact changes after a commit alone, in one synchronous act, as in effect-tea, since Effect may make a fiber
+yield between any two of its steps. A transaction that failed changes none.
 
 **A step performs nothing itself.** Its act changes the facts, tells the signals, and leaves each run to start, and
 each fiber of a droppable run dropped to stop, as a job to the host of the process. The runtime has one fiber for the
@@ -657,12 +661,13 @@ one. It starts interruptible, so its finalizers stand before any interruption. T
 scope of the runtime's own, and the operations in a second. One finalizer closes the first, drains and closes the
 second, whatever order the launcher's scope runs in.
 
-**A commit given as failed owes its entity a step.** It may have committed a run to start or to stop, and its caller
-may never step the entity again. The step owed reads what is stored, under the owner, and the machine starts what the
-process does not hold. An entity leaves the steps owed at its next commit, whoever began the step, and that commit
-tells the entity's readings, which the lost one did not. The entities a deploy restarts are steps owed too, read and
-taken by the waker, so a deploy whose caller gives up leaves them restarted. The deploy waits for them, and dies of
-what a restart died of. A run whose end's step failed in the database owes it after `retry`.
+**A commit given as failed owes its entity a step.** It may have committed a run to start or to stop, and its caller may
+never step the entity again. The step owed reads what is stored, under the owner, and the machine starts what the
+process does not hold. An entity leaves the steps owed at its next commit, whoever began the step, or once its owed step
+dies. Either tells the entity's readings, which the lost commit did not. The entities a deploy restarts are steps owed
+too, read and taken by the waker, so a deploy whose caller gives up leaves them restarted. The deploy waits for them,
+and dies of what a restart died of. A run's end whose step failed is not owed: the run's fiber takes the step again
+after `retry`, since a drain waits for that end once the waker has stopped.
 
 **A wait takes its mark before it checks**, so that what changes between the check and the wait ends the wait. A signal
 is a count in a `TxRef`, and a mark is its counts as taken. `Effect.tx` wakes a fiber that waits by a task of the
@@ -670,31 +675,32 @@ scheduler, where a `Deferred` resumes its waiter on the stack of the fiber that 
 A sender's wait, a reading's, a drain's, a deploy's, `settled`'s and the waker's sleep are this one wait. A reading
 holds its entity's signal and nothing of the database while it waits, and the stop of the process ends it.
 
-**The process has two hosts, the runtime and a rehearsal, and a host decides only when.** Both take one round of the
-waker and one life of a run from the process. The runtime takes a round at each time its clock gives, and forks a life
-for each job. A rehearsal takes a round where the test moves the time, and a life where the test runs an operation. A
-send with no reply waits for `retry` or a resumption in the runtime. In a rehearsal it ends the run beside its runner,
-so a runner that handles defects is told of none.
+**The process has two hosts, the runtime of [`src/runtime.ts`](../src/runtime.ts) and a rehearsal, and a host decides
+only when.** Both take from the process a round of the waker, the run of an operation and the step of its end. The
+runtime takes a round at each time its clock gives, and forks a life for each job. A rehearsal takes a round where the
+test moves the time, and a life where the test runs an operation. A send with no reply waits for `retry` or a resumption
+in the runtime. In a rehearsal it ends the run beside its runner, so a runner that handles defects is told of none.
 
-**A round** takes the steps owed, reads a page of the entities with a timer due, and fires one timer of each, so an
-entity whose timers catch up holds back no other, and the next round reads past the page. A step or a fire that fails
-in the database is taken again after `retry`, and one that dies is passed over. The waker sleeps by `Effect.sleep`
-until the earliest time stored, an hour at most, since a sleep counts no time while the host is suspended, and for a
-signal alone where no time is stored. It then
-reads the clock and the due timers again, so a clock set back fires nothing early. It takes its mark before the round,
-so every timer armed while it reads wakes it, as on a pool another entity's step may commit after its snapshot. The
-keys' table refuses a time that is no integer of milliseconds within 2^53, so a row written by hand cannot stop the
-waker. Effect sets a sleep past 2^31 − 1 milliseconds as several timers of the host.
+**A round** takes a share of the steps owed, reads a page of the entities with a timer due, and fires one timer of each.
+So the restarts of a deploy hold back no timer, an entity whose timers catch up holds back no other, and the next round
+reads past the page. A step or a fire that fails in the database is taken again after `retry`, however many pages fail,
+and one that dies is passed over. The waker sleeps by `Effect.sleep` until the earliest time stored, an hour at most,
+since a sleep counts no time while the host is suspended, and for a signal alone where no time is stored. It then reads
+the clock and the due timers again, so a clock set back fires nothing early. It takes its mark before the round, so
+every timer armed while it reads wakes it, as on a pool another entity's step may commit after its snapshot. The keys'
+table refuses a time that is no integer of milliseconds within 2^53, so a row written by hand cannot stop the waker.
+Effect sets a sleep past 2^31 − 1 milliseconds as several timers of the host.
 
 ### Who may act, and when
 
 The table crosses seven actors with six moments: three of a step another fiber began, and three states of the process.
 
-- **Before the lock**: the step has checked its call, and holds nothing of the entity.
-- **In the transaction**: from the lock to the commit. The step gives the machine the facts of the process as it
-  begins, and claims the runs it stores as it ends.
-- **After the commit**: the step is stored, and the process has not acted on it yet. Its runs have no fiber, the ends
-  it stepped are still held, and no waker, sender or reading is told.
+- **Before the lock**: the step has checked its call, and holds nothing of the entity in the database. It waits for
+  the entity's owner, or holds it.
+- **In the transaction**: from the lock to the commit. The step gives the machine the facts of the process, and
+  changes none.
+- **After the commit**: the step is stored, and the process has not acted on it yet. The process does not hold its
+  runs, still holds the ends it stepped, and has told no waker, sender or reading. The entity's next step waits.
 - **In a wait**: a reading waits for a step, a sender for its retry, or `settled` for the process.
 - **In the drain**: the closing has stopped the timers and the sweeps, refuses a deploy, and waits.
 - **Once closed**: the scope has closed. A deploy and a step are refused, and a fork runs nothing.

@@ -4,11 +4,11 @@
  * entity is held in memory. The process holds facts: the runs of the operations it started, each with its end, and the
  * entities it activated, at most `remembered` of them. Each transaction gives them to the machine, which decides.
  *
- * A step has one owner in the process, from before its transaction until the process has acted on its commit. So no
- * two steps of an entity overlap in a process, and a fact of an entity changes only under its owner. A step performs
- * nothing itself: it changes the facts, tells the signals, and leaves each run to start or to stop as a job to its
- * host. The runtime and a rehearsal are the two hosts. Each decides only when a run lives, when a round of the timers
- * is taken, and how long a send with no reply waits.
+ * A step has one owner in the process, from before its transaction until the process has acted on its commit. So no two
+ * steps of an entity overlap in a process, and a fact of an entity changes only under its owner, save that a run has
+ * ended, which the run's own fiber records. A step performs nothing itself: it changes the facts, tells the signals,
+ * and leaves each run to start or to stop as a job to its host. The runtime and a rehearsal are the two hosts. Each
+ * decides only when a run lives, when a round of the timers is taken, and how long a send with no reply waits.
  */
 import * as Cause from 'effect/Cause'
 import * as Data from 'effect/Data'
@@ -20,7 +20,7 @@ import * as Option from 'effect/Option'
 import * as Semaphore from 'effect/Semaphore'
 import { type SqlClient, SqlError } from 'effect/sql'
 import * as TxRef from 'effect/TxRef'
-import * as Machine from '../../src/machine.ts'
+import * as Machine from './machine.ts'
 import {
   type Address,
   type Answer,
@@ -45,7 +45,7 @@ import {
   runnerOf,
   type SenderOf,
   type Types,
-} from '../../src/program.ts'
+} from './program.ts'
 import {
   batch,
   type Found,
@@ -57,7 +57,7 @@ import {
   storage,
   type Suspended,
   transaction,
-} from '../../src/storage.ts'
+} from './storage.ts'
 
 /**
  * An entity, as `Handle.inspect` gives it: what is stored of it, read through the migrations as a step reads it,
@@ -107,6 +107,9 @@ export type Point = 'Recorded' | 'BeforeCommit' | 'AfterCommit'
  * which writes nothing where its stored work agrees with the program, so the bound costs time and never a rule.
  */
 const remembered = 10_000
+
+/** How many of the steps owed a round takes before it fires timers, so that many restarts hold back no timer. */
+const share = 16
 
 /**
  * The error of a call of a handle that failed for a reason that passes. The database failed it, as by a connection
@@ -248,14 +251,17 @@ export interface Deployment<T extends Types> {
   next: number | null
   /** The id a round reads the due timers past, so that the first entities by id hold back no other. */
   cursor: string
+  /** What the rounds fired and read as due since the one that read the first page. */
+  pass: { fired: number; ready: number }
   /** The entities whose step or fire died, as on a row no migration reads, each with what it died of. */
   readonly passed: Map<string, Cause.Cause<never>>
   /**
    * The entities a round owes a step: those whose step's commit was given as failed, which may have stored a run to
    * start or to stop, and those the deploy read as holding an operation. One leaves at its next commit, whoever
-   * began the step, since the entity's owner orders its steps.
+   * began the step, since the entity's owner orders its steps. Each has the time from which a round takes the step,
+   * in milliseconds, which is `retry` after a step that failed in the database.
    */
-  readonly owed: Set<string>
+  readonly owed: Map<string, number>
   /** The entities the deploy read as holding an operation, or null until a round has read them. */
   restarts: ReadonlyArray<string> | null
 }
@@ -268,7 +274,7 @@ export interface Deployment<T extends Types> {
 export interface Held {
   readonly key: Key
   readonly incarnation: number
-  /** How the operation is delivered: a drain waits for an at-most-once run, and a droppable one stops once dropped. */
+  /** How the operation is delivered: a drain waits for an at-most-once run. */
   readonly delivery: Machine.Delivery | undefined
   fiber: Fiber.Fiber<void> | null
   end: Machine.Event<any> | null
@@ -298,7 +304,10 @@ export interface Process {
   readonly launch: number
   readonly retry: number
   readonly probe: (point: Point, entity: Address) => Effect.Effect<void>
-  /** Takes a job from a committed step, in the step's own synchronous act: it queues the job, and performs nothing. */
+  /**
+   * Takes a job from a committed step, in the step's own synchronous act: it queues the job, and performs nothing. The
+   * act may drop a run after its job to start, so a host starts a run that the process still holds.
+   */
   readonly perform: (job: Job) => void
   /** Hears that a committed step suspended the entity with `cause`. */
   readonly suspended: (entity: Address, cause: unknown) => void
@@ -358,9 +367,8 @@ export const runsOf = (p: Process, entity: Address) => [...(p.operations.get(add
 /** Whether the process holds `run`, and not a run started again under its name. */
 export const holds = (p: Process, entity: Address, run: Held) => runOf(p, entity, run.key, run.incarnation) === run
 
-/** Forgets the run `held`, where the process holds it. */
+/** Forgets a run that the process holds of `entity`, as its owner alone may. */
 const release = (p: Process, entity: Address, held: Held) => {
-  if (!holds(p, entity, held)) return
   const runs = p.operations.get(addressOf(entity))
   if (runs?.delete(under(held.key, held.incarnation)) === true && runs.size === 0) p.operations.delete(addressOf(entity))
 }
@@ -512,11 +520,10 @@ const owned = <T extends Types, A>(
       reached = true
       return result
     })
-    // The caller of a commit given as failed may never step the entity again, so a round owes it a step. Only a new
-    // step owed wakes the waker, so that one whose own commit failed waits for `retry`.
+    // The caller of a commit given as failed may never step the entity again, so a round owes it a step.
     const lost = Effect.suspend(() => {
-      if (!reached || d.owed.has(id)) return Effect.void
-      d.owed.add(id)
+      if (!reached) return Effect.void
+      d.owed.set(id, 0)
       return tell(d.poked)
     })
     // What the process does for what the transaction stored is one synchronous act, so that no other fiber changes
@@ -531,28 +538,28 @@ const owned = <T extends Types, A>(
         release(p, entity, run)
       }
       const told: Array<Signal> = []
-      const jobs: Array<Extract<Job, Readonly<{ _tag: 'Start' }>>> = []
       for (const output of outputs) {
         if (output._tag === 'Started') {
           const delivery = runnerOf(d.program, output.operation)?.delivery
           const run: Held = { key: output.key, incarnation: output.incarnation, delivery, fiber: null, end: null, outputs: null }
           const holding = p.operations.get(address) ?? new Map<string, Held>()
           p.operations.set(address, holding.set(under(run.key, run.incarnation), run))
-          jobs.push({ _tag: 'Start', d, id, started: output, run })
+          p.perform({ _tag: 'Start', d, id, started: output, run })
         } else if (output._tag === 'Suspended') p.suspended(entity, output.cause)
         else if (output._tag === 'Armed') {
           const at = DateTime.toEpochMillis(output.timer.at)
           if ((d.next === null || at < d.next) && !told.includes(d.poked)) told.push(d.poked)
         }
       }
-      // A droppable run no key stored holds stops, whoever dropped it, as read under the lock.
+      // A run that no key stored holds stops, whoever dropped it, as read under the lock. The machine lets a program
+      // drop the run of a droppable operation alone.
       for (const run of runsOf(p, entity)) {
-        if (run.delivery !== 'Droppable') continue
         if (stored !== null && Machine.holds(stored, run.key, run.incarnation)) continue
         release(p, entity, run)
+        // A run with no fiber yet has no end to tell of, so its drop tells what waits for the operations.
         if (run.fiber !== null) p.perform({ _tag: 'Stop', fiber: run.fiber })
+        else told.push(p.changed)
       }
-      for (const job of jobs) if (holds(p, entity, job.run)) p.perform(job)
       // A sender that was answered `Suspended` sends again once an entity leaves its suspension.
       if (woken) told.push(p.resumed)
       // The readings that wait read again once a step has committed another projection. A commit given as failed
@@ -578,9 +585,12 @@ export const ran = <T extends Types>(
   const { key, incarnation, operation } = started
   const runner = runnerOf(program, operation)
   if (runner === undefined) return Effect.die(new Error(`no runner for the operation under '${Machine.shownKey(key)}'`))
-  const run = runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'
-    ? runner.run(operation, started.idempotencyKey)
-    : runner.run(operation)
+  // Called as the run begins, so that a runner that throws, and gives no effect, ends its own run alone.
+  const run = Effect.suspend(() =>
+    runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'
+      ? runner.run(operation, started.idempotencyKey)
+      : runner.run(operation)
+  )
   const sent = Effect.provideService(run, Entities, entities(runner.delivery === 'Droppable'))
   return Effect.map(Effect.exit(sent), (exit): Machine.Event<T> => {
     if (Exit.isSuccess(exit)) return { _tag: 'Complete', key, incarnation, message: exit.value }
@@ -617,9 +627,9 @@ export const finish = <T extends Types>(
 export type Wait = (receiver: string, taken: Mark) => Effect.Effect<void>
 
 /**
- * One life of the run `run` of an operation: its runner, and the step of its end. The end is a fact of the process
- * from then on, so where the step fails in the database the entity is owed a step after `retry`, which steps the
- * end. A run its host interrupts, as a step dropped it or as the process stops, records nothing.
+ * One life of the run `run` of an operation: its runner, and the step of its end. The run takes a step that fails in the
+ * database again after `retry` by itself, and not by the waker, which a drain has stopped. The end is a fact of the
+ * process from then on, so another step may step it meanwhile. A run its host interrupts, as a step dropped it or as the process stops, records nothing.
  */
 export const life = <T extends Types>(
   p: Process,
@@ -631,12 +641,10 @@ export const life = <T extends Types>(
 ): Effect.Effect<void, never, Exclude<T['services'], Entities>> => {
   const entity: Address = { name: d.program.name, id }
   const sending = (droppable: boolean) => entitiesOf(p, entity, started.key, started.incarnation, droppable, wait)
-  const owed = (cause: Cause.Cause<never>) =>
-    Effect.andThen(retried(cause), Effect.sleep(`${p.retry} millis`)).pipe(
-      Effect.andThen(Effect.suspend(() => (d.owed.add(id), tell(d.poked)))),
-    )
-  return Effect.flatMap(ran(d.program, started, sending), (event) =>
-    Effect.catchCauseIf(finish(p, d, id, run, event), failedInDatabase, owed)).pipe(Effect.ensuring(tell(p.changed)))
+  const ended = (event: Machine.Event<T>): Effect.Effect<void> =>
+    Effect.catchCauseIf(Effect.asVoid(finish(p, d, id, run, event)), failedInDatabase, (cause) =>
+      Effect.andThen(retried(cause), Effect.sleep(`${p.retry} millis`)).pipe(Effect.andThen(() => ended(event))))
+  return Effect.flatMap(ran(d.program, started, sending), ended).pipe(Effect.ensuring(tell(p.changed)))
 }
 
 /** Whether `cause` is a statement or a commit that failed, which the storage gives as a defect of `SqlError`. */
@@ -891,6 +899,7 @@ export const dueOf = <T extends Types>(d: Deployment<T>, now: number, from = '')
  * process.
  */
 const guarded = <T extends Types, A>(
+  p: Process,
   d: Deployment<T>,
   id: string,
   what: string,
@@ -902,17 +911,21 @@ const guarded = <T extends Types, A>(
     // is uninterruptible, and the closing waits for it.
     Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause) && !(Cause.squash(cause) instanceof Replaced), (cause) => {
       d.passed.set(id, cause)
-      d.owed.delete(id)
-      return Effect.as(Effect.logError(`${what} of ${d.program.name} '${id}' died; it waits for a deploy`, cause), undefined)
+      // The commit the step was owed for may have stored what a reading waits for, and no step comes to tell it.
+      const waited = d.owed.delete(id) ? p.entities.get(addressOf({ name: d.program.name, id })) : undefined
+      return (waited === undefined ? Effect.void : tell(waited.published)).pipe(
+        Effect.andThen(Effect.logError(`${what} of ${d.program.name} '${id}' died; it waits for a deploy`, cause)),
+        Effect.as(undefined),
+      )
     }),
   )
 
 /**
  * Takes the steps a deployment owes: first to each entity whose state holds an operation, which runs again the
- * operations a crash interrupted, and then after each commit given as failed. It gives whether it read the entities
- * to restart. A step that fails in the database stays owed.
+ * operations a crash interrupted, and then after each commit given as failed. It takes at most `most` steps, and gives
+ * whether it left one to the next round. A step that fails in the database stays owed, and is taken after `retry`.
  */
-export const owing = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<boolean> =>
+export const owing = <T extends Types>(p: Process, d: Deployment<T>, most = Infinity): Effect.Effect<boolean> =>
   Effect.gen(function*() {
     if (d.restarts === null) {
       const found = yield* Effect.catchCauseIf(
@@ -921,22 +934,32 @@ export const owing = <T extends Types>(p: Process, d: Deployment<T>): Effect.Eff
         (cause) => Effect.as(retried(cause, 'a reading of the operations to restart'), null),
       )
       if (found === null) return false
-      for (const id of found) d.owed.add(id)
+      for (const id of found) d.owed.set(id, 0)
       d.restarts = found
     }
-    for (const id of [...d.owed]) yield* guarded(d, id, 'a step', step(p, d, id, () => Effect.void))
-    return true
+    const now = DateTime.toEpochMillis(yield* DateTime.now)
+    let taken = 0
+    for (const [id, from] of d.owed) {
+      // A time further than `retry` was written before the clock was set back.
+      if (from > now && from - now <= p.retry) continue
+      if (taken++ === most) return true
+      yield* guarded(p, d, id, 'a step', step(p, d, id, () => Effect.void))
+      // It failed in the database, as its commit may have.
+      if (d.owed.has(id)) d.owed.set(id, now + p.retry)
+    }
+    return false
   })
 
 /**
- * What a round did: the timers it fired, the entities it read as due, the time of the next timer, whether more are
- * due on another page, and whether it read the entities to restart.
+ * What the rounds did since the one that read the first page, this one the last: the timers they fired, and the
+ * entities they read as due. `next` is the time of the next timer. `more` says that this round left a page to read, or
+ * a step owed to take.
  */
-export type Round = Readonly<{ fired: number; ready: number; next: number | null; more: boolean; restarting: boolean }>
+export type Round = Readonly<{ fired: number; ready: number; next: number | null; more: boolean }>
 
 /**
- * One round of the waker on a deployment. It takes the steps owed, reads a page of the entities with a timer due,
- * and fires one timer of each, so that an entity whose timers catch up holds back no other. It gives null where a
+ * One round of the waker on a deployment. It takes a share of the steps owed, reads a page of the entities with a timer
+ * due, and fires one timer of each, so that an entity whose timers catch up holds back no other. It gives null where a
  * reading failed in the database. `each` is given each timer fired, and ends the round where it gives true.
  */
 export const round = <T extends Types>(
@@ -948,27 +971,28 @@ export const round = <T extends Types>(
     // The time slept until is cleared before the reading, so that a step of another entity that commits its timer
     // after the reading's snapshot tells the waker, whatever the time of the round before.
     d.next = null
-    // The timers fire from the start of the restarts, and while the reading of what to restart fails.
-    const restarting = yield* owing(p, d)
+    // The timers fire between two shares of the restarts, and while the reading of what to restart fails.
+    const left = yield* owing(p, d, share)
     const now = DateTime.toEpochMillis(yield* DateTime.now)
-    const from = d.cursor
     const due = yield* Effect.catchCauseIf(
-      dueOf(d, now, from),
+      dueOf(d, now, d.cursor),
       failedInDatabase,
       (cause) => Effect.as(retried(cause, 'a reading of the due timers'), null),
     )
     if (due === null) return null
     d.cursor = due.after
-    let fired = 0
+    const pass = d.pass
+    pass.ready += due.ready.length
+    if (due.after === '') d.pass = { fired: 0, ready: 0 }
     for (const id of due.ready) {
       // A fire that fails in the database fires nothing, and its timer is read again as one due and not fired.
-      const timer = yield* guarded(d, id, 'a fire', firing(p, d, id))
+      const timer = yield* guarded(p, d, id, 'a fire', firing(p, d, id))
       if (timer === undefined) continue
-      fired++
+      pass.fired++
       if (each(id, timer)) break
     }
     yield* tell(p.changed)
-    return { fired, ready: due.ready.length, next: due.next, more: from !== '' || due.after !== '', restarting }
+    return { ...pass, next: due.next, more: due.after !== '' || left }
   })
 
 /**
@@ -1072,8 +1096,9 @@ export const deployed = <T extends Types>(
       poked: signal(),
       next: null,
       cursor: '',
+      pass: { fired: 0, ready: 0 },
       passed: new Map(),
-      owed: new Set(),
+      owed: new Map(),
       restarts: null,
     }
     yield* d.storage.indexed

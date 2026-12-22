@@ -189,7 +189,7 @@ export const entitiesDeleted = (text: string): ReadonlyArray<string> =>
 
 /**
  * The lines of `text` that step the machine or write a storage, outside comments and strings. A rehearsal calls the
- * runtime's functions for these, as effect-tea's lint keeps its testing tools from its core's transitions.
+ * process's functions for these, as effect-tea's lint keeps its testing tools from its core's transitions.
  */
 export const stepsOwn = (text: string): ReadonlyArray<string> =>
   [...codeOf(text).matchAll(/\bMachine\.(?:step|start)\b|\bstorage\.(?:lock|write|keepAnswer|indexed|reindex|expire)\b/gu)]
@@ -334,8 +334,17 @@ describe('the form of src', () => {
   })
 
   // A rehearsal that stepped the machine itself would be a second runtime, which the tests of the runtime miss.
-  test('src/rehearse.ts steps no machine and writes no storage, and leaves both to the runtime', () => {
+  test('src/rehearse.ts steps no machine and writes no storage, and leaves both to the process', () => {
     expect(stepsOwn(readFileSync(join(import.meta.dir, 'rehearse.ts'), 'utf8'))).toEqual([])
+  })
+
+  // The runtime and a rehearsal are two hosts of one process, and neither is built on the other.
+  test('src/process.ts and src/rehearse.ts import nothing of src/runtime.ts', () => {
+    for (const file of ['process.ts', 'rehearse.ts']) {
+      const imported = importsOf(readFileSync(join(import.meta.dir, file), 'utf8'))
+      expect(imported).toContain('./storage.ts')
+      expect(imported).not.toContain('./runtime.ts')
+    }
   })
 
   // `index.program.ts` is the entry a browser imports a program's module through.

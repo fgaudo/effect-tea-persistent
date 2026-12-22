@@ -16,7 +16,9 @@ import { TestClock } from 'effect/testing'
 import * as Deferred from 'effect/Deferred'
 import { first as firstToy, toy } from './machine.test_histories.ts'
 import { InvariantDefect } from './program.ts'
-import { drive, launch, launchProbed, type Point, Replaced, Unavailable } from './runtime.ts'
+import { join } from 'node:path'
+import * as Process from './process.ts'
+import { launch, launchProbed, type Point, Replaced, Unavailable } from './runtime.ts'
 import { first } from './runtime.test_note.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
 import { onEach } from './storage.test_databases.ts'
@@ -280,29 +282,46 @@ test('a reading that waits reads the database once and never sleeps, however lon
     yield* Fiber.interrupt(waiting)
   })))
 
-// What a process holds of its readings shows in no answer, so the test reads it off the deployment of a driven process.
+// A reading woken reads again, and waits again, on no stack of the step that woke it. The readings hang a process that
+// wakes them on one stack, so they run in a process of their own.
+test('two readings that wait past a step not reached leave the process running once the entity steps', async () => {
+  const child = Bun.spawn(['bun', join(import.meta.dir, 'runtime.test_wake.ts')], {
+    stdout: 'pipe',
+    stderr: 'ignore',
+    timeout: 5_000,
+    killSignal: 'SIGKILL',
+  })
+  const said = await new Response(child.stdout).text()
+  expect(said).toBe('waiting\nended\n')
+}, 20_000)
+
+// What a process holds of its readings shows in no answer, so the test reads it off a process with no host.
 test('a reading interrupted as it waits leaves nothing in the process, and another of its entity waits on', () =>
   run(Effect.gen(function*() {
     yield* createTables([])
-    const driven = drive(yield* SqlClient.SqlClient, {
-      started: () => {},
+    const process = Process.make({
+      sql: yield* SqlClient.SqlClient,
+      launch: Infinity,
+      retry: 1,
+      probe: () => Effect.void,
+      perform: () => {},
       suspended: () => {},
-      deploy: () => Effect.die('the note sends nothing'),
+      stop: () => {},
     })
-    const deployment = yield* driven.deploy(first)
-    const notes = driven.handle(deployment, undefined)
+    const notes = Process.handleOf(process, yield* Process.deployed(process, first, false), undefined)
+    const holders = () => [...process.entities.values()].map((entity) => entity.holders)
     yield* notes.create('n', { requestId: 'c' })
     const [one, other] = [
       yield* Effect.forkChild(notes.readAfter('n', 1)),
       yield* Effect.forkChild(notes.readAfter('n', 1)),
     ]
     yield* quiet
-    expect(deployment.waits.get('n')?.size).toBe(2)
+    expect(holders()).toEqual([2])
     yield* Fiber.interrupt(one)
-    expect(deployment.waits.get('n')?.size).toBe(1)
+    expect(holders()).toEqual([1])
     yield* notes.send('n', set('b'), { requestId: 'r' })
     expect(yield* Fiber.join(other)).toEqual({ step: 2, projection: 'b' })
-    expect(deployment.waits.size).toBe(0)
+    expect(holders()).toEqual([])
   })))
 
 // Who may act: a caller, once closed.

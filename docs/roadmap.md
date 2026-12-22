@@ -13,22 +13,18 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-The hunt of 2026-12-22 opened 24 bugs, listed in [`bugs.md`](bugs.md), a day after no bug was open. The owner then
-asked what the bugs share. A reading of the 46 bugs numbered since the restart found six causes, so each step below
-takes out a cause, and a bug is fixed where its cause goes. The fix proposed in a bug's entry is a lead. The
-`test.failing` of a bug is the test that its step turns into a `test`.
+The hunt of 2026-12-22 opened 24 bugs, a day after no bug was open, and [`bugs.md`](bugs.md) lists those still open.
+The owner then asked what the bugs share. A reading of the 46 bugs numbered since the restart found six causes, so each
+step below takes out a cause, and a bug is fixed where its cause goes. The fix proposed in a bug's entry is a lead. The
+`test.failing` of a bug is the test that its step turns into a `test`. Two causes are out, by one process of
+`src/process.ts` under the runtime and a rehearsal: that the process was written twice, and that a step had no one owner
+in it. The other four are below.
 
-1. **The process is written twice.** A rehearsal shares the step, and writes again what is around it: the waker's
-   loop as `fireBy`, the life of a run, the restart and the deploy. `src/runtime.ts` branches four times on
-   `p.driver`. Bugs 145 to 151 come from it, and four closed before them, after steps 5 and 18 had closed the class.
-2. **A step has no one owner in the process.** The database's lock ends at the commit, and the process acts after
-   it. Claims made before the commit and undone, steps owed, and forks and wakes on the caller's stack fill that gap.
-   Bugs 135, 136, 138 and 141 come from it. So did bugs 130 to 133, each closed by a rule of its own.
-3. **Each entrance chooses its guards by hand.** Bugs 137, 152 and 156 are a guard that one entrance left out.
-4. **What enters is not held against what the database gives back.** Each kind of value has a check of its own. Bugs
+1. **Each entrance chooses its guards by hand.** Bugs 137, 152 and 156 are a guard that one entrance left out.
+2. **What enters is not held against what the database gives back.** Each kind of value has a check of its own. Bugs
    142, 143, 144, 153, 154 and 157 come from it, and five closed before them.
-5. **A loop has no bound, and a statement no plan.** Bugs 139, 140 and 155 come from it.
-6. **Each check verifies a list, and the bugs stood outside the lists.** The histories play one entity, its acts one
+3. **A loop has no bound, and a statement no plan.** Bug 155 comes from it, as bugs 139 and 140 did.
+4. **Each check verifies a list, and the bugs stood outside the lists.** The histories play one entity, its acts one
    after another, on a toy that holds integers and strings. The bugs are two of one thing at once, a feature met by a
    deploy, a restart or a suspension, a value at its end, and a size. effect-tea said the same of its own hunt of
    that day, in its commit `580e661`. The worlds of `src/runtime.test_worlds.ts` answer the first three.
@@ -38,53 +34,6 @@ entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run ty
 and `bun run mutations` pass. The runtime and the storage have about as many lines as their budget allows, so a step
 looks first for what it can take out. The next number is 62.
 
-- **Step 57. The process, built as the spike runs it.** (Opus 5.5 · high) It depends on no step. Bugs 135, 136, 138 to
-  141 and 145 to 151. Step 56 designed the process, in Fibers and locks of `docs/design.md`, and built it beside `src/`,
-  in [`spikes/process/`](../spikes/process/process.ts): `process.ts` is the process, `runtime.ts` its fibers, and
-  `rehearse.ts` a rehearsal on the process alone. `instead.ts` loads them in place of `src/runtime.ts` and
-  `src/rehearse.ts`, as its comment says. This step moves the three into `src/`, and deletes `spikes/process/` and
-  `spikes/process.test.ts`. It passes `bun run test:release` too, and `bun run test:worlds` and `bun run test:orders`
-  without the forms of the bugs that step 59 fixes, for a minute or more each.
-  - **What the spike holds.** The worlds on the three hosts and the orders, by `--without=142,143,144,157`, the 37
-    crossings, every test of `src/rehearse.test.ts`, and the `test.failing` of each of the thirteen bugs, which passes.
-    `bun run test:spikes` plays the worlds and the orders on it. On SQLite in memory a send took 141 µs where it
-    takes 132, and a run of a chain of operations 403 µs where it takes 352: the owner and the signals, not optimized.
-  - **Tests to write again.** Three tests of `src/runtime.test.ts` and one of `src/runtime.talk.test.ts` step an
-    entity from the probe `AfterCommit` of its own step, and now wait for the owner for ever: `a resumption while the
-    process still holds a dead operation`, `a run that a step drops before the process starts its fiber`, `a commit
-    given as failed while the step owed to its entity commits`, and `a resumption between the answer Suspended and the
-    wait`. Each becomes a test that the second step waits for the first. `src/runtime.read.test.ts` imports `drive`,
-    which went. A test of `examples/booking` and one of `examples/rental` send by a reference to a program their world
-    does not run, and are answered `NotFound` today: the fix of bug 149 fails the run, so each names the program
-    first. No other test of `bun test` fails on the spike. The mutations of `scripts/mutations.ts` name texts of
-    `src/runtime.ts` that moved or went.
-  - **What the step changes beside the code.** The first sentence of Fibers and locks goes. The moment In the
-    transaction of Who may act, and when, claims no run. The glossary's Waker, Settled and Rehearsal, the diagram of
-    `CONTRIBUTING.md`, and the doc comments of `World` and `Member` follow. A test of `src/form.test.ts` holds that
-    `src/rehearse.ts` imports nothing of `src/runtime.ts`. `Unanswered` is the rehearsal's, so the tests import it from
-    there, and the line of `runtime.ts` that gives it goes.
-  - **Decided by the spike.** `answer` and `run` fail with `EntitySuspended` where a suspension keeps the end: a
-    completion behind the message, or a death that the resumption runs again. That is bug 148, and the form of
-    `scripts/worlds.ts` lacks its second path. A deploy waits for its restarts, which the waker takes. A run's end
-    whose step failed in the database is owed after `retry`, with no loop of its own.
-  - **Dropped by the spike.** Effect's `RcMap` for the owners: its map closes with its scope, and a `get` after that
-    interrupts its caller. `Effect.tx` for the facts and the owner: a synchronous act is atomic at no cost, and a
-    map in one `TxRef` wakes every wait at each step. A yield added on SQLite: the fiber of the jobs and the signals
-    took out the orders that SQLite alone showed, and `bun run test:orders` gives SQLite the yields of a pool. The cut
-    of the world's lock: without it an order shows `the state holds an operation that does not run`, within a minute
-    of `bun run test:orders`, so the acts of a rehearsal stay one at a time.
-  - **Left to this step.** The world deploys a program at the first send of a run, under a lock, in the spike. This
-    step cuts it, as the runtime deploys nothing by itself: `World.deploy` of a name the world does not run deploys it
-    in the process that runs, `onRehearsal` of `src/runtime.test_hosts.ts` deploys `late`, and the test of bug 151
-    names its program first. The probe is some 24 lines that only tests use: a client that wraps `withTransaction`,
-    as `losing` of the hosts does, may give `BeforeCommit` and `AfterCommit` in its place.
-  - **The budget.** `process.ts` and `runtime.ts` have 1,367 lines, where `src/runtime.ts` has 1,270. The owner said on
-    2026-12-22 that a budget is raised rather than fought. So this step raises the budget of the runtime and the
-    storage in `AGENTS.md`, and says in its commit what the lines buy: thirteen bugs closed by construction.
-
-  It reads again the open questions on a send given up while it waits for its lock, on a droppable operation's
-  finalizer, on a run that sends again at every `retry`, and on a suspension told to another act of a rehearsal. The
-  wait for the owner is the caller's to give up now, and the wait for the database's lock is not.
 - **Step 58. One gate for every write.** (Opus 5.5 · high) It depends on no step. Bugs 137, 152 and 156. Every
   transaction that writes passes one function of the storage, which reads the launch, refuses a transaction of the
   client, and runs on a client that renames nothing. A function that writes takes a value that only the gate gives,
@@ -98,15 +47,16 @@ looks first for what it can take out. The next number is 62.
   reads again the open question on the name of a long index. It narrows `refusable` of `src/runtime.test_worlds.ts`,
   which lets a program refuse each message of bugs 142, 143 and 157, to what each fix refuses. A fix that suspends an
   entity, as at an activation, adds its text to `causes` there, or the worlds find the suspension as a fault.
-- **Step 60. A plan for each statement.** (Opus 5.5 · medium) It depends on step 57, which changes the waker's
-  reading. Bug 155. A test reads the plan of each statement that a step or a round runs, on both dialects, with rows
-  enough to tell a scan from an index. A test of `src/form.test.ts` checks that it leaves out no statement of
-  `src/storage/`. The step reads again the open question on the sweep.
-- **Step 61. A second hunt, as the measure.** (Opus 5.5 · high) It depends on steps 57 to 60. A hunt as that of
+- **Step 60. A plan for each statement.** (Opus 5.5 · medium) It depends on no step. Bug 155. The readings of a round
+  are `due` and `interrupted` of `src/storage/entities.ts`, which `round` and `owing` of `src/process.ts` call. A
+  test reads the plan of each statement that a step or a round runs, on both dialects, with rows enough to tell a scan
+  from an index. A test of `src/form.test.ts` checks that it leaves out no statement of `src/storage/`. The step reads
+  again the open question on the sweep.
+- **Step 61. A second hunt, as the measure.** (Opus 5.5 · high) It depends on steps 58 to 60. A hunt as that of
   2026-12-22 reads the six areas again, with a reviewer for each, and each reviewer keeps the programs it writes as
-  tests. The step is done when the hunt finds no bug in `src/machine.ts`, `src/runtime.ts` and `src/rehearse.ts`. A bug
-  it finds there names its cause, among the six or a seventh, and the step that takes the cause out comes before any
-  feature.
+  tests. The step is done when the hunt finds no bug in `src/machine.ts`, `src/process.ts`, `src/runtime.ts` and
+  `src/rehearse.ts`. A bug it finds there names its cause, among the six the first hunt found or a seventh, and the step
+  that takes the cause out comes before any feature.
 
   The drawn worlds join `bun test`, in the place of the histories of one entity on the runtime and on a rehearsal, which
   two mutations name. The worlds found 10 bugs of the first hunt, and lack the form of the others, where the reviewers

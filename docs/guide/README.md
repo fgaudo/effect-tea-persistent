@@ -765,7 +765,8 @@ boundary's id on the runtime. A test that answers for the bike cannot tell wheth
 `rehearse.together` runs the ride and the bike in one world, where `run('unlock')` runs the ride's runner against the
 bike's real `update`. A service a test never runs, as the mailer, is provided with `Layer.mock(Mailer, {})`, whose
 members die if they are called. A world is given its time, and makes each entity from its program, its id and its
-flags:
+flags. It runs the programs the test names, and no other, as the runtime runs those deployed. So a test names by
+`world.deploy(bike)` a program none of whose entities it creates, as where the ride's bike does not exist:
 
 ```ts
 Effect.runPromise(rehearse.together(

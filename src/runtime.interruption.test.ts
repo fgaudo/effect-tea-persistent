@@ -200,38 +200,95 @@ test('a deploy whose caller gives up anywhere leaves the program deployed whole,
     expect(swept).toBeGreaterThan(1)
   }))), 120_000)
 
-// The step that starts the droppable run under `d` commits, and the step that drops the run runs whole at each yield
-// of the first. A drop between the check that the run is still held and the record of its fiber would find no fiber
-// to interrupt, and the run would go on.
-// Who may act: a caller, at a step.
-test('a step that drops a droppable run at any yield of the step that starts it leaves no run of it', () =>
+// The caller never sends again, so nothing but the step itself starts what it stored.
+test('a send whose caller gives up anywhere, for good, leaves running what it stored', () =>
   run(Effect.scoped(Effect.gen(function*() {
-    let running = 0
-    const runtime = yield* launch()
-    const handle = yield* runtime.deploy(toy(first, (ran) =>
-      ran.key !== 'd' ? Effect.never : Effect.suspend(() => {
-        running++
-        return Effect.onInterrupt(Effect.never, () => Effect.sync(() => running--))
-      })), { keep: 'forever' })
+    const runs: Array<Operation> = []
+    const handle = yield* (yield* launch()).deploy(toy(first, recording(runs)), { keep: 'forever' })
+    let applied = 0
     const swept = yield* sweep((at) =>
       Effect.gen(function*() {
         const id = `e${at}`
+        runs.length = 0
         yield* handle.create(id, { requestId: 'c' })
         yield* quiet
-        const reached = yield* crossed(
-          handle.send(id, { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start' }),
-          handle.send(id, { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop' }),
-          at,
-        )
+        const given = yield* interrupted(handle.send(id, { _tag: 'Start', key: 'd', nonce: 'n' }, { requestId: 'r' }), at)
         yield* quiet
-        // A stop that was stepped before the start left the run under way, and a last stop drops it.
-        yield* handle.send(id, { _tag: 'Stop', key: 'd', nonce: 'last' }, { requestId: 'last' })
-        yield* quiet
-        expect(running).toBe(0)
-        return reached
+        const stored = (yield* handle.read(id))?.projection.applied.includes('n') === true
+        if (stored) applied++
+        expect(counted(runs, 'd')).toBe(stored ? 1 : 0)
+        return given
       })
     )
-    expect(swept).toBeGreaterThan(1)
+    // Some callers gave up before the step began, and some after.
+    expect(applied).toBeGreaterThan(1)
+    expect(swept).toBeGreaterThan(applied)
+  }))), 120_000)
+
+// The step that starts the droppable run under `d` commits, and the step that drops the run runs whole some turns of
+// the scheduler later. The hand of the runtime yields after each of its own steps, so a turn falls before it takes the
+// job, before it starts the run, and after. A run whose fiber is recorded late would go on. The run itself goes on the
+// stack of the hand to its first wait, so one that begins once dropped was started then.
+// Who may act: a caller, at a step.
+test('a step that drops a droppable run at any turn after the step that starts it leaves no run of it', () =>
+  run(Effect.scoped(Effect.gen(function*() {
+    let running = 0
+    let begun = 0
+    const runtime = yield* Effect.provideService(launch(), Scheduler.MaxOpsBeforeYield, 1)
+    const handle = yield* runtime.deploy(
+      toy(first, (ran) =>
+        ran.key !== 'd' ? Effect.never : Effect.acquireUseRelease(
+          Effect.sync(() => void (begun++, running++)),
+          () => Effect.never,
+          () => Effect.sync(() => void running--),
+        )),
+      { keep: 'forever' },
+    )
+    let started = 0
+    for (let at = 0; at < 40; at++) {
+      const id = `e${at}`
+      yield* handle.create(id, { requestId: 'c' })
+      yield* quiet
+      yield* Effect.gen(function*() {
+        yield* handle.send(id, { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start' })
+        for (let turn = 0; turn < at; turn++) yield* Effect.yieldNow
+        started += running
+        yield* handle.send(id, { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop' })
+        begun = 0
+      }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1_000_000_000))
+      yield* quiet
+      expect({ running, begun }).toEqual({ running: 0, begun: 0 })
+    }
+    // Some drops came before the run began, and some after.
+    expect(started).toBeGreaterThan(0)
+    expect(started).toBeLessThan(40)
+  }))), 60_000)
+
+// The drop of a run that the hand has not started is the end of it, since the run has no fiber to tell one.
+test('settled ends where a step drops a droppable run at any turn after the step that starts it', () =>
+  run(Effect.scoped(Effect.gen(function*() {
+    const { runtime, handle } = yield* Effect.gen(function*() {
+      const runtime = yield* launch({ sweep: 'none' })
+      const handle = yield* runtime.deploy(
+        toy(first, (ran) => (ran.key === 'd' ? Effect.never : Effect.succeed({ _tag: 'Done', run: ran, then: 'End' } as const))),
+        { keep: 'forever' },
+      )
+      return { runtime, handle }
+    }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1))
+    for (let at = 0; at < 20; at++) {
+      const id = `e${at}`
+      yield* handle.create(id, { requestId: 'c' })
+      yield* quiet
+      const settling = yield* Effect.gen(function*() {
+        yield* handle.send(id, { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start' })
+        for (let turn = 0; turn < at; turn++) yield* Effect.yieldNow
+        const settling = yield* Effect.forkChild(runtime.settled, { startImmediately: true })
+        yield* handle.send(id, { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop' })
+        return settling
+      }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1_000_000_000))
+      yield* quiet
+      expect(settling.pollUnsafe()).toBeDefined()
+    }
   }))), 60_000)
 
 // Two deploys that yield after each step. A deploy that read the database between the check of the name and the

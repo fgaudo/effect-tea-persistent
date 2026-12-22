@@ -40,85 +40,28 @@ const changed = (world: World, change: (act: Forked) => Forked | null): World =>
   })
 }
 
-/** `world` with no new process. */
-const oneProcess = (world: World): World => world.filter(({ act }) => act !== 'Restart' && act !== 'Deploy')
-
-/** `world` whose runs never say `word`. */
-const unsaid = (world: World, word: string): World =>
-  changed(world, (act) =>
-    act.act === 'Send' && act.say._tag === 'Errand'
-      ? { ...act, say: { ...act.say, words: (act.say['words'] as ReadonlyArray<string>).filter((said) => said !== word) } }
-      : act)
-
 /** What takes the form that shows an open bug out of a world. */
-type Form = Readonly<{
-  without: (world: World) => World
-  /** Whether a rehearsal alone has the bug, so that a search of orders keeps the form on the runtime. */
-  ofRehearsals?: true
-}>
+type Form = (world: World) => World
 
 /** The forms of the open bugs, by the bug's number. The fix of a bug takes its form out. */
 const forms: Readonly<Record<string, Form>> = {
-  // No two readings wait on one entity.
-  135: {
-    without: (world) => {
-      const waited = new Set<number>()
-      return changed(world, (act) => {
-        if (act.act !== 'Wait') return act
-        if (waited.has(act.on)) return null
-        waited.add(act.on)
-        return act
-      })
-    },
-  },
-  // No two commits are lost at once.
-  138: { without: (world) => world.map((act) => (act.act === 'Lossy' ? { ...act, commits: act.commits.slice(0, 1) } : act)) },
   // No timer is due near an end of the dates.
-  142: {
-    without: (world) =>
-      changed(world, (act) =>
-        act.act === 'Send' && act.say._tag === 'Alarm' && Math.abs(Number(act.say['at'])) > 1e15
-          ? { ...act, say: { ...act.say, at: 0 } }
-          : act),
-  },
+  142: (world) =>
+    changed(world, (act) =>
+      act.act === 'Send' && act.say._tag === 'Alarm' && Math.abs(Number(act.say['at'])) > 1e15
+        ? { ...act, say: { ...act.say, at: 0 } }
+        : act),
   // No date of a state moves.
-  143: { without: (world) => changed(world, (act) => (act.act === 'Send' && act.say._tag === 'Postpone' ? null : act)) },
+  143: (world) => changed(world, (act) => (act.act === 'Send' && act.say._tag === 'Postpone' ? null : act)),
   // No run dies of a value that no text shows.
-  144: {
-    without: (world) =>
-      changed(world, (act) => (act.act === 'Release' && act.then === 'DieBare' ? { ...act, then: 'Die' } : act)),
-  },
-  // No version moves a timer.
-  145: {
-    ofRehearsals: true,
-    without: (world) =>
-      world.map((act) => (act.act === 'Deploy' ? { ...act, version: { ...act.version, shift: 0 } } : act)),
-  },
-  // No process ends, so none ends during a run.
-  147: { ofRehearsals: true, without: oneProcess },
-  // No run suspends its own entity, so none ends beside another that did.
-  148: {
-    ofRehearsals: true,
-    without: (world) =>
-      changed(unsaid(world, 'Break'), (act) =>
-        act.act === 'Release' && act.then !== 'End' && act.then !== 'Again' ? { ...act, then: 'End' } : act),
-  },
-  // No program reads nothing.
-  150: {
-    ofRehearsals: true,
-    without: (world) =>
-      world.map((act) => (act.act === 'Deploy' ? { ...act, version: { ...act.version, unread: false } } : act)),
-  },
-  // No run creates two entities at once.
-  151: { ofRehearsals: true, without: (world) => unsaid(world, 'Pair') },
+  144: (world) =>
+    changed(world, (act) => (act.act === 'Release' && act.then === 'DieBare' ? { ...act, then: 'Die' } : act)),
   // No reason encodes to null.
-  157: {
-    without: (world) =>
-      changed(world, (act) =>
-        act.act === 'Send' && act.say._tag === 'Refuse' && act.say['reason'] === null
-          ? { ...act, say: { ...act.say, reason: '' } }
-          : act),
-  },
+  157: (world) =>
+    changed(world, (act) =>
+      act.act === 'Send' && act.say._tag === 'Refuse' && act.say['reason'] === null
+        ? { ...act, say: { ...act.say, reason: '' } }
+        : act),
 }
 
 const { values } = parseArgs({
@@ -195,10 +138,7 @@ const search = async (job: number) => {
       await fc.check(
         fc.asyncProperty(values.orders ? inOrder : compared, async (one) => {
           if (broken !== undefined) throw broken
-          const world = without.reduce(
-            (held, form) => ('hosts' in one || one.host === 'rehearsal' || !form.ofRehearsals ? form.without(held) : held),
-            one.world,
-          )
+          const world = without.reduce((held, form) => form(held), one.world)
           // The first world is played in one order, and a smaller one in several.
           for (let order = 0; order < ('seed' in one && sought !== undefined ? tries : 1); order++) {
             const found: Drawn = 'seed' in one ? { ...one, world, seed: one.seed + order } : { ...one, world }
