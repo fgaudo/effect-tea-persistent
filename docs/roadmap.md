@@ -13,8 +13,27 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-No step is open. The next one comes from a bug, from a user's need, or from a question of
-[`open-questions.md`](open-questions.md) once what would decide it is there. The next number is 48.
+The hunt of 2026-12-22 opened 24 bugs, listed in [`bugs.md`](bugs.md) with a cause and a fix proposed for each. Each
+step below fixes the bugs it names. It is done when their tests are each a `test` in the file of the tests of what
+they fix, their entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`,
+`bun run links` and `bun run mutations` pass. The runtime and the storage have about as many lines as their budget
+allows, so a step looks first for what it can take out. The next number is 54.
+
+- **Step 48. The runs and the waits of a process**: bugs 135, 136, 138 and 141. (Opus 5.5 · high) It depends on no
+  step. It passes `bun run test:release` too. Bug 135 comes first, since one line mends it. Bug 136 changes where a run
+  is forked, on which rest the comment of `acted`, a spike on forks, and the region of the claim of bug 138.
+- **Step 49. What is stored comes back**: bugs 142, 143, 144 and 157. (Opus 5.5 · high) It depends on no step. It
+  measures what decoding each state costs a step, with `spikes/runtime-cost.test.ts`, before it chooses the fix of
+  bug 143.
+- **Step 50. What a client or an older launch may do**: bugs 137, 152 and 156. (Opus 5.5 · high) It depends on no step.
+  Bug 152 also corrects the doc comment of `Handle` on a process whose launch is behind.
+- **Step 51. The waker**: bugs 139, 140 and 155. (Opus 5.5 · high) It depends on step 48, which changes the same loop.
+  It passes `bun run test:release` too, and measures `due` again with 100,000 entities at rest.
+- **Step 52. A rehearsal that does as the runtime does**: bugs 145 to 151. (Opus 5.5 · high) It depends on step 48,
+  since bug 146 changes `ended` and `answered` of `src/runtime.ts`. Bugs 145 and 146 come first, since a test of a
+  user passes on them where the runtime does otherwise.
+- **Step 53. Names of indexes, and programs that send both ways**: bugs 153, 154 and 158. (Opus 5.5 · medium) It
+  depends on no step. An example or a test of the types shows two programs that both send.
 
 ## Later
 

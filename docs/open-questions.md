@@ -186,8 +186,35 @@ No question waits for the owner.
   - whether a module of Effect at the version pinned does the same, among the unstable ones too;
   - whether they take their signal alike, or the waker's queue needs another form.
 
+- **A send given up while it waits for its lock.** The step of `send` is one region no interruption divides, in
+  `inEntity` of `src/runtime.ts`, and the wait for the entity's lock is inside it. On 2026-12-22
+  `Effect.timeoutOption(send, 200)` ended after three seconds, while another transaction held SQLite's writer, and the
+  message was applied. It would be decided by:
+  - whether a boundary that bounds its caller's wait needs the send to end before its transaction begins.
+- **The sweep reads every reply kept.** `expire` of `src/storage/entities.ts` finds the replies to operations that
+  ended with no index of its own. On SQLite it took 57 ms at 500,000 replies, once in each interval of the sweep. It
+  would be decided by:
+  - a measure at the replies a real program keeps, and what a partial index costs each step.
+- **A suspension told to another act of a rehearsal.** `fallen` of `src/rehearse.ts` is one list for the world. A run
+  forked by a test may suspend a receiver while an act of another fiber ends, and that act may fail with it. The
+  reading of 2026-12-22 saw it in the code alone. It would be decided by:
+  - a test of two fibers, where the act that fails is not the one that suspended.
+
 ## Programs
 
+- **`Schema.optional` where TypeScript runs without `exactOptionalPropertyTypes`.** The declaration then compiles, and
+  a field set to `undefined` is a defect of the state or of the message, as JSON holds no `undefined`. With the option,
+  as here, the compiler refuses the schema. No page names the option. It would be decided by:
+  - whether the guide asks for the option, or `isJson` of `src/machine.ts` takes a field that `JSON.stringify` leaves
+    out.
+- **What `check` says of an at-most-once operation.** Its doc comment says that it covers the `unknown` of such an
+  operation. The activation makes the message and `update` does not handle it, as [`design.md`](design.md) says, so an
+  entity that `check` passes may suspend at its deploy. It would be decided by:
+  - whether `check` steps that message too, or its comment and the guide's page for an operator say that it does not.
+- **`fire` of a timer no longer under way.** Its doc comment says that time moves to the timer's time and that the
+  others due by then fire. For a timer that left the state before the call, `fire` of `src/rehearse.ts` is `Dropped`
+  and moves no time. It would be decided by:
+  - whether a scenario needs that time to pass, or the comment says that it does not.
 - **New work for the entities nothing touches.** An entity that holds no operation meets a new version at its next
   transaction, as [`design.md`](design.md#what-a-deploy-may-change) says. So work that a new version adds to a stored
   state never starts on an entity that holds no timer and that no one sends to. No call of a handle activates every
