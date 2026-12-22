@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Your parcel</title>
+  </head>
+  <body>
+    <main>
+      <h1>Your parcel</h1>
+      <p id="status" role="status">Loading…</p>
+      <dl id="details" hidden>
+        <dt>To</dt>
+        <dd id="address"></dd>
+        <dt>Price</dt>
+        <dd id="price"></dd>
+      </dl>
+      <form id="correction" hidden>
+        <label>Correct the address <input name="value" maxlength="200" autocomplete="off" /></label>
+        <button>Correct</button>
+      </form>
+      <form id="acceptance" hidden>
+        <label>Payment token <input name="value" maxlength="200" autocomplete="off" /></label>
+        <button>Accept the price and pay</button>
+      </form>
+      <p id="notice" role="alert"></p>
+      <button id="send-again" hidden>Send again</button>
+    </main>
+    <script type="module" src="/browser.js"></script>
+  </body>
+</html>

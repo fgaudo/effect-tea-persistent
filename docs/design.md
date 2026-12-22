@@ -18,10 +18,8 @@ whatever the code does. That last section is for whoever changes the runtime.
 
 ## What it is for
 
-This library is for entities that live in time, as an order waiting for its payment, whose bugs are the costly ones:
-a timer that fires after a cancellation, a payment taken twice. Rows with no life of their own are Effect's HTTP
-modules' to serve. To the intuition of Erlang's `gen_server` and Restate's virtual objects it adds effect-tea's
-discipline: everything that matters is in the state, and every behaviour is tested by calling pure functions.
+This library is for entities that live in time, as an order that waits for its payment. Their costly bugs are a timer
+that fires after a cancellation and a payment taken twice. Rows with no life of their own are for Effect's HTTP modules.
 
 ## A program
 
@@ -170,8 +168,9 @@ it starts new work, which is how a timer repeats.
 ends with an internal message, and expected failures become messages.
 
 - **Retries are the runner's and the state's.** A transient failure is retried inside the runner by a schedule that
-  ends, under the same idempotency key. Then the runner delivers a message that says so, and the state decides: a
-  new attempt behind a timer, counted in the state, or an end. The runtime counts no retries.
+  ends, under the same idempotency key. Then the runner delivers a message that says so, and the state decides: a new
+  attempt behind a timer, counted in the state, or an end. The runtime counts no retries. An attempt after a lost answer
+  carries a key of the program's own, since the service may have acted.
 - **The runner says what a crash does.** An idempotent one is given an **idempotency key**, the entity's program and
   id, the key and its incarnation, so a restart gets the same key and a later attempt another. One that may act twice
   runs again. One that acts at most once is not run again, and delivers its `unknown` message. `operation.digest`
@@ -397,7 +396,7 @@ again for ever. So the state stays as before the message, the message stays at t
 are disarmed, and nothing is handled until an operator resumes the entity.
 
 - **Operations under way run to their end**, and their completions wait behind the message, so a charge under way is
-  neither run again nor left `unknown`, by the resumption either. One that dies meanwhile runs again at the resumption.
+  neither run again nor left `unknown`, by the resumption either. One that dies meanwhile is then treated as by a crash.
 - **An operation that ends interrupted by itself dies**, since a run that ended with no event would be held as
   running for ever. A run the runtime interrupts records nothing. A rehearsal interrupts no run.
 - **Resuming** activates the entity as after a crash, by the program deployed, after the fix's deploy. No call drops
@@ -445,12 +444,13 @@ holds no connection, transaction or lock, only a fiber and an entry in memory, s
 small pool, and none costs nothing. How many wait, and how long, is the boundary's to bound.
 
 **A query** reads the rows of many entities. `indexes` gives pure functions from the projection to a scalar, which a
-query filters and orders by, so nothing is queried that a caller cannot read. An index that gives anything but null,
-a string, a boolean or a finite number is the program's defect: `projection.tags[0]` gives `undefined` with no tag.
-`query` takes `where`, a list of `{ index, is, value }` with `is` one of `=`, `<>`, `<`, `<=`, `>` and `>=`; `order`,
-`{ index, descending }`; a required `limit`, since a whole read model in one array is never meant; and `after`. A
-row found is `{ id, step, projection, indexes }`. A criterion's value, and the row passed as `after`, holds null, a boolean, a finite number or a string with no U+0000
-and no lone surrogate, else it is the caller's defect, since the dialects would answer otherwise.
+query filters and orders by, so nothing is queried that a caller cannot read. An index that gives anything but null, a
+string, a boolean or a finite number is the program's defect. `query` takes `where`, a list of `{ index, is, value }`
+with `is` one of `=`, `<>`, `<`, `<=`, `>` and `>=`; `order`, `{ index, descending }`; a required `limit`, since a whole
+read model in one array is never meant; and `after`. A row found is `{ id, step, projection, indexes }`. `<> null` finds
+the rows with a value and `= null` the others, which any other comparison leaves out. A criterion's value, and the row
+passed as `after`, holds null, a boolean, a finite number or a string with no U+0000 and no lone surrogate, else it is
+the caller's defect, since the dialects would answer otherwise.
 
 A query pages after the last row it gave. Each row carries `indexes`, the values the query compared, and a caller
 passes the last row as `after`. The next page starts past its value, and past its id among ties. Nothing is held
@@ -490,15 +490,15 @@ runtime. Nothing happens by itself: the test sends, answers an operation, fires 
 deploys. Each act holds the world's lock, so acts from two fibers step one after the other.
 
 - **Time** stands until a timer fires or `advance` moves it, by whole milliseconds, and timers fire in the runtime's
-  order. A key armed again at no later time, and an `answer` whose step returns the same operation, fail the test,
-  since the runtime would loop on either.
+  order. A runner waits on the test's own `Clock`. A key armed again at no later time, and an `answer` whose step
+  returns the same operation, fail the test, since the runtime would loop on either.
 - **A request** with a request id keeps its reply for ever, so a retry gets it across restarts.
 - **A suspension** fails the act that caused it with `EntitySuspended`, and so does a send to a suspended entity.
 - **A world**, `rehearse.together`, runs several programs on one time and one database. `run(pending)` runs a runner
   with `Entities` from the world, and `{ crash: true }` drops its message and restarts the world. `sendFrom(message,
-  address)` delivers a message as an operation of the entity at `address` would, whether or not it exists. A run asks for
-  every service of its program's runners. `world.handle(program, { keep })` gives the runtime's `Handle`, so a
-  boundary runs against the world unchanged. [`examples/booking`](../examples/booking/scenarios.test.ts) rehearses one.
+  address)` delivers a message as an operation of the entity at `address` would, whether or not it exists. A run asks
+  for every service of its program's runners. The effect `world.handle(program, { keep })` gives the runtime's `Handle`,
+  for a boundary run against the world. [`examples/booking`](../examples/booking/scenarios.test.ts) rehearses one.
 
 ## Where it departs from effect-tea
 
@@ -595,7 +595,7 @@ notice. The package `@fgaudo/effect-tea-persistent` has three entries:
   boundary and a browser share, and nothing that runs a program or reaches a module of Node. A module that declares
   a program imports from it;
 - `./testing`, [`src/index.testing.ts`](../src/index.testing.ts), gives `rehearse`, `accepted`, `rejected`,
-  `EntitySuspended`, `projectionViolations`, `migrationViolations` and `digestOf`.
+  `EntitySuspended`, `projectionViolations`, `migrationViolations` and `digestOf`, with their types.
 
 A browser imports no program, since a program's module brings its runners and their services. It imports a module of
 the application's schemas, which imports `effect/Schema` alone and which the program imports too, and from `./program`

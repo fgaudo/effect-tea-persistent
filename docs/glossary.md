@@ -133,8 +133,8 @@ so.
 - **State.** The one truth of an entity, an object, stored after each step. Everything durable is derived from it.
 - **Step.** `update` applied to one message: the next state, checked, and stored in one transaction that locks the
   entity, with the message, its reply, the work that changed, the row a query reads, and the row of the outbox
-  where the program is deployed with it. An entity's count of steps after a write is the `step` of its row of the
-  outbox, and the `step` of a reading of the projection that write left.
+  where the program is deployed with it. The `step` of a row of the outbox, and of a reading, is a number: the count
+  of the entity's writes, which only grows. One message may write more than once, so it is no count of messages.
 - **Suspended.** An entity after a defect in its own work: on an internal message, in an operation, or at its
   activation. Its state stays, the message stays unhandled, its timers are disarmed, and nothing is handled until an
   operator resumes it. Its operations run to their end, and their completions wait behind the message. A caller

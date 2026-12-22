@@ -32,6 +32,11 @@ From then on the creation of an order, and each step that changes its projection
 `effecttea_outbox` in the step's own transaction. So a row is written exactly when its step commits, and no row
 tells of a step that did not. A program deployed without the option writes no row.
 
+A program that turns the outbox on later has no row of what happened before. A store that needs it is filled from a
+`query` of every entity, once the deploy with the outbox is done. A row found bears the `step` of its projection, as a
+row of the outbox does. The store keeps the `step` of what it holds of each entity, and passes over a row of either
+kind that is not past it.
+
 A step writes a row only where the projection it leaves differs from the one before, compared as canonical JSON. A
 step that changes nothing callers read writes none. Nor does a rejected message, a deploy, or `reindex`. **A fact
 that must reach another system is shown in the projection.** The booking's inventory shows what happens otherwise:
@@ -40,10 +45,12 @@ confirming seats moves them from held to sold and leaves `available` where it wa
 ## What a row holds
 
 A row is keyed by the program's `name`, the entity's `id` and its `step`. `step` counts the entity's writes, its
-creation the first, so a write that changed no projection leaves a gap. `kind` is `Creation`, `Inbound` or
-`Internal`. `message` is the JSON of the message the step handled, and null for a creation. `projection` is the JSON
-of the projection the step left, the public contract of the entity. `version` is the version of the program that
-wrote both, and `written_at` the step's time in milliseconds. After an order is created and paid, its rows read:
+creation the first, so a write that changed no projection leaves a gap. An operation's completion and a timer's firing
+are written more than once, so two steps say which row is later, and never how many messages lie between. `kind` is
+`Creation`, `Inbound` or `Internal`. `message` is the JSON of the message the step handled, and null for a creation.
+`projection` is the JSON of the projection the step left, the public contract of the entity. `version` is the version of
+the program that wrote both, and `written_at` the step's time in milliseconds. After an order is created and paid, its
+rows read:
 
 ```ts
 const rows = yield* outbox

@@ -79,8 +79,12 @@ roadmap that waits for it. No question waits today.
   read, and the screen of `examples/seat` follows a hold with it, and sends with a command that retries under the
   same request id while the entity answers `Suspended`. What is left is whether the library ships the client of such
   a browser, a module that depends on both libraries, and whether a handle gives the readings of an entity as a
-  stream, which a boundary over a socket would take. It would be decided by:
-  - how much of the screen of `examples/seat` a second program would write again;
+  stream, which a boundary over a socket would take. The screen of `examples/parcel` is the second program that
+  follows one. Its writer had not seen the first, and wrote again some forty lines: a subscription that asks for the
+  reading past the last step, a request id made of the page's name and a count, a request that is sent again or kept
+  for the customer to send, and the client's errors mapped to the few the screen knows. The two differ in what a lost
+  answer shows, and in whether the boundary bounds the wait. It would be decided by:
+  - step 47 of the [roadmap](roadmap.md), whose page says what of the two screens is the same;
   - a boundary that pushes over a socket or server-sent events, and what it writes around `readAfter` to do so.
 - **What a look costs beside the steps.** While a reading waits, a runtime reads the steps of the entities waited
   for at each `look`, one statement for every 256 of them, whether another runtime runs on the database or not.
@@ -234,15 +238,22 @@ roadmap that waits for it. No question waits today.
   send under the other run's key.
   - A test of a droppable runner that sends through an `Entities` kept in a variable would show what the runtime
     does, and whether the guide warns of it.
-- **A retry that outlives the process.** A failure the provider may recover from is retried inside the runner, with
-  `Effect.retry` and a schedule that ends, under the same key. A crash starts that schedule again from its first
-  attempt, and an operation that waits between tries holds its fiber. A retry over hours or days is written in the
-  state, as `examples/subscription` counts its attempts behind a timer. Whether the guide gives that form as a recipe,
-  or the library a helper that writes it, is not decided. It waits for a second program that retries behind a timer.
-  It would be decided by:
-  - how much of `examples/subscription` a second program would write again, state and messages included;
-  - whether a helper can add its attempts and its timer to a program's state and keys without hiding them from
-    `update`, `work` and the rehearsal.
+- **The id of its entity, given to no piece of a program.** `init` is given the flags and the time, `update` the
+  message and its `meta`, and a runner the operation. A service that must know the entity, or a key that outlives a run,
+  needs the id, so a program carries it in its flags and its state. The boundary of `examples/parcel` gives one id
+  twice, once as the id and once in the flags, and nothing checks that the two are equal. It would be decided by:
+  - whether a runner is given the id beside the operation, as it is given the idempotency key;
+  - whether a program would then hold in its operation less than what its runner acts on.
+- **A defect written for each internal message that cannot arrive.** `update` handles every message in every state, so
+  each internal message has a branch that is a defect. The parcel of `examples/parcel` has thirteen of them, about a
+  third of its `update`. effect-tea writes them alike. It would be decided by:
+  - whether a form that names the state each internal message belongs to keeps the types of `update`, and reads better
+    in the parcel and the ride;
+  - whether effect-tea takes the same form.
+- **The type a migration is given.** A migration takes a `Json` and first narrows it to an object, with a cast in
+  `examples/rental/bike.ts` and `examples/parcel/parcel-migrations.ts`. A state is always an object, and an operation
+  or a projection may be another JSON. It would be decided by:
+  - whether the migration of `state` alone is given an object, or each kind the JSON its schema encodes to.
 - **A rehearsal's crash and an operation that sends another message after it.** A run of an operation after a crash
   that sends another message under a name it used is given the first message's reply, and the receiver holds the
   first message alone. An operation that reports what it sent in its completion then says what the receiver does not
@@ -287,10 +298,13 @@ roadmap that waits for it. No question waits today.
 - **A handle divided by who uses it.** A `Handle` of `src/runtime.ts` gives ten calls in one interface: a caller's
   `create`, `send`, `read`, `readAfter` and `query`, and an operator's `reindex`, `expire`, `suspended`, `inspect`
   and `resume`. A boundary that serves callers holds the operator's calls too. Whether a handle is divided into
-  views is not decided. It waits for the release, since the surface changes. It would be decided by:
+  views is not decided. An operator's script holds no handle, since only a deploy gives one. So the server of
+  `examples/parcel` answers the script on routes of its own, with a key and a client. Yet `suspended` and `inspect`
+  only read, as `check` does. It waits for the release, since the surface changes. It would be decided by:
   - the boundaries of the examples, and which calls each uses;
   - whether a view is a type over one handle, or a value a deployment gives, so that a boundary cannot reach what it
-    was not given.
+    was not given;
+  - whether `suspended` and `inspect` are functions of a program and an `SqlClient` that launch nothing, as `check` is.
 
 ## The project's tooling and process
 

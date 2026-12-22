@@ -51,7 +51,9 @@ Some changes need none, since the old JSON still decodes:
 - a check that accepts more values than before.
 
 A check that accepts fewer values needs a migration, or an entity stored with a value it refuses can no longer be
-read.
+read. So a rule on what a caller may give, as the greatest length of an address, is a check of the `flags` and
+`inbound` schemas alone. The `state` schema holds the address as any string, and a rule made stricter later leaves
+every stored entity readable.
 
 The runtime reads back no inbound message, no flags and no sender. So a change of the `inbound`, `flags` or
 `sender` schema needs no migration. A row of the [outbox](outbox.md) holds the inbound message its step handled, with
@@ -87,6 +89,10 @@ many a bike had. The business accepts that rides are counted from the deploy of 
 0. A migration that needs a value the old JSON does not hold, and that no default can stand for, is a sign that the
 change is a new field the state fills from then on, not a field of every state.
 
+A migration reads one entity, and tells no other one. The first version of the parcel of
+[`examples/parcel`](../../examples/parcel) knew no depot, and the second gives each stored parcel the depot `main`.
+That depot never counted the old parcels, so it accepts a place given back that no parcel had taken.
+
 The projection has a migration of its own, and it gives what `project` gives of the migrated state. A row of the
 read model that version 1 wrote is then read as version 2 would write it.
 
@@ -100,7 +106,8 @@ A row is written again at the program's version only when an event changes it. A
 deploy keeps the state version 1 wrote, migrated at every read. The read model works the same way: a query reads
 each row through the projection's migrations. An index that version 2 adds or changes is computed only when a row is
 written, so an operator runs `reindex` after such a deploy. It writes again every row it can compute, and names the
-entities whose row it cannot.
+entities whose row it cannot. It is a call of the new version's handle, and runs while the server serves: an entity
+that takes a step meanwhile keeps the row its step wrote.
 
 ## Work under way
 
@@ -165,6 +172,12 @@ A case fails as `Changed`, with what the migration now gives as `got`, and as `F
 migration, a migration after it or the program's schema dies on what was written. A kind that a migration changes and no case
 records fails as `Unrecorded`, so a migration nobody recorded is not changed in silence. A later version adds
 cases of its own migration, and keeps the bike's cases: each one still has to be read at the newest version.
+
+A case holds one value. A test of the whole deploy stores entities as the old version did, and deploys the new one on
+the same database. The old version has left the code, so the test keeps a small program of the same name, with the old
+schemas and the old `work`. Its flags are its state, so the test creates an entity in any state it wants. The parcel has
+one in [`parcel.test_version1.ts`](../../examples/parcel/parcel.test_version1.ts), and
+[`deploy.test.ts`](../../examples/parcel/deploy.test.ts) deploys the second version over it.
 
 ## No way back
 

@@ -18,9 +18,11 @@ Read the [README](../../README.md) first: its sections The problem and How a pro
 - [The work a state holds](#the-work-a-state-holds)
 - [An operation leaves the state only by its completion](#an-operation-leaves-the-state-only-by-its-completion)
 - [An operation that acts on nothing may be dropped](#an-operation-that-acts-on-nothing-may-be-dropped)
+- [An attempt after a long outage](#an-attempt-after-a-long-outage)
 - [A projection reads no clock](#a-projection-reads-no-clock)
 - [A reply carries no data](#a-reply-carries-no-data)
 - [The boundary](#the-boundary)
+- [A list across entities](#a-list-across-entities)
 - [Rehearsing, then running](#rehearsing-then-running)
 - [The rules, in one list](#the-rules-in-one-list)
 
@@ -426,6 +428,53 @@ times. A request to another entity is an act on that entity, so a droppable runn
 does not compile. The library cannot see any other act, such as a write to a service, so that rule is yours to keep.
 The runtime interrupts the runner's effect and waits for none of its finalizers.
 
+## An attempt after a long outage
+
+No operation of the ride needs this section. Its code is the parcel's, of
+[`examples/parcel`](../../examples/parcel/parcel-operations.ts), which buys a shipping label from a carrier. A label
+costs money, and one parcel buys one label.
+
+A runner retries a short outage by itself. An outage of an hour is waited for in the state, since a crash starts a
+runner's schedule again from its first try. So the runner gives up after a few tries, and delivers a message that says
+so. The parcel then waits behind a timer, and tries again:
+
+```ts
+// in update:
+LabelUnavailable: () =>
+  state._tag === 'BuyingLabel'
+    ? { ...state, _tag: 'LabelDelayed', until: DateTime.add(at, { minutes: 10 }) }
+    : defect('a label was unavailable while none was being bought'),
+
+// in work:
+LabelDelayed: ({ until }) => ({ delay: timer(until, { _tag: 'DelayPassed' }) }),
+```
+
+**A service that did not answer may have acted.** The carrier may have sold the label, and only its answer was lost. The
+second attempt is a new run of the operation, and the library gives each run an idempotency key of its own. The carrier
+would take that key for another purchase, and sell a second label. So the parcel gives the carrier a key that every
+attempt carries, its own id:
+
+```ts
+const buyLabel = Effect.fn('BuyLabel')(
+  function*({ parcel, weightInGrams, address }: OperationOf<'BuyLabel'>) {
+    const labels = yield* Labels
+    const label = yield* labels.buy({ weightInGrams, address, idempotencyKey: parcel }).pipe(Effect.retry(shortOutage))
+    return { _tag: 'LabelBought', label } satisfies Internal
+  },
+  // …
+)
+
+// in the program:
+BuyLabel: operation.atLeastOnce(buyLabel),
+```
+
+The parcel's id reaches the operation from the flags, through the state. The runner does not use the library's key, so
+its delivery is `atLeastOnce`.
+
+**An attempt after an answer that was lost carries the key of the attempt before.** An attempt after a refusal is
+another act, and needs another key. A card that was declined is charged again under the key the library gives the new
+run, as [`examples/subscription`](../../examples/subscription/subscription.ts) does two days later.
+
 ## A projection reads no clock
 
 A customer may cancel for two minutes. The obvious projection compares the start with the current time. That
@@ -516,6 +565,12 @@ there, and docks only that ride.
 The operation runs at least once. Run again after a crash, it sends the same request under the same name,
 `'unlock'`, and gets the reply the bike stored the first time. So the bike is unlocked once, however many times the
 operation runs.
+
+A `NotFound` is kept for the operation too, even if the other entity is created later. So a runner that dies on
+`NotFound` suspends its entity, and dies again at each `resume`. A runner turns `NotFound` into a message, as `unlock`
+does. A program that wants to ask again starts the operation anew from its state, and the new run is given a new
+answer. The parcel of [`examples/parcel`](../../examples/parcel/parcel.ts) asks again after an hour for a place in a
+depot that is full, or not open yet.
 
 The two programs talk both ways, so each imports only the other's types, through a **reference**:
 `reference<typeof bike>('Bike')`. Design.md's [entities that talk](../design.md#entities-that-talk) says the rest.
@@ -613,6 +668,38 @@ The answer of `create` says only that the ride exists. The customer's app then r
 app that follows the ride passes that step to `readAfter(id, step)`, and is answered once a step has changed the
 projection, with no request in between. [`examples/seat`](../../examples/seat) follows a hold so, from a browser.
 
+## A list across entities
+
+A page of the staff lists the parcels that are late, the longest late first. `read` gives one entity by its id. A list
+is a **query**, which filters and orders by an **index** the program declares. An index is a function of the
+projection, and gives null, a string, a boolean or a number:
+
+```ts
+// parcel.ts
+indexes: { lateSince: ({ lateSince }) => lateSince },
+```
+
+The boundary of [`examples/parcel`](../../examples/parcel/boundary.ts) asks for a page at a time:
+
+```ts
+const rows = yield* parcels.query({
+  where: [{ index: 'lateSince', is: '<>', value: null }],
+  order: { index: 'lateSince' },
+  limit,
+  after: after && { id: after.id, indexes: { lateSince: after.lateSince } },
+})
+```
+
+**A page starts after the last row of the page before.** `after` takes that row, or its `id` and `indexes` alone. So a
+boundary gives its client those two values, and the client sends them back for the next page. The first page has no
+`after`. Every criterion of `where` holds of each row found.
+
+**A row whose index is null holds no value.** `<> null` finds the rows that hold a value, and `= null` those that hold
+none. A comparison with any other value, `<> 7` included, leaves out the rows that hold none.
+
+An index added to a program with entities stored finds them once an operator has run
+[`reindex`](schemas.md#how-a-stored-row-is-read).
+
 ## Rehearsing, then running
 
 A program is tested first with no database to set up and no clock. `rehearse` runs one entity, and the test answers each
@@ -679,6 +766,20 @@ Effect.runPromise(rehearse.together(
 
 [`scenarios.test.ts`](../../examples/rental/scenarios.test.ts) holds the rehearsals of each rule of this guide.
 
+**A runner that `run` runs waits on the test's own clock, not on the rehearsal's time.** A runner that retries on a
+schedule so waits in real time, and may pass the test's timeout. The test provides `TestClock.layer()` of
+`effect/testing/TestClock`, runs the runner in a fiber and moves that clock, as
+[`examples/parcel`](../../examples/parcel/parcel-and-depot.test.ts) does for a carrier that is down:
+
+```ts
+const run = yield* Effect.forkChild(p1.run('label'))
+yield* TestClock.adjust({ seconds: 10 })
+yield* Fiber.join(run)
+```
+
+A helper that several scenarios share names its types from `./testing`. `Rehearsal<TypesOf<typeof ride>>` is the
+rehearsal of one entity, `World` is a world, and `Member<TypesOf<typeof ride>>` is an entity of a world.
+
 Then the program runs on the runtime, with a database:
 
 ```ts
@@ -735,6 +836,9 @@ expect(first._tag === 'Rented' ? (yield* rides.read(first.ride))?.projection : n
 9. **A delivery is chosen by what a second run would do**: an idempotency key for a service that takes one, at
    least once for a request to another entity, at most once for what must not happen twice, with the state saying
    when it is not known, and droppable for a read or a computation, which a state may drop or change.
+10. **An attempt after an answer that was lost carries the key of the attempt before**, which the application makes of
+    the entity's own data.
+11. **A list is a query by an index of the projection**, and a page starts after the last row of the page before.
 
 The pages of this guide by topic are read when a program needs them. [Children](children.md) holds items inside
 an entity, each with a life of its own. [The outbox](outbox.md) tells other systems what an entity did.

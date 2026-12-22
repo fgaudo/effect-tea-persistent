@@ -13,16 +13,6 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-44. **An application is written as an example, from the documentation alone.** (Opus 5.5 · high) It depends on
-    step 42. The owner has no application to give, and chose on 2026-12-22 an example done well. The review of
-    2026-11 says the library's measure is an application that runs on it, and agents wrote every page that names a
-    use. The example is a parcel from its quote to its delivery. It holds a quote that starts anew when the address
-    changes, a label bought once, a courier booked at most once, a deadline for the pickup, a depot that parcels
-    share, a screen that follows the parcel, a report from the outbox, a query of the late parcels, a deploy with a
-    migration, and an operator's script. A subagent that has not seen `src/` writes it from the README and `docs/`,
-    as `guide-reader` has it, and reports each gap. The session adds it as `examples/parcel`, with its tests and its
-    page. What the writer met becomes a sentence of the guide mended, a bug, a question or a step. It is done when
-    the example's tests pass, and each gap is written.
 34. **A runtime that has stopped steps nothing, and one that closes deploys nothing.** (Opus 5.5 · high) It depends
     on nothing. Step 29 found that a closed runtime still steps a call, and that a deploy is taken during a drain
     and once the scope has closed. It wrote both into `design.md` under Deployments, and so made a promise of what
@@ -49,7 +39,9 @@ come first, since no feature is built while more than ten bugs are open.
     refuses as the closed runtime of step 34 does. The table joins the first migration, since no database of the
     library exists outside its tests. A reading takes no hold. For an entity, a newer launch is a crash of the older
     process, so a launcher that wants no `unknown` stops the old process first, by a planned stop. The rule One
-    version of a program runs on a database at a time leaves What is left to you, since it is checked. The database
+    version of a program runs on a database at a time leaves What is left to you, since it is checked. The operator's
+    page says that a script launches no runtime, since two runtimes share the operations, and its reason becomes that the
+    launch would stop the server. The database
     orders the launches, so `launch` takes no `release`, which the text of this step asked for until 2026-12-21. A
     newer process has passed over no entity, so nothing is kept of a fire that died. The step decides the name of the
     defect, whether a process that steps nothing learns of a newer launch by a read at an interval, and whether a
@@ -82,6 +74,22 @@ come first, since no feature is built while more than ten bugs are open.
     of a breaking change of `indexes`. The idea is not checked against the code. The step lists what then serves no
     use that makes sense for a user and no rule of `design.md`, and takes it out. It is done when each piece of
     `src/storage/projections.ts` serves such a use, or a rule with its reason.
+46. **Children are weighed again.** (Fable 5.2 · high) It depends on nothing. `src/composition.test.ts` holds 1,079
+    lines, and a key with a parameter already gives work to each item of a list. The parcel of `examples/parcel` was
+    written from the documentation alone, and uses no part. Its label, its booking and its pickup follow one another in
+    one state machine that `update` reads, so the guide's own questions make them states. A depot is shared, so it is an
+    entity. `examples/cart` alone holds children. Two reasons speak for them: the symmetry with effect-tea, and a part
+    that two programs share. The step looks for a use that a key with a parameter and an entity serve worse, and then
+    keeps children or takes them out, with their page, their example and their words. It is done when `design.md` gives
+    the use beside the rule, or when no file names a part.
+47. **The guide has a page on the screen.** (Opus 5.5 · high) It depends on nothing. The guide teaches the server alone,
+    and sends its reader to `examples/seat` for the browser. The writer of `examples/parcel` could not open it, and
+    guessed what a page would say. The page writes a screen of effect-tea that follows an entity. It says who draws a
+    request id while `update` is pure, how `readAfter` becomes a subscription, and who bounds its wait. It says what a
+    screen does with an answer that was lost or is `Suspended`, how it draws with no bridge, and what a deploy means to a
+    page left open. Its code is cut from `examples/seat` and `examples/parcel`, and the page says where the two differ and
+    why. It is done when a reader of the skill `guide-reader` writes a screen from the pages alone, and when the
+    question A caller that follows a projection, of `open-questions.md`, is decided or names what is left.
 
 ## Later
 
@@ -98,10 +106,6 @@ come first, since no feature is built while more than ten bugs are open.
 - **Several databases.** It is not planned, and no step builds it until an application needs it. It stays possible
   while a step's transaction writes its own entity's rows alone, the second rule of the review's section Where it
   must be able to go.
-- **Children, weighed again.** `src/composition.test.ts` holds 1,079 lines, and a key with a parameter already gives
-  work to each item of a list. Children stay for the symmetry with effect-tea, and for a part that two programs
-  share. It becomes a step once the application of step 44 uses no part, or once the types of composition hold back
-  a change of the API.
 
 ## Parked
 

@@ -14,6 +14,7 @@ behind each rule.
 - [A defect on a caller's message fails its request](#a-defect-on-a-callers-message-fails-its-request)
 - [A defect on the entity's own work suspends it](#a-defect-on-the-entitys-own-work-suspends-it)
 - [What a caller is told](#what-a-caller-is-told)
+- [How a script reaches the entities](#how-a-script-reaches-the-entities)
 - [Finding the suspended entities](#finding-the-suspended-entities)
 - [What a suspension holds up](#what-a-suspension-holds-up)
 - [Reading one before deciding](#reading-one-before-deciding)
@@ -95,6 +96,27 @@ still answered by that reply, as the customer's end is here. The caller retries 
 once the entity is resumed the message is applied once, whichever retry finds it. A boundary answers `Suspended` with
 a status its clients do not retry at once, since the entity waits for a person.
 
+## How a script reaches the entities
+
+The operator's calls are calls of a handle, and a handle is what `deploy` gives. **An operator's script asks the
+server, and launches no runtime of its own.** A second runtime on the database starts the operations of the first one
+again, and gives `unknown` to an at-most-once operation that still runs in the server. So the server's boundary
+answers the operator too, on routes that only the operator's key opens, and the script is their client. The script of
+[`examples/parcel`](../../examples/parcel/operator.ts) lists the parcels that are suspended so:
+
+```ts
+const stuck = Command.make('stuck', {}, () =>
+  Effect.gen(function*() {
+    const parcels = yield* (yield* server).stuck()
+    if (parcels.length === 0) yield* Console.log('No parcel is stuck.')
+    for (const { id, since, cause } of parcels) yield* Console.log(`${id}, since ${since}\n${cause}\n`)
+  })).pipe(Command.withDescription('List the parcels stopped by a defect of the program, with the reason of each'))
+```
+
+Here `server` is a client of the boundary's `HttpApi`, and the route `stuck` answers with the handle's `suspended`.
+`check` is the exception. It is no call of a handle, and [reads the database by
+itself](#checking-a-fix-before-its-deploy).
+
 ## Finding the suspended entities
 
 ```ts
@@ -171,6 +193,13 @@ the main entry, reads every stored entity of the program as an activation of the
 activation in memory. It launches, holds and writes nothing, so it runs while the old version still holds the
 database. Here the fix is checked against the stored rides, and the suspended ride passes.
 
+`check` takes the database as an `SqlClient`. On SQLite the script opens the file read-only, since a transaction of a
+writable client waits for the server's, and makes the server wait:
+
+```ts
+const readOnly = (filename: string) => SqliteClient.layer({ filename, readonly: true })
+```
+
 It gives the entities that are not suspended and the suspended ones apart. For each kind it gives how many it
 `checked`, how many are `failing`, and the first `limit` of them in `failed`, each with its `id`, where it fails
 and the `cause`. A failure `on: 'Load'` is a migration or a schema that does not read a stored row, so every call
@@ -205,8 +234,10 @@ expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann })).toEqual(
 
 **`resume(id)` after the deploy of a fix is the one act of an operator.** It activates the entity as after a crash,
 with the program deployed, and the message the entity died on is handled next. The fixed ride takes the email's
-completion, and records `Sent`. An operation still running at the resumption is kept, and one that died meanwhile
-runs again as its delivery says.
+completion, and records `Sent`. An operation still running at the resumption is kept. One that died is
+treated as after a crash, as its delivery says: it runs again, and one that acts at most once delivers its `unknown`
+message instead. So a parcel of [`examples/parcel`](../../examples/parcel/courier.test.ts) whose booking died books no
+second courier.
 
 A resume with no fix deployed handles the message with the same program, which dies on it again. The activation
 itself succeeds, so `resume` answers `Resumed`, and the entity suspends again once its message is handled, after
@@ -345,3 +376,5 @@ program, and the server starts again. The rows stored before a new index hold no
 9. **A server that may not make tables runs on what its owner made**, the tables and the indexes, with
    `createTables`, at each release.
 10. **A deploy stops the old process with a drain**, so that an at-most-once operation that ends within it is known.
+11. **An operator's script asks the server**, and launches no runtime of its own. Only `check` reads the database by
+    itself.
