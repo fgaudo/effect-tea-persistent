@@ -64,7 +64,10 @@ export class Player {
         this.stop()
         return [{ kind: `${host}: ${told === undefined ? 'the process hangs' : 'the world does not end'}`, detail: '' }]
       }
-      if (told.done === true) throw new Error(`the process that plays the worlds ended on ${JSON.stringify(world)}`)
+      if (told.done === true) {
+        this.stop()
+        throw new Error(`the process that plays the worlds ended on ${host}, playing ${JSON.stringify(world)}`)
+      }
       const line = told.value
       if (line.worlds === 'host') host = line.host
       else if (line.worlds === 'faults') return line.faults

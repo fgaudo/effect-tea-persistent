@@ -206,9 +206,11 @@ A receiver is named by its program or by a reference, `reference<typeof inventor
 that talk both ways import only each other's types. A program whose name is typed `string` has no reference.
 [`examples/booking`](../examples/booking) holds seats in an inventory this way.
 
-A program that sends to its own kind, or to a program that sends back, writes the return type of one of its runners.
-The types of a program hold the services of its runners, so TypeScript finds a circle where every runner's are
-inferred. [`examples/transfer`](../examples/transfer) shows it, with accounts that pay each other.
+A program that sends to its own kind writes the return type of each runner that does. Of two programs that send to
+each other, one writes the return type of each runner that sends to the other. The types of a program hold the
+services of its runners, so TypeScript finds a circle where these are inferred. A function whose result `update`
+reads, as one that compares a sender with the name of such a reference, has its return type written too.
+[`examples/transfer`](../examples/transfer) shows both, with accounts that pay each other.
 
 ## Persistence
 
@@ -697,7 +699,9 @@ rows before it to the rows after it, and the storage's tests that it writes them
 [`src/machine.test_histories.ts`](../src/machine.test_histories.ts) are played on the machine, a rehearsal and the
 runtime. The worlds of [`src/runtime.test_worlds.ts`](../src/runtime.test_worlds.ts) hold three entities of two
 programs that send to each other. The runtime over SQLite, the runtime over PostgreSQL and a rehearsal must show a
-caller and a runner the same of each world. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts) kills a process at each line of [what survives a
-crash](#what-survives-a-crash), by a `probe`, and [one](../src/runtime.interruption.test.ts) interrupts a `send`, a
-`create` and a `deploy` at each of their yields in turn, and runs each actor of [Who may act, and
-when](#who-may-act-and-when) at each yield of a step. A test waits for `settled`.
+caller and a runner the same after each act, until acts forked at once whose order may change what they do. The
+promises are checked after every act. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts) kills a process at
+each line of [what survives a crash](#what-survives-a-crash), by a `probe`, and
+[one](../src/runtime.interruption.test.ts) interrupts a `send`, a `create` and a `deploy` at each of their yields in
+turn, and runs each actor of [Who may act, and when](#who-may-act-and-when) at each yield of a step. A test waits for
+`settled`.

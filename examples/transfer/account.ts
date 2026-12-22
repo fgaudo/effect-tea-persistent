@@ -8,6 +8,7 @@ import * as Schema from 'effect/Schema'
 import {
   defect,
   type Entities,
+  Id,
   noWork,
   type Origin,
   operation,
@@ -21,7 +22,8 @@ import {
 
 const Cents = Schema.Int.check(Schema.isGreaterThan(0))
 
-const Payment = Schema.Struct({ to: Schema.String, cents: Cents })
+// `Id` refuses an id that no account can have, before the money leaves the balance.
+const Payment = Schema.Struct({ to: Id, cents: Cents })
 
 const State = Schema.Struct({
   balance: Schema.Int,
@@ -32,7 +34,7 @@ type State = typeof State.Type
 
 const Inbound = Schema.TaggedUnion({
   // The owner's.
-  PayRequested: { to: Schema.String, cents: Cents },
+  PayRequested: { to: Id, cents: Cents },
   // Another account's.
   Paid: { cents: Cents },
 })
@@ -49,9 +51,8 @@ type Rejection = typeof Rejection.Type
 // The account names itself as a receiver, so the reference has the types of the program declared below.
 const Account = reference<typeof account>('Account')
 
-// The return type is written. The types of the program hold the services its runners need, and this runner's services
-// inferred from a send to `Account` would make the program's type depend on itself. In two programs that send to each
-// other, one return type written on a runner of either ends the circle.
+// The return type is written, as on any other runner that would send to `Account`. The types of the program hold the
+// services its runners need, and services inferred from such a send would make the program's type depend on itself.
 const pay = Effect.fn('Pay')(function*({ to, cents }: Operation): Effect.fn.Return<Internal, never, Entities> {
   const reply = yield* send(Account, to, { _tag: 'Paid', cents }, 'pay')
   return reply._tag === 'Accepted'

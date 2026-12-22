@@ -500,8 +500,8 @@ test('a reference is the name of its program, which the compiler checks, and typ
   expect([misnamed, unchecked]).toHaveLength(2)
 })
 
-// The return type of one runner is written, `serve`'s, and no other annotation stands in either program.
-test('two programs whose operations send to each other are declared, once the return type of one runner is written', () => {
+// Each program has one runner. The return type of `serve` is written, and no other annotation stands in either program.
+test('two programs whose operations send to each other are declared, once the runners of one have their return type written', () => {
   const Ball = Schema.TaggedStruct('Ball', { count: Schema.Int })
   const Hit = Schema.TaggedStruct('Hit', { count: Schema.Int })
   const Sent = Schema.TaggedStruct('Sent', {})

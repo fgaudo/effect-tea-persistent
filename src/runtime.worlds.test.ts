@@ -68,6 +68,17 @@ kept('a world of every act keeps the promises of the design, alike on every host
   { act: 'Deploy', program: 1, version: first },
 ])
 
+// The resumption wakes the run that waits to send, and starts again the run that died. That run waits where it died, so
+// no order of the two is the scheduler's choice.
+kept('a world where an entity is resumed while a run waits to send to it', [
+  { act: 'Send', to: 2, say: errand('often', 0, []) },
+  release('Die'),
+  { act: 'Send', to: 0, say: errand('once', 2, ['Hear']) },
+  release(),
+  { act: 'Resume', on: 2 },
+  { act: 'Release', pick: 1, then: 'End' },
+])
+
 // Bug 135.
 open('a world where two readings wait on one entity past its next step', [
   { act: 'Wait', on: 0, beyond: 1 },

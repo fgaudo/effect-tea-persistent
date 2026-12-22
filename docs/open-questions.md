@@ -202,6 +202,12 @@ No question waits for the owner.
 
 ## Programs
 
+- **The id of another entity in an example's flags.** The booking's `event`, the ride's `bike` and the parcel's `depot`
+  are each a `Schema.String`. An empty one is accepted at the creation, and the operation that sends to it dies and
+  suspends the entity. [`examples/transfer`](../examples/transfer) uses `Id`, which refuses it as it enters. It would
+  be decided by:
+  - whether an example's boundary, which decodes a caller's id with `Id`, is the place that refuses it, or its flags.
+
 - **`Schema.optional` where TypeScript runs without `exactOptionalPropertyTypes`.** The declaration then compiles, and
   a field set to `undefined` is a defect of the state or of the message, as JSON holds no `undefined`. With the option,
   as here, the compiler refuses the schema. No page names the option. It would be decided by:

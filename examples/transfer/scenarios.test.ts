@@ -2,6 +2,7 @@
 import { expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import { accepted, rehearse } from '@fgaudo/effect-tea-persistent/testing'
 import { account } from './account.ts'
 
@@ -32,6 +33,14 @@ test('a payment run again after a crash is taken once', () =>
       yield* ann.run('pay')
       expect(yield* ann.projection).toEqual({ balance: 70, paying: null })
       expect(yield* bob.projection).toEqual({ balance: 30, paying: null })
+    }))))
+
+test('a payment to an id that no account can have is refused, and the money stays', () =>
+  Effect.runPromise(rehearse.together(start, (world) =>
+    Effect.gen(function*() {
+      const ann = yield* world.create(account, 'ann', { balance: 100 })
+      expect(Exit.isFailure(yield* Effect.exit(ann.send({ _tag: 'PayRequested', to: '', cents: 30 })))).toBe(true)
+      expect(yield* ann.projection).toEqual({ balance: 100, paying: null })
     }))))
 
 test('a payment to an account that does not exist comes back', () =>

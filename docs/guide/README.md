@@ -571,9 +571,10 @@ answer. The parcel of [`examples/parcel`](../../examples/parcel/parcel.ts) asks 
 depot that is full, or not open yet.
 
 The two programs name each other, so each imports only the other's types, through a **reference**:
-`reference<typeof bike>('Bike')`. Only the ride sends. Where both programs send, or where a program sends to its own
-kind, one runner's return type is written, since TypeScript cannot infer types that depend on themselves. The accounts
-of [`examples/transfer`](../../examples/transfer/account.ts) pay each other this way:
+`reference<typeof bike>('Bike')`. Only the ride sends. Where a program sends to its own kind, each runner that does
+has its return type written, since TypeScript cannot infer types that depend on themselves. Where two programs send to
+each other, the runners of one that send to the other do. The accounts of
+[`examples/transfer`](../../examples/transfer/account.ts) pay each other this way:
 
 ```ts
 const pay = Effect.fn('Pay')(function*({ to, cents }: Operation): Effect.fn.Return<Internal, never, Entities> {

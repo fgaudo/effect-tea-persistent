@@ -1,8 +1,8 @@
 /**
  * Draws worlds of `src/runtime.test_worlds.ts`, and plays each one on the runtime over SQLite and on a rehearsal, and
  * one in four on the runtime over PostgreSQL too, which takes four times as long. It prints one shrunk world for each
- * kind of fault it finds, and fails where it finds one. A kind found once hides no other: a world fails the search
- * only by a kind not found before.
+ * kind of fault it finds, and fails where it finds one. A world fails the search only by a kind not found before. A
+ * bug may still hide another in one world, since a host is compared up to its first difference.
  *
  *     bun run test:worlds                      worlds for 50 seconds, from a seed that is printed
  *     --seconds=<n> --seed=<n> --jobs=<n>      for how long, from which seed, and in how many processes
@@ -109,10 +109,16 @@ const search = async (job: number) => {
       let last: Readonly<{ world: World; faults: ReadonlyArray<Fault> }> | undefined
       // The kinds of the world that fails first, by one of which a smaller world must fail too.
       let sought: ReadonlySet<string> | undefined
-      const result = await fc.check(
+      // What the player itself failed of. No world is played after it, so that the search ends with it.
+      let broken: unknown
+      await fc.check(
         fc.asyncProperty(drawn, fc.constantFrom(false, false, false, true), async (one, onPostgres) => {
           const world = without.reduce((held, form) => form(held), one)
+          if (broken !== undefined) throw broken
           const all = await player.play(world, onPostgres ? hosts : hosts.filter((host) => host !== 'pg'))
+            .catch((thrown: unknown) => {
+              throw broken = thrown
+            })
           const faults = all.filter(({ kind }) => sought === undefined ? !known.has(kind) : sought.has(kind))
           played++
           if (faults.length === 0) return true
@@ -125,10 +131,8 @@ const search = async (job: number) => {
         }),
         { numRuns: 1_000_000, seed: from++, interruptAfterTimeLimit: left },
       )
-      if (last === undefined) {
-        if (result.failed && !result.interrupted) throw result.errorInstance
-        return
-      }
+      if (broken !== undefined) throw broken
+      if (last === undefined) return
       const { world, faults } = last
       // A kind that the smallest world does not show was another bug's, and is to be found again.
       for (const kind of sought ?? []) if (!faults.some((fault) => fault.kind === kind)) known.delete(kind)
