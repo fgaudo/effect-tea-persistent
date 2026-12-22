@@ -179,16 +179,20 @@ export interface Handle<T extends Types> {
     request: Readonly<{ requestId: string; keep: Keep } & SenderOf<T>>,
   ) => Effect.Effect<Answer<T['rejection']>>
   /**
-   * What callers read of the entity `id`, with the step that left it, or null when there is none. With `after`, the
-   * step of a reading before, the call waits until the entity's step is past it, and gives the reading then, which
-   * is never null. An `after` of 0 waits for the entity's creation, and one left `undefined` waits for nothing. A
-   * step that leaves the projection as it was ends no wait, and neither does `reindex`. The wait has no time limit.
-   * Its caller's interruption ends it, as `Effect.timeout` does, and so does the closing of the scope the runtime
-   * was launched in, which interrupts the caller. A reading that waits holds no connection and no lock meanwhile.
-   * An `after` that is no non-negative integer is the caller's defect. So is a call with `after` within a
-   * transaction of the runtime's client, which would hold the connection the step it waits for may need.
+   * What callers read of the entity `id`, with the step that left it, or null when there is none. It waits for
+   * nothing.
    */
-  readonly read: (id: string, options?: Readonly<{ after?: number | undefined }>) => Effect.Effect<Reading<T> | null>
+  readonly read: (id: string) => Effect.Effect<Reading<T> | null>
+  /**
+   * What callers read of the entity `id` once its step is past `step`, the step of a reading before. The call waits
+   * until then, and a `step` of 0 waits for the entity's creation. A step that leaves the projection as it was ends
+   * no wait, and neither does `reindex`. The wait has no time limit. Its caller's interruption ends it, as
+   * `Effect.timeout` does, and so does the closing of the scope the runtime was launched in, which interrupts the
+   * caller. The call holds no connection and no lock while it waits. A `step` that is no non-negative integer is the
+   * caller's defect. So is a call within a transaction of the runtime's client, which would hold the connection the
+   * step it waits for may need.
+   */
+  readonly readAfter: (id: string, step: number) => Effect.Effect<Reading<T>>
   /**
    * What callers read of the entities whose indexes match, at most `query.limit` of them, as `Handle.query` of the
    * library gives it. A query that is no object, or a limit that is no non-negative integer, is the caller's defect.
@@ -617,7 +621,7 @@ const wake = <T extends Types>(d: Deployment<T>, id: string, step?: number) => {
 }
 
 /**
- * `Handle.read` with `after`: the reading of the entity `id` once its step is past `after`. The reading enlists its
+ * `Handle.readAfter`: the reading of the entity `id` once its step is past `after`. The reading enlists its
  * signal before it reads, so that a step that commits between the reading and the wait ends the wait. One
  * `acquireUseRelease` enlists and delists it, so that a reading interrupted at any point leaves nothing in the
  * process. A set of the waiters of each entity is all the process keeps. Effect's `RcMap` counts the uses of a
@@ -1122,15 +1126,17 @@ const handleOf = <T extends Types>(p: Process, d: Deployment<T>): Handle<T> => {
         }),
         p.sql,
       ),
-    read: (id, options) => {
-      const after = options?.after
-      if (after === undefined) return checked(id, null, d.storage.projected(id))
-      const waited = Effect.suspend(() => {
-        if (Number.isSafeInteger(after) && after >= 0) return awaited(p, d, id, after)
-        return defect(`the reading is after ${String(after)}, which is no non-negative integer`)
-      })
-      return checked(id, null, waited, p.sql)
-    },
+    read: (id) => checked(id, null, d.storage.projected(id)),
+    readAfter: (id, step) =>
+      checked(
+        id,
+        null,
+        Effect.suspend(() => {
+          if (Number.isSafeInteger(step) && step >= 0) return awaited(p, d, id, step)
+          return defect(`the reading is after ${String(step)}, which is no non-negative integer`)
+        }),
+        p.sql,
+      ),
     query: (query) => asked(query, d.storage.query),
     reindex: d.storage.reindex,
     expire: expiring(d),

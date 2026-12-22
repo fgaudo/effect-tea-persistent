@@ -989,7 +989,7 @@ test('a call passes what the program declares: flags and a sender that are not n
     handle.send('hall-1', 'Sell', { requestId: 'r-2', keep: 'forever' }),
     // @ts-expect-error a send says how long its reply is kept
     handle.send('hall-1', 'Sell', { requestId: 'r-2', sender: clerk }),
-    handle.read('hall-1', { after: 0 }),
+    handle.readAfter('hall-1', 0),
     // @ts-expect-error a reading takes no sender: the boundary decides who reads
     handle.read('hall-1', { sender: clerk }),
     handle.query({ limit: 10 }),
@@ -1033,7 +1033,7 @@ test("a handle has no call that drops a message, so a suspended entity's message
   })
   type Calls = keyof Handle<TypesOf<typeof doors>>
   const only: [Calls] extends
-    ['create' | 'send' | 'read' | 'query' | 'reindex' | 'expire' | 'suspended' | 'inspect' | 'resume'] ? true : false =
+    ['create' | 'send' | 'read' | 'readAfter' | 'query' | 'reindex' | 'expire' | 'suspended' | 'inspect' | 'resume'] ? true : false =
       true
   const resumes = (handle: Handle<TypesOf<typeof doors>>) => [
     handle.resume('door-1'),

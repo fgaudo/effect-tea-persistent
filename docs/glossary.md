@@ -45,8 +45,8 @@ so.
   `external` gives. It is no inbound message: no caller can send it, and a child takes it in every state.
 - **Flags.** What an entity is created with, which `init` reads and nothing else keeps. A program's `init` may
   reject them, and the entity is then not created.
-- **Handle.** What `deploy` gives: `create`, `send`, `read` and `query` for callers, `reindex` and `expire`, and
-  `suspended`, `inspect` and `resume` for an operator.
+- **Handle.** What `deploy` gives: `create`, `send`, `read`, `readAfter` and `query` for callers, `reindex` and
+  `expire`, and `suspended`, `inspect` and `resume` for an operator.
 - **Idempotency key.** The entity's program and id, the operation's key and its incarnation, given to an idempotent
   operation, which passes it to the service it calls. A restarted operation gets the same one. Its *digest*, 43
   characters whatever the id's length, is given instead to a runner declared with `operation.digest`.
@@ -99,9 +99,9 @@ so.
   a time as its milliseconds. Stored as a row with the value of each index, which `read` and a query read. The row
   bears the `step` of the last step that changed the projection. The read model answers what the program's application
   reads to act; any other question over the entities is a *report*.
-- **Reading, a reading that waits.** What `read` gives of an entity, of the type `Reading`: its projection, and the `step` of the last
-  step that changed it. `read(id, { after })` waits until the entity's step is past `after`, the step of a reading
-  before, so a caller follows an entity with no call while its projection stands.
+- **Reading, a reading that waits.** What `read` gives of an entity, of the type `Reading`: its projection, and the
+  `step` of the last step that changed it. `readAfter(id, step)` waits until the entity's step is past `step`, the
+  step of a reading before, so a caller follows an entity with no call while its projection stands.
 - **Reference, `reference`.** A program's name with its types, and none of its code, which `send` and `create`
   name a receiver by. `reference<typeof p>(name)` makes one, and the compiler checks the name against `p`'s.
 - **Raised event.** What a child's `update` tells its parent with `raise(event)(state)`, handled by the parent's

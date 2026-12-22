@@ -229,7 +229,7 @@ export interface World {
    * fails the test when the world runs another program under that name. Each call is an act of the test, at the
    * world's time, answered as the runtime answers it: a send to a suspended entity is answered `Suspended`. A call
    * reaches the version of the program the world runs when it is made, so a handle taken before a deploy reaches the
-   * new version. A `read` that waits is no act: a test forks it, and the act that changes the projection answers it.
+   * new version. A `readAfter` is no act: a test forks it, and the act that changes the projection answers it.
    * A restart or a deploy interrupts one that still waits, as the death of the process does.
    */
   readonly handle: <T extends Types>(program: Program<T>) => Effect.Effect<Handle<T>>
@@ -656,11 +656,9 @@ const makeWorld = (sql: SqlClient.SqlClient, scope: Scope.Scope, at: DateTime.Ut
         act(Effect.andThen(naming(request.requestId), Effect.suspend(() => now().create(id, request)))),
       send: (id, message, request) =>
         act(Effect.andThen(naming(request.requestId), Effect.suspend(() => now().send(id, message, request)))),
+      read: (id) => act(Effect.suspend(() => now().read(id))),
       // A reading that waits is no act: it holds the lock of no act while it waits, so that the act it waits for runs.
-      read: (id, options) =>
-        options?.after === undefined
-          ? act(Effect.suspend(() => now().read(id)))
-          : Effect.suspend(() => now().read(id, options)),
+      readAfter: (id, step) => Effect.suspend(() => now().readAfter(id, step)),
       query: (query) => act(Effect.suspend(() => now().query(query))),
       reindex: act(Effect.suspend(() => now().reindex)),
       expire: act(Effect.suspend(() => now().expire)),

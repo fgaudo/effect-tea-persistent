@@ -79,10 +79,11 @@ const lost = HttpClientError.isHttpClientError
 /** A confirmation with no reply yet: a lost one, or one to a hold that is suspended. */
 const unanswered = (error: unknown) => lost(error) || Predicate.isTagged(error, 'Suspended')
 
-const read = (hold: string, after: number | undefined) =>
+/** Asks the boundary for a reading, until it is answered. */
+const asking = <A, E>(ask: (client: Client['Service']) => Effect.Effect<A, E>) =>
   Effect.service(Client).pipe(
-    Effect.flatMap((client) => client.holds.read({ params: { id: hold }, query: { after } })),
-    // A reading that waits and whose connection was cut is lost too, and asks again past the same step.
+    Effect.flatMap(ask),
+    // A reading that waits and whose connection was cut is lost too, and asks again after the same step.
     Effect.retry({ schedule: Schedule.spaced(pause), while: lost }),
     // A reading the contract does not decode is a deploy that broke the contract, and no state of the screen.
     Effect.orDie,
@@ -95,16 +96,22 @@ const read = (hold: string, after: number | undefined) =>
  */
 const readings = (hold: string): Subscription<Message, Client> =>
   Channel.suspend(() => {
-    // The step of the reading before: none before the first reading, and 0 after a reading of no hold.
-    let after: number | undefined
-    return Channel.forever(
-      Channel.fromEffect(Effect.suspend(() => read(hold, after))).pipe(
-        Channel.map((read): Message => {
-          after = read?.step ?? 0
-          return { _tag: 'SeatRead', seat: read?.projection ?? null }
-        }),
-      ),
+    // The step of the reading before, which stays 0 after a reading of no hold.
+    let step = 0
+    const first = asking((client) => client.holds.read({ params: { id: hold } })).pipe(
+      Effect.map((read): Message => {
+        if (read === null) return { _tag: 'SeatRead', seat: null }
+        step = read.step
+        return { _tag: 'SeatRead', seat: read.projection }
+      }),
     )
+    const next = Effect.suspend(() => asking((client) => client.holds.readAfter({ params: { id: hold, step } }))).pipe(
+      Effect.map((read): Message => {
+        step = read.step
+        return { _tag: 'SeatRead', seat: read.projection }
+      }),
+    )
+    return Channel.concat(Channel.fromEffect(first), Channel.forever(Channel.fromEffect(next)))
   })
 
 /** How many times a confirmation is sent again: for half a minute, which is less than the boundary's `keep`. */

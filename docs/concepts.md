@@ -42,17 +42,18 @@ current one, so a late answer of a first attempt never reaches the second. [Work
 
 ## What each call answers
 
-| Call     | Answers                                                         | Means                                                                                     |
-| -------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `create` | `Created`                                                       | the entity exists; a retry of the same request is answered `Created` again                |
-|          | `AlreadyExists`                                                 | another request created an entity with that id                                            |
-|          | `Rejected`, with a reason or `null`                             | `init` rejected the flags, and nothing is stored                                          |
-| `send`   | `Accepted`                                                      | the message is applied, once, whichever retry finds the stored reply                      |
-|          | `Rejected`, with a reason or `null`                             | `update` rejected the message, and the state did not change                               |
-|          | `NotFound`                                                      | no entity has that id, and nothing is created                                             |
-|          | `Suspended`                                                     | the entity is suspended, and the request has no reply yet: retry under the same request id |
-| `read`   | the projection with its `step`, or `null`                       | what the last step that changed the state wrote; with `after`, once a step is past it     |
-| `resume` | `Resumed`, `StillSuspended`, `NotSuspended` or `NotFound`       | what the operator's own resumption did                                                    |
+| Call        | Answers                                                   | Means                                                                                      |
+| ----------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `create`    | `Created`                                                 | the entity exists; a retry of the same request is answered `Created` again                 |
+|             | `AlreadyExists`                                           | another request created an entity with that id                                             |
+|             | `Rejected`, with a reason or `null`                       | `init` rejected the flags, and nothing is stored                                           |
+| `send`      | `Accepted`                                                | the message is applied, once, whichever retry finds the stored reply                       |
+|             | `Rejected`, with a reason or `null`                       | `update` rejected the message, and the state did not change                                |
+|             | `NotFound`                                                | no entity has that id, and nothing is created                                              |
+|             | `Suspended`                                               | the entity is suspended, and the request has no reply yet: retry under the same request id |
+| `read`      | the projection with its `step`, or `null`                 | what the last step that changed the state wrote                                            |
+| `readAfter` | the projection with its `step`                            | the same, once a step is past the one the caller read                                      |
+| `resume`    | `Resumed`, `StillSuspended`, `NotSuspended` or `NotFound` | what the operator's own resumption did                                                     |
 
 A reply carries no data. A caller learns what a message did by reading the projection after it. A request under a
 request id that has a stored reply is given that reply, whatever it carries. A `create` or a `send` whose flags or
@@ -64,7 +65,7 @@ message the program dies on dies with that **defect**, and stores nothing.
 `deploy(program)` gives a **handle** to one program's entities. Each call of the handle is made by one of three
 people:
 
-- **A caller**, through the **boundary**: `create`, `send`, `read` and `query` ([Reading](design.md#reading)).
+- **A caller**, through the **boundary**: `create`, `send`, `read`, `readAfter` and `query` ([Reading](design.md#reading)).
 - **A reader of the outbox**, which reads the table `effecttea_outbox` with its own SQL and calls nothing of the
   handle ([Publishing what happened](design.md#publishing-what-happened)).
 - **An operator**: `suspended`, `inspect`, `resume`, `reindex` and `expire`

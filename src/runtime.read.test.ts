@@ -60,7 +60,7 @@ test('a reading that waits is given what the next step that changes the projecti
   run(Effect.gen(function*() {
     const notes = yield* (yield* launch()).deploy(first)
     yield* notes.create('n', { requestId: 'c' })
-    const waiting = yield* Effect.forkChild(notes.read('n', { after: 1 }))
+    const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))
     yield* quiet
     expect(waiting.pollUnsafe()).toBeUndefined()
     // A step that leaves the projection ends no wait.
@@ -71,9 +71,8 @@ test('a reading that waits is given what the next step that changes the projecti
     yield* notes.send('n', set('b'), { requestId: 'r3', keep })
     expect(yield* Fiber.join(waiting)).toEqual({ step: 4, projection: 'b' })
     // A reading after a step the entity is past waits for nothing, and one after its last step waits again.
-    expect(yield* notes.read('n', { after: 1 })).toEqual({ step: 4, projection: 'b' })
-    expect(yield* notes.read('n', { after: undefined })).toEqual({ step: 4, projection: 'b' })
-    const again = yield* Effect.forkChild(notes.read('n', { after: 4 }))
+    expect(yield* notes.readAfter('n', 1)).toEqual({ step: 4, projection: 'b' })
+    const again = yield* Effect.forkChild(notes.readAfter('n', 4))
     yield* quiet
     expect(again.pollUnsafe()).toBeUndefined()
     yield* Fiber.interrupt(again)
@@ -98,7 +97,7 @@ test('a step that commits while a reading reads ends the wait the reading then b
         )
         return sql.unsafe(text.replace('WHERE name = ', `WHERE id <> 'n' AND name = `), params)
       })
-    const read = notes.read('n', { after: 1 }).pipe(Effect.provideService(Statement.CurrentTransformer, blind))
+    const read = notes.readAfter('n', 1).pipe(Effect.provideService(Statement.CurrentTransformer, blind))
     expect(yield* read).toEqual({ step: 2, projection: 'b' })
     expect(armed.now).toBe(false)
   })))
@@ -114,23 +113,23 @@ test('a reading that waits is given what the end of an operation leaves, and the
     yield* entity.create('e', { requestId: 'c' })
     yield* entity.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't', keep })
     const before = (yield* entity.read('e'))?.step ?? 0
-    const ended = yield* Effect.forkChild(entity.read('e', { after: before }))
+    const ended = yield* Effect.forkChild(entity.readAfter('e', before))
     yield* quiet
     expect(ended.pollUnsafe()).toBeUndefined()
     yield* Deferred.succeed(answer, undefined)
     const done = yield* Fiber.join(ended)
-    expect(done?.projection.seen.map(({ tag }) => tag)).toEqual(['Done'])
-    const fired = yield* Effect.forkChild(entity.read('e', { after: done?.step }))
+    expect(done.projection.seen.map(({ tag }) => tag)).toEqual(['Done'])
+    const fired = yield* Effect.forkChild(entity.readAfter('e', done.step))
     yield* quiet
     expect(fired.pollUnsafe()).toBeUndefined()
     yield* TestClock.adjust(10)
-    expect((yield* Fiber.join(fired))?.projection.seen.map(({ tag }) => tag)).toEqual(['Done', 'Rang'])
+    expect((yield* Fiber.join(fired)).projection.seen.map(({ tag }) => tag)).toEqual(['Done', 'Rang'])
   })))
 
 test('a reading after no step waits for the creation of its entity', () =>
   run(Effect.gen(function*() {
     const notes = yield* (yield* launch()).deploy(first)
-    const waiting = yield* Effect.forkChild(notes.read('n', { after: 0 }))
+    const waiting = yield* Effect.forkChild(notes.readAfter('n', 0))
     yield* quiet
     expect(waiting.pollUnsafe()).toBeUndefined()
     // The creation of another entity ends no wait of this one.
@@ -148,7 +147,7 @@ test('a step of another runtime ends the wait at the next look, and not before',
     const notes = yield* (yield* launch({ look: { millis: 500 } })).deploy(first)
     const others = yield* (yield* launch()).deploy(first)
     yield* notes.create('n', { requestId: 'c' })
-    const waiting = yield* Effect.forkChild(notes.read('n', { after: 1 }))
+    const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))
     yield* quiet
     yield* others.send('n', set('b'), { requestId: 'r', keep })
     yield* TestClock.adjust(499)
@@ -182,8 +181,8 @@ test('nothing looks at the database, nor sleeps, while no reading waits, and a r
     yield* TestClock.adjust('10 seconds')
     yield* quiet
     expect([looks, sleeps]).toEqual([0, 0])
-    const waiting = yield* Effect.forkChild(notes.read('n', { after: 1 }))
-    const other = yield* Effect.forkChild(notes.read('m', { after: 0 }))
+    const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))
+    const other = yield* Effect.forkChild(notes.readAfter('m', 0))
     yield* quiet
     // Each look is a move of the clock, since a look that waits on its statement sleeps from the time it ends at.
     const look = Effect.andThen(TestClock.adjust(500), quiet)
@@ -213,7 +212,7 @@ test('a look that finds the entity at the step a reading waits past leaves the w
     const notes = yield* (yield* launch({ look: { millis: 500 }, sweep: 'none' })).deploy(first)
     yield* notes.create('n', { requestId: 'c' })
     const waiting = yield* Effect.forkChild(
-      Effect.provideService(notes.read('n', { after: 1 }), Statement.CurrentTransformer, counting),
+      Effect.provideService(notes.readAfter('n', 1), Statement.CurrentTransformer, counting),
     )
     yield* quiet
     for (let look = 0; look < 3; look++) yield* Effect.andThen(TestClock.adjust(500), quiet)
@@ -242,7 +241,7 @@ test('a look that fails in the database ends no wait, and the next look ends it'
     )
     const others = yield* (yield* launch()).deploy(first)
     yield* notes.create('n', { requestId: 'c' })
-    const waiting = yield* Effect.forkChild(notes.read('n', { after: 1 }))
+    const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))
     yield* quiet
     yield* others.send('n', set('b'), { requestId: 'r', keep })
     yield* TestClock.adjust(500)
@@ -261,27 +260,27 @@ test('the closing of the scope the runtime was launched in interrupts a reading 
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
     const notes = yield* Effect.provideService(runtime.deploy(first), Scope.Scope, scope)
     yield* notes.create('n', { requestId: 'c' })
-    const waiting = yield* Effect.forkChild(notes.read('n', { after: 1 }))
+    const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))
     yield* quiet
     yield* Scope.close(scope, Exit.void)
     const interrupted = (exit: Exit.Exit<unknown>) => Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
     expect(interrupted(yield* Fiber.await(waiting))).toBe(true)
-    const after = yield* Effect.forkChild(notes.read('n', { after: 1 }))
+    const after = yield* Effect.forkChild(notes.readAfter('n', 1))
     expect(interrupted(yield* Fiber.await(after))).toBe(true)
   })))
 
-test('an after that is no non-negative integer, or a reading that waits within a transaction, is the caller’s defect', () =>
+test('a step to read after that is no non-negative integer, or a reading that waits within a transaction, is the caller’s defect', () =>
   run(Effect.gen(function*() {
     const notes = yield* (yield* launch()).deploy(first)
     yield* notes.create('n', { requestId: 'c' })
     for (const after of [-1, 1.5, Number.NaN, 2 ** 53]) {
-      expect(yield* defect(notes.read('n', { after })))
+      expect(yield* defect(notes.readAfter('n', after)))
         .toBe(`the reading is after ${after}, which is no non-negative integer`)
     }
     // A reading that waits within a transaction would hold its connection, and on SQLite the one writer, which the
     // step it waits for needs. A reading that waits for nothing is allowed there.
     const sql = yield* SqlClient.SqlClient
-    expect(yield* defect(Effect.orDie(sql.withTransaction(notes.read('n', { after: 0 })))))
+    expect(yield* defect(Effect.orDie(sql.withTransaction(notes.readAfter('n', 0)))))
       .toBe('the call runs within a transaction of the client of the runtime')
     expect(yield* Effect.orDie(sql.withTransaction(notes.read('n')))).toEqual({ step: 1, projection: 'a' })
   })))

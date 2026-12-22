@@ -429,20 +429,20 @@ the first, and the `step` of that step's row of the outbox. So the reading of th
 that leaves the projection leaves the step, and so does `reindex`, so a deploy that changes `project` changes what a
 reading gives under one step and writes no row of the outbox.
 
-**`read(id, { after })` waits** until the entity's step is past `after`, and gives the reading that stands then,
-never null, though its type keeps the null of a reading without `after`. An `after` of 0 waits for the creation. So a caller that follows an entity asks for the reading past the
-one before, makes no call while the projection stands, and misses no change. A cut-off caller asks again with the same
-`after`. A reading gives the projection that stands, and the outbox holds each one. [`examples/seat`](../examples/seat)
-follows a hold so, over HTTP.
+**`readAfter(id, step)` waits** until the entity's step is past `step`, and gives the reading that stands then. It is a
+call of its own, since `read` gives null for an entity not stored and a reading that waits never does. A `step` of 0
+waits for the creation. So a caller that follows an entity asks for the reading after the one before, makes no call
+while the projection stands, and misses no change. A cut-off caller asks again after the same step. A reading gives the
+projection that stands, and the outbox holds each one. [`examples/seat`](../examples/seat) follows a hold so, over HTTP.
 
 The wait has no time limit. The caller's interruption ends it and leaves nothing, and the closing of the runtime's scope
-ends every wait. An `after` that is no non-negative integer is the caller's defect. So is a reading with `after` within
-a transaction of the runtime's client, even one that needs no wait. A wait there would hold the connection, and on
-SQLite the writer the awaited step needs. A step of the same runtime ends the wait as it commits. A step of another
-runtime, or a commit given as failed, ends it at the next look: every `look` of `launch`, `{ millis }`, 1 000 by
-default, plain SQL that reads the steps of the entities waited for. A notice between processes would be a premise of
-each dialect. A wait holds no connection, transaction or lock, only a fiber and an entry in memory, so readings wait in
-any number beside a small pool, and none costs nothing. How many wait, and how long, is the boundary's to bound.
+ends every wait. A `step` that is no non-negative integer is the caller's defect. So is a `readAfter` within a
+transaction of the runtime's client, even one that needs no wait. A wait there would hold the connection, and on SQLite
+the writer the awaited step needs. A step of the same runtime ends the wait as it commits. A step of another runtime, or
+a commit given as failed, ends it at the next look: every `look` of `launch`, `{ millis }`, 1 000 by default, plain SQL
+that reads the steps of the entities waited for. A notice between processes would be a premise of each dialect. A wait
+holds no connection, transaction or lock, only a fiber and an entry in memory, so readings wait in any number beside a
+small pool, and none costs nothing. How many wait, and how long, is the boundary's to bound.
 
 **A query** reads the rows of many entities. `indexes` gives pure functions from the projection to a scalar, which a
 query filters and orders by, so nothing is queried that a caller cannot read. An index that gives anything but null,
@@ -529,7 +529,7 @@ On one database, of SQLite or PostgreSQL, which holds the mailbox, the states an
 transaction. Several runtimes may launch on one database and lose no step, since a step locks its entity first. Each
 starts the operations of the other, which it does not run itself, so an at-most-once operation is recorded `unknown`
 while it still runs elsewhere, and never runs twice. `launch` gives a runtime, and `deploy(program)` a handle:
-`create`, `send`, `read`, `query`, `reindex` and `expire`, and `suspended`, `inspect` and `resume` for an operator.
+`create`, `send`, `read`, `readAfter`, `query`, `reindex` and `expire`, and `suspended`, `inspect` and `resume` for an operator.
 The operations run with the services the program was deployed with ([`src/runtime.ts`](../src/runtime.ts)).
 `runtime.settled` ends once no operation runs in the process, no stored timer is due, save one the waker passed
 over, and no step is owed, so a test waits for it before it reads.

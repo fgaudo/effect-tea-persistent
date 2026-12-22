@@ -35,15 +35,15 @@ const served = (holds: Holds['Service']) =>
   )
 
 /**
- * Runs a scenario on a runtime launched on SQLite in memory, with the holds served over HTTP. `reads` holds the
- * `after` of each reading the boundary was asked for, in the order they arrived, and `left` counts the readings the
- * server interrupted.
+ * Runs a scenario on a runtime launched on SQLite in memory, with the holds served over HTTP. `reads` holds each
+ * reading the boundary was asked for, in the order they arrived: `now` for `read`, and the step for `readAfter`.
+ * `left` counts the readings that waited and that the server interrupted.
  */
 const overHttp = (
   scenario: (
     holds: Handle<TypesOf<typeof hold>>,
     runtime: Runtime,
-    reads: ReadonlyArray<number | undefined>,
+    reads: ReadonlyArray<'now' | number>,
     left: Readonly<{ count: number }>,
   ) => Effect.Effect<void, never, Client | HttpClient.HttpClient>,
 ) =>
@@ -51,12 +51,13 @@ const overHttp = (
     Effect.scoped(Effect.gen(function*() {
       const runtime = yield* launch()
       const holds = yield* runtime.deploy(hold)
-      const reads: Array<number | undefined> = []
+      const reads: Array<'now' | number> = []
       const left = { count: 0 }
       const counted = Holds.of({
         send: holds.send,
-        read: (id, options) =>
-          Effect.andThen(Effect.sync(() => reads.push(options?.after)), holds.read(id, options)).pipe(
+        read: (id) => Effect.andThen(Effect.sync(() => reads.push('now')), holds.read(id)),
+        readAfter: (id, step) =>
+          Effect.andThen(Effect.sync(() => reads.push(step)), holds.readAfter(id, step)).pipe(
             Effect.onInterrupt(() => Effect.sync(() => left.count++)),
           ),
       })
@@ -96,18 +97,18 @@ test('a screen makes no request while the projection stands, and shows the seat 
         yield* driver.waitFor(showing('Held'))
         // The screen read the hold at once, and then asked for a step past the one it read.
         yield* asked(reads, 2)
-        expect(reads).toEqual([undefined, 1])
+        expect(reads).toEqual(['now', 1])
         // Fourteen minutes pass, and the hold stands, so the screen asks for nothing more.
         yield* TestClock.adjust('14 minutes')
         yield* Effect.repeat(turn, { times: 10 })
-        expect(reads).toEqual([undefined, 1])
+        expect(reads).toEqual(['now', 1])
         // The step of the timer answers the reading that waits, and no time of the screen passes first.
         yield* TestClock.adjust('1 minute')
         yield* runtime.settled
         yield* driver.waitFor(showing('Released'))
         // A timer's firing writes twice, its message and then the state, so the release is the hold's third step.
         yield* asked(reads, 3)
-        expect(reads).toEqual([undefined, 1, 3])
+        expect(reads).toEqual(['now', 1, 3])
       }),
       { flags: { hold: 'seat-12', session: 'screen-1' } },
     )
@@ -121,7 +122,7 @@ test('a screen opened before its hold is made shows the hold once it is made', (
         yield* driver.waitFor(showing('Missing'))
         // The screen read no hold, and asks for a step past none, which is the hold's creation.
         yield* asked(reads, 2)
-        expect(reads).toEqual([undefined, 0])
+        expect(reads).toEqual(['now', 0])
         yield* holds.create('seat-12', { requestId: 'hold-1' })
         yield* driver.waitFor(showing('Held'))
       }),
@@ -134,7 +135,7 @@ test('a reading that waits is interrupted once its caller closes the connection'
   overHttp(Effect.fnUntraced(function*(holds, _, reads, left) {
     yield* holds.create('seat-12', { requestId: 'hold-1' })
     const client = yield* Client
-    const waiting = yield* Effect.forkChild(client.holds.read({ params: { id: 'seat-12' }, query: { after: 1 } }))
+    const waiting = yield* Effect.forkChild(client.holds.readAfter({ params: { id: 'seat-12', step: 1 } }))
     yield* asked(reads, 1)
     expect(left.count).toBe(0)
     yield* Fiber.interrupt(waiting)

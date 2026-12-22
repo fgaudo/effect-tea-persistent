@@ -1195,18 +1195,18 @@ describe("a world's handle", () => {
       at,
       Effect.fnUntraced(function*(world) {
         const seats = yield* world.handle(inventory)
-        const made = yield* Effect.forkChild(seats.read('concert-1', { after: 0 }))
+        const made = yield* Effect.forkChild(seats.readAfter('concert-1', 0))
         yield* world.create(inventory, 'concert-1', { capacity: 4 })
         expect(yield* Fiber.join(made)).toEqual({ step: 1, projection: { open: true, available: 4, canClose: true } })
-        const closed = yield* Effect.forkChild(seats.read('concert-1', { after: 1 }))
+        const closed = yield* Effect.forkChild(seats.readAfter('concert-1', 1))
         yield* seats.send('concert-1', close, { requestId: 'close-1', keep: 'forever', sender: organizer })
-        expect((yield* Fiber.join(closed))?.projection).toEqual({ open: false, available: 4, canClose: false })
-        const waiting = yield* Effect.forkChild(seats.read('concert-1', { after: 2 }))
+        expect((yield* Fiber.join(closed)).projection).toEqual({ open: false, available: 4, canClose: false })
+        const waiting = yield* Effect.forkChild(seats.readAfter('concert-1', 2))
         yield* Effect.yieldNow
         yield* world.restart
         const exit = yield* Fiber.await(waiting)
         expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
-        const deployed = yield* Effect.forkChild(seats.read('concert-1', { after: 2 }))
+        const deployed = yield* Effect.forkChild(seats.readAfter('concert-1', 2))
         yield* Effect.yieldNow
         yield* world.deploy({ ...inventory })
         const ended = yield* Fiber.await(deployed)

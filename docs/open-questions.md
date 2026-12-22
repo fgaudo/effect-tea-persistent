@@ -75,13 +75,13 @@ roadmap that waits for it. No question waits today.
   - a program with a migration of many branches, whose recorded cases a change could keep while it reads other rows
     otherwise;
   - what an arbitrary of an older version costs to keep, next to the cases recorded of it.
-- **A caller that follows a projection.** `read(id, { after })` waits for a projection past the step a caller last
+- **A caller that follows a projection.** `readAfter(id, step)` waits for a projection past the step a caller last
   read, and the screen of `examples/seat` follows a hold with it, and sends with a command that retries under the
   same request id while the entity answers `Suspended`. What is left is whether the library ships the client of such
   a browser, a module that depends on both libraries, and whether a handle gives the readings of an entity as a
   stream, which a boundary over a socket would take. It would be decided by:
   - how much of the screen of `examples/seat` a second program would write again;
-  - a boundary that pushes over a socket or server-sent events, and what it writes around `read` to do so.
+  - a boundary that pushes over a socket or server-sent events, and what it writes around `readAfter` to do so.
 - **What a look costs beside the steps.** While a reading waits, a runtime reads the steps of the entities waited
   for at each `look`, one statement for every 256 of them, whether another runtime runs on the database or not.
   `looking` of `src/runtime.ts` does it, and no measurement holds its cost. A version of the file, as SQLite's
@@ -93,9 +93,9 @@ roadmap that waits for it. No question waits today.
 - **A reading that waits across a deploy that changes `project`.** `reindex` writes a row again and leaves its
   step, so a reading that waits is not answered, and its caller holds the projection of the version before until a
   step changes the projection. The closing of the old process interrupts its readings, and a caller that asks
-  again with the same `after` waits again. A caller that asks again without `after` is given the new row. It would
-  be decided by:
-  - whether the guide tells a caller cut off to read once without `after`, or `reindex` ends the waits of the rows
+  `readAfter` again with the same step waits again. A caller that asks `read` is given the new row. It would be
+  decided by:
+  - whether the guide tells a caller cut off to call `read` once, or `reindex` ends the waits of the rows
     it changes, by a count of its own on the row.
 - **A record of every step.** The outbox writes a row only for a creation and a step that changes the projection, as
   `src/runtime.outbox.test.ts` checks. A message that is rejected writes no row, and neither does a message that
@@ -284,9 +284,10 @@ roadmap that waits for it. No question waits today.
   each sender. It would be decided by:
   - a deployment whose operator meets it, and whether `resume` then takes many ids, or a deploy resumes the senders
     whose cause is a receiver's.
-- **A handle divided by who uses it.** A `Handle` of `src/runtime.ts` gives nine calls in one interface: a caller's
-  `create`, `send` and `read`, `query`, and an operator's `reindex`, `expire`, `suspended`, `inspect` and `resume`. A boundary that serves callers holds the operator's calls too. Whether a handle is divided into views is
-  not decided. It waits for the release, since the surface changes. It would be decided by:
+- **A handle divided by who uses it.** A `Handle` of `src/runtime.ts` gives ten calls in one interface: a caller's
+  `create`, `send`, `read`, `readAfter` and `query`, and an operator's `reindex`, `expire`, `suspended`, `inspect`
+  and `resume`. A boundary that serves callers holds the operator's calls too. Whether a handle is divided into
+  views is not decided. It waits for the release, since the surface changes. It would be decided by:
   - the boundaries of the examples, and which calls each uses;
   - whether a view is a type over one handle, or a value a deployment gives, so that a boundary cannot reach what it
     was not given.

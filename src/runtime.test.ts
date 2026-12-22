@@ -119,7 +119,7 @@ test('fires at once a timer armed at a time that has passed', () =>
     const runtime = yield* launch()
     const handle = yield* runtime.deploy(late)
     yield* handle.create('l', { requestId: 'creation' })
-    expect(yield* handle.read('l', { after: 1 })).toMatchObject({ projection: { status: 'Fired' } })
+    expect(yield* handle.readAfter('l', 1)).toMatchObject({ projection: { status: 'Fired' } })
   }))), 60_000)
 
 /** A failure of the database, as a statement or a commit gives it. */
@@ -953,7 +953,7 @@ test('a call refused runs no statement, so it reads and stores nothing', () =>
       handle.send('e', message, { requestId: 'r'.repeat(255), keep }),
       handle.send('e', message, { requestId: 'r', keep: { millis: -1 } }),
       handle.read(''),
-      handle.read('', { after: 1 }),
+      handle.readAfter('', 1),
       handle.inspect(''),
       handle.resume(''),
       handle.query(null as never),
@@ -1127,7 +1127,7 @@ test('a reindex ends no wait, at once or at the next look', () =>
       const after = yield* processWith(tally(2))
       const reading = yield* after.handle.read('a')
       const step = reading?.step ?? 0
-      const waiting = yield* Effect.forkChild(after.handle.read('a', { after: step }))
+      const waiting = yield* Effect.forkChild(after.handle.readAfter('a', step))
       yield* quiet
       expect(yield* after.handle.reindex).toEqual({ written: 1, failed: [] })
       yield* TestClock.adjust(1_000)
@@ -1135,7 +1135,7 @@ test('a reindex ends no wait, at once or at the next look', () =>
       expect(waiting.pollUnsafe()).toBeUndefined()
       expect(yield* after.handle.read('a')).toEqual({ step, projection: { count: 2 } })
       yield* after.handle.send('a', { _tag: 'Add', n: 1 }, { requestId: 'r', keep: 'forever' })
-      expect((yield* Fiber.join(waiting))?.projection).toEqual({ count: 4 })
+      expect((yield* Fiber.join(waiting)).projection).toEqual({ count: 4 })
       yield* after.die
     }),
     TestClock.layer(),
@@ -1193,7 +1193,7 @@ test('settled ends when the waker fires a timer while settled reads what is due'
       Effect.suspend(() => {
         if (!armed.settled || !statement.compile()[0].includes('MIN(due)')) return Effect.succeed(statement)
         armed.settled = false
-        const fired = Effect.andThen(Deferred.succeed(go, undefined), handle.read('l', { after: 1 })).pipe(
+        const fired = Effect.andThen(Deferred.succeed(go, undefined), handle.readAfter('l', 1)).pipe(
           Effect.provideService(Statement.CurrentTransformer, undefined),
         )
         return Effect.as(Effect.andThen(fired, Effect.sleep('200 millis')), statement)

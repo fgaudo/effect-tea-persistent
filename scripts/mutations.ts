@@ -1328,7 +1328,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: '(undefined)',
     killedBy: [
       ['src/runtime.test.ts', 'an id, a request id or a time to keep a reply that is no such value is the caller’s defect'],
-      ['src/runtime.read.test.ts', 'an after that is no non-negative integer, or a reading that waits within a transaction, is the caller’s defect'],
+      ['src/runtime.read.test.ts', 'a step to read after that is no non-negative integer, or a reading that waits within a transaction, is the caller’s defect'],
     ],
   },
   {
@@ -1344,10 +1344,10 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a reading after no non-negative integer waits',
     file: runtime,
-    from: 'if (Number.isSafeInteger(after) && after >= 0) return awaited(p, d, id, after)',
-    to: 'return awaited(p, d, id, after)',
+    from: 'if (Number.isSafeInteger(step) && step >= 0) return awaited(p, d, id, step)',
+    to: 'return awaited(p, d, id, step)',
     killedBy: [
-      ['src/runtime.read.test.ts', 'an after that is no non-negative integer, or a reading that waits within a transaction, is the caller’s defect'],
+      ['src/runtime.read.test.ts', 'a step to read after that is no non-negative integer, or a reading that waits within a transaction, is the caller’s defect'],
     ],
   },
   // A deploy and a launch.

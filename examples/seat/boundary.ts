@@ -9,9 +9,9 @@ import type { Handle, TypesOf } from '@fgaudo/effect-tea-persistent'
 import { api, keep } from './api.ts'
 import type { hold } from './hold.ts'
 
-/** The two calls of the holds' handle that the boundary makes. */
+/** The three calls of the holds' handle that the boundary makes. */
 export class Holds
-  extends Context.Service<Holds, Pick<Handle<TypesOf<typeof hold>>, 'read' | 'send'>>()('examples/seat/Holds')
+  extends Context.Service<Holds, Pick<Handle<TypesOf<typeof hold>>, 'read' | 'readAfter' | 'send'>>()('examples/seat/Holds')
 {}
 
 export const boundary = HttpApiBuilder.group(
@@ -20,9 +20,10 @@ export const boundary = HttpApiBuilder.group(
   Effect.fnUntraced(function*(handlers) {
     const holds = yield* Holds
     return handlers.handleAll({
+      read: ({ params }) => holds.read(params.id),
       // A reading that waits ends when its caller leaves, since the server interrupts the request of a closed
       // connection.
-      read: ({ params, query }) => holds.read(params.id, query),
+      readAfter: ({ params }) => holds.readAfter(params.id, params.step),
       // The runtime's answer is the contract's, tag for tag, so the boundary maps nothing.
       send: ({ params, payload }) =>
         holds.send(params.id, payload.message, { requestId: payload.requestId, keep }),

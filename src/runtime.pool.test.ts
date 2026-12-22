@@ -88,7 +88,7 @@ onServer('readings that wait hold no connection of the pool, however many they a
     const step = (yield* handle.read('e'))?.step ?? 0
     const waiting = yield* Effect.forEach(
       Array.from({ length: fixed * 3 }),
-      () => Effect.forkChild(handle.read('e', { after: step })),
+      () => Effect.forkChild(handle.readAfter('e', step)),
     )
     // `quiet` ends once no connection of the pool is used, which a reading that held one would never let it.
     yield* quiet

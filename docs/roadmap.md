@@ -13,12 +13,6 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-41. **`read` is two calls.** (Opus 5.5 · medium) It depends on nothing. `read(id, { after })` never gives null and is
-    typed `Reading | null`, so a caller that follows an entity writes a check that never holds, and an overload makes
-    each implementation of `Handle` cast. The step gives the reading that waits a call of its own, named by the
-    glossary, and `read(id)` keeps the null of an entity not stored. The runtime, a rehearsal's world and
-    `examples/seat` change with it. It is done when no implementation of `Handle` casts, and no example checks a null
-    that cannot come.
 42. **`keep` is given at the deploy.** (Opus 5.5 · medium) It depends on nothing. Every `send` takes a `keep`, and the
     time a protocol retries for is its boundary's, not a message's. Of the 26 calls of the examples and the guide, 19
     give `'forever'`. The step moves `keep` to the options of `deploy`, and decides whether it is required there. It
@@ -31,8 +25,8 @@ come first, since no feature is built while more than ten bugs are open.
     dialect, and gives the calls of a handle an error for them, in their types. It keeps the rule that a step is one
     transaction, applied once, where a commit's answer is lost. It is done when a test drops a connection during a
     `send`, the caller is given the error, and a retry under the same request id is applied once.
-44. **An application is written as an example, from the documentation alone.** (Opus 5.5 · high) It depends on steps
-    41 and 42. The owner has no application to give, and chose on 2026-12-22 an example done well. The review of
+44. **An application is written as an example, from the documentation alone.** (Opus 5.5 · high) It depends on
+    step 42. The owner has no application to give, and chose on 2026-12-22 an example done well. The review of
     2026-11 says the library's measure is an application that runs on it, and agents wrote every page that names a
     use. The example is a parcel from its quote to its delivery. It holds a quote that starts anew when the address
     changes, a label bought once, a courier booked at most once, a deadline for the pickup, a depot that parcels

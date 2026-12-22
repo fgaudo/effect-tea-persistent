@@ -603,7 +603,7 @@ creates an entity follows the same rule: the id comes from the operation's own d
 
 The answer of `create` says only that the ride exists. The customer's app then reads the ride's projection with
 `read`, to learn whether the bike unlocked, or why it refused. A reading gives the projection with its `step`. An
-app that follows the ride passes that step as `read(id, { after })`, and is answered once a step has changed the
+app that follows the ride passes that step to `readAfter(id, step)`, and is answered once a step has changed the
 projection, with no request in between. [`examples/seat`](../../examples/seat) follows a hold so, from a browser.
 
 ## Rehearsing, then running

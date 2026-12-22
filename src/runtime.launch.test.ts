@@ -116,7 +116,7 @@ test('a step of another runtime ends a wait at the look 1 000 milliseconds after
     const notes = yield* (yield* launch()).deploy(first)
     const others = yield* (yield* launch()).deploy(first)
     yield* notes.create('n', { requestId: 'c' })
-    const waiting = yield* Effect.forkChild(notes.read('n', { after: 1 }))
+    const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))
     yield* quiet
     yield* others.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'r', keep })
     yield* TestClock.adjust(999)
@@ -231,7 +231,7 @@ test('the closing of the scope stops the waker, the sweep, the look and the oper
     // The creation starts the run under `b`, which waits for ever.
     yield* handle.create('e', { requestId: 'creation' })
     yield* handle.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't', keep: { millis: 10 } })
-    const waiting = yield* Effect.forkChild(handle.read('e', { after: 1_000 }))
+    const waiting = yield* Effect.forkChild(handle.readAfter('e', 1_000))
     // While the runtime runs, its timer fires, its sweep deletes and its look reads, each at its time.
     yield* TestClock.adjust(100)
     yield* quiet
@@ -379,13 +379,13 @@ test('during a drain the look ends the wait of a reading at a step of another ru
     const options = { look: { millis: 100 }, sweep: { millis: 100 } }
     const { handle, closed, close } = yield* draining(answeredBy(answer), options)
     yield* handle.send('e', { _tag: 'Refuse', nonce: 'r' }, { requestId: 'r', keep: { millis: 10 } })
-    const waiting = yield* Effect.forkChild(handle.read('e', { after: 1 }))
+    const waiting = yield* Effect.forkChild(handle.readAfter('e', 1))
     yield* close
     yield* quiet
     const others = yield* (yield* launch({ sweep: 'none' })).deploy(toy(firstToy, () => Effect.never))
     yield* others.send('e', { _tag: 'Start', key: 'd', nonce: 'd' }, { requestId: 'd', keep })
     yield* TestClock.adjust(100)
-    expect((yield* Fiber.join(waiting))?.projection.applied).toEqual(['d'])
+    expect((yield* Fiber.join(waiting)).projection.applied).toEqual(['d'])
     expect([closed.now, yield* repliesKept]).toEqual([false, 2])
     yield* Deferred.succeed(answer, undefined)
     yield* quiet

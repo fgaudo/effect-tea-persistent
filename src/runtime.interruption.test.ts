@@ -368,7 +368,7 @@ type World = Effect.Success<ReturnType<typeof world>>
 const stepPast = (w: World) =>
   Effect.gen(function*() {
     const after = (yield* w.handle.read(id))?.step ?? 0
-    const reading = yield* Effect.forkScoped(w.handle.read(id, { after }))
+    const reading = yield* Effect.forkScoped(w.handle.readAfter(id, after))
     yield* idle
     return { after, reading }
   })
@@ -509,7 +509,7 @@ for (const [name, crossing] of Object.entries(wakers)) {
 const read = ({ after, reading }: Effect.Success<ReturnType<typeof stepPast>>) => {
   const exit = reading.pollUnsafe()
   if (exit === undefined) return ['the reading still waits']
-  const step = Exit.isSuccess(exit) ? exit.value?.step ?? 0 : 0
+  const step = Exit.isSuccess(exit) ? exit.value.step : 0
   return step > after ? [] : [`the reading waited past ${after}, and was given ${step}`]
 }
 

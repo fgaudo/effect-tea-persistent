@@ -65,7 +65,7 @@ export type After<T extends Types> = Readonly<{ id: string; indexes: Readonly<Re
  */
 export type Found<T extends Types> = Readonly<{
   id: string
-  /** The step of the projection, as `Reading` gives it: what a reading of the entity that waits is given as `after`. */
+  /** The step of the projection, as `Reading` gives it: what `readAfter` takes to wait for the next. */
   step: number
   projection: T['projection']
   indexes: Readonly<Record<T['index'], Scalar>>
@@ -74,8 +74,8 @@ export type Found<T extends Types> = Readonly<{
 /**
  * An entity as `Handle.read` gives it: what callers read of it, and the step that left it. `step` is the entity's
  * count of writes after the last step that changed the projection, its creation the first, which is the `step` of
- * that step's row of the outbox. So of two readings of one entity, the one of the higher step is the later, and a
- * reading that waits is given the step of the one before as `after`.
+ * that step's row of the outbox. So of two readings of one entity, the one of the higher step is the later, and
+ * `Handle.readAfter` takes the step of the one before.
  */
 export type Reading<T extends Types> = Readonly<{ step: number; projection: T['projection'] }>
 
