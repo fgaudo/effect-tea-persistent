@@ -13,14 +13,6 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-40. **A rehearsal on PGlite is measured, for one dialect.** (Opus 5.5 · medium) It depends on nothing. The two
-    dialects multiply each statement, each test and each promise, and several machines are planned on PostgreSQL
-    alone. The library's tests already run PostgreSQL on PGlite, so a rehearsal could run there, and SQLite could go.
-    The time decides, since SQLite in memory starts in milliseconds. The step writes
-    `spikes/rehearsal-on-pglite.test.ts`, which times on each the start of a database, the making of the tables and
-    the steps of one scenario by the runtime, with a PGlite for each test and with one shared by a file. It changes
-    no code of `src/`. It then asks the owner under For the owner of `open-questions.md`, with the measure and the
-    agent's choice first, since a peer leaves either way. It is done when the spike runs and the question is written.
 41. **`read` is two calls.** (Opus 5.5 · medium) It depends on nothing. `read(id, { after })` never gives null and is
     typed `Reading | null`, so a caller that follows an entity writes a check that never holds, and an overload makes
     each implementation of `Handle` cast. The step gives the reading that waits a call of its own, named by the
@@ -32,13 +24,13 @@ come first, since no feature is built while more than ten bugs are open.
     give `'forever'`. The step moves `keep` to the options of `deploy`, and decides whether it is required there. It
     reads each example for a handle that sends under two times: where one does, `send` takes a `keep` that overrides.
     It changes Messages of `design.md`, the guide and the examples. It is done when a boundary names its `keep` once.
-43. **A failure of the storage that passes is typed.** (Opus 5.5 · high) It depends on step 40 and on the owner's
-    answer to it, since the failures differ by dialect. A call of a handle turns every `SqlError` into a defect. So a
-    boundary cannot tell a connection that dropped from a bug, and cannot answer that its caller may retry. The step
-    decides which failures pass on each dialect that stays, and gives the calls of a handle an error for them, in
-    their types. It keeps the rule that a step is one transaction, applied once, where a commit's answer is lost. It
-    is done when a test drops a connection during a `send`, the caller is given the error, and a retry under the
-    same request id is applied once.
+43. **A failure of the storage that passes is typed.** (Opus 5.5 · high) It waits for the owner's answer to Whether
+    the library keeps SQLite, in `open-questions.md`, since the failures differ by dialect. A call of a handle turns
+    every `SqlError` into a defect. So a boundary cannot tell a connection that dropped from a bug, and cannot answer
+    that its caller may retry. The step decides which failures pass on each dialect that stays, and gives the calls of
+    a handle an error for them, in their types. It keeps the rule that a step is one transaction, applied once, where
+    a commit's answer is lost. It is done when a test drops a connection during a `send`, the caller is given the
+    error, and a retry under the same request id is applied once.
 44. **An application is written as an example, from the documentation alone.** (Opus 5.5 · high) It depends on steps
     41 and 42. The owner has no application to give, and chose on 2026-12-22 an example done well. The review of
     2026-11 says the library's measure is an application that runs on it, and agents wrote every page that names a
@@ -99,13 +91,13 @@ come first, since no feature is built while more than ten bugs are open.
     the paragraph of the guide on a look under the test's clock, and the question What a look costs beside the steps. It
     is done when no reading of the database runs at an interval for a reading that waits, and a test holds that a commit
     given as failed ends the wait.
-45. **The query is weighed again once the dialects are decided.** (Fable 5.2 · high) It depends on step 40 and on
-    the owner's answer to it. The read model costs paging by ranges of an index, an index of three expressions on
-    PostgreSQL, and the promise that both dialects find and order the same rows. The examples use `=`, `<>`, `<` and
-    `<=`, an order and pages, so those stay, and `>` and `>=` with them, for symmetry. With one dialect that promise
-    goes, with what held it. The step lists what then serves no use that makes sense for a user and no rule of
-    `design.md`, and takes it out. It is done when each piece of `src/storage/projections.ts` serves such a use, or
-    a rule with its reason.
+45. **The query is weighed again once the dialects are decided.** (Fable 5.2 · high) It waits for the owner's answer
+    to Whether the library keeps SQLite, in `open-questions.md`. The read model costs paging by ranges of an index, an
+    index of three expressions on PostgreSQL, and the promise that both dialects find and order the same rows. The
+    examples use `=`, `<>`, `<` and `<=`, an order and pages, so those stay, and `>` and `>=` with them, for symmetry.
+    With one dialect that promise goes, with what held it. The step lists what then serves no use that makes sense for
+    a user and no rule of `design.md`, and takes it out. It is done when each piece of `src/storage/projections.ts`
+    serves such a use, or a rule with its reason.
 
 ## Later
 
