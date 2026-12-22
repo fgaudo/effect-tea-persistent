@@ -45,8 +45,8 @@ test('a booking holds its seats in the inventory, and confirms them', () =>
     const runtime = yield* launch()
     // Neither program needs a service of its own: the booking talks to the inventory, which the runtime routes. Both
     // write what other systems learn of them in the outbox.
-    const inventories = yield* runtime.deploy(inventory, { outbox: true })
-    const bookings = yield* runtime.deploy(booking, { outbox: true })
+    const inventories = yield* runtime.deploy(inventory, { keep: 'forever', outbox: true })
+    const bookings = yield* runtime.deploy(booking, { keep: 'forever', outbox: true })
 
     expect(yield* inventories.create('gig', { flags: { capacity: 10 }, requestId: 'c-gig', sender: organizer }))
       .toEqual({ _tag: 'Created' })
@@ -59,7 +59,7 @@ test('a booking holds its seats in the inventory, and confirms them', () =>
     expect((yield* bookings.read('b1'))?.projection).toMatchObject({ status: 'Held', canConfirm: true })
     expect((yield* inventories.read('gig'))?.projection).toMatchObject({ open: true, available: 7 })
 
-    expect(yield* bookings.send('b1', { _tag: 'ConfirmRequested' }, { requestId: 'r1', sender: ann, keep: 'forever' }))
+    expect(yield* bookings.send('b1', { _tag: 'ConfirmRequested' }, { requestId: 'r1', sender: ann }))
       .toEqual({ _tag: 'Accepted' })
     yield* runtime.settled
     expect((yield* bookings.read('b1'))?.projection).toMatchObject({ status: 'Confirmed', canConfirm: false })
@@ -83,8 +83,8 @@ test('a booking holds its seats in the inventory, and confirms them', () =>
 test('a booking of more seats than are left is cancelled with the inventory’s reason', () =>
   database(Effect.scoped(Effect.gen(function*() {
     const runtime = yield* launch()
-    const inventories = yield* runtime.deploy(inventory)
-    const bookings = yield* runtime.deploy(booking)
+    const inventories = yield* runtime.deploy(inventory, { keep: 'forever' })
+    const bookings = yield* runtime.deploy(booking, { keep: 'forever' })
 
     yield* inventories.create('small', { flags: { capacity: 2 }, requestId: 'c-small', sender: organizer })
     yield* bookings.create('b2', { flags: { customer: 'ann', event: 'small', seats: 5 }, requestId: 'c-b2', sender: ann })
@@ -97,8 +97,8 @@ test('a booking of more seats than are left is cancelled with the inventory’s 
 test('a booking for an event that does not exist is cancelled', () =>
   database(Effect.scoped(Effect.gen(function*() {
     const runtime = yield* launch()
-    yield* runtime.deploy(inventory)
-    const bookings = yield* runtime.deploy(booking)
+    yield* runtime.deploy(inventory, { keep: 'forever' })
+    const bookings = yield* runtime.deploy(booking, { keep: 'forever' })
 
     yield* bookings.create('b3', { flags: { customer: 'ann', event: 'nowhere', seats: 1 }, requestId: 'c-b3', sender: ann })
     yield* runtime.settled
@@ -122,12 +122,12 @@ test('a booking whose hold sends a message the inventory cannot encode is suspen
         ),
       },
     } as typeof booking
-    const inventories = yield* runtime.deploy(inventory)
-    const bookings = yield* runtime.deploy(halving)
+    const inventories = yield* runtime.deploy(inventory, { keep: 'forever' })
+    const bookings = yield* runtime.deploy(halving, { keep: 'forever' })
     yield* inventories.create('gig', { flags: { capacity: 10 }, requestId: 'c-gig', sender: organizer })
     yield* bookings.create('b1', { flags: { customer: 'ann', event: 'gig', seats: 3 }, requestId: 'c-b1', sender: ann })
     yield* runtime.settled
-    expect(yield* bookings.send('b1', { _tag: 'ConfirmRequested' }, { requestId: 'r1', sender: ann, keep: 'forever' }))
+    expect(yield* bookings.send('b1', { _tag: 'ConfirmRequested' }, { requestId: 'r1', sender: ann }))
       .toEqual({ _tag: 'Suspended' })
     expect((yield* inventories.read('gig'))?.projection).toMatchObject({ available: 10 })
   }))))
@@ -152,8 +152,8 @@ test('an operation that sends two requests to one inventory has both applied, ea
         ),
       },
     } as typeof booking
-    const inventories = yield* runtime.deploy(inventory)
-    const bookings = yield* runtime.deploy(undoing)
+    const inventories = yield* runtime.deploy(inventory, { keep: 'forever' })
+    const bookings = yield* runtime.deploy(undoing, { keep: 'forever' })
     yield* inventories.create('gig', { flags: { capacity: 10 }, requestId: 'c-gig', sender: organizer })
     yield* bookings.create('b1', { flags: { customer: 'ann', event: 'gig', seats: 3 }, requestId: 'c-b1', sender: ann })
     yield* runtime.settled
@@ -180,12 +180,12 @@ test('an operation that sends twice under one name to one inventory is suspended
         ),
       },
     } as typeof booking
-    const inventories = yield* runtime.deploy(inventory)
-    const bookings = yield* runtime.deploy(twice)
+    const inventories = yield* runtime.deploy(inventory, { keep: 'forever' })
+    const bookings = yield* runtime.deploy(twice, { keep: 'forever' })
     yield* inventories.create('gig', { flags: { capacity: 10 }, requestId: 'c-gig', sender: organizer })
     yield* bookings.create('b1', { flags: { customer: 'ann', event: 'gig', seats: 3 }, requestId: 'c-b1', sender: ann })
     yield* runtime.settled
-    expect(yield* bookings.send('b1', { _tag: 'ConfirmRequested' }, { requestId: 'r1', sender: ann, keep: 'forever' }))
+    expect(yield* bookings.send('b1', { _tag: 'ConfirmRequested' }, { requestId: 'r1', sender: ann }))
       .toEqual({ _tag: 'Suspended' })
     // The release reached no inventory.
     expect((yield* inventories.read('gig'))?.projection).toMatchObject({ available: 7 })
@@ -210,8 +210,8 @@ const opening = (creations: number) => ({
 test('an operation creates an entity, and sends it a message under the same name', () =>
   database(Effect.scoped(Effect.gen(function*() {
     const runtime = yield* launch()
-    const inventories = yield* runtime.deploy(inventory)
-    const bookings = yield* runtime.deploy(opening(1))
+    const inventories = yield* runtime.deploy(inventory, { keep: 'forever' })
+    const bookings = yield* runtime.deploy(opening(1), { keep: 'forever' })
     yield* bookings.create('b1', { flags: { customer: 'ann', event: 'gig', seats: 3 }, requestId: 'c-b1', sender: ann })
     yield* runtime.settled
     expect((yield* inventories.read('gig'))?.projection).toMatchObject({ available: 7 })
@@ -220,11 +220,11 @@ test('an operation creates an entity, and sends it a message under the same name
 test('an operation that creates twice under one name is suspended', () =>
   database(Effect.scoped(Effect.gen(function*() {
     const runtime = yield* launch()
-    const inventories = yield* runtime.deploy(inventory)
-    const bookings = yield* runtime.deploy(opening(2))
+    const inventories = yield* runtime.deploy(inventory, { keep: 'forever' })
+    const bookings = yield* runtime.deploy(opening(2), { keep: 'forever' })
     yield* bookings.create('b1', { flags: { customer: 'ann', event: 'gig', seats: 3 }, requestId: 'c-b1', sender: ann })
     yield* runtime.settled
-    expect(yield* bookings.send('b1', { _tag: 'ConfirmRequested' }, { requestId: 'r1', sender: ann, keep: 'forever' }))
+    expect(yield* bookings.send('b1', { _tag: 'ConfirmRequested' }, { requestId: 'r1', sender: ann }))
       .toEqual({ _tag: 'Suspended' })
     // The first creation reached the inventory, and the hold did not.
     expect((yield* inventories.read('gig'))?.projection).toMatchObject({ available: 10 })

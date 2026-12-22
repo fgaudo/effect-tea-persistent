@@ -82,16 +82,16 @@ const never = 2 ** 40
 test('a row of a version the program does not have fails each call that meets it, and the process serves the rest', () =>
   run(Effect.gen(function*() {
     const later = yield* process
-    const laterBells = yield* later.deploy(bell([{}]))
+    const laterBells = yield* later.deploy(bell([{}]), { keep })
     yield* laterBells.create('a', { requestId: 'c', flags: { at: never } })
     yield* later.die
-    const before = yield* (yield* launch()).deploy(bell([]))
+    const before = yield* (yield* launch()).deploy(bell([]), { keep })
     yield* before.create('b', { requestId: 'c', flags: { at: 20 } })
     const unread = "'Bell' is version 1, and has no reading of version 2"
-    expect(yield* defect(before.send('a', { _tag: 'Ping' }, { requestId: 'p', keep }))).toBe(unread)
+    expect(yield* defect(before.send('a', { _tag: 'Ping' }, { requestId: 'p' }))).toBe(unread)
     expect(yield* defect(before.read('a'))).toBe(unread)
     expect(yield* defect(before.query({ limit: 10 }))).toBe(unread)
-    expect(yield* before.send('b', { _tag: 'Ping' }, { requestId: 'p', keep })).toEqual({ _tag: 'Accepted' })
+    expect(yield* before.send('b', { _tag: 'Ping' }, { requestId: 'p' })).toEqual({ _tag: 'Accepted' })
     yield* TestClock.adjust(30)
     yield* quiet
     expect((yield* before.read('b'))?.projection).toEqual({ rang: true })
@@ -100,18 +100,18 @@ test('a row of a version the program does not have fails each call that meets it
 test('a due timer of a row of a version the program does not have waits for a deploy that reads it, and the rest fire', () =>
   run(Effect.gen(function*() {
     const later = yield* process
-    const laterBells = yield* later.deploy(bell([{}]))
+    const laterBells = yield* later.deploy(bell([{}]), { keep })
     yield* laterBells.create('a', { requestId: 'c', flags: { at: 10 } })
     yield* later.die
     const earlier = yield* process
-    const before = yield* earlier.deploy(bell([]))
+    const before = yield* earlier.deploy(bell([]), { keep })
     yield* before.create('b', { requestId: 'c', flags: { at: 20 } })
     yield* TestClock.adjust(30)
     yield* quiet
     expect((yield* before.read('b'))?.projection).toEqual({ rang: true })
     expect(errors).toEqual(["a fire of Bell 'a' died; it waits for a deploy"])
     yield* earlier.die
-    const again = yield* (yield* launch()).deploy(bell([{}]))
+    const again = yield* (yield* launch()).deploy(bell([{}]), { keep })
     yield* quiet
     expect((yield* again.read('a'))?.projection).toEqual({ rang: true })
   })))
@@ -119,7 +119,7 @@ test('a due timer of a row of a version the program does not have waits for a de
 test('the waker reads a row whose fire died once in a deploy, however often it wakes, and settled ends', () =>
   run(Effect.gen(function*() {
     const first = yield* process
-    yield* (yield* first.deploy(bell([]))).create('a', { requestId: 'c', flags: { at: 10 } })
+    yield* (yield* first.deploy(bell([]), { keep })).create('a', { requestId: 'c', flags: { at: 10 } })
     yield* first.die
     let reads = 0
     const runtime = yield* launch()
@@ -128,7 +128,7 @@ test('the waker reads a row whose fire died once in a deploy, however often it w
         reads++
         throw new Error('the migration dies')
       },
-    }]))
+    }]), { keep })
     yield* dying.create('b', { requestId: 'c', flags: { at: 20 } })
     // Each step of the clock passes the retry, after which the waker reads again a timer due that did not fire.
     for (let round = 0; round < 6; round++) {
@@ -145,11 +145,11 @@ test('the waker reads a row whose fire died once in a deploy, however often it w
 test('more entities passed over than a page of the due timers hold back no other timer', () =>
   run(Effect.gen(function*() {
     const later = yield* process
-    const laterBells = yield* later.deploy(bell([{}]))
+    const laterBells = yield* later.deploy(bell([{}]), { keep })
     const ids = Array.from({ length: batch + 1 }, (_, at) => `a${String(at).padStart(4, '0')}`)
     yield* Effect.forEach(ids, (id) => laterBells.create(id, { requestId: 'c', flags: { at: 10 } }), { discard: true })
     yield* later.die
-    const before = yield* (yield* launch()).deploy(bell([]))
+    const before = yield* (yield* launch()).deploy(bell([]), { keep })
     yield* before.create('b', { requestId: 'c', flags: { at: 20 } })
     yield* TestClock.adjust(30)
     yield* quiet
@@ -209,12 +209,12 @@ test('a migration of operation that gives the operation work derives keeps the r
   run(Effect.gen(function*() {
     const runs: Runs = []
     const first = yield* process
-    yield* (yield* first.deploy(parcel(runs))).create('p', { requestId: 'c' })
+    yield* (yield* first.deploy(parcel(runs), { keep })).create('p', { requestId: 'c' })
     yield* quiet
     yield* first.die
     // The deploy runs again the operation a crash interrupted, as the migration reads it.
     const second = yield* process
-    const parcels = yield* second.deploy(relabelled(runs, (to) => to))
+    const parcels = yield* second.deploy(relabelled(runs, (to) => to), { keep })
     yield* quiet
     expect(runs.map((ran) => ran.operation)).toEqual([{ _tag: 'Ship', to: 'Rome' }, { _tag: 'Ship', address: 'Rome' }])
     expect(runs[0]?.key).toBeString()
@@ -223,7 +223,7 @@ test('a migration of operation that gives the operation work derives keeps the r
     yield* second.die
     // A migration that gives other work than the state derives is a defect at the activation.
     const third = yield* process
-    const astray = yield* third.deploy(relabelled(runs, () => 'Paris'))
+    const astray = yield* third.deploy(relabelled(runs, () => 'Paris'), { keep })
     yield* quiet
     expect(runs).toHaveLength(2)
     expect((yield* astray.suspended).map(({ id, on }) => [id, on._tag])).toEqual([['p', 'Activation']])
@@ -234,32 +234,32 @@ test('a deploy that restarts an entity of a version the program does not have di
   run(Effect.gen(function*() {
     const runs: Runs = []
     const later = yield* process
-    yield* (yield* later.deploy(relabelled(runs, (to) => to))).create('p', { requestId: 'c' })
+    yield* (yield* later.deploy(relabelled(runs, (to) => to), { keep })).create('p', { requestId: 'c' })
     yield* quiet
     yield* later.die
     const before = yield* launch()
-    expect(yield* defect(before.deploy(parcel(runs)))).toBe("'Parcel' is version 1, and has no reading of version 2")
+    expect(yield* defect(before.deploy(parcel(runs), { keep }))).toBe("'Parcel' is version 1, and has no reading of version 2")
   })))
 
 test('read gives the defect of a migration that dies on the row', () =>
   run(Effect.gen(function*() {
     const first = yield* process
-    yield* (yield* first.deploy(bell([]))).create('a', { requestId: 'c', flags: { at: never } })
+    yield* (yield* first.deploy(bell([]), { keep })).create('a', { requestId: 'c', flags: { at: never } })
     yield* first.die
     const dying = yield* (yield* launch()).deploy(bell([{
       projection: () => {
         throw new Error('the migration dies')
       },
-    }]))
+    }]), { keep })
     expect(yield* defect(dying.read('a'))).toBe('the migration dies')
   })))
 
 test('a query by an index a deploy adds misses the rows the version before wrote, until reindex writes them', () =>
   run(Effect.gen(function*() {
     const first = yield* process
-    yield* (yield* first.deploy(bell([]))).create('a', { requestId: 'c', flags: { at: never } })
+    yield* (yield* first.deploy(bell([]), { keep })).create('a', { requestId: 'c', flags: { at: never } })
     yield* first.die
-    const indexed = yield* (yield* launch()).deploy(bell([], true))
+    const indexed = yield* (yield* launch()).deploy(bell([], true), { keep })
     yield* indexed.create('b', { requestId: 'c', flags: { at: never } })
     const unrung = Effect.map(
       indexed.query({ where: [{ index: 'rang', is: '=', value: false }], limit: 10 }),

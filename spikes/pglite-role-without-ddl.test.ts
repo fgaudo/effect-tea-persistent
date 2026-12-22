@@ -41,11 +41,11 @@ test('a role that may only read and write rows creates no table, runs migrations
     expect(Exit.isFailure(refused) ? String(refused.cause) : null).toContain('permission denied for schema public')
     yield* createTables([])
     const runtime = yield* launch()
-    const counters = yield* runtime.deploy(counter)
+    const counters = yield* runtime.deploy(counter, { keep: 'forever' })
     const sender = null
     const at = DateTime.makeUnsafe(0)
     expect(yield* counters.create('c', { flags: { at }, requestId: 'made', sender })).toEqual({ _tag: 'Created' })
-    expect(yield* counters.send('c', { _tag: 'Add' }, { requestId: 'added', sender, keep: 'forever' })).toEqual({ _tag: 'Accepted' })
+    expect(yield* counters.send('c', { _tag: 'Add' }, { requestId: 'added', sender })).toEqual({ _tag: 'Accepted' })
     expect((yield* counters.read('c'))?.projection).toBe(1)
     expect((yield* check(counter, { limit: 10 })).active).toEqual({ checked: 1, failing: 0, failed: [] })
   })).pipe(Effect.provide(PgliteClient.layer({})))))

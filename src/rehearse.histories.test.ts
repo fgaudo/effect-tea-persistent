@@ -53,7 +53,7 @@ const played = (acts: Parameters<typeof play>[0]) =>
           version === null ? Effect.void : Effect.gen(function*() {
             const next = toy(version, dies)
             yield* unless(world.deploy(next), undefined)
-            const handle = yield* world.handle(next)
+            const handle = yield* world.handle(next, { keep: 'forever' })
             yield* unless(handle.create('history', { requestId: 'creation' }), undefined)
           })
         const startOf = (run: Operation) => {

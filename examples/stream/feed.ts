@@ -2,7 +2,8 @@
  * The feed's boundary: what the application runs to read a stream of meter readings into the meters. The source is
  * a log of offsets, as a partition of Kafka is, which gives again every reading after the last one acknowledged. A
  * reading is acknowledged only once the meter stored its answer, `Accepted` or `Rejected`. Any other answer stored
- * nothing of the reading, and an acknowledgement would lose it.
+ * nothing of the reading, and an acknowledgement would lose it. The meter rejects a reading given again, so the
+ * `keep` of its deploy only spares a step.
  *
  * The source gives one reading under an offset. A reading under an offset given before to another reading is the
  * same request as the first one, so the meter answers it the first reading's reply, and the feed acknowledges it.
@@ -32,8 +33,6 @@ export class Unanswered extends Data.TaggedError('Unanswered')<{ reading: Readin
 export type Options = Readonly<{
   /** How a reading whose meter stored nothing of it is sent again. */
   retry: Schedule.Schedule<unknown, Unanswered>
-  /** How long a reply is kept. The meter rejects a reading sent again after it, so the keep only spares a step. */
-  keep: Readonly<{ millis: number }>
 }>
 
 const feed = { _tag: 'Feed' } as const
@@ -45,7 +44,7 @@ const feed = { _tag: 'Feed' } as const
 export const deliver = (meters: Handle<TypesOf<typeof meter>>, options: Options) => (reading: Reading) => {
   const message = { _tag: 'Read', offset: reading.offset, index: reading.index } as const
   // The request id is derived from the offset, so a reading the source gives again is the same request.
-  const sent = { requestId: `reading-${reading.offset}`, sender: feed, keep: options.keep }
+  const sent = { requestId: `reading-${reading.offset}`, sender: feed }
   const attempt = Effect.gen(function*() {
     let answer = yield* meters.send(reading.meter, message, sent)
     // A meter exists from its first reading: the feed knows every meter the source names.

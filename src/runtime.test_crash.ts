@@ -29,10 +29,10 @@ const acting = Layer.succeed(
 await Effect.runPromise(
   Effect.scoped(Effect.gen(function*() {
     const runtime = yield* launchProbed({ probe: (point) => armed && point === stop ? stopped : Effect.void })
-    const desks = yield* Effect.provide(runtime.deploy(desk), acting)
+    const desks = yield* Effect.provide(runtime.deploy(desk, { keep: 'forever' }), acting)
     yield* desks.create('d', { requestId: 'create' })
     armed = true
-    const request = { requestId: 'act', keep: 'forever' } as const
+    const request = { requestId: 'act' } as const
     if (act === 'add') yield* desks.send('d', { _tag: 'Added' }, request)
     if (act === 'charge') yield* desks.send('d', { _tag: 'ChargeRequested' }, request)
     if (act === 'mail') yield* desks.send('d', { _tag: 'MailRequested' }, request)

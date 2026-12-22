@@ -364,7 +364,7 @@ describe('a role whose search_path is set by ALTER ROLE', () => {
       // A runtime launched on the role writes through every connection of the pool.
       yield* Effect.scoped(Effect.gen(function*() {
         const runtime = yield* on(owned)(launch({}))
-        const handle = yield* runtime.deploy(ranked)
+        const handle = yield* runtime.deploy(ranked, { keep: 'forever' })
         yield* Effect.forEach(
           ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'],
           (id) => handle.create(id, { requestId: `create-${id}`, sender: null }),
@@ -392,7 +392,7 @@ describe('a role under the default search_path', () => {
       const owned = yield* connect(as(url, role), { maxConnections: connections })
       yield* Effect.scoped(Effect.gen(function*() {
         const runtime = yield* on(owned)(launch({}))
-        const handle = yield* runtime.deploy(ranked)
+        const handle = yield* runtime.deploy(ranked, { keep: 'forever' })
         yield* handle.create('a', { requestId: 'create-a', sender: null })
       }))
       yield* sql.unsafe(`CREATE SCHEMA ${role} AUTHORIZATION ${role}`)
@@ -433,7 +433,7 @@ describe('a call that waits for a step, within a transaction of a pool', () => {
       const transactions = 2
       const owned = yield* connect(url, { maxConnections: transactions + 1 })
       const runtime = yield* on(owned)(launch({}))
-      const handle = yield* runtime.deploy(ranked)
+      const handle = yield* runtime.deploy(ranked, { keep: 'forever' })
       const all = yield* Deferred.make<void>()
       let entered = 0
       const exits = yield* Effect.forEach(
@@ -461,7 +461,7 @@ describe('a call that waits for a step, within a transaction of a pool', () => {
       const owned = yield* connect(url)
       const other = yield* connect(url)
       const runtime = yield* on(owned)(launch({}))
-      const handle = yield* runtime.deploy(ranked)
+      const handle = yield* runtime.deploy(ranked, { keep: 'forever' })
       expect(yield* other.withTransaction(Effect.andThen(
         other`SELECT 1`,
         handle.create('other', { requestId: 'other', sender: null }),

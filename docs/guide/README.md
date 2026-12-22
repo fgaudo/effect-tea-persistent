@@ -580,10 +580,10 @@ program that rejects with no reason calls them with none, and its reason is null
 The sender is given with each call, and `update` reads it in `meta.from`. The runtime never stores a caller's sender,
 and the program's `sender` schema only types it.
 
-A `send` gives a `keep` too, the time the boundary's protocol retries for, counted to the last retry's step. The
-reply is kept for that time from the step that answers. A request stepped after it is a new request, and is applied
-again. A protocol that sends no retry gives `{ millis: 0 }`, and no reply is stored. `keep: 'forever'` keeps the
-reply for ever.
+The deploy of the program gives a `keep`, the time the boundary's protocol retries for, counted to the last retry's
+step. The reply to each `send` is kept for that time from the step that answers. A request stepped after it is a new
+request, and is applied again. A protocol that sends no retry gives `{ millis: 0 }`, and no reply is stored.
+`keep: 'forever'` keeps the replies for ever. A program served over two protocols gives the longer time.
 
 The ride's id is derived from the request id:
 
@@ -680,8 +680,8 @@ const sql = yield* SqlClient.SqlClient
 // The application's table is written on the client the runtime was launched with, in the same database.
 yield* createCustomers
 yield* sql`INSERT INTO customers (id, email) VALUES ('ann', 'ann@example.com')`
-const bikes = yield* runtime.deploy(bike)
-const rides = yield* Effect.provide(runtime.deploy(ride), services)
+const bikes = yield* runtime.deploy(bike, { keep: 'forever' })
+const rides = yield* Effect.provide(runtime.deploy(ride, { keep: 'forever' }), services)
 ```
 
 `launch` creates the runtime's tables on the `SqlClient` it is given. `deploy` gives a **handle** to one program's

@@ -1088,16 +1088,16 @@ describe("a world's handle", () => {
     Effect.runPromise(rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
-        const seats = yield* world.handle(inventory)
+        const seats = yield* world.handle(inventory, { keep: { millis: 1_000 } })
         expect(yield* seats.read('concert-1')).toBeNull()
-        expect(yield* seats.send('concert-1', close, { requestId: 'close-0', keep: 'forever', sender: organizer }))
+        expect(yield* seats.send('concert-1', close, { requestId: 'close-0', sender: organizer }))
           .toEqual({ _tag: 'NotFound' })
         const creation = { requestId: 'create-1', flags: { capacity: 4 }, sender: organizer }
         expect(yield* seats.create('concert-1', creation)).toEqual({ _tag: 'Created' })
         expect(yield* seats.create('concert-1', creation)).toEqual({ _tag: 'Created' })
         expect(yield* seats.create('concert-1', { ...creation, requestId: 'create-2' }))
           .toEqual({ _tag: 'AlreadyExists' })
-        const closing = { requestId: 'close-1', keep: { millis: 1_000 }, sender: organizer }
+        const closing = { requestId: 'close-1', sender: organizer }
         expect(yield* seats.send('concert-1', close, closing)).toEqual(accepted)
         expect((yield* seats.read('concert-1'))?.projection).toEqual({ open: false, available: 4, canClose: false })
         expect(yield* seats.send('concert-1', close, closing)).toEqual(accepted)
@@ -1113,8 +1113,8 @@ describe("a world's handle", () => {
       at,
       Effect.fnUntraced(function*(world) {
         const member = yield* world.create(inventory, 'concert-1', { capacity: 4 })
-        const seats = yield* world.handle(inventory)
-        const named = { requestId: 'request-1', keep: 'forever', sender: organizer } as const
+        const seats = yield* world.handle(inventory, { keep: 'forever' })
+        const named = { requestId: 'request-1', sender: organizer } as const
         expect(yield* seats.send('concert-1', close, named)).toEqual(accepted)
         expect(yield* member.send(close, { sender: organizer })).toEqual({ _tag: 'Rejected', reason: null })
       }),
@@ -1129,9 +1129,9 @@ describe("a world's handle", () => {
           operations: { ...booking.operations, Hold: operation.atLeastOnce(() => Effect.die('no seats today')) },
         } as unknown as typeof booking
         const held = yield* world.create(dying, 'booking-1', { customer: 'ada', event: 'concert-1', seats: 2 })
-        const bookings = yield* world.handle(dying)
+        const bookings = yield* world.handle(dying, { keep: 'forever' })
         expect(Exit.isFailure(yield* Effect.exit(held.run('hold')))).toBe(true)
-        const cancel = { requestId: 'cancel-1', keep: 'forever', sender: { _tag: 'Customer', id: 'ada' } } as const
+        const cancel = { requestId: 'cancel-1', sender: { _tag: 'Customer', id: 'ada' } } as const
         expect(yield* bookings.send('booking-1', { _tag: 'CancelRequested' }, cancel)).toEqual({ _tag: 'Suspended' })
         expect((yield* bookings.suspended).map(({ id }) => id)).toEqual(['booking-1'])
         expect(yield* bookings.resume('booking-1')).toEqual({ _tag: 'Resumed' })
@@ -1152,7 +1152,7 @@ describe("a world's handle", () => {
         const held = yield* world.create(dying, 'booking-1', { customer: 'ada', event: 'concert-1', seats: 2 })
         expect(Exit.isFailure(yield* Effect.exit(held.run('hold')))).toBe(true)
         yield* world.deploy(broken)
-        const resumed = yield* (yield* world.handle(broken)).resume('booking-1')
+        const resumed = yield* (yield* world.handle(broken, { keep: 'forever' })).resume('booking-1')
         expect(resumed._tag).toBe('StillSuspended')
       }),
     )))
@@ -1162,9 +1162,9 @@ describe("a world's handle", () => {
     const exit = await Effect.runPromiseExit(rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
-        yield* world.handle(booking)
+        yield* world.handle(booking, { keep: 'forever' })
         yield* world.deploy(tacit)
-        yield* world.handle(booking)
+        yield* world.handle(booking, { keep: 'forever' })
       }),
     ))
     expect(reasonOf(exit)).toBe("the world runs another program under the name 'Booking'")
@@ -1180,7 +1180,7 @@ describe("a world's handle", () => {
           project: (state) => ({ ...booking.project(state), canCancel: false }),
         }
         yield* world.create(booking, 'booking-1', { customer: 'ada', event: 'concert-1', seats: 2 })
-        const bookings = yield* world.handle(booking)
+        const bookings = yield* world.handle(booking, { keep: 'forever' })
         expect((yield* bookings.read('booking-1'))?.projection.canCancel).toBe(true)
         yield* world.deploy(tacit)
         // A deploy writes no projection again, and a reindex writes it by the version the world runs.
@@ -1194,12 +1194,12 @@ describe("a world's handle", () => {
     Effect.runPromise(rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
-        const seats = yield* world.handle(inventory)
+        const seats = yield* world.handle(inventory, { keep: 'forever' })
         const made = yield* Effect.forkChild(seats.readAfter('concert-1', 0))
         yield* world.create(inventory, 'concert-1', { capacity: 4 })
         expect(yield* Fiber.join(made)).toEqual({ step: 1, projection: { open: true, available: 4, canClose: true } })
         const closed = yield* Effect.forkChild(seats.readAfter('concert-1', 1))
-        yield* seats.send('concert-1', close, { requestId: 'close-1', keep: 'forever', sender: organizer })
+        yield* seats.send('concert-1', close, { requestId: 'close-1', sender: organizer })
         expect((yield* Fiber.join(closed)).projection).toEqual({ open: false, available: 4, canClose: false })
         const waiting = yield* Effect.forkChild(seats.readAfter('concert-1', 2))
         yield* Effect.yieldNow

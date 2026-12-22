@@ -98,14 +98,14 @@ const measure = (size: number) =>
   Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const runtime = yield* launch()
-    const entities = yield* runtime.deploy(parent)
+    const entities = yield* runtime.deploy(parent, { keep: 'forever' })
     yield* entities.create('p', { flags: { size }, requestId: 'create', sender: null })
     yield* runtime.settled
     const started = performance.now()
     for (let step = 0; step < steps; step++) {
       // The last child, so that a search from the first passes every other.
       const message = { _tag: 'Line', id: `line-${size - 1}`, message: { _tag: 'Touch' } } as const
-      yield* entities.send('p', message, { requestId: `touch-${step}`, sender: null, keep: 'forever' })
+      yield* entities.send('p', message, { requestId: `touch-${step}`, sender: null })
     }
     yield* runtime.settled
     const elapsed = performance.now() - started
@@ -153,11 +153,11 @@ const tellEvery = (size: number, by: 'forEach' | 'andThen') =>
   Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const runtime = yield* launch()
-    const entities = yield* runtime.deploy(parent)
+    const entities = yield* runtime.deploy(parent, { keep: 'forever' })
     yield* entities.create('p', { flags: { size }, requestId: 'create', sender: null })
     yield* runtime.settled
     const started = performance.now()
-    yield* entities.send('p', { _tag: 'TouchAll', by }, { requestId: 'touch-all', sender: null, keep: 'forever' })
+    yield* entities.send('p', { _tag: 'TouchAll', by }, { requestId: 'touch-all', sender: null })
     yield* runtime.settled
     const elapsed = performance.now() - started
     const [row] = yield* sql<{ state: string }>`SELECT state FROM effecttea_entities WHERE id = 'p'`

@@ -52,7 +52,7 @@ const counted = async () => {
     return await Effect.runPromise(
       Effect.scoped(Effect.gen(function*() {
         const desks: Handle<TypesOf<typeof desk>> = yield* Effect.provide(
-          Effect.flatMap(launch(), (runtime) => runtime.deploy(desk)),
+          Effect.flatMap(launch(), (runtime) => runtime.deploy(desk, { keep: 'forever' })),
           world,
         )
         yield* desks.create('d', { requestId: 'create' })
@@ -69,7 +69,7 @@ const counted = async () => {
             second.stdin.write('send\n')
             second.stdin.flush()
           })
-          yield* desks.send('d', { _tag: 'Added' }, { requestId: `first-${sent}`, keep: 'forever' })
+          yield* desks.send('d', { _tag: 'Added' }, { requestId: `first-${sent}` })
           yield* Effect.promise(() => lines.next())
         }
         yield* Effect.sync(() => second.stdin.end())

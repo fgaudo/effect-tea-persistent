@@ -36,7 +36,7 @@ const launched = (options?: Probed) =>
   Effect.gen(function*() {
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launchProbed(options), Scope.Scope, scope)
-    const deploy = <T extends Types>(program: Program<T>) => runtime.deploy(program)
+    const deploy = <T extends Types>(program: Program<T>) => runtime.deploy(program, { keep: 'forever' })
     return { deploy, die: Scope.close(scope, Exit.void) }
   })
 

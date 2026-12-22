@@ -15,7 +15,7 @@ import * as Layer from 'effect/Layer'
 import * as Opt from 'effect/Option'
 import { TestClock } from 'effect/testing'
 import { type Handle, launch, type Runtime, type TypesOf } from '@fgaudo/effect-tea-persistent'
-import { api } from './api.ts'
+import { api, keep } from './api.ts'
 import { boundary, Holds } from './boundary.ts'
 import { hold } from './hold.ts'
 import { Client, type Model, screen } from './screen.ts'
@@ -50,7 +50,7 @@ const overHttp = (
   Effect.runPromise(
     Effect.scoped(Effect.gen(function*() {
       const runtime = yield* launch()
-      const holds = yield* runtime.deploy(hold)
+      const holds = yield* runtime.deploy(hold, { keep })
       const reads: Array<'now' | number> = []
       const left = { count: 0 }
       const counted = Holds.of({

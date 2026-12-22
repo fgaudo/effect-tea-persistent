@@ -155,10 +155,10 @@ test('a seat nobody confirms in time is released', () =>
 test('a seat confirmed in time is confirmed once', () =>
   Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const runtime = yield* launch()
-    const holds = yield* runtime.deploy(hold)
+    // A reply is kept a day, so a retry within it is answered as the first time.
+    const holds = yield* runtime.deploy(hold, { keep: { millis: 86_400_000 } })
     yield* holds.create('seat-12', { requestId: 'hold-1' })
-    // The reply is kept a day, so a retry within it is answered as the first time.
-    const confirm = { requestId: 'confirm-1', keep: { millis: 86_400_000 } }
+    const confirm = { requestId: 'confirm-1' }
     expect(yield* holds.send('seat-12', { _tag: 'Confirm' }, confirm)).toEqual({ _tag: 'Accepted' })
     expect(yield* holds.send('seat-12', { _tag: 'Confirm' }, confirm)).toEqual({ _tag: 'Accepted' })
     // A reading gives the projection, and the step that left it: the creation was the first, and `Confirm` the second.

@@ -40,8 +40,8 @@ const rental = Effect.gen(function*() {
   // The application's table is written on the client the runtime was launched with, in the same database.
   yield* createCustomers
   yield* sql`INSERT INTO customers (id, email) VALUES ('ann', 'ann@example.com')`
-  const bikes = yield* runtime.deploy(bike)
-  const rides = yield* Effect.provide(runtime.deploy(ride), services)
+  const bikes = yield* runtime.deploy(bike, { keep: 'forever' })
+  const rides = yield* Effect.provide(runtime.deploy(ride, { keep: 'forever' }), services)
   yield* bikes.create('bike-7', { flags: { centsPerMinute: 20 }, requestId: 'add-bike-7', sender: operator })
   return { runtime, bikes, rides }
 })
@@ -83,7 +83,7 @@ test('a rate changed after the customer was shown it refuses the ride', () =>
   database(Effect.gen(function*() {
     const { runtime, bikes, rides } = yield* rental
     const shown = yield* rateShown(bikes)
-    yield* bikes.send('bike-7', { _tag: 'RateSet', centsPerMinute: 25 }, { requestId: 'rate-1', sender: operator, keep: 'forever' })
+    yield* bikes.send('bike-7', { _tag: 'RateSet', centsPerMinute: 25 }, { requestId: 'rate-1', sender: operator })
     const rented = yield* rent(rides)({
       customer: 'ann',
       bike: 'bike-7',
@@ -135,20 +135,20 @@ test('a route under way is interrupted when another station is named, and when t
       }),
     )
     const runtime = yield* launch()
-    const bikes = yield* runtime.deploy(bike)
-    const rides = yield* Effect.provide(runtime.deploy(ride), Layer.merge(mailer, slow))
+    const bikes = yield* runtime.deploy(bike, { keep: 'forever' })
+    const rides = yield* Effect.provide(runtime.deploy(ride, { keep: 'forever' }), Layer.merge(mailer, slow))
     yield* bikes.create('bike-7', { flags: { centsPerMinute: 20 }, requestId: 'add-bike-7', sender: operator })
     const flags = { customer: 'ann', email: 'ann@example.com', bike: 'bike-7', centsPerMinute: 20 }
     yield* rides.create('ride-1', { flags, requestId: 'r-1', sender: ann })
     yield* runtime.settled
     const heading = (station: string) =>
-      rides.send('ride-1', { _tag: 'DestinationSet', station }, { requestId: station, sender: ann, keep: 'forever' })
+      rides.send('ride-1', { _tag: 'DestinationSet', station }, { requestId: station, sender: ann })
     yield* heading('station-3')
     expect(yield* Queue.take(started)).toBe('station-3')
     yield* heading('station-4')
     expect(yield* Queue.take(cut)).toBe('station-3')
     expect(yield* Queue.take(started)).toBe('station-4')
-    yield* rides.send('ride-1', { _tag: 'EndRequested' }, { requestId: 'end-1', sender: ann, keep: 'forever' })
+    yield* rides.send('ride-1', { _tag: 'EndRequested' }, { requestId: 'end-1', sender: ann })
     expect(yield* Queue.take(cut)).toBe('station-4')
     yield* runtime.settled
     expect((yield* rides.read('ride-1'))?.projection).toMatchObject({ status: 'Ended', destination: null })
@@ -183,13 +183,13 @@ test('a ride the first version suspends is inspected, and resumed by the fix', (
       const sql = yield* SqlClient.SqlClient
       yield* createCustomers
       yield* sql`INSERT INTO customers (id, email) VALUES ('ann', 'ann@example.com')`
-      const bikes = yield* runtime.deploy(bike)
-      const rides = yield* Effect.provide(runtime.deploy(hasty), Layer.merge(slow, routes))
+      const bikes = yield* runtime.deploy(bike, { keep: 'forever' })
+      const rides = yield* Effect.provide(runtime.deploy(hasty, { keep: 'forever' }), Layer.merge(slow, routes))
       yield* bikes.create('bike-7', { flags: { centsPerMinute: 20 }, requestId: 'add-bike-7', sender: operator })
       yield* rent(rides)(request)
       yield* Deferred.await(mailing)
       // The customer ends the ride while its email is under way, and the bike docks it.
-      expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Accepted' })
+      expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann })).toEqual({ _tag: 'Accepted' })
       yield* Effect.repeat(rides.read(id), { until: (shown) => shown?.projection.status === 'Ended' })
       // The email's completion arrives after the end, and the step dies on it.
       yield* Deferred.succeed(sent, undefined)
@@ -198,9 +198,9 @@ test('a ride the first version suspends is inspected, and resumed by the fix', (
       expect(suspension).toMatchObject({ id, on: { _tag: 'Message' } })
       expect(suspension?.cause).toContain('a start email was sent after the ride')
       // A request with a stored reply is answered by it, and a new one has no reply yet.
-      expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Accepted' })
+      expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann })).toEqual({ _tag: 'Accepted' })
       const cancel = { _tag: 'CancelRequested' } as const
-      expect(yield* rides.send(id, cancel, { requestId: 'cancel-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Suspended' })
+      expect(yield* rides.send(id, cancel, { requestId: 'cancel-1', sender: ann })).toEqual({ _tag: 'Suspended' })
       // What the operator reads to decide: the state before the message, and the message next.
       const inspected = yield* rides.inspect(id)
       expect(inspected?.state).toMatchObject({ _tag: 'Ended', email: 'Sending' })
@@ -216,8 +216,8 @@ test('a ride the first version suspends is inspected, and resumed by the fix', (
     // The fix is a deploy, by a new process on the same database: the ride stays suspended through it.
     yield* Effect.scoped(Effect.gen(function*() {
       const runtime = yield* launch()
-      const bikes = yield* runtime.deploy(bike)
-      const rides = yield* Effect.provide(runtime.deploy(ride), services)
+      const bikes = yield* runtime.deploy(bike, { keep: 'forever' })
+      const rides = yield* Effect.provide(runtime.deploy(ride, { keep: 'forever' }), services)
       expect((yield* rides.suspended).map((suspension) => suspension.id)).toEqual([id])
       expect(yield* rides.resume(id)).toEqual({ _tag: 'Resumed' })
       yield* runtime.settled
@@ -225,7 +225,7 @@ test('a ride the first version suspends is inspected, and resumed by the fix', (
       expect(yield* rides.inspect(id)).toMatchObject({ state: { _tag: 'Ended', email: 'Sent' }, suspension: null })
       expect((yield* bikes.read('bike-7'))?.projection).toMatchObject({ status: 'Docked', rides: 1 })
       // The customer's retry is answered from the stored reply, and ends nothing twice.
-      expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Accepted' })
+      expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann })).toEqual({ _tag: 'Accepted' })
     }))
   })))
 
@@ -237,15 +237,15 @@ test('a bike suspended holds up the ride that waits to unlock it, until the bike
     const sender = { _tag: 'Customer', id: 'ann' } as const
     const flags = { customer: 'ann', email: 'ann@example.com', bike: 'bike-7', centsPerMinute: 20 }
     yield* Effect.scoped(Effect.gen(function*() {
-      const bikes = yield* (yield* launch()).deploy(bike)
+      const bikes = yield* (yield* launch()).deploy(bike, { keep: 'forever' })
       yield* bikes.create('bike-7', { flags: { centsPerMinute: 20 }, requestId: 'add-bike-7', sender: operator })
     }))
 
     yield* Effect.scoped(Effect.gen(function*() {
       // The ride asks again every second, not every 50 ms, while its bike has no reply.
       const runtime = yield* launch({ retry: { millis: 1_000 } })
-      const bikes = yield* runtime.deploy(careless)
-      const rides = yield* Effect.provide(runtime.deploy(ride), services)
+      const bikes = yield* runtime.deploy(careless, { keep: 'forever' })
+      const rides = yield* Effect.provide(runtime.deploy(ride, { keep: 'forever' }), services)
       yield* rides.create('ride-1', { flags, requestId: 'r-1', sender })
       const [held] = yield* Effect.repeat(bikes.suspended, { until: (listed) => listed.length > 0 })
       expect(held).toMatchObject({ id: 'bike-7', on: { _tag: 'Activation' } })
@@ -257,8 +257,8 @@ test('a bike suspended holds up the ride that waits to unlock it, until the bike
 
     yield* Effect.scoped(Effect.gen(function*() {
       const runtime = yield* launch()
-      const bikes = yield* runtime.deploy(bike)
-      const rides = yield* Effect.provide(runtime.deploy(ride), services)
+      const bikes = yield* runtime.deploy(bike, { keep: 'forever' })
+      const rides = yield* Effect.provide(runtime.deploy(ride, { keep: 'forever' }), services)
       expect(yield* bikes.resume('bike-7')).toEqual({ _tag: 'Resumed' })
       yield* runtime.settled
       expect((yield* rides.read('ride-1'))?.projection).toMatchObject({ status: 'Riding' })
@@ -269,9 +269,9 @@ test('an operator expires the replies at an hour of their own, where no sweep ru
   Effect.runPromise(
     Effect.scoped(Effect.gen(function*() {
       const runtime = yield* launch({ sweep: 'none' })
-      const bikes = yield* runtime.deploy(bike)
+      const bikes = yield* runtime.deploy(bike, { keep: { millis: 60_000 } })
       yield* bikes.create('bike-7', { flags: { centsPerMinute: 20 }, requestId: 'add-bike-7', sender: operator })
-      const kept = { requestId: 'rate-1', sender: operator, keep: { millis: 60_000 } }
+      const kept = { requestId: 'rate-1', sender: operator }
       yield* bikes.send('bike-7', { _tag: 'RateSet', centsPerMinute: 25 }, kept)
       yield* TestClock.adjust({ hours: 1 })
       expect(yield* bikes.expire).toBe(1)

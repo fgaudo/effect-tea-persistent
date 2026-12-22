@@ -68,14 +68,14 @@ const measured = (rooms: typeof whole | typeof counted, size: number) => {
     Effect.scoped(Effect.gen(function*() {
       const entities: Handle<TypesOf<typeof whole>> = yield* Effect.flatMap(
         launch(),
-        (runtime) => runtime.deploy(rooms as typeof whole),
+        (runtime) => runtime.deploy(rooms as typeof whole, { keep: 'forever' }),
       )
       yield* entities.create('r', { flags: { size }, requestId: 'create', sender })
       const taken: Array<number> = []
       // The first steps are left out: they compile the schemas and prepare the statements.
       for (let step = -5; step < steps; step++) {
         const started = performance.now()
-        yield* entities.send('r', { _tag: 'Add', label: `added ${step}` }, { requestId: `add-${step}`, sender, keep: 'forever' })
+        yield* entities.send('r', { _tag: 'Add', label: `added ${step}` }, { requestId: `add-${step}`, sender })
         if (step >= 0) taken.push(performance.now() - started)
       }
       taken.sort((one, other) => one - other)

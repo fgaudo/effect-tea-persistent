@@ -17,7 +17,7 @@ const world = Layer.succeed(World, World.of({ act: () => Effect.void }))
 await Effect.runPromise(
   Effect.scoped(Effect.gen(function*() {
     const desks: Handle<TypesOf<typeof desk>> = yield* Effect.provide(
-      Effect.flatMap(launch(), (runtime) => runtime.deploy(desk)),
+      Effect.flatMap(launch(), (runtime) => runtime.deploy(desk, { keep: 'forever' })),
       world,
     )
     yield* Effect.sync(() => process.stdout.write('ready\n'))
@@ -26,7 +26,7 @@ await Effect.runPromise(
       // The first process sends its own message of the round as it writes this line.
       const line = yield* Effect.promise(() => lines.next())
       if (line.done === true) return
-      yield* desks.send('d', { _tag: 'Added' }, { requestId: `second-${sent}`, keep: 'forever' })
+      yield* desks.send('d', { _tag: 'Added' }, { requestId: `second-${sent}` })
       yield* Effect.sync(() => process.stdout.write('sent\n'))
     }
   })).pipe(Effect.provide(SqliteClient.layer({ filename }))),

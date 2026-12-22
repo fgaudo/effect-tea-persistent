@@ -91,7 +91,7 @@ const onRuntime = Effect.gen(function*() {
         Effect.provideService(Scope.Scope, scope),
         Effect.provideService(SqlClient.SqlClient, sql),
       )
-      handle = yield* Effect.provideService(runtime.deploy(toy(deployed, runner)), Scope.Scope, scope)
+      handle = yield* Effect.provideService(runtime.deploy(toy(deployed, runner), { keep: 'forever' }), Scope.Scope, scope)
       yield* quiet
     })
   /**
@@ -124,7 +124,7 @@ const onRuntime = Effect.gen(function*() {
       Effect.gen(function*() {
         // `send` dies with the program's defect on the message: the toy's is an invariant broken, with its reason.
         const answer = yield* Effect.catchDefect(
-          launched().send(id, message, { requestId, keep: 'forever' }),
+          launched().send(id, message, { requestId }),
           (defect) =>
             defect instanceof InvariantDefect
               ? Effect.succeed({ _tag: 'Failed', reason: defect.reason } as const)
@@ -140,7 +140,7 @@ const onRuntime = Effect.gen(function*() {
     lose: (requestId, message) =>
       Effect.gen(function*() {
         losing.now = true
-        yield* Effect.exit(launched().send(id, message, { requestId, keep: 'forever' }))
+        yield* Effect.exit(launched().send(id, message, { requestId }))
         losing.now = false
         yield* quiet
       }),

@@ -13,11 +13,6 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-42. **`keep` is given at the deploy.** (Opus 5.5 · medium) It depends on nothing. Every `send` takes a `keep`, and the
-    time a protocol retries for is its boundary's, not a message's. Of the 26 calls of the examples and the guide, 19
-    give `'forever'`. The step moves `keep` to the options of `deploy`, and decides whether it is required there. It
-    reads each example for a handle that sends under two times: where one does, `send` takes a `keep` that overrides.
-    It changes Messages of `design.md`, the guide and the examples. It is done when a boundary names its `keep` once.
 43. **A failure of the storage that passes is typed.** (Opus 5.5 · high) It depends on nothing. The drivers of both
     dialects give a failure one of the reasons of Effect's `SqlError`, each with `isRetryable`, so the step begins
     there. A call of a handle turns every `SqlError` into a defect. So a boundary cannot tell a connection that

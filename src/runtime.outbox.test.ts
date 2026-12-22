@@ -15,7 +15,6 @@ import { first, note } from './runtime.test_note.ts'
 import { clientOf, dialects, quietly } from './runtime.test_shared.ts'
 import { onEach } from './storage.test_databases.ts'
 
-const keep = 'forever' as const
 
 /** An integer of a row: `@effect/sql-pg` gives a `BIGINT` as a bigint, where SQLite and PGlite give a number. */
 const Integer = Schema.Union([
@@ -58,16 +57,16 @@ test('a creation and each step that changes the projection write one row, in the
   run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const runtime = yield* launch()
-    const notes = yield* runtime.deploy(first, { outbox: true })
+    const notes = yield* runtime.deploy(first, { keep: 'forever', outbox: true })
     const before = Date.now()
     yield* notes.create('n', { requestId: 'c' })
-    yield* notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'r1', keep })
+    yield* notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'r1' })
     // A step that changes the state and leaves the projection writes no row, nor does a rejected message, nor a
     // step that sets the value the projection already shows.
-    yield* notes.send('n', { _tag: 'Touch' }, { requestId: 'r2', keep })
-    expect(yield* notes.send('n', { _tag: 'Refuse' }, { requestId: 'r3', keep })).toEqual({ _tag: 'Rejected', reason: null })
-    yield* notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'r4', keep })
-    yield* notes.send('n', { _tag: 'Set', value: 'c' }, { requestId: 'r5', keep })
+    yield* notes.send('n', { _tag: 'Touch' }, { requestId: 'r2' })
+    expect(yield* notes.send('n', { _tag: 'Refuse' }, { requestId: 'r3' })).toEqual({ _tag: 'Rejected', reason: null })
+    yield* notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'r4' })
+    yield* notes.send('n', { _tag: 'Set', value: 'c' }, { requestId: 'r5' })
     yield* runtime.settled
     // `step` is the entity's count of writes after the step, so the writes that left the projection leave gaps.
     expect(yield* outbox).toEqual([
@@ -86,7 +85,7 @@ test('a deploy and a reindex write no row, and a step of a later version writes 
   run(Effect.gen(function*() {
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
-    const notes = yield* Effect.provideService(runtime.deploy(first, { outbox: true }), Scope.Scope, scope)
+    const notes = yield* Effect.provideService(runtime.deploy(first, { keep: 'forever', outbox: true }), Scope.Scope, scope)
     yield* notes.create('n', { requestId: 'c' })
     yield* runtime.settled
     yield* Scope.close(scope, Exit.void)
@@ -95,15 +94,15 @@ test('a deploy and a reindex write no row, and a step of a later version writes 
     // Version 2 shows the value in capitals: the deploy and the reindex change the projection a query reads, and no
     // step handled a message, so neither writes a row.
     const later = yield* launch()
-    const second = yield* later.deploy(note((last) => last.toUpperCase(), [{}]), { outbox: true })
+    const second = yield* later.deploy(note((last) => last.toUpperCase(), [{}]), { keep: 'forever', outbox: true })
     expect((yield* second.reindex).written).toBe(1)
     // The row written again keeps its step, since no step of the entity changed it.
     expect(yield* second.read('n')).toEqual({ step: 1, projection: 'A' })
     expect(yield* outbox).toEqual(written)
     // A step compares the projections the program deployed computes before and after it.
-    yield* second.send('n', { _tag: 'Touch' }, { requestId: 'r1', keep })
+    yield* second.send('n', { _tag: 'Touch' }, { requestId: 'r1' })
     expect(yield* second.read('n')).toEqual({ step: 1, projection: 'A' })
-    yield* second.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'r2', keep })
+    yield* second.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'r2' })
     yield* later.settled
     expect((yield* outbox).slice(1)).toEqual([['n', 3, 'Inbound', { _tag: 'Set', value: 'b' }, 'B', 2]])
     expect(yield* second.read('n')).toEqual({ step: 3, projection: 'B' })
@@ -112,11 +111,11 @@ test('a deploy and a reindex write no row, and a step of a later version writes 
 test('a program deployed without the outbox writes no row, beside one deployed with it', () =>
   run(Effect.gen(function*() {
     const runtime = yield* launch()
-    const unkept = yield* runtime.deploy(first)
-    const kept = yield* runtime.deploy({ ...note((last) => last), name: 'Kept' }, { outbox: true })
+    const unkept = yield* runtime.deploy(first, { keep: 'forever' })
+    const kept = yield* runtime.deploy({ ...note((last) => last), name: 'Kept' }, { keep: 'forever', outbox: true })
     for (const handle of [unkept, kept]) {
       yield* handle.create('n', { requestId: 'c' })
-      yield* handle.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'r', keep })
+      yield* handle.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'r' })
     }
     yield* runtime.settled
     const sql = yield* SqlClient.SqlClient
@@ -128,9 +127,9 @@ test('expire deletes the replies past their time, and no row of the outbox', () 
   run(Effect.provide(
     Effect.gen(function*() {
       const runtime = yield* launch({ sweep: 'none' })
-      const notes = yield* runtime.deploy(first, { outbox: true })
+      const notes = yield* runtime.deploy(first, { keep: { millis: 10 }, outbox: true })
       yield* notes.create('n', { requestId: 'c' })
-      yield* notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'r', keep: { millis: 10 } })
+      yield* notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'r' })
       yield* runtime.settled
       const written = yield* outbox
       expect(written).toHaveLength(2)

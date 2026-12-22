@@ -31,10 +31,10 @@ so.
   *idempotent*, run again with the same idempotency key, readable or as its digest; *at least once*, run again; *at
   most once*, not run again, its `unknown` message delivered instead; *droppable*, acting on nothing, run again, and
   interrupted when a step drops it or changes it.
-- **Deploy, deployment.** `deploy(program, options)` gives a handle to one program's entities, under the program's
-  name. The option `outbox` makes the program's steps write the outbox. A new version, a fix included, is deployed by
-  a new process. So the deploy of a program in a runtime and the deployment of its version to production are one
-  act, and the word names both.
+- **Deploy, deployment.** `deploy(program, options)` gives a handle to one program's entities, under the program's name.
+  The option `keep` says how long the replies to its callers are kept, and is required. The option `outbox` makes the
+  program's steps write the outbox. A new version, a fix included, is deployed by a new process. So the deploy of a
+  program in a runtime and the deployment of its version to production are one act, and the word names both.
 - **Dialect.** The SQL a database speaks: SQLite or PostgreSQL, the two the storage speaks, in the same tables. A
   query finds and orders the same rows in both.
 - **Entity.** One long-lived thing with an id, an order or a booking, with one state, one mailbox and one message
@@ -113,9 +113,9 @@ so.
   the test answers or runs the operations, fires the timers or lets time pass, kills the process and deploys new
   versions.
   `rehearse` runs one entity, and `rehearse.together` a world.
-- **Reply.** The stored answer to a request, which a retry under the same request id reads. A caller's is kept for
-  the `keep` its boundary gave `send`, from the step that answers, or for ever where the `keep` is `'forever'`. Another entity's is kept
-  while the work that asked is stored. Another entity's `NotFound`, and its creation that `init` rejected, are kept
+- **Reply.** The stored answer to a request, which a retry under the same request id reads. A caller's is kept for the
+  `keep` given to `deploy`, from the step that answers, or for ever where the `keep` is `'forever'`. Another entity's is
+  kept while the work that asked is stored. Another entity's `NotFound`, and its creation that `init` rejected, are kept
   the same way, though no entity stores them.
 - **Request.** What identifies an inbound message among the requests to one entity: a caller's request id, or the
   run of an operation and the name it gave `send`. A request is applied once, whichever retry finds it while its

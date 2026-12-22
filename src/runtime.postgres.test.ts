@@ -42,7 +42,7 @@ test('on PostgreSQL a step begins at READ COMMITTED, and a page, inspect, suspen
     const program = toy(first)
     const handle: Handle<T> = yield* Effect.gen(function*() {
       const runtime = yield* launch()
-      return yield* runtime.deploy(program)
+      return yield* runtime.deploy(program, { keep: 'forever' })
     }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.provideService(Scope.Scope, scope))
     yield* handle.create('e', { requestId: 'creation' })
     yield* quiet
@@ -52,7 +52,7 @@ test('on PostgreSQL a step begins at READ COMMITTED, and a page, inspect, suspen
         yield* effect
         return [...new Set(levels)]
       })
-    expect(yield* levelOf(handle.send('e', { _tag: 'Refuse', nonce: 'n' }, { requestId: 'r', keep: 'forever' })))
+    expect(yield* levelOf(handle.send('e', { _tag: 'Refuse', nonce: 'n' }, { requestId: 'r' })))
       .toEqual(['read committed'])
     yield* quiet
     expect(yield* levelOf(handle.query({ limit: 10 }))).toEqual(['repeatable read'])
@@ -79,10 +79,10 @@ test.skipIf(server !== undefined)(
       const handle: Handle<T> = yield* Effect.gen(function*() {
         const runtime = yield* launch()
         // The run of the creation never ends, so that no death of it suspends the entity before the send.
-        return yield* runtime.deploy(toy(first, () => Effect.never))
+        return yield* runtime.deploy(toy(first, () => Effect.never), { keep: 'forever' })
       }).pipe(Effect.provideService(Scope.Scope, scope))
       expect(yield* handle.create('e', { requestId: 'creation' })).toMatchObject({ _tag: 'Created' })
-      expect(yield* handle.send('e', { _tag: 'Refuse', nonce: 'n' }, { requestId: 'r', keep: 'forever' }))
+      expect(yield* handle.send('e', { _tag: 'Refuse', nonce: 'n' }, { requestId: 'r' }))
         .toMatchObject({ _tag: 'Rejected' })
       yield* quiet
       // The role makes nothing: a table of its own is refused.
@@ -104,7 +104,7 @@ test.skipIf(server !== undefined)(
       const sql = yield* SqlClient.SqlClient
       const deployed = Effect.scoped(Effect.gen(function*() {
         const runtime = yield* launch()
-        yield* runtime.deploy(indexed('Made'))
+        yield* runtime.deploy(indexed('Made'), { keep: 'forever' })
       }))
       yield* deployed
       yield* sql.unsafe('CREATE ROLE effecttea_rows NOLOGIN')
@@ -128,9 +128,9 @@ test.skipIf(server !== undefined)(
       yield* sql.unsafe('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO effecttea_rows')
       yield* sql.unsafe('SET ROLE effecttea_rows')
       const runtime = yield* launch()
-      yield* runtime.deploy(indexed('Made'))
-      yield* runtime.deploy(long)
-      const refused = yield* Effect.exit(runtime.deploy(indexed('Missing')))
+      yield* runtime.deploy(indexed('Made'), { keep: 'forever' })
+      yield* runtime.deploy(long, { keep: 'forever' })
+      const refused = yield* Effect.exit(runtime.deploy(indexed('Missing'), { keep: 'forever' }))
       expect(Exit.isFailure(refused) ? Cause.squash(refused.cause) : null).toEqual(
         new InvariantDefect({
           reason: "the index 'held' of the program 'Missing' is not made, and the client's role may not make it: "
@@ -141,6 +141,6 @@ test.skipIf(server !== undefined)(
       yield* sql.unsafe('RESET ROLE')
       yield* createTables([indexed('Missing')])
       yield* sql.unsafe('SET ROLE effecttea_rows')
-      yield* runtime.deploy(indexed('Missing'))
+      yield* runtime.deploy(indexed('Missing'), { keep: 'forever' })
     })).pipe(Effect.provide(client('pg')), quietly)),
 )

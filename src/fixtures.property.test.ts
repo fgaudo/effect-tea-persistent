@@ -118,11 +118,11 @@ const rehearsed = (program: Program<Any>, { flags, sends }: Scenario) =>
 
 const ran = (program: Program<Any>, dialect: Dialect, { flags, creator, sends }: Scenario) =>
   Effect.scoped(Effect.gen(function*() {
-    const entities = yield* (yield* launch()).deploy(program)
+    const entities = yield* (yield* launch()).deploy(program, { keep: 'forever' })
     yield* entities.create('a', { flags, requestId: 'create', sender: creator })
     const replies: Array<unknown> = []
     for (const [at, { message, sender }] of sends.entries()) {
-      replies.push(yield* entities.send('a', message, { requestId: named(sends)[at]!, sender, keep: 'forever' }))
+      replies.push(yield* entities.send('a', message, { requestId: named(sends)[at]!, sender }))
     }
     const projection: unknown = (yield* entities.read('a'))?.projection
     return { replies, projection }

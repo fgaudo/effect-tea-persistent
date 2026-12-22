@@ -71,12 +71,11 @@ const toyOn = (options: Probed) =>
   Effect.gen(function*() {
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launchProbed(options), Scope.Scope, scope)
-    const deployed = runtime.deploy(toy(first, () => Effect.never))
+    const deployed = runtime.deploy(toy(first, () => Effect.never), { keep: 'forever' })
     const handle: Handle<T> = yield* Effect.provideService(deployed, Scope.Scope, scope)
     return { handle, die: Scope.close(scope, Exit.void) }
   })
 
-const keep = 'forever' as const
 
 // A reading that waits holds no connection while it waits, so more readings wait than the pool has connections, and
 // a step still finds one.
@@ -93,7 +92,7 @@ onServer('readings that wait hold no connection of the pool, however many they a
     // `quiet` ends once no connection of the pool is used, which a reading that held one would never let it.
     yield* quiet
     expect(waiting.every((fiber) => fiber.pollUnsafe() === undefined)).toBe(true)
-    yield* handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'n1' }, { requestId: 'n1', keep })
+    yield* handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'n1' }, { requestId: 'n1' })
     const read = yield* Effect.forEach(waiting, (fiber) => Fiber.join(fiber))
     expect(read.map((reading) => reading?.projection.applied)).toEqual(read.map(() => ['n1']))
     yield* die
@@ -107,7 +106,7 @@ onServer('a step of an entity waits for another step of the entity, and reads wh
     yield* handle.create('e', { requestId: 'creation' })
     yield* quiet
     state.armed = true
-    const stop = (nonce: string) => handle.send('e', { _tag: 'Stop', key: 'd', nonce }, { requestId: nonce, keep })
+    const stop = (nonce: string) => handle.send('e', { _tag: 'Stop', key: 'd', nonce }, { requestId: nonce })
     const one = yield* Effect.forkChild(stop('n1'))
     yield* Deferred.await(held)
     const two = yield* Effect.forkChild(stop('n2'))
@@ -172,7 +171,7 @@ onServer('a hold whose transaction of the inventory a deadlock ends sends again 
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launchProbed({ retry, probe }), Scope.Scope, scope)
     const deploy = <P extends Types>(program: Program<P>) =>
-      Effect.provideService(runtime.deploy(program), Scope.Scope, scope)
+      Effect.provideService(runtime.deploy(program, { keep: 'forever' }), Scope.Scope, scope)
     const inventories = yield* deploy(inventory)
     const bookings = yield* deploy(booking)
     yield* inventories.create('gig', { flags: { capacity: 10 }, requestId: 'c-gig', sender: organizer })
@@ -180,7 +179,7 @@ onServer('a hold whose transaction of the inventory a deadlock ends sends again 
     yield* quiet
     armed.now = true
     const closing = yield* Effect.forkChild(
-      inventories.send('other', { _tag: 'CloseRequested' }, { requestId: 'close', keep, sender: organizer }),
+      inventories.send('other', { _tag: 'CloseRequested' }, { requestId: 'close', sender: organizer }),
     )
     yield* Deferred.await(otherHeld)
     yield* bookings.create('b1', {
@@ -253,7 +252,7 @@ const overlapping = (event: 'gig' | 'none', first: 'receiver' | 'asker') =>
         const scope = yield* Scope.make()
         const runtime = yield* Effect.provideService(launchProbed(options), Scope.Scope, scope)
         const deploy = <P extends Types>(deployed: Program<P>) =>
-          Effect.provideService(runtime.deploy(deployed), Scope.Scope, scope)
+          Effect.provideService(runtime.deploy(deployed, { keep: 'forever' }), Scope.Scope, scope)
         return { deploy, die: Scope.close(scope, Exit.void) }
       })
     const one = yield* processOf({ probe: receiving.probe })

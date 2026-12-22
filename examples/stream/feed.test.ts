@@ -34,7 +34,7 @@ const log = (readings: ReadonlyArray<Reading>) =>
     return { source, acknowledged: Ref.get(acknowledged), lost: Ref.set(acknowledged, -1) }
   })
 
-const options: Options = { retry: Schedule.recurs(2), keep: { millis: 60_000 } }
+const options: Options = { retry: Schedule.recurs(2) }
 
 // The meter as one would write it at first: a meter's index never goes back, so a lower index is a defect. A meter
 // replaced counts again from 0, and this version dies on its first reading.
@@ -47,21 +47,20 @@ const first: typeof meter = {
 test('readings the source gives again are counted once, after the keep too', () =>
   database(Effect.gen(function*() {
     const runtime = yield* launch()
-    const meters = yield* runtime.deploy(meter)
+    // A keep of no time at all: a reading given again is a new request, which the meter rejects as stale.
+    const meters = yield* runtime.deploy(meter, { keep: { millis: 0 } })
     const { source, acknowledged, lost } = yield* log([
       { offset: 0, meter: 'm-1', index: 10 },
       { offset: 1, meter: 'm-2', index: 4 },
       { offset: 2, meter: 'm-1', index: 25 },
     ])
-    // A keep of no time at all: a reading given again is a new request, which the meter rejects as stale.
-    const forgetful = { ...options, keep: { millis: 0 } }
-    yield* run(meters, source, forgetful)
+    yield* run(meters, source, options)
     expect(yield* acknowledged).toBe(2)
     // The feed created each meter at its first reading.
     expect(yield* meters.query({ limit: 10 })).toHaveLength(2)
     // The acknowledgements were lost, as by a crash before the source stored them: the source gives every reading again.
     yield* lost
-    yield* run(meters, source, forgetful)
+    yield* run(meters, source, options)
     yield* runtime.settled
     expect(yield* acknowledged).toBe(2)
     expect((yield* meters.read('m-1'))?.projection).toEqual({ last: 2, kwh: 25 })
@@ -83,7 +82,7 @@ test('a reading its meter dies on is not acknowledged, and the fix applies it on
     // The first process runs the first version, which dies on the replaced meter's reading.
     yield* Effect.scoped(Effect.gen(function*() {
       const runtime = yield* launch()
-      const meters = yield* runtime.deploy(first)
+      const meters = yield* runtime.deploy(first, { keep: { millis: 60_000 } })
       // The defect fails the reading's request alone: the feed dies of it, and the meter is not suspended.
       const exit = yield* Effect.exit(run(meters, source, options))
       expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({ reason: 'a meter never goes back' })
@@ -96,7 +95,7 @@ test('a reading its meter dies on is not acknowledged, and the fix applies it on
     // meter applies it, since the first version stored nothing of it.
     yield* Effect.scoped(Effect.gen(function*() {
       const runtime = yield* launch()
-      const meters = yield* runtime.deploy(meter)
+      const meters = yield* runtime.deploy(meter, { keep: { millis: 60_000 } })
       yield* run(meters, source, options)
       yield* runtime.settled
       expect(yield* acknowledged).toBe(3)
@@ -109,7 +108,7 @@ test('a reading its meter dies on is not acknowledged, and the fix applies it on
 test('a reading under an offset given before to another reading is answered the first reply, and acknowledged', () =>
   database(Effect.gen(function*() {
     const runtime = yield* launch()
-    const meters = yield* runtime.deploy(meter)
+    const meters = yield* runtime.deploy(meter, { keep: { millis: 60_000 } })
     const before = yield* log([{ offset: 0, meter: 'm-1', index: 10 }])
     yield* run(meters, before.source, options)
     const after = yield* log([{ offset: 0, meter: 'm-1', index: 12 }])

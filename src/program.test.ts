@@ -984,11 +984,9 @@ test('a call passes what the program declares: flags and a sender that are not n
     handle.create('hall-1', { requestId: 'r-1', sender: clerk }),
     // @ts-expect-error the program's sender is not null, so a creation passes one
     handle.create('hall-1', { requestId: 'r-1', flags: { seats: 3 } }),
-    handle.send('hall-1', 'Sell', { requestId: 'r-2', keep: 'forever', sender: clerk }),
-    // @ts-expect-error the program's sender is not null, so a send passes one
-    handle.send('hall-1', 'Sell', { requestId: 'r-2', keep: 'forever' }),
-    // @ts-expect-error a send says how long its reply is kept
     handle.send('hall-1', 'Sell', { requestId: 'r-2', sender: clerk }),
+    // @ts-expect-error the program's sender is not null, so a send passes one
+    handle.send('hall-1', 'Sell', { requestId: 'r-2' }),
     handle.readAfter('hall-1', 0),
     // @ts-expect-error a reading takes no sender: the boundary decides who reads
     handle.read('hall-1', { sender: clerk }),
@@ -999,7 +997,7 @@ test('a call passes what the program declares: flags and a sender that are not n
   // A program whose flags and sender are null takes neither.
   const bare = (handle: Handle<TypesOf<typeof charges>>) => [
     handle.create('charge-1', { requestId: 'r-1' }),
-    handle.send('charge-1', 'Charge', { requestId: 'r-2', keep: { millis: 0 } }),
+    handle.send('charge-1', 'Charge', { requestId: 'r-2' }),
   ]
   const fromAnOperation = [
     create(hall, 'hall-2', 'hall', { seats: 3 }),
@@ -1014,12 +1012,14 @@ test('a call passes what the program declares: flags and a sender that are not n
   ]
   // A deploy needs the services of the program's runners, and not `Entities`, which the runtime gives each run.
   const deploys = (runtime: Runtime) => {
-    const rated = runtime.deploy(hall)
+    const rated = runtime.deploy(hall, { keep: 'forever' })
     const provided: Effect.Effect<unknown> = Effect.provideService(rated, Rates, { rate: Effect.succeed(1) })
+    // @ts-expect-error a deploy says how long the replies are kept
+    const unkept = runtime.deploy(charges, {})
     // @ts-expect-error the runner of `Rate` needs `Rates`, which nothing provides
     const unprovided: Effect.Effect<unknown> = rated
-    const sending: Effect.Effect<unknown> = runtime.deploy(charges)
-    return [provided, unprovided, sending]
+    const sending: Effect.Effect<unknown> = runtime.deploy(charges, { keep: 'forever' })
+    return [provided, unkept, unprovided, sending]
   }
   expect([calls, bare, fromAnOperation, checks, deploys]).toHaveLength(5)
 })

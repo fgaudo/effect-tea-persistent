@@ -62,7 +62,7 @@ message the program dies on dies with that **defect**, and stores nothing.
 
 ## Who calls what
 
-`deploy(program)` gives a **handle** to one program's entities. Each call of the handle is made by one of three
+`deploy(program, { keep })` gives a **handle** to one program's entities. Each call of the handle is made by one of three
 people:
 
 - **A caller**, through the **boundary**: `create`, `send`, `read`, `readAfter` and `query` ([Reading](design.md#reading)).

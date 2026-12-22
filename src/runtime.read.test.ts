@@ -21,7 +21,6 @@ import { first } from './runtime.test_note.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
 import { onEach } from './storage.test_databases.ts'
 
-const keep = 'forever' as const
 const set = (value: string) => ({ _tag: 'Set', value }) as const
 
 const run = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>) =>
@@ -39,18 +38,18 @@ const defect = (effect: Effect.Effect<unknown>) =>
 
 test('a reading bears the step of the last step that changed the projection, and a query bears it too', () =>
   run(Effect.gen(function*() {
-    const notes = yield* (yield* launch()).deploy(first)
+    const notes = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     expect(yield* notes.read('n')).toBeNull()
     yield* notes.create('n', { requestId: 'c' })
     expect(yield* notes.read('n')).toEqual({ step: 1, projection: 'a' })
-    yield* notes.send('n', set('b'), { requestId: 'r1', keep })
+    yield* notes.send('n', set('b'), { requestId: 'r1' })
     expect(yield* notes.read('n')).toEqual({ step: 2, projection: 'b' })
     // A step that changes the state alone, and one that stores the reply of a rejection, write the entity and leave
     // the step of its reading.
-    yield* notes.send('n', { _tag: 'Touch' }, { requestId: 'r2', keep })
-    yield* notes.send('n', { _tag: 'Refuse' }, { requestId: 'r3', keep })
+    yield* notes.send('n', { _tag: 'Touch' }, { requestId: 'r2' })
+    yield* notes.send('n', { _tag: 'Refuse' }, { requestId: 'r3' })
     expect(yield* notes.read('n')).toEqual({ step: 2, projection: 'b' })
-    yield* notes.send('n', set('c'), { requestId: 'r4', keep })
+    yield* notes.send('n', set('c'), { requestId: 'r4' })
     expect(yield* notes.read('n')).toEqual({ step: 5, projection: 'c' })
     expect(yield* notes.query({ limit: 10 })).toEqual([{ id: 'n', step: 5, projection: 'c', indexes: {} }])
   })))
@@ -58,17 +57,17 @@ test('a reading bears the step of the last step that changed the projection, and
 // The clock never moves, so the runtime never looks at the database: the step itself ends the wait.
 test('a reading that waits is given what the next step that changes the projection leaves, as it commits', () =>
   run(Effect.gen(function*() {
-    const notes = yield* (yield* launch()).deploy(first)
+    const notes = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     yield* notes.create('n', { requestId: 'c' })
     const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))
     yield* quiet
     expect(waiting.pollUnsafe()).toBeUndefined()
     // A step that leaves the projection ends no wait.
-    yield* notes.send('n', { _tag: 'Touch' }, { requestId: 'r1', keep })
-    yield* notes.send('n', { _tag: 'Refuse' }, { requestId: 'r2', keep })
+    yield* notes.send('n', { _tag: 'Touch' }, { requestId: 'r1' })
+    yield* notes.send('n', { _tag: 'Refuse' }, { requestId: 'r2' })
     yield* quiet
     expect(waiting.pollUnsafe()).toBeUndefined()
-    yield* notes.send('n', set('b'), { requestId: 'r3', keep })
+    yield* notes.send('n', set('b'), { requestId: 'r3' })
     expect(yield* Fiber.join(waiting)).toEqual({ step: 4, projection: 'b' })
     // A reading after a step the entity is past waits for nothing, and one after its last step waits again.
     expect(yield* notes.readAfter('n', 1)).toEqual({ step: 4, projection: 'b' })
@@ -84,7 +83,7 @@ test('a reading that waits is given what the next step that changes the projecti
 // Who may act: a caller, in a wait.
 test('a step that commits while a reading reads ends the wait the reading then begins', () =>
   run(Effect.gen(function*() {
-    const notes = yield* (yield* launch()).deploy(first)
+    const notes = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     yield* notes.create('n', { requestId: 'c' })
     const armed = { now: true }
     const blind: Statement.Transformer = (statement, sql) =>
@@ -92,7 +91,7 @@ test('a step that commits while a reading reads ends the wait the reading then b
         const [text, params] = statement.compile()
         if (!armed.now || !text.includes('FROM effecttea_projections')) return statement
         armed.now = false
-        yield* notes.send('n', set('b'), { requestId: 'r', keep }).pipe(
+        yield* notes.send('n', set('b'), { requestId: 'r' }).pipe(
           Effect.provideService(Statement.CurrentTransformer, undefined),
         )
         return sql.unsafe(text.replace('WHERE name = ', `WHERE id <> 'n' AND name = `), params)
@@ -109,9 +108,9 @@ test('a reading that waits is given what the end of an operation leaves, and the
   run(Effect.gen(function*() {
     const answer = yield* Deferred.make<void>()
     const entity = yield* (yield* launch()).deploy(toy(firstToy, (run) =>
-      Effect.as(Deferred.await(answer), { _tag: 'Done', run, then: 'End' } as const)))
+      Effect.as(Deferred.await(answer), { _tag: 'Done', run, then: 'End' } as const)), { keep: 'forever' })
     yield* entity.create('e', { requestId: 'c' })
-    yield* entity.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't', keep })
+    yield* entity.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't' })
     const before = (yield* entity.read('e'))?.step ?? 0
     const ended = yield* Effect.forkChild(entity.readAfter('e', before))
     yield* quiet
@@ -128,7 +127,7 @@ test('a reading that waits is given what the end of an operation leaves, and the
 
 test('a reading after no step waits for the creation of its entity', () =>
   run(Effect.gen(function*() {
-    const notes = yield* (yield* launch()).deploy(first)
+    const notes = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     const waiting = yield* Effect.forkChild(notes.readAfter('n', 0))
     yield* quiet
     expect(waiting.pollUnsafe()).toBeUndefined()
@@ -144,12 +143,12 @@ test('a reading after no step waits for the creation of its entity', () =>
 // Who may act: another runtime, in a wait.
 test('a step of another runtime ends the wait at the next look, and not before', () =>
   run(Effect.gen(function*() {
-    const notes = yield* (yield* launch({ look: { millis: 500 } })).deploy(first)
-    const others = yield* (yield* launch()).deploy(first)
+    const notes = yield* (yield* launch({ look: { millis: 500 } })).deploy(first, { keep: 'forever' })
+    const others = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     yield* notes.create('n', { requestId: 'c' })
     const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))
     yield* quiet
-    yield* others.send('n', set('b'), { requestId: 'r', keep })
+    yield* others.send('n', set('b'), { requestId: 'r' })
     yield* TestClock.adjust(499)
     yield* quiet
     expect(waiting.pollUnsafe()).toBeUndefined()
@@ -173,7 +172,7 @@ test('nothing looks at the database, nor sleeps, while no reading waits, and a r
       sleep: { value: (duration: Duration.Duration) => Effect.andThen(Effect.sync(() => sleeps++), clock.sleep(duration)) },
     })
     const runtime = yield* launch({ look: { millis: 500 }, sweep: 'none' })
-    const notes = yield* runtime.deploy(first).pipe(
+    const notes = yield* runtime.deploy(first, { keep: 'forever' }).pipe(
       Effect.provideService(Statement.CurrentTransformer, counting),
       Effect.provideService(Clock.Clock, sleeping),
     )
@@ -209,7 +208,7 @@ test('a look that finds the entity at the step a reading waits past leaves the w
         if (statement.compile()[0].includes('SELECT id, projection, indexes, version, step FROM')) readings++
         return statement
       })
-    const notes = yield* (yield* launch({ look: { millis: 500 }, sweep: 'none' })).deploy(first)
+    const notes = yield* (yield* launch({ look: { millis: 500 }, sweep: 'none' })).deploy(first, { keep: 'forever' })
     yield* notes.create('n', { requestId: 'c' })
     const waiting = yield* Effect.forkChild(
       Effect.provideService(notes.readAfter('n', 1), Statement.CurrentTransformer, counting),
@@ -236,14 +235,14 @@ test('a look that fails in the database ends no wait, and the next look ends it'
         failing.now = false
         return Effect.die(failure)
       })
-    const notes = yield* (yield* launch({ look: { millis: 500 } })).deploy(first).pipe(
+    const notes = yield* (yield* launch({ look: { millis: 500 } })).deploy(first, { keep: 'forever' }).pipe(
       Effect.provideService(Statement.CurrentTransformer, once),
     )
-    const others = yield* (yield* launch()).deploy(first)
+    const others = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     yield* notes.create('n', { requestId: 'c' })
     const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))
     yield* quiet
-    yield* others.send('n', set('b'), { requestId: 'r', keep })
+    yield* others.send('n', set('b'), { requestId: 'r' })
     yield* TestClock.adjust(500)
     yield* quiet
     expect(failing.now).toBe(false)
@@ -258,7 +257,7 @@ test('the closing of the scope the runtime was launched in interrupts a reading 
   run(Effect.gen(function*() {
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
-    const notes = yield* Effect.provideService(runtime.deploy(first), Scope.Scope, scope)
+    const notes = yield* Effect.provideService(runtime.deploy(first, { keep: 'forever' }), Scope.Scope, scope)
     yield* notes.create('n', { requestId: 'c' })
     const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))
     yield* quiet
@@ -271,7 +270,7 @@ test('the closing of the scope the runtime was launched in interrupts a reading 
 
 test('a step to read after that is no non-negative integer, or a reading that waits within a transaction, is the caller’s defect', () =>
   run(Effect.gen(function*() {
-    const notes = yield* (yield* launch()).deploy(first)
+    const notes = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     yield* notes.create('n', { requestId: 'c' })
     for (const after of [-1, 1.5, Number.NaN, 2 ** 53]) {
       expect(yield* defect(notes.readAfter('n', after)))

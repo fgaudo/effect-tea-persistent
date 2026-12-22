@@ -132,16 +132,16 @@ apply is rejected.
   nothing of it is applied. So a retry gets the same answer, and the message is applied once. No message is stored to
   compare, since a comparison would give every boundary an answer to handle that a correct caller never causes, and
   refuse a retry whose encoding kept another order. A caller that uses an id twice meets only its own bug.
-- **A reply is kept as long as the boundary says**, by the `keep` that `send` requires, from the step that answers. A
-  request stepped after that time is new, and applied again. A retry waits for the entity's lock, and its step reads
-  the time after it, so a `keep` covers the time from the answer to the step of the last retry. No least `keep` is
-  imposed, since a lock may be waited for longer than any. A `keep` of 0 stores no reply, and `'forever'` keeps it.
-  A step that stores a reply deletes its entity's replies past their time, and `expire` those of the program.
-- **The sender is no part of the request.** It is given with each call, reaches `update` as `meta.from`, and a
-  caller's is never stored. The boundary that calls `create` and `send` authenticates the caller and gives its identity, which the
-  runtime trusts. No schema a browser shares holds a sender, so a caller cannot forge one. What a sender may do is
-  domain, so a sender that may not is rejected. Another entity's operation is the sender `Entity`, with its name and
-  id, which the runtime fills in and stores with the request. A program whose sender is `null` takes none.
+- **A reply is kept for the `keep` of the deploy**, from the step that answers. It is the time the callers' protocol
+  retries for, the longest of several. It has no default, since any would grow the tables or apply a late retry again,
+  in silence. A retry stepped after that time is a new request, applied again. Its step reads the time once it holds the
+  entity's lock. No least `keep` is imposed, since a lock may be waited for longer than any. A `keep` of 0 stores no
+  reply, and `'forever'` keeps it. A step that stores a reply deletes its entity's replies past their time.
+- **The sender is no part of the request.** It is given with each call, reaches `update` as `meta.from`, and a caller's
+  is never stored. The boundary authenticates the caller and gives its identity, which the runtime trusts. No schema a
+  browser shares holds a sender, so a caller cannot forge one. What a sender may do is domain, so a sender that may not
+  is rejected. Another entity's operation is the sender `Entity`, with its name and id, which the runtime fills in and
+  stores. A program whose sender is `null` takes none.
 
 **Internal** messages come from the entity's own work: an operation's completion, a timer's firing. The runtime
 delivers one only while its key is in `work(state)`, in the incarnation that sent it. So one where its key is absent
@@ -497,8 +497,8 @@ deploys. Each act holds the world's lock, so acts from two fibers step one after
 - **A world**, `rehearse.together`, runs several programs on one time and one database. `run(pending)` runs a runner
   with `Entities` from the world, and `{ crash: true }` drops its message and restarts the world. `sendFrom(message,
   address)` delivers a message as an operation of the entity at `address` would, whether or not it exists. A run asks for
-  every service of its program's runners. `world.handle(program)` gives the runtime's `Handle`, so a boundary runs
-  against the world unchanged. [`examples/booking`](../examples/booking/scenarios.test.ts) rehearses one.
+  every service of its program's runners. `world.handle(program, { keep })` gives the runtime's `Handle`, so a
+  boundary runs against the world unchanged. [`examples/booking`](../examples/booking/scenarios.test.ts) rehearses one.
 
 ## Where it departs from effect-tea
 
@@ -528,9 +528,9 @@ deploys. Each act holds the world's lock, so acts from two fibers step one after
 On one database, of SQLite or PostgreSQL, which holds the mailbox, the states and the timers, so each step is one
 transaction. Several runtimes may launch on one database and lose no step, since a step locks its entity first. Each
 starts the operations of the other, which it does not run itself, so an at-most-once operation is recorded `unknown`
-while it still runs elsewhere, and never runs twice. `launch` gives a runtime, and `deploy(program)` a handle:
-`create`, `send`, `read`, `readAfter`, `query`, `reindex` and `expire`, and `suspended`, `inspect` and `resume` for an operator.
-The operations run with the services the program was deployed with ([`src/runtime.ts`](../src/runtime.ts)).
+while it still runs elsewhere, and never runs twice. `launch` gives a runtime, and `deploy(program, { keep })` a
+handle: `create`, `send`, `read`, `readAfter`, `query`, `reindex` and `expire`, and `suspended`, `inspect` and `resume`
+for an operator. The operations run with the services of the deploy ([`src/runtime.ts`](../src/runtime.ts)).
 `runtime.settled` ends once no operation runs in the process, no stored timer is due, save one the waker passed
 over, and no step is owed, so a test waits for it before it reads.
 

@@ -1327,7 +1327,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: "(Option.isSome(open) ? 'the call runs within a transaction of the client of the runtime' : undefined)",
     to: '(undefined)',
     killedBy: [
-      ['src/runtime.test.ts', 'an id, a request id or a time to keep a reply that is no such value is the caller’s defect'],
+      ['src/runtime.test.ts', 'an id or a request id that is no such value is the caller’s defect'],
       ['src/runtime.read.test.ts', 'a step to read after that is no non-negative integer, or a reading that waits within a transaction, is the caller’s defect'],
     ],
   },
@@ -1337,8 +1337,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: '  if (isMillis(millis, 0)) return millis\n',
     to: '  return millis as number\n',
     killedBy: [
-      ['src/runtime.test.ts', 'a call refused runs no statement, so it reads and stores nothing'],
-      ['src/runtime.test.ts', 'an id, a request id or a time to keep a reply that is no such value is the caller’s defect'],
+      ['src/runtime.test.ts', 'a time to keep a reply that is no such value is the deployer’s defect, and leaves the name free'],
     ],
   },
   {
@@ -1366,7 +1365,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: '    if (Option.isSome(yield* Effect.serviceOption(p.sql.transactionService))) {',
     to: '    if (false) {',
     killedBy: [
-      ['src/runtime.test.ts', 'an id, a request id or a time to keep a reply that is no such value is the caller’s defect'],
+      ['src/runtime.test.ts', 'an id or a request id that is no such value is the caller’s defect'],
     ],
   },
   {

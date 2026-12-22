@@ -44,7 +44,7 @@ const database = <A, E>(test: Effect.Effect<A, E, SqlClient.SqlClient>) =>
 test('a query finds the orders nobody paid, and leaves out the one that was', () =>
   database(Effect.scoped(Effect.gen(function*() {
     const runtime = yield* launch()
-    const orders = yield* Effect.provide(runtime.deploy(order), world)
+    const orders = yield* Effect.provide(runtime.deploy(order, { keep: 'forever' }), world)
 
     for (const id of ['o-1', 'o-2', 'o-3']) {
       yield* orders.create(id, {
@@ -53,7 +53,7 @@ test('a query finds the orders nobody paid, and leaves out the one that was', ()
         sender: ada,
       })
     }
-    yield* orders.send('o-2', { _tag: 'PayRequested', payment: 'card-1' }, { requestId: 'p-2', sender: ada, keep: 'forever' })
+    yield* orders.send('o-2', { _tag: 'PayRequested', payment: 'card-1' }, { requestId: 'p-2', sender: ada })
     yield* runtime.settled
     expect((yield* orders.read('o-2'))?.projection).toMatchObject({ status: 'Paid', deadline: null })
 
@@ -91,14 +91,14 @@ test('what an order wrote to the outbox is what another system learns of it, ste
   database(Effect.scoped(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const runtime = yield* launch()
-    const orders = yield* Effect.provide(runtime.deploy(order, { outbox: true }), world)
+    const orders = yield* Effect.provide(runtime.deploy(order, { keep: 'forever', outbox: true }), world)
 
     yield* orders.create('o-1', {
       flags: { order: { customer: 'ada', totalInCents: 1_000 } },
       requestId: 'c-o-1',
       sender: ada,
     })
-    yield* orders.send('o-1', { _tag: 'PayRequested', payment: 'card-1' }, { requestId: 'p-1', sender: ada, keep: 'forever' })
+    yield* orders.send('o-1', { _tag: 'PayRequested', payment: 'card-1' }, { requestId: 'p-1', sender: ada })
     yield* runtime.settled
 
     // The outbox has a row for the creation and for each step that changed the projection: the request to pay, the
@@ -131,7 +131,7 @@ test('a report built from the outbox counts the orders in each status, as a quer
   database(Effect.scoped(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const runtime = yield* launch()
-    const orders = yield* Effect.provide(runtime.deploy(order, { outbox: true }), world)
+    const orders = yield* Effect.provide(runtime.deploy(order, { keep: 'forever', outbox: true }), world)
     const report = yield* statusReport
 
     for (const id of ['o-1', 'o-2', 'o-3', 'o-4']) {
@@ -142,9 +142,9 @@ test('a report built from the outbox counts the orders in each status, as a quer
       })
     }
     for (const id of ['o-2', 'o-3']) {
-      yield* orders.send(id, { _tag: 'PayRequested', payment: 'card-1' }, { requestId: `p-${id}`, sender: ada, keep: 'forever' })
+      yield* orders.send(id, { _tag: 'PayRequested', payment: 'card-1' }, { requestId: `p-${id}`, sender: ada })
     }
-    yield* orders.send('o-4', { _tag: 'CancelRequested' }, { requestId: 'x-o-4', sender: ada, keep: 'forever' })
+    yield* orders.send('o-4', { _tag: 'CancelRequested' }, { requestId: 'x-o-4', sender: ada })
     yield* runtime.settled
 
     // A reader that crashes after its writes, as a crash before the commit leaves it: the store and the outbox stay
@@ -164,7 +164,7 @@ test('a report built from the outbox counts the orders in each status, as a quer
     }
 
     // A later step writes its row, which the next reading handles.
-    yield* orders.send('o-1', { _tag: 'CancelRequested' }, { requestId: 'x-o-1', sender: ada, keep: 'forever' })
+    yield* orders.send('o-1', { _tag: 'CancelRequested' }, { requestId: 'x-o-1', sender: ada })
     yield* runtime.settled
     while ((yield* report.record(3)) > 0) {}
     expect(yield* report.counts).toEqual({ Paid: 2, Cancelled: 2 })

@@ -143,8 +143,7 @@ const remembered = 10_000
 
 /**
  * What a caller does with one program's entities. An id that is empty or no text a database holds is the caller's
- * defect. So is a request id that is no text a database holds, and a `keep` that is no non-negative integer of
- * milliseconds. Nothing is read or stored for a call refused.
+ * defect. So is a request id that is no text a database holds. Nothing is read or stored for a call refused.
  *
  * A request is its request id alone, among the requests to one entity. The boundary makes a request id unique among
  * the callers of an entity, as a UUID is, or as an id a caller chose is once the boundary puts the caller's identity
@@ -165,18 +164,16 @@ export interface Handle<T extends Types> {
   ) => Effect.Effect<Creation<T['rejection']>>
   /**
    * Sends an inbound message, and gives its reply. A request under a request id that has a stored reply is answered
-   * by that reply, whatever message it carries, and nothing of it is applied. The boundary gives `keep`, the time its
-   * protocol retries for, counted to the last retry's step. The reply is kept for `keep.millis` from the step that
-   * answers, and a request stepped after that is a new request, applied again. A `keep.millis` of 0 says the protocol
-   * sends no retry, and stores no reply. `'forever'` keeps the reply for ever. A defect of the program on the message
-   * is given to the caller: nothing of the message is stored, the entity runs on, and a retry after a fix is applied.
-   * A `keep.millis` that is no non-negative integer, or a request id that is no text a database holds, is the
-   * caller's defect. A call within a transaction of the runtime's client is the caller's defect, as for `create`.
+   * by that reply, whatever message it carries, and nothing of it is applied. The reply is kept for the `keep` of the
+   * deploy, and a request stepped after that time is a new request, applied again. A defect of the program on the
+   * message is given to the caller: nothing of the message is stored, the entity runs on, and a retry after a fix is
+   * applied. A request id that is no text a database holds is the caller's defect. A call within a transaction of the
+   * runtime's client is the caller's defect, as for `create`.
    */
   readonly send: (
     id: string,
     message: T['inbound'],
-    request: Readonly<{ requestId: string; keep: Keep } & SenderOf<T>>,
+    request: Readonly<{ requestId: string } & SenderOf<T>>,
   ) => Effect.Effect<Answer<T['rejection']>>
   /**
    * What callers read of the entity `id`, with the step that left it, or null when there is none. It waits for
@@ -225,14 +222,20 @@ export interface Runtime {
   /**
    * Deploys a program with its services, restarts the operations a crash interrupted, and gives its handle. The
    * program's timers fire from the start of the restarts, and a restart that fails in the database is tried again
-   * after the launch's retry, so a deploy that ends leaves no entity it did not restart. With
-   * `outbox: true`, each creation of an entity and each step that changes its projection writes a row of
+   * after the launch's retry, so a deploy that ends leaves no entity it did not restart.
+   *
+   * `keep` is the time the callers' protocol retries for, counted to the last retry's step: the reply to each `send`
+   * of the handle is kept for `keep.millis` from the step that answers. A `keep.millis` of 0 says the protocol sends
+   * no retry, and stores no reply. `'forever'` keeps the replies for ever. A program served over two protocols gives
+   * the longer time. A `keep.millis` that is no non-negative integer is the deployer's defect.
+   *
+   * With `outbox: true`, each creation of an entity and each step that changes its projection writes a row of
    * `effecttea_outbox` in the step's transaction. Without it, no row is written. The library never deletes a row
    * of the outbox: its reader deletes the rows it handled.
    */
   readonly deploy: <T extends Types>(
     program: Program<T>,
-    options?: Readonly<{ outbox?: boolean }>,
+    options: Readonly<{ keep: Keep; outbox?: boolean }>,
   ) => Effect.Effect<Handle<T>, never, Exclude<T['services'], Entities>>
   /**
    * Ends once no operation runs in this process, no stored timer is due, save one the waker passed over, and the waker
@@ -1034,8 +1037,8 @@ const checked = <A>(
 const isMillis = (millis: unknown, least: number): millis is number =>
   typeof millis === 'number' && Number.isSafeInteger(millis) && millis >= least
 
-/** The time a caller's reply is kept, in milliseconds, or undefined for ever. Anything else is the caller's defect. */
-const keptFor = (keep: Keep): number | undefined => {
+/** The time a caller's reply is kept, in milliseconds, or undefined for ever. Anything else is a defect. */
+export const keptFor = (keep: Keep): number | undefined => {
   if (keep === 'forever') return undefined
   const millis = (keep as { millis?: unknown } | null | undefined)?.millis
   if (isMillis(millis, 0)) return millis
@@ -1103,29 +1106,20 @@ const deployed = <T extends Types>(
     })
   })
 
-/** The handle of the deployment `d` in the process `p`: a launch's, and a rehearsal's world's. */
-const handleOf = <T extends Types>(p: Process, d: Deployment<T>): Handle<T> => {
+/** The handle of the deployment `d`. A caller's reply is kept for `keep` milliseconds, or for ever if undefined. */
+const handleOf = <T extends Types>(p: Process, d: Deployment<T>, keep: number | undefined): Handle<T> => {
   const caller = (request: Readonly<{ requestId: string }>): Request => ({ _tag: 'Caller', id: request.requestId })
   return {
-    create: (id, request) =>
-      checked(
-        id,
-        request.requestId,
-        create(p, d, id, (request as { flags?: unknown }).flags ?? null, caller(request)),
-        p.sql,
-      ),
-    send: (id, message, request) =>
-      checked(
-        id,
-        request.requestId,
-        Effect.flatMap(Effect.sync(() => keptFor(request.keep)), (keep) => {
-          const asked = caller(request)
-          // A sender left out is `null`, the sender of a program that takes none.
-          const sender: T['sender'] = request.sender === undefined ? null : request.sender
-          return send(p, d, id, message, asked, originOf(asked, sender), keep)
-        }),
-        p.sql,
-      ),
+    create: (id, request) => {
+      const flags = (request as { flags?: unknown }).flags ?? null
+      return checked(id, request.requestId, create(p, d, id, flags, caller(request)), p.sql)
+    },
+    send: (id, message, request) => {
+      const asked = caller(request)
+      // A sender left out is `null`, the sender of a program that takes none.
+      const from = originOf<T['sender']>(asked, request.sender === undefined ? null : request.sender)
+      return checked(id, request.requestId, send(p, d, id, message, asked, from, keep), p.sql)
+    },
     read: (id) => checked(id, null, d.storage.projected(id)),
     readAfter: (id, step) =>
       checked(
@@ -1183,7 +1177,7 @@ export const drive = (sql: SqlClient.SqlClient, driver: Driver) => {
       create(p, d, id, flags, request),
     resume: <T extends Types>(d: Deployment<T>, id: string) => resume(p, d, id),
     /** The handle of the deployment, as the runtime's `deploy` gives it. */
-    handle: <T extends Types>(d: Deployment<T>) => handleOf(p, d),
+    handle: <T extends Types>(d: Deployment<T>, keep: number | undefined) => handleOf(p, d, keep),
     /** The process forgets the run, once its completion was stepped. */
     release: (entity: Address, key: Key, incarnation: number) => {
       const run = p.operations.get(addressOf(entity))?.get(under(key, incarnation))
@@ -1240,8 +1234,9 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
       // Forks from the deploy's context: the deploy refuses a transaction before its first fork.
       Effect.flatMap(Effect.provideService(FiberSet.make<void>(), Scope.Scope, scope), (set) => FiberSet.runtime(set)())
 
-    const deploy = <T extends Types>(program: Program<T>, options: Readonly<{ outbox?: boolean }> = {}) =>
+    const deploy = <T extends Types>(program: Program<T>, options: Readonly<{ keep: Keep; outbox?: boolean }>) =>
       Effect.gen(function*() {
+        const keep = yield* Effect.sync(() => keptFor(options.keep))
         const fork = yield* forksIn(work)
         const clock = yield* forksIn(clocks)
         // The deployment is whole before the restarts, so that a deploy whose restarts wait on the database, or whose
@@ -1259,7 +1254,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
         )
         // An operation a crash interrupted is one this process does not run, so a transaction of its entity starts it.
         yield* restarting(p, d)
-        return handleOf(p, d)
+        return handleOf(p, d, keep)
       })
 
     const quiet = Effect.gen(function*() {

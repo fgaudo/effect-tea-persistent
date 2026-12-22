@@ -35,14 +35,13 @@ const settled = Effect.gen(function*() {
   yield* process({}, (runtime) =>
     Effect.gen(function*() {
       const { layer } = yield* hands()
-      const toy = yield* Effect.provide(runtime.deploy(program), layer)
+      const toy = yield* Effect.provide(runtime.deploy(program, { keep: 'forever' }), layer)
       for (const id of ['t-1', 't-2', 't-3']) {
         yield* toy.create(id, { flags: { at }, requestId: `c-${id}`, sender: tester })
       }
       yield* toy.send('t-2', { _tag: 'Want', key: 't', on: true, nonce: 'n' }, {
         requestId: 'w',
         sender: tester,
-        keep: 'forever',
       })
       yield* runtime.settled
     }))
@@ -82,7 +81,7 @@ describe('the check of a program', () => {
       yield* process({}, (runtime) =>
         Effect.gen(function*() {
           const { layer } = yield* hands()
-          const toy = yield* Effect.provide(runtime.deploy(dying), layer)
+          const toy = yield* Effect.provide(runtime.deploy(dying, { keep: 'forever' }), layer)
           for (const id of ['t-1', 't-2', 't-3']) yield* toy.read(id)
           yield* TestClock.adjust('60 millis')
           yield* runtime.settled
@@ -102,7 +101,7 @@ describe('the check of a program', () => {
         Effect.gen(function*() {
           // The hands never come back, so every operation stays under way.
           const { layer } = yield* hands({ holds: true })
-          const toy = yield* Effect.provide(runtime.deploy(program), layer)
+          const toy = yield* Effect.provide(runtime.deploy(program, { keep: 'forever' }), layer)
           yield* ran(toy.create('t-1', { flags: { at }, requestId: 'c', sender: tester }))
         }))
       const dropped: Program<T> = {
@@ -138,7 +137,7 @@ describe('the check of a program', () => {
       yield* process({}, (runtime) =>
         Effect.gen(function*() {
           const { layer } = yield* hands({ holds: true })
-          const toy = yield* Effect.provide(runtime.deploy(program), layer)
+          const toy = yield* Effect.provide(runtime.deploy(program, { keep: 'forever' }), layer)
           yield* ran(toy.create('t-1', { flags: { at }, requestId: 'c', sender: tester }))
         }))
       const changed: Program<T> = {
@@ -194,7 +193,7 @@ describe('the check of a program', () => {
       yield* process({}, (runtime) =>
         Effect.gen(function*() {
           const { layer } = yield* hands()
-          const toy = yield* Effect.provide(runtime.deploy(next), layer)
+          const toy = yield* Effect.provide(runtime.deploy(next, { keep: 'forever' }), layer)
           yield* toy.create('t-1', { flags: { at }, requestId: 'c', sender: tester })
           yield* runtime.settled
         }))
@@ -220,7 +219,7 @@ describe('the check of a program', () => {
         Effect.gen(function*() {
           // The runner of 'a' dies, which suspends the entity on that operation.
           const { layer } = yield* hands({ dies: 'a' })
-          const toy = yield* Effect.provide(runtime.deploy(program), layer)
+          const toy = yield* Effect.provide(runtime.deploy(program, { keep: 'forever' }), layer)
           yield* toy.create('t-1', { flags: { at }, requestId: 'c', sender: tester })
           yield* runtime.settled
           expect((yield* toy.suspended).map(({ id, on }) => ({ id, on })))
@@ -238,7 +237,7 @@ describe('the check of a program', () => {
       yield* process({}, (runtime) =>
         Effect.gen(function*() {
           const { layer } = yield* hands()
-          const toy = yield* Effect.provide(runtime.deploy(workless), layer)
+          const toy = yield* Effect.provide(runtime.deploy(workless, { keep: 'forever' }), layer)
           expect(yield* toy.resume('t-1')).toEqual({ _tag: 'StillSuspended', cause: checked.suspended.failed[0]!.cause })
         }))
     })))
@@ -257,7 +256,7 @@ describe('the check of a program', () => {
       yield* process({}, (runtime) =>
         Effect.gen(function*() {
           const { layer } = yield* hands()
-          const toy = yield* Effect.provide(runtime.deploy(dying), layer)
+          const toy = yield* Effect.provide(runtime.deploy(dying, { keep: 'forever' }), layer)
           yield* toy.create('t-1', { flags: { at }, requestId: 'c', sender: tester })
           yield* runtime.settled
           expect((yield* toy.suspended).map(({ id, on }) => ({ id, on }))).toEqual([{ id: 't-1', on: { _tag: 'Message' } }])
@@ -270,7 +269,7 @@ describe('the check of a program', () => {
       yield* process({}, (runtime) =>
         Effect.gen(function*() {
           const { layer } = yield* hands()
-          const toy = yield* Effect.provide(runtime.deploy(dying), layer)
+          const toy = yield* Effect.provide(runtime.deploy(dying, { keep: 'forever' }), layer)
           expect(yield* toy.resume('t-1')).toEqual({ _tag: 'Resumed' })
           yield* runtime.settled
           expect((yield* toy.suspended).map(({ id, on, cause }) => ({ id, on, cause }))).toEqual([{
@@ -289,8 +288,8 @@ describe('the check of a program', () => {
       yield* process({}, (runtime) =>
         Effect.gen(function*() {
           const { layer } = yield* hands()
-          const toy = yield* Effect.provide(runtime.deploy(program), layer)
-          const other = yield* Effect.provide(runtime.deploy({ ...program, name: 'Other' }), layer)
+          const toy = yield* Effect.provide(runtime.deploy(program, { keep: 'forever' }), layer)
+          const other = yield* Effect.provide(runtime.deploy({ ...program, name: 'Other' }, { keep: 'forever' }), layer)
           for (const id of [...ids].reverse()) yield* toy.create(id, { flags: { at }, requestId: `c-${id}`, sender: tester })
           yield* other.create('e-500', { flags: { at }, requestId: 'c', sender: tester })
           yield* runtime.settled
@@ -310,7 +309,7 @@ describe('the check of a program', () => {
         Effect.gen(function*() {
           // An operation under way, which an activation would run again.
           const { layer } = yield* hands({ holds: true })
-          const toy = yield* Effect.provide(runtime.deploy(program), layer)
+          const toy = yield* Effect.provide(runtime.deploy(program, { keep: 'forever' }), layer)
           yield* ran(toy.create('t-4', { flags: { at }, requestId: 'c', sender: tester }))
         }))
       const sql = yield* SqlClient.SqlClient
@@ -410,7 +409,7 @@ describe('the check of a program', () => {
         process({}, (runtime) =>
           Effect.gen(function*() {
             const { layer } = yield* hands()
-            const toy = yield* Effect.provide(runtime.deploy(program), layer)
+            const toy = yield* Effect.provide(runtime.deploy(program, { keep: 'forever' }), layer)
             yield* toy.create('t-1', { flags: { at }, requestId: 'c-t-1', sender: tester })
             // The new version's process opens its own client, and checks its program before it deploys it.
             const exit = yield* Effect.exit(Effect.flatMap(

@@ -34,22 +34,30 @@ import {
   timer,
   type Types,
 } from './program.ts'
-import { type Handle, launch, launchProbed, type Point } from './runtime.ts'
+import { type Handle, type Keep, launch, launchProbed, type Point } from './runtime.ts'
 import { dialectOf } from './storage.ts'
 import { onEach } from './storage.test_databases.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
 
-/** A process on the client: its runtime with the toy deployed, the runs its runner was given, and how it dies. */
-const processOn = Effect.gen(function*() {
-  const scope = yield* Scope.make()
-  const runs: Array<Operation> = []
-  // Each run waits for ever, so that it runs until its process dies.
-  const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
-  const handle: Handle<T> = yield* runtime.deploy(
-    toy(first, (run) => Effect.andThen(Effect.sync(() => runs.push(run)), Effect.never)),
-  ).pipe(Effect.provideService(Scope.Scope, scope))
-  return { handle, runs, die: Scope.close(scope, Exit.void) }
-})
+/**
+ * A process on the client: its runtime with the toy deployed under `keep`, the runs its runner was given, and how it
+ * dies.
+ */
+const processKeeping = (keep: Keep) =>
+  Effect.gen(function*() {
+    const scope = yield* Scope.make()
+    const runs: Array<Operation> = []
+    // Each run waits for ever, so that it runs until its process dies.
+    const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
+    const handle: Handle<T> = yield* runtime.deploy(
+      toy(first, (run) => Effect.andThen(Effect.sync(() => runs.push(run)), Effect.never)),
+      { keep },
+    ).pipe(Effect.provideService(Scope.Scope, scope))
+    return { handle, runs, die: Scope.close(scope, Exit.void) }
+  })
+
+/** Such a process, which keeps every reply. */
+const processOn = processKeeping('forever')
 
 const run = <A>(body: Effect.Effect<A, never, SqlClient.SqlClient>) =>
   onEach(dialects, (dialect) => Effect.runPromise(body.pipe(Effect.provide(clientOf(dialect)), quietly)))
@@ -62,13 +70,13 @@ test('an operation whose process died runs again at the next step of a process t
     yield* quiet
     // A second process starts the droppable run under `d`, and dies with it, so no process holds its fiber.
     const other = yield* processOn
-    expect(yield* other.handle.send('e', { _tag: 'Start', key: 'd', nonce: 'n1' }, { requestId: 'r1', keep: 'forever' }))
+    expect(yield* other.handle.send('e', { _tag: 'Start', key: 'd', nonce: 'n1' }, { requestId: 'r1' }))
       .toEqual({ _tag: 'Accepted' })
     yield* quiet
     expect(other.runs.map((started) => started.key)).toContain('d')
     yield* other.die
     // The first process holds no fiber of the run, and runs it again in its next step of the entity.
-    yield* remembering.handle.send('e', { _tag: 'Start', key: 'b', nonce: 'n2' }, { requestId: 'r2', keep: 'forever' })
+    yield* remembering.handle.send('e', { _tag: 'Start', key: 'b', nonce: 'n2' }, { requestId: 'r2' })
     yield* quiet
     expect(remembering.runs.filter((started) => started.key === 'd')).toEqual([
       { _tag: 'D', key: 'd', gen: 1, shift: 0 },
@@ -86,7 +94,7 @@ test('fires a timer whose time passes while the waker reads what is due', () =>
         const { handle, die } = yield* processOn
         const id = `e${round}`
         yield* handle.create(id, { requestId: 'creation' })
-        yield* handle.send(id, { _tag: 'Start', key: 't', nonce: 'n' }, { requestId: 'r', keep: 'forever' })
+        yield* handle.send(id, { _tag: 'Start', key: 't', nonce: 'n' }, { requestId: 'r' })
         yield* TestClock.adjust('60 millis')
         yield* quiet
         const state = yield* handle.read(id)
@@ -117,7 +125,7 @@ const late = program({
 test('fires at once a timer armed at a time that has passed', () =>
   run(Effect.scoped(Effect.gen(function*() {
     const runtime = yield* launch()
-    const handle = yield* runtime.deploy(late)
+    const handle = yield* runtime.deploy(late, { keep: 'forever' })
     yield* handle.create('l', { requestId: 'creation' })
     expect(yield* handle.readAfter('l', 1)).toMatchObject({ projection: { status: 'Fired' } })
   }))), 60_000)
@@ -134,7 +142,6 @@ const failure = new SqlError.SqlError({
 test('fires a timer that a step arms while the waker reads what is due', () =>
   run(Effect.provide(
     Effect.gen(function*() {
-      const keep = 'forever' as const
       const scope = yield* Scope.make()
       let handle: Handle<T> | undefined
       const armed = { now: false }
@@ -143,21 +150,21 @@ test('fires a timer that a step arms while the waker reads what is due', () =>
           const [text, params] = statement.compile()
           if (!armed.now || !text.includes('MIN(due)') || handle === undefined) return statement
           armed.now = false
-          yield* handle.send('y', { _tag: 'Start', key: 't', nonce: 'n' }, { requestId: 'r', keep }).pipe(
+          yield* handle.send('y', { _tag: 'Start', key: 't', nonce: 'n' }, { requestId: 'r' }).pipe(
             Effect.provideService(Statement.CurrentTransformer, undefined),
           )
           return sql.unsafe(text.replace('WHERE name = ', `WHERE id <> 'y' AND name = `), params)
         })
       const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
-      handle = yield* runtime.deploy(toy(first, () => Effect.never)).pipe(
+      handle = yield* runtime.deploy(toy(first, () => Effect.never), { keep: 'forever' }).pipe(
         Effect.provideService(Scope.Scope, scope),
         Effect.provideService(Statement.CurrentTransformer, blind),
       )
       yield* handle.create('x', { requestId: 'c-x' })
       yield* handle.create('y', { requestId: 'c-y' })
-      yield* handle.send('x', { _tag: 'Start', key: 't', nonce: 'start' }, { requestId: 'start', keep })
+      yield* handle.send('x', { _tag: 'Start', key: 't', nonce: 'start' }, { requestId: 'start' })
       yield* quiet
-      yield* handle.send('x', { _tag: 'Stop', key: 't', nonce: 'stop' }, { requestId: 'stop', keep })
+      yield* handle.send('x', { _tag: 'Stop', key: 't', nonce: 'stop' }, { requestId: 'stop' })
       armed.now = true
       yield* TestClock.adjust('10 millis')
       yield* quiet
@@ -183,12 +190,12 @@ test('a reading of what is due that fails in the database is read again at the r
           return Effect.die(failure)
         })
       const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
-      const handle = yield* runtime.deploy(toy(first, () => Effect.never)).pipe(
+      const handle = yield* runtime.deploy(toy(first, () => Effect.never), { keep: 'forever' }).pipe(
         Effect.provideService(Scope.Scope, scope),
         Effect.provideService(Statement.CurrentTransformer, failing),
       )
       yield* handle.create('e', { requestId: 'creation' })
-      yield* handle.send('e', { _tag: 'Start', key: 't', nonce: 'n' }, { requestId: 'r', keep: 'forever' })
+      yield* handle.send('e', { _tag: 'Start', key: 't', nonce: 'n' }, { requestId: 'r' })
       yield* quiet
       armed.now = true
       yield* TestClock.adjust('10 millis')
@@ -208,12 +215,12 @@ test('an operation that ends interrupted, which no step dropped, suspends its en
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
     const handle = yield* Effect.provideService(
-      runtime.deploy(toy(first, (run) => run.key === 'd' ? Effect.interrupt : Effect.never)),
+      runtime.deploy(toy(first, (run) => run.key === 'd' ? Effect.interrupt : Effect.never), { keep: 'forever' }),
       Scope.Scope,
       scope,
     )
     yield* handle.create('e', { requestId: 'creation' })
-    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'n' }, { requestId: 'r', keep: 'forever' })
+    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'n' }, { requestId: 'r' })
     yield* quiet
     const suspended = yield* handle.suspended
     expect(suspended.map(({ id, on }) => [id, on._tag])).toEqual([['e', 'Operation']])
@@ -236,12 +243,12 @@ test('a resumption keeps the operations still running, and starts again the one 
           return run.key === 'd' && calls.filter((key) => key === 'd').length === 1
             ? Effect.die('the run died')
             : Effect.never
-        }))),
+        })), { keep: 'forever' }),
       Scope.Scope,
       scope,
     )
     yield* handle.create('e', { requestId: 'creation' })
-    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'n' }, { requestId: 'r', keep: 'forever' })
+    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'n' }, { requestId: 'r' })
     yield* quiet
     expect((yield* handle.suspended).map(({ id }) => id)).toEqual(['e'])
     expect(yield* handle.resume('e')).toEqual({ _tag: 'Resumed' })
@@ -279,12 +286,12 @@ test('a resumption while the process still holds a dead operation starts the ope
           return run.key !== 't' && calls.filter((key) => key === run.key).length === 1
             ? Effect.andThen(Deferred.await(killed[run.key]), Effect.die('the run died'))
             : Effect.never
-        }))),
+        })), { keep: 'forever' }),
       Scope.Scope,
       scope,
     )
     yield* handle.create('e', { requestId: 'creation' })
-    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'n' }, { requestId: 'r', keep: 'forever' })
+    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'n' }, { requestId: 'r' })
     yield* Deferred.succeed(killed.b, undefined)
     yield* quiet
     expect((yield* handle.suspended).map(({ id }) => id)).toEqual(['e'])
@@ -297,7 +304,7 @@ test('a resumption while the process still holds a dead operation starts the ope
     expect((yield* handle.read('e'))?.projection.seen.map(({ tag, run }) => [tag, run.key])).toEqual([['Unknown', 'b']])
     expect(calls).toEqual(['b', 'd', 'd'])
     // The process holds the run it started again, so a later step of the entity starts nothing.
-    yield* handle.send('e', { _tag: 'Refuse', nonce: 'n2' }, { requestId: 'r2', keep: 'forever' })
+    yield* handle.send('e', { _tag: 'Refuse', nonce: 'n2' }, { requestId: 'r2' })
     yield* quiet
     expect(calls).toEqual(['b', 'd', 'd'])
     yield* Scope.close(scope, Exit.void)
@@ -323,12 +330,12 @@ test('a resumption that fails in the database leaves the death it stepped to the
           Effect.suspend(() => {
             calls.push(run.key)
             return run.key === 'd' ? Effect.andThen(Deferred.await(killed), Effect.die('the run died')) : Effect.never
-          }))),
+          })), { keep: 'forever' }),
         Scope.Scope,
         scope,
       )
       yield* handle.create('e', { requestId: 'creation' })
-      yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'n' }, { requestId: 'r', keep: 'forever' })
+      yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'n' }, { requestId: 'r' })
       yield* quiet
       failing.left = 2
       yield* Deferred.succeed(killed, undefined)
@@ -361,15 +368,14 @@ test('a run that a step drops before the process starts its fiber is not started
       })
     const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
     const handle = yield* Effect.provideService(
-      runtime.deploy(toy(first, (run) => Effect.andThen(Effect.sync(() => calls.push(run.key)), Effect.never))),
+      runtime.deploy(toy(first, (run) => Effect.andThen(Effect.sync(() => calls.push(run.key)), Effect.never)), { keep: 'forever' }),
       Scope.Scope,
       scope,
     )
-    const keep = 'forever' as const
     yield* handle.create('e', { requestId: 'creation' })
     yield* quiet
-    stopping = handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop', keep })
-    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start', keep })
+    stopping = handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop' })
+    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start' })
     yield* quiet
     expect((yield* handle.read('e'))?.projection.want).toEqual(['b'])
     expect(calls).toEqual(['b'])
@@ -382,7 +388,7 @@ test('a deploy whose restart of an interrupted entity fails in the database rest
     Effect.gen(function*() {
       const crashed = yield* processOn
       yield* crashed.handle.create('e', { requestId: 'creation' })
-      yield* crashed.handle.send('e', { _tag: 'Start', key: 'd', nonce: 'n' }, { requestId: 'r', keep: 'forever' })
+      yield* crashed.handle.send('e', { _tag: 'Start', key: 'd', nonce: 'n' }, { requestId: 'r' })
       yield* quiet
       yield* crashed.die
       // The first transaction of the next process is the deploy's restart of `e`, and it fails at its commit.
@@ -397,7 +403,7 @@ test('a deploy whose restart of an interrupted entity fails in the database rest
       const runs: Array<Operation> = []
       const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
       const deploying = yield* Effect.forkChild(Effect.provideService(
-        runtime.deploy(toy(first, (run) => Effect.andThen(Effect.sync(() => runs.push(run)), Effect.never))),
+        runtime.deploy(toy(first, (run) => Effect.andThen(Effect.sync(() => runs.push(run)), Effect.never)), { keep: 'forever' }),
         Scope.Scope,
         scope,
       ))
@@ -421,7 +427,7 @@ test('a deploy whose reading of the interrupted entities waits for the retry fir
       const sql = yield* SqlClient.SqlClient
       const crashed = yield* processOn
       yield* crashed.handle.create('e', { requestId: 'creation' })
-      yield* crashed.handle.send('e', { _tag: 'Start', key: 't', nonce: 'n' }, { requestId: 'r', keep: 'forever' })
+      yield* crashed.handle.send('e', { _tag: 'Start', key: 't', nonce: 'n' }, { requestId: 'r' })
       yield* quiet
       yield* crashed.die
       // The toy's timer arms itself again as it fires, so a fire moves its time.
@@ -445,7 +451,7 @@ test('a deploy whose reading of the interrupted entities waits for the retry fir
         })
       const scope = yield* Scope.make()
       const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
-      const deploying = yield* Effect.forkChild(runtime.deploy(toy(first, () => Effect.never)).pipe(
+      const deploying = yield* Effect.forkChild(runtime.deploy(toy(first, () => Effect.never), { keep: 'forever' }).pipe(
         Effect.provideService(Scope.Scope, scope),
         Effect.provideService(Statement.CurrentTransformer, failing),
       ))
@@ -482,9 +488,9 @@ test('a completion whose step writes a long index is stepped or suspends its ent
       } as unknown as typeof base
       const scope = yield* Scope.make()
       const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
-      const handle = yield* Effect.provideService(runtime.deploy(indexed), Scope.Scope, scope)
+      const handle = yield* Effect.provideService(runtime.deploy(indexed, { keep: 'forever' }), Scope.Scope, scope)
       yield* handle.create('e', { requestId: 'creation' })
-      yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'n' }, { requestId: 'r', keep: 'forever' })
+      yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'n' }, { requestId: 'r' })
       for (let round = 0; round < 20; round++) {
         yield* TestClock.adjust('60 millis')
         yield* quiet
@@ -513,7 +519,6 @@ test('a timer read as due does not fire once its entity suspends before the fire
   run(Effect.provide(
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
-      const keep = 'forever' as const
       // The fire of `e1` suspends `e2` after its commit, so the waker reads the timer of `e2` as due before the
       // suspension, and fires it after. Only `e2` runs work under `d`, whose run ends with an answer the toy dies on
       // once the probe lets it, and the probe waits for the suspension.
@@ -532,12 +537,12 @@ test('a timer read as due does not fire once its entity suspends before the fire
       const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
       const runner = (run: Operation) =>
         run.key === 'd' ? Effect.as(Deferred.await(breaks), { _tag: 'Done', run, then: 'Break' } as const) : Effect.never
-      handle = yield* Effect.provideService(runtime.deploy(toy(first, runner)), Scope.Scope, scope)
+      handle = yield* Effect.provideService(runtime.deploy(toy(first, runner), { keep: 'forever' }), Scope.Scope, scope)
       for (const id of ['e1', 'e2']) {
         yield* handle.create(id, { requestId: `c-${id}` })
-        yield* handle.send(id, { _tag: 'Start', key: 't', nonce: `t-${id}` }, { requestId: `t-${id}`, keep })
+        yield* handle.send(id, { _tag: 'Start', key: 't', nonce: `t-${id}` }, { requestId: `t-${id}` })
       }
-      yield* handle.send('e2', { _tag: 'Start', key: 'd', nonce: 'd-e2' }, { requestId: 'd-e2', keep })
+      yield* handle.send('e2', { _tag: 'Start', key: 'd', nonce: 'd-e2' }, { requestId: 'd-e2' })
       yield* quiet
       armed.now = true
       yield* TestClock.adjust(10)
@@ -557,36 +562,33 @@ const defect = <A, R>(effect: Effect.Effect<A, never, R>) =>
   Effect.map(Effect.exit(effect), (exit) =>
     Exit.isFailure(exit) ? String((Cause.squash(exit.cause) as { reason?: string }).reason) : 'no defect')
 
-test('an id, a request id or a time to keep a reply that is no such value is the caller’s defect', () =>
+test('an id or a request id that is no such value is the caller’s defect', () =>
   run(Effect.gen(function*() {
     const { handle, die } = yield* processOn
-    const keep = 'forever' as const
     expect(yield* defect(handle.create('', { requestId: 'c' }))).toBe('the id is empty, and an id is not')
-    expect(yield* defect(handle.send('e', { _tag: 'Refuse', nonce: 'n' }, { requestId: 'r\u0000', keep })))
+    expect(yield* defect(handle.send('e', { _tag: 'Refuse', nonce: 'n' }, { requestId: 'r\u0000' })))
       .toBe('the request id is "r\\u0000", which is no text a database holds')
-    expect(yield* defect(handle.send('e', { _tag: 'Refuse', nonce: 'n' }, { requestId: 'r', keep: { millis: -1 } })))
-      .toBe('the reply is kept {"millis":-1}, which is no non-negative integer of milliseconds')
     expect(yield* defect(handle.read('\ud800'))).toBe('the id is "\\ud800", which is no text a database holds')
     // An entry of an index of PostgreSQL holds a bounded text, so the JSON of an id and a request id holds 256 bytes
     // of UTF-8, the quotes with it.
     expect(yield* defect(handle.create('é'.repeat(128), { requestId: 'c' })))
       .toBe(`the id is "${'é'.repeat(128)}", which is no text a database holds`)
-    expect(yield* defect(handle.send('e', { _tag: 'Refuse', nonce: 'n' }, { requestId: 'r'.repeat(255), keep })))
+    expect(yield* defect(handle.send('e', { _tag: 'Refuse', nonce: 'n' }, { requestId: 'r'.repeat(255) })))
       .toBe(`the request id is "${'r'.repeat(255)}", which is no text a database holds`)
     expect(yield* handle.create('é'.repeat(127), { requestId: 'r'.repeat(254) })).toEqual({ _tag: 'Created' })
     // A request holds its texts as JSON, which writes each of these characters as six.
-    expect(yield* defect(handle.send('e', { _tag: 'Refuse', nonce: 'n' }, { requestId: '\u0001'.repeat(43), keep })))
+    expect(yield* defect(handle.send('e', { _tag: 'Refuse', nonce: 'n' }, { requestId: '\u0001'.repeat(43) })))
       .toBe(`the request id is ${JSON.stringify('\u0001'.repeat(43))}, which is no text a database holds`)
     // A call that steps the entity within the caller's transaction would commit with it, so it is refused.
     const sql = yield* SqlClient.SqlClient
     const within = 'the call runs within a transaction of the client of the runtime'
     expect(yield* defect(Effect.orDie(sql.withTransaction(handle.create('e', { requestId: 'c' }))))).toBe(within)
     const refused = { _tag: 'Refuse', nonce: 'n' } as const
-    expect(yield* defect(Effect.orDie(sql.withTransaction(handle.send('e', refused, { requestId: 'r', keep })))))
+    expect(yield* defect(Effect.orDie(sql.withTransaction(handle.send('e', refused, { requestId: 'r' })))))
       .toBe(within)
     expect(yield* defect(Effect.orDie(sql.withTransaction(handle.resume('e'))))).toBe(within)
     const relaunched = Effect.scoped(Effect.flatMap(launch(), (runtime) =>
-      Effect.orDie(sql.withTransaction(runtime.deploy(toy(first))))))
+      Effect.orDie(sql.withTransaction(runtime.deploy(toy(first), { keep: 'forever' })))))
     expect(yield* defect(relaunched))
       .toBe('the deploy runs within a transaction of the client of the runtime')
     expect(yield* Effect.orDie(sql.withTransaction(handle.read('e')))).toBeNull()
@@ -625,7 +627,7 @@ test('a query reads the read model by its indexes, and a reindex writes it again
       Effect.gen(function*() {
         const scope = yield* Scope.make()
         const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
-        const handle = yield* Effect.provideService(runtime.deploy(tally(factor)), Scope.Scope, scope)
+        const handle = yield* Effect.provideService(runtime.deploy(tally(factor), { keep: 'forever' }), Scope.Scope, scope)
         return { handle, die: Scope.close(scope, Exit.void) }
       })
     const once = yield* deployed(1)
@@ -658,6 +660,7 @@ const breakingOn = Effect.gen(function*() {
   const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
   const handle: Handle<T> = yield* runtime.deploy(
     toy(first, (run) => run.key === 'd' ? Effect.succeed({ _tag: 'Done', run, then: 'Break' } as const) : Effect.never),
+    { keep: 'forever' },
   ).pipe(Effect.provideService(Scope.Scope, scope))
   return { handle, die: Scope.close(scope, Exit.void) }
 })
@@ -669,7 +672,7 @@ test('a suspended entity is listed and inspected from what is stored, and inspec
   run(Effect.gen(function*() {
     const { handle, die } = yield* breakingOn
     yield* handle.create('e', { requestId: 'creation' })
-    expect(yield* handle.send('e', breaking, { requestId: 'd', keep: 'forever' })).toEqual({ _tag: 'Accepted' })
+    expect(yield* handle.send('e', breaking, { requestId: 'd' })).toEqual({ _tag: 'Accepted' })
     yield* quiet
     const listed = yield* handle.suspended
     expect(listed.map(({ id, on, waiting }) => ({ id, on, waiting }))).toEqual([
@@ -691,12 +694,12 @@ test('a message sent to a suspended entity is answered Suspended, and nothing of
     const sql = yield* SqlClient.SqlClient
     const { handle, die } = yield* breakingOn
     yield* handle.create('e', { requestId: 'creation' })
-    yield* handle.send('e', breaking, { requestId: 'd', keep: 'forever' })
+    yield* handle.send('e', breaking, { requestId: 'd' })
     yield* quiet
     expect((yield* handle.suspended).map(({ id }) => id)).toEqual(['e'])
     const queued = yield* queuedIn(sql, 'e')
     const kept = yield* repliesKept(sql)
-    expect(yield* handle.send('e', { _tag: 'Start', key: 'b', nonce: 'n' }, { requestId: 'r', keep: 'forever' }))
+    expect(yield* handle.send('e', { _tag: 'Start', key: 'b', nonce: 'n' }, { requestId: 'r' }))
       .toEqual({ _tag: 'Suspended' })
     expect(yield* queuedIn(sql, 'e')).toBe(queued)
     expect(yield* repliesKept(sql)).toBe(kept)
@@ -708,17 +711,16 @@ test('a message the program dies on fails its request alone, and the entity runs
   run(Effect.provide(
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
-      const keep = 'forever' as const
       const { handle, die } = yield* processOn
       yield* handle.create('e', { requestId: 'creation' })
-      yield* handle.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't', keep })
+      yield* handle.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't' })
       yield* quiet
       const kept = yield* repliesKept(sql)
       const before = yield* handle.read('e')
       // `send` dies with the program's cause, as the caller is given it, and a retry dies again.
       const broken = { _tag: 'Break', nonce: 'b' } as const
-      expect(yield* defect(handle.send('e', broken, { requestId: 'b', keep }))).toBe('broken')
-      expect(yield* defect(handle.send('e', broken, { requestId: 'b', keep }))).toBe('broken')
+      expect(yield* defect(handle.send('e', broken, { requestId: 'b' }))).toBe('broken')
+      expect(yield* defect(handle.send('e', broken, { requestId: 'b' }))).toBe('broken')
       // Nothing of the message is stored, and the entity is not suspended.
       expect(yield* handle.suspended).toEqual([])
       expect(yield* handle.read('e')).toEqual(before)
@@ -728,7 +730,7 @@ test('a message the program dies on fails its request alone, and the entity runs
       yield* TestClock.adjust('10 millis')
       yield* quiet
       expect((yield* handle.read('e'))?.projection.seen.map(({ tag }) => tag)).toEqual(['Rang'])
-      expect(yield* handle.send('e', { _tag: 'Start', key: 'b', nonce: 'n' }, { requestId: 'n', keep }))
+      expect(yield* handle.send('e', { _tag: 'Start', key: 'b', nonce: 'n' }, { requestId: 'n' }))
         .toEqual({ _tag: 'Accepted' })
       expect((yield* handle.read('e'))?.projection.applied).toEqual(['t', 'n'])
       yield* die
@@ -751,10 +753,10 @@ test('a caller’s reply past its time is deleted by expire, and by the sweep at
       const sql = yield* SqlClient.SqlClient
       const scope = yield* Scope.make()
       const runtime = yield* Effect.provideService(launch({ sweep: { millis: 100 } }), Scope.Scope, scope)
-      const handle = yield* Effect.provideService(runtime.deploy(toy(first, () => Effect.never)), Scope.Scope, scope)
+      const handle = yield* Effect.provideService(runtime.deploy(toy(first, () => Effect.never), { keep: { millis: 10 } }), Scope.Scope, scope)
       yield* handle.create('e', { requestId: 'creation' })
       const refused = (requestId: string) =>
-        handle.send('e', { _tag: 'Refuse', nonce: requestId }, { requestId, keep: { millis: 10 } })
+        handle.send('e', { _tag: 'Refuse', nonce: requestId }, { requestId })
       yield* refused('r1')
       yield* refused('r2')
       const before = yield* repliesKept(sql)
@@ -774,30 +776,40 @@ test('a caller’s reply past its time is deleted by expire, and by the sweep at
 test('a reply kept for no time is not stored, and its request sent again is applied again', () =>
   run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
-    const { handle, die } = yield* processOn
+    const { handle, die } = yield* processKeeping({ millis: 0 })
     yield* handle.create('e', { requestId: 'creation' })
     const kept = yield* repliesKept(sql)
     const once = { _tag: 'Start', key: 'b', nonce: 'n' } as const
-    expect(yield* handle.send('e', once, { requestId: 'r', keep: { millis: 0 } })).toEqual({ _tag: 'Accepted' })
+    expect(yield* handle.send('e', once, { requestId: 'r' })).toEqual({ _tag: 'Accepted' })
     expect(yield* repliesKept(sql)).toBe(kept)
-    expect(yield* handle.send('e', once, { requestId: 'r', keep: { millis: 0 } })).toEqual({ _tag: 'Accepted' })
+    expect(yield* handle.send('e', once, { requestId: 'r' })).toEqual({ _tag: 'Accepted' })
     expect((yield* handle.read('e'))?.projection.applied).toEqual(['n', 'n'])
     yield* die
   })))
 
+test('a time to keep a reply that is no such value is the deployer’s defect, and leaves the name free', () =>
+  run(Effect.scoped(Effect.gen(function*() {
+    const runtime = yield* launch()
+    const still = toy(first, () => Effect.never)
+    for (const keep of [{ millis: -1 }, { millis: 0.5 }, 'ever', null] as ReadonlyArray<unknown>) {
+      expect(yield* defect(runtime.deploy(still, { keep: keep as Keep })))
+        .toBe(`the reply is kept ${JSON.stringify(keep)}, which is no non-negative integer of milliseconds`)
+    }
+    yield* runtime.deploy(still, { keep: 'forever' })
+  }))))
+
 test('a request stepped after its reply’s time to keep is a new request, and is applied again', () =>
   run(Effect.provide(
     Effect.gen(function*() {
-      const { handle, die } = yield* processOn
+      const { handle, die } = yield* processKeeping({ millis: 10 })
       yield* handle.create('e', { requestId: 'creation' })
       const once = { _tag: 'Start', key: 'b', nonce: 'n' } as const
-      const keep = { millis: 10 }
-      yield* handle.send('e', once, { requestId: 'r', keep })
+      yield* handle.send('e', once, { requestId: 'r' })
       yield* TestClock.adjust(9)
-      expect(yield* handle.send('e', once, { requestId: 'r', keep })).toEqual({ _tag: 'Accepted' })
+      expect(yield* handle.send('e', once, { requestId: 'r' })).toEqual({ _tag: 'Accepted' })
       expect((yield* handle.read('e'))?.projection.applied).toEqual(['n'])
       yield* TestClock.adjust(1)
-      expect(yield* handle.send('e', once, { requestId: 'r', keep })).toEqual({ _tag: 'Accepted' })
+      expect(yield* handle.send('e', once, { requestId: 'r' })).toEqual({ _tag: 'Accepted' })
       expect((yield* handle.read('e'))?.projection.applied).toEqual(['n', 'n'])
       yield* die
     }),
@@ -826,18 +838,17 @@ test('a request under a request id that has a reply is given that reply, whateve
   run(Effect.gen(function*() {
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
-    const ledgers = yield* Effect.provideService(runtime.deploy(ledger), Scope.Scope, scope)
+    const ledgers = yield* Effect.provideService(runtime.deploy(ledger, { keep: 'forever' }), Scope.Scope, scope)
     yield* ledgers.create('l', { requestId: 'creation', sender: 'ann' })
-    const keep = 'forever' as const
     const rejected = { _tag: 'Rejected', reason: null } as const
-    expect(yield* ledgers.send('l', { _tag: 'Add', n: 0 }, { requestId: 'r', sender: 'ann', keep })).toEqual(rejected)
+    expect(yield* ledgers.send('l', { _tag: 'Add', n: 0 }, { requestId: 'r', sender: 'ann' })).toEqual(rejected)
     // Another message, and another sender, under the same request id.
-    expect(yield* ledgers.send('l', { _tag: 'Add', n: 5 }, { requestId: 'r', sender: 'ann', keep })).toEqual(rejected)
-    expect(yield* ledgers.send('l', { _tag: 'Add', n: 5 }, { requestId: 'r', sender: 'bob', keep })).toEqual(rejected)
+    expect(yield* ledgers.send('l', { _tag: 'Add', n: 5 }, { requestId: 'r', sender: 'ann' })).toEqual(rejected)
+    expect(yield* ledgers.send('l', { _tag: 'Add', n: 5 }, { requestId: 'r', sender: 'bob' })).toEqual(rejected)
     expect((yield* ledgers.read('l'))?.projection).toEqual({ entries: [] })
-    expect(yield* ledgers.send('l', { _tag: 'Add', n: 2 }, { requestId: 's', sender: 'ann', keep }))
+    expect(yield* ledgers.send('l', { _tag: 'Add', n: 2 }, { requestId: 's', sender: 'ann' }))
       .toEqual({ _tag: 'Accepted' })
-    expect(yield* ledgers.send('l', { _tag: 'Add', n: 7 }, { requestId: 's', sender: 'bob', keep }))
+    expect(yield* ledgers.send('l', { _tag: 'Add', n: 7 }, { requestId: 's', sender: 'bob' }))
       .toEqual({ _tag: 'Accepted' })
     expect((yield* ledgers.read('l'))?.projection).toEqual({ entries: [{ n: 2, by: 'ann' }] })
     yield* Scope.close(scope, Exit.void)
@@ -847,7 +858,7 @@ test('a retry of the request that created an entity is answered Created, whateve
   run(Effect.gen(function*() {
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
-    const tallies = yield* Effect.provideService(runtime.deploy(tally(1)), Scope.Scope, scope)
+    const tallies = yield* Effect.provideService(runtime.deploy(tally(1), { keep: 'forever' }), Scope.Scope, scope)
     expect(yield* tallies.create('a', { requestId: 'c', flags: { count: 1 } })).toEqual({ _tag: 'Created' })
     expect(yield* tallies.create('a', { requestId: 'c', flags: { count: 5 } })).toEqual({ _tag: 'Created' })
     expect(yield* tallies.create('a', { requestId: 'd', flags: { count: 1 } })).toEqual({ _tag: 'AlreadyExists' })
@@ -860,7 +871,7 @@ const processWith = <T extends Types>(deployed: Program<T>) =>
   Effect.gen(function*() {
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
-    const handle = yield* Effect.provideService(runtime.deploy(deployed), Scope.Scope, scope)
+    const handle = yield* Effect.provideService(runtime.deploy(deployed, { keep: 'forever' }), Scope.Scope, scope)
     return { runtime, handle, die: Scope.close(scope, Exit.void) }
   })
 
@@ -925,13 +936,12 @@ test('a caller’s NotFound is not stored, and its retry once the entity is crea
   run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const { handle, die } = yield* processOn
-    const keep = 'forever' as const
     const message = { _tag: 'Start', key: 'b', nonce: 'n' } as const
     const before = yield* storedRows(sql)
-    expect(yield* handle.send('e', message, { requestId: 'r', keep })).toEqual({ _tag: 'NotFound' })
+    expect(yield* handle.send('e', message, { requestId: 'r' })).toEqual({ _tag: 'NotFound' })
     expect(yield* storedRows(sql)).toBe(before)
     yield* handle.create('e', { requestId: 'creation' })
-    expect(yield* handle.send('e', message, { requestId: 'r', keep })).toEqual({ _tag: 'Accepted' })
+    expect(yield* handle.send('e', message, { requestId: 'r' })).toEqual({ _tag: 'Accepted' })
     expect((yield* handle.read('e'))?.projection.applied).toEqual(['n'])
     yield* die
   })))
@@ -944,14 +954,12 @@ test('a call refused runs no statement, so it reads and stores nothing', () =>
     const counting: Statement.Transformer = (statement) => Effect.sync(() => (statements++, statement))
     const counted = <A>(effect: Effect.Effect<A>) =>
       Effect.provideService(Effect.exit(effect), Statement.CurrentTransformer, counting)
-    const keep = 'forever' as const
     const message = { _tag: 'Start', key: 'b', nonce: 'n' } as const
     const refused: ReadonlyArray<Effect.Effect<unknown>> = [
       handle.create('', { requestId: 'c' }),
       handle.create('e', { requestId: 'a\u0000b' }),
-      handle.send('\ud800', message, { requestId: 'r', keep }),
-      handle.send('e', message, { requestId: 'r'.repeat(255), keep }),
-      handle.send('e', message, { requestId: 'r', keep: { millis: -1 } }),
+      handle.send('\ud800', message, { requestId: 'r' }),
+      handle.send('e', message, { requestId: 'r'.repeat(255) }),
       handle.read(''),
       handle.readAfter('', 1),
       handle.inspect(''),
@@ -987,12 +995,11 @@ test('no table holds the sender of a creation, or of a message accepted or rejec
     const sql = yield* SqlClient.SqlClient
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
-    const gates = yield* Effect.provideService(runtime.deploy(gate, { outbox: true }), Scope.Scope, scope)
-    const keep = 'forever' as const
+    const gates = yield* Effect.provideService(runtime.deploy(gate, { keep: 'forever', outbox: true }), Scope.Scope, scope)
     yield* gates.create('g', { requestId: 'creation', sender: 'sender-trusted' })
-    expect(yield* gates.send('g', { _tag: 'Add', n: 2 }, { requestId: 'added', sender: 'sender-trusted', keep }))
+    expect(yield* gates.send('g', { _tag: 'Add', n: 2 }, { requestId: 'added', sender: 'sender-trusted' }))
       .toEqual({ _tag: 'Accepted' })
-    expect(yield* gates.send('g', { _tag: 'Add', n: 3 }, { requestId: 'refused', sender: 'sender-other', keep }))
+    expect(yield* gates.send('g', { _tag: 'Add', n: 3 }, { requestId: 'refused', sender: 'sender-other' }))
       .toEqual({ _tag: 'Rejected', reason: null })
     const rows = yield* storedRows(sql)
     // The rows searched hold the requests, the outbox and the projection.
@@ -1009,17 +1016,16 @@ test('a reply kept for ever outlives expire and the sweep, after a move of the c
       const years = 1_000 * 365 * 86_400_000
       const scope = yield* Scope.make()
       const runtime = yield* Effect.provideService(launch({ sweep: { millis: years } }), Scope.Scope, scope)
-      const handle = yield* Effect.provideService(runtime.deploy(toy(first, () => Effect.never)), Scope.Scope, scope)
-      const keep = 'forever' as const
+      const handle = yield* Effect.provideService(runtime.deploy(toy(first, () => Effect.never), { keep: 'forever' }), Scope.Scope, scope)
       yield* handle.create('e', { requestId: 'creation' })
       const rejected = { _tag: 'Rejected', reason: 'Refused' } as const
-      expect(yield* handle.send('e', { _tag: 'Refuse', nonce: 'n1' }, { requestId: 'r', keep })).toEqual(rejected)
+      expect(yield* handle.send('e', { _tag: 'Refuse', nonce: 'n1' }, { requestId: 'r' })).toEqual(rejected)
       const kept = yield* repliesKept(sql)
       yield* TestClock.adjust(years)
       yield* quiet
       expect(yield* handle.expire).toBe(0)
       expect(yield* repliesKept(sql)).toBe(kept)
-      expect(yield* handle.send('e', { _tag: 'Start', key: 'b', nonce: 'n2' }, { requestId: 'r', keep })).toEqual(rejected)
+      expect(yield* handle.send('e', { _tag: 'Start', key: 'b', nonce: 'n2' }, { requestId: 'r' })).toEqual(rejected)
       expect((yield* handle.read('e'))?.projection.applied).toEqual([])
       yield* Scope.close(scope, Exit.void)
     }),
@@ -1028,14 +1034,13 @@ test('a reply kept for ever outlives expire and the sweep, after a move of the c
 
 test('a retry of a message the program died on is applied once a fix is deployed', () =>
   run(Effect.gen(function*() {
-    const keep = 'forever' as const
     const broken = yield* processWith(toy(first, () => Effect.never))
     yield* broken.handle.create('e', { requestId: 'creation' })
     const message = { _tag: 'Break', nonce: 'b' } as const
-    expect(yield* defect(broken.handle.send('e', message, { requestId: 'b', keep }))).toBe('broken')
+    expect(yield* defect(broken.handle.send('e', message, { requestId: 'b' }))).toBe('broken')
     yield* broken.die
     const fixed = yield* processWith(toy({ mended: true, shift: 0 }, () => Effect.never))
-    expect(yield* fixed.handle.send('e', message, { requestId: 'b', keep })).toEqual({ _tag: 'Accepted' })
+    expect(yield* fixed.handle.send('e', message, { requestId: 'b' })).toEqual({ _tag: 'Accepted' })
     expect((yield* fixed.handle.read('e'))?.projection.applied).toEqual(['b'])
     yield* fixed.die
   })))
@@ -1046,7 +1051,7 @@ test('resume answers NotFound and NotSuspended, and Resumed with no fix, after w
     yield* handle.create('e', { requestId: 'creation' })
     expect(yield* handle.resume('none')).toEqual({ _tag: 'NotFound' })
     expect(yield* handle.resume('e')).toEqual({ _tag: 'NotSuspended' })
-    yield* handle.send('e', breaking, { requestId: 'd', keep: 'forever' })
+    yield* handle.send('e', breaking, { requestId: 'd' })
     yield* quiet
     expect((yield* handle.suspended).map(({ id }) => id)).toEqual(['e'])
     expect(yield* handle.resume('e')).toEqual({ _tag: 'Resumed' })
@@ -1059,7 +1064,7 @@ test('of two resumptions of one entity at once, one resumes it and the other fin
   run(Effect.gen(function*() {
     const broken = yield* breakingOn
     yield* broken.handle.create('e', { requestId: 'creation' })
-    yield* broken.handle.send('e', breaking, { requestId: 'd', keep: 'forever' })
+    yield* broken.handle.send('e', breaking, { requestId: 'd' })
     yield* quiet
     yield* broken.die
     const fixed = yield* processWith(toy({ mended: true, shift: 0 }, () => Effect.never))
@@ -1075,10 +1080,9 @@ test('inspect gives the work under way the oldest first', () =>
   run(Effect.provide(
     Effect.gen(function*() {
       const { handle, die } = yield* processOn
-      const keep = 'forever' as const
       yield* handle.create('e', { requestId: 'creation' })
-      yield* handle.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't', keep })
-      yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'd' }, { requestId: 'd', keep })
+      yield* handle.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't' })
+      yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'd' }, { requestId: 'd' })
       yield* quiet
       const work = (yield* handle.inspect('e'))?.work ?? []
       expect(work.map(({ key }) => key.name)).toEqual(['b', 't', 'd'])
@@ -1092,10 +1096,9 @@ test('inspect gives the work under way the oldest first', () =>
 test('inspect reads an entity of another process through the migrations, and activates it not', () =>
   run(Effect.provide(
     Effect.gen(function*() {
-      const keep = 'forever' as const
       const before = yield* processWith(toy(first, endsB))
       yield* before.handle.create('e', { requestId: 'creation' })
-      yield* before.handle.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't', keep })
+      yield* before.handle.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't' })
       yield* quiet
       const runs: Array<Operation> = []
       const migrated: Program<T> = {
@@ -1109,7 +1112,7 @@ test('inspect reads an entity of another process through the migrations, and act
       expect(inspected?.work.map(({ key, work }) => [key.name, isTimer(work) ? 'Timer' : work._tag])).toEqual([['t', 'Timer']])
       yield* quiet
       expect(runs).toEqual([])
-      yield* after.handle.send('e', { _tag: 'Start', key: 'b', nonce: 'b' }, { requestId: 'b', keep })
+      yield* after.handle.send('e', { _tag: 'Start', key: 'b', nonce: 'b' }, { requestId: 'b' })
       yield* quiet
       expect(runs.map(({ _tag }) => _tag)).toContain('T')
       yield* after.die
@@ -1134,7 +1137,7 @@ test('a reindex ends no wait, at once or at the next look', () =>
       yield* quiet
       expect(waiting.pollUnsafe()).toBeUndefined()
       expect(yield* after.handle.read('a')).toEqual({ step, projection: { count: 2 } })
-      yield* after.handle.send('a', { _tag: 'Add', n: 1 }, { requestId: 'r', keep: 'forever' })
+      yield* after.handle.send('a', { _tag: 'Add', n: 1 }, { requestId: 'r' })
       expect((yield* Fiber.join(waiting)).projection).toEqual({ count: 4 })
       yield* after.die
     }),
@@ -1145,7 +1148,6 @@ test('Id and RequestId take what the handle takes, case for case, and a request 
   run(Effect.gen(function*() {
     const { handle, die } = yield* processOn
     yield* handle.create('e', { requestId: 'creation' })
-    const keep = 'forever' as const
     // Each case is a text, whether it is an id, and whether it is a request id.
     const cases: ReadonlyArray<readonly [string, boolean, boolean]> = [
       ['', false, true],
@@ -1159,7 +1161,7 @@ test('Id and RequestId take what the handle takes, case for case, and a request 
     ]
     for (const [at, [text, id, requestId]] of cases.entries()) {
       const created = yield* Effect.exit(handle.create(text, { requestId: `c${at}` }))
-      const sent = yield* Effect.exit(handle.send('e', { _tag: 'Start', key: 'b', nonce: `n${at}` }, { requestId: text, keep }))
+      const sent = yield* Effect.exit(handle.send('e', { _tag: 'Start', key: 'b', nonce: `n${at}` }, { requestId: text }))
       expect({ text, id: Schema.is(Id)(text), created: Exit.isSuccess(created) }).toEqual({ text, id, created: id })
       expect({ text, requestId: Schema.is(RequestId)(text), sent: Exit.isSuccess(sent) })
         .toEqual({ text, requestId, sent: requestId })
@@ -1183,7 +1185,7 @@ test('settled ends when the waker fires a timer while settled reads what is due'
         return Effect.as(Effect.andThen(Deferred.succeed(blocked, undefined), Deferred.await(go)), statement)
       })
     const runtime = yield* launch({ sweep: 'none' })
-    const handle = yield* runtime.deploy(late).pipe(Effect.provideService(Statement.CurrentTransformer, holding))
+    const handle = yield* runtime.deploy(late, { keep: 'forever' }).pipe(Effect.provideService(Statement.CurrentTransformer, holding))
     yield* quiet
     armed.waker = true
     yield* handle.create('l', { requestId: 'creation' })
@@ -1211,7 +1213,7 @@ test('settled ends while a timer is armed for later and no operation runs', () =
     Effect.gen(function*() {
       const { runtime, handle, die } = yield* processWith(toy(first, endsB))
       yield* handle.create('e', { requestId: 'creation' })
-      yield* handle.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't', keep: 'forever' })
+      yield* handle.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't' })
       const settling = yield* Effect.forkChild(runtime.settled)
       yield* quiet
       expect(settling.pollUnsafe()).toBeDefined()
@@ -1328,7 +1330,7 @@ test('a step is at the time its transaction holds the lock of its entity, after 
       const { handle, die } = yield* processWith(toy(first, () => Effect.never))
       yield* handle.create('e', { requestId: 'creation' })
       armed.now = true
-      yield* handle.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't', keep: 'forever' })
+      yield* handle.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't' })
         .pipe(Effect.provideService(Statement.CurrentTransformer, waiting))
       expect(armed.now).toBe(false)
       // The timer under `t` is due 10 milliseconds after the step that armed it.
@@ -1358,10 +1360,9 @@ test('a timer armed before the time the waker sleeps until rings at its own time
   run(Effect.provide(
     Effect.gen(function*() {
       const { handle, die } = yield* processWith(alarm)
-      const keep = 'forever' as const
       for (const [id, at] of [['late', 1_000], ['early', 10]] as const) {
         yield* handle.create(id, { requestId: 'c' })
-        yield* handle.send(id, { _tag: 'Set', at }, { requestId: 's', keep })
+        yield* handle.send(id, { _tag: 'Set', at }, { requestId: 's' })
         yield* quiet
       }
       yield* TestClock.adjust(10)
@@ -1385,7 +1386,7 @@ test('a deploy of a program the check refuses is the launcher’s defect, and de
   run(Effect.gen(function*() {
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
-    const exit = yield* Effect.exit(Effect.provideService(runtime.deploy({ ...ledger, name: '' }), Scope.Scope, scope))
+    const exit = yield* Effect.exit(Effect.provideService(runtime.deploy({ ...ledger, name: '' }, { keep: 'forever' }), Scope.Scope, scope))
     const died = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
     expect(died instanceof InvariantDefect ? died.reason : died).toBe("the program '' has an empty name")
     yield* Scope.close(scope, Exit.void)
@@ -1403,7 +1404,7 @@ test('a transaction that fails before its commit leaves no run claimed, and sett
         return Effect.die(failure)
       })
     const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
-    const handle = yield* Effect.provideService(runtime.deploy(toy(first, () => Effect.never)), Scope.Scope, scope)
+    const handle = yield* Effect.provideService(runtime.deploy(toy(first, () => Effect.never), { keep: 'forever' }), Scope.Scope, scope)
     // The creation stores the run under `b`, and its commit fails.
     expect(Exit.isFailure(yield* Effect.exit(handle.create('e', { requestId: 'creation' })))).toBe(true)
     expect(yield* handle.read('e')).toBeNull()
@@ -1419,12 +1420,11 @@ test('a droppable operation a step drops is interrupted', () =>
     const runner: Runner = (run) =>
       run.key === 'd' ? Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++)) : Effect.never
     const { handle, die } = yield* processWith(toy(first, runner))
-    const keep = 'forever' as const
     yield* handle.create('e', { requestId: 'creation' })
-    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start', keep })
+    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start' })
     yield* quiet
     expect(interrupted).toBe(0)
-    yield* handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop', keep })
+    yield* handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop' })
     yield* quiet
     expect(interrupted).toBe(1)
     yield* die
@@ -1439,16 +1439,15 @@ test('a droppable operation another runtime dropped is interrupted at the next s
       run.key === 'd' ? Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++)) : Effect.never
     const one = yield* processWith(toy(first, runner))
     const other = yield* processWith(toy(first, () => Effect.never))
-    const keep = 'forever' as const
     yield* one.handle.create('e', { requestId: 'creation' })
-    yield* one.handle.send('e', { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start', keep })
+    yield* one.handle.send('e', { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start' })
     yield* quiet
-    yield* other.handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop', keep })
+    yield* other.handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop' })
     yield* quiet
     // Nothing tells the first process of the other's step.
     expect(interrupted).toBe(0)
     expect((yield* one.handle.read('e'))?.projection.want).not.toContain('d')
-    yield* one.handle.send('e', { _tag: 'Refuse', nonce: 'refuse' }, { requestId: 'refuse', keep })
+    yield* one.handle.send('e', { _tag: 'Refuse', nonce: 'refuse' }, { requestId: 'refuse' })
     yield* quiet
     expect(interrupted).toBe(1)
     yield* other.die
@@ -1471,13 +1470,12 @@ test('a droppable operation dropped by a step whose commit was given as failed s
       run.key === 'd' ? Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++)) : Effect.never
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
-    const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner)), Scope.Scope, scope)
-    const keep = 'forever' as const
+    const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner), { keep: 'forever' }), Scope.Scope, scope)
     yield* handle.create('e', { requestId: 'creation' })
-    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start', keep })
+    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start' })
     yield* quiet
     armed.now = true
-    yield* Effect.exit(handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop', keep }))
+    yield* Effect.exit(handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop' }))
     yield* quiet
     expect((yield* handle.read('e'))?.projection.want).not.toContain('d')
     expect(interrupted).toBe(1)
@@ -1516,12 +1514,12 @@ test('an operation started by a step whose commit was given as failed runs with 
       })
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
-    const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner)), Scope.Scope, scope)
+    const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner), { keep: 'forever' }), Scope.Scope, scope)
     yield* handle.create('e', { requestId: 'creation' })
     yield* runtime.settled
     armed.now = true
     const start = { _tag: 'Start', key: 'd', nonce: 'start' } as const
-    const sent = yield* Effect.exit(handle.send('e', start, { requestId: 'start', keep: 'forever' }))
+    const sent = yield* Effect.exit(handle.send('e', start, { requestId: 'start' }))
     expect(Exit.isFailure(sent)).toBe(true)
     yield* runtime.settled
     expect(runs.filter((key) => key === 'd')).toEqual(['d'])
@@ -1536,12 +1534,12 @@ test('a step owed after a commit given as failed that fails in the database is t
       const runner: Runner = (run) => Effect.andThen(Effect.sync(() => runs.push(run.key)), Effect.never)
       const scope = yield* Scope.make()
       const runtime = yield* Effect.provideService(launchProbed({ probe, retry: { millis: 100 } }), Scope.Scope, scope)
-      const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner)), Scope.Scope, scope)
+      const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner), { keep: 'forever' }), Scope.Scope, scope)
       yield* handle.create('e', { requestId: 'creation' })
       yield* quiet
       armed.now = true
       const start = { _tag: 'Start', key: 'd', nonce: 'start' } as const
-      yield* Effect.exit(handle.send('e', start, { requestId: 'start', keep: 'forever' }))
+      yield* Effect.exit(handle.send('e', start, { requestId: 'start' }))
       yield* quiet
       expect(runs).not.toContain('d')
       yield* TestClock.adjust('100 millis')
@@ -1560,7 +1558,6 @@ test('a commit given as failed while the step owed to its entity commits is owed
       let interrupted = 0
       let reached = 0
       const armed = { now: false }
-      const keep = 'forever' as const
       let handle: Handle<T> | undefined
       const probe = (point: Point): Effect.Effect<void> =>
         Effect.suspend(() => {
@@ -1569,18 +1566,18 @@ test('a commit given as failed while the step owed to its entity commits is owed
           if (reached === 1 || reached === 3) return Effect.die('the commit was given as failed')
           if (reached !== 2 || handle === undefined) return Effect.void
           const stop = { _tag: 'Stop', key: 'd', nonce: 'stop' } as const
-          return Effect.asVoid(Effect.exit(handle.send('e', stop, { requestId: 'stop', keep })))
+          return Effect.asVoid(Effect.exit(handle.send('e', stop, { requestId: 'stop' })))
         })
       const runner: Runner = (run) =>
         run.key === 'd' ? Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++)) : Effect.never
       const scope = yield* Scope.make()
       const runtime = yield* Effect.provideService(launchProbed({ probe, retry: { millis: 100 } }), Scope.Scope, scope)
-      handle = yield* Effect.provideService(runtime.deploy(toy(first, runner)), Scope.Scope, scope)
+      handle = yield* Effect.provideService(runtime.deploy(toy(first, runner), { keep: 'forever' }), Scope.Scope, scope)
       yield* handle.create('e', { requestId: 'creation' })
-      yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start', keep })
+      yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start' })
       yield* quiet
       armed.now = true
-      yield* Effect.exit(handle.send('e', { _tag: 'Refuse', nonce: 'refuse' }, { requestId: 'refuse', keep }))
+      yield* Effect.exit(handle.send('e', { _tag: 'Refuse', nonce: 'refuse' }, { requestId: 'refuse' }))
       yield* quiet
       // The caller's `Refuse`, the owed step, and the caller's `Stop`, which finds the entity owed a step already.
       expect(reached).toBe(3)
@@ -1602,12 +1599,12 @@ test('a step owed whose own commit is given as failed is taken again at the retr
       const runner: Runner = (run) => Effect.andThen(Effect.sync(() => runs.push(run.key)), Effect.never)
       const scope = yield* Scope.make()
       const runtime = yield* Effect.provideService(launchProbed({ probe, retry: { millis: 100 } }), Scope.Scope, scope)
-      const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner)), Scope.Scope, scope)
+      const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner), { keep: 'forever' }), Scope.Scope, scope)
       yield* handle.create('e', { requestId: 'creation' })
       yield* quiet
       armed.now = true
       const start = { _tag: 'Start', key: 'd', nonce: 'start' } as const
-      yield* Effect.exit(handle.send('e', start, { requestId: 'start', keep: 'forever' }))
+      yield* Effect.exit(handle.send('e', start, { requestId: 'start' }))
       yield* quiet
       expect(runs).not.toContain('d')
       yield* TestClock.adjust('100 millis')
@@ -1638,15 +1635,14 @@ test('a timer due before the retry fires at its time while a step owed fails in 
       const scope = yield* Scope.make()
       const launching = launchProbed({ probe, retry: { millis: 1_000 } })
       const runtime = yield* Effect.provideService(launching, Scope.Scope, scope)
-      const handle = yield* Effect.provideService(runtime.deploy(toy(first, () => Effect.never)), Scope.Scope, scope)
-      const keep = 'forever' as const
+      const handle = yield* Effect.provideService(runtime.deploy(toy(first, () => Effect.never), { keep: 'forever' }), Scope.Scope, scope)
       yield* handle.create('e', { requestId: 'e' })
       yield* handle.create('f', { requestId: 'f' })
       yield* quiet
       armed.now = true
-      yield* Effect.exit(handle.send('e', { _tag: 'Refuse', nonce: 'refuse' }, { requestId: 'refuse', keep }))
+      yield* Effect.exit(handle.send('e', { _tag: 'Refuse', nonce: 'refuse' }, { requestId: 'refuse' }))
       yield* quiet
-      yield* handle.send('f', { _tag: 'Start', key: 't', nonce: 'start' }, { requestId: 'start', keep })
+      yield* handle.send('f', { _tag: 'Start', key: 't', nonce: 'start' }, { requestId: 'start' })
       yield* quiet
       yield* TestClock.adjust('10 millis')
       yield* quiet
@@ -1663,11 +1659,11 @@ test('a step owed after a commit given as failed that dies is passed over, and s
     const runner: Runner = (run) => Effect.succeed({ _tag: 'Done', run, then: 'End' })
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
-    const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner)), Scope.Scope, scope)
+    const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner), { keep: 'forever' }), Scope.Scope, scope)
     yield* handle.create('e', { requestId: 'creation' })
     yield* runtime.settled
     armed.now = true
-    yield* Effect.exit(handle.send('e', { _tag: 'Refuse', nonce: 'refuse' }, { requestId: 'refuse', keep: 'forever' }))
+    yield* Effect.exit(handle.send('e', { _tag: 'Refuse', nonce: 'refuse' }, { requestId: 'refuse' }))
     yield* runtime.settled
     yield* Scope.close(scope, Exit.void)
   })), 5_000)

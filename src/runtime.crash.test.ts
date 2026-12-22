@@ -69,12 +69,12 @@ const restarted = <A>(
         World.of({ act: (what) => Effect.sync(() => appendFileSync(world, `${what}\n`)) }),
       )
       const runtime = yield* launch()
-      const desks = yield* Effect.provide(runtime.deploy(desk), acting)
+      const desks = yield* Effect.provide(runtime.deploy(desk, { keep: 'forever' }), acting)
       return yield* body(desks, runtime)
     })).pipe(Effect.provide(SqliteClient.layer({ filename: database }))),
   )
 
-const retry = { requestId: 'act', keep: 'forever' } as const
+const retry = { requestId: 'act' } as const
 
 /** The desk once the new process has nothing left to do. */
 const settled = (files: Files) =>

@@ -83,9 +83,9 @@ activates the entity.
 
 ```ts
 // A request with a stored reply is answered by it, and a new one has no reply yet.
-expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Accepted' })
+expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann })).toEqual({ _tag: 'Accepted' })
 const cancel = { _tag: 'CancelRequested' } as const
-expect(yield* rides.send(id, cancel, { requestId: 'cancel-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Suspended' })
+expect(yield* rides.send(id, cancel, { requestId: 'cancel-1', sender: ann })).toEqual({ _tag: 'Suspended' })
 ```
 
 **`Suspended` says only that the request has no reply yet.** Every message that arrives while the entity is
@@ -190,8 +190,8 @@ memory goes with its client:
 
 ```ts
 const runtime = yield* launch()
-const bikes = yield* runtime.deploy(bike)
-const rides = yield* Effect.provide(runtime.deploy(ride), services)
+const bikes = yield* runtime.deploy(bike, { keep: 'forever' })
+const rides = yield* Effect.provide(runtime.deploy(ride, { keep: 'forever' }), services)
 expect((yield* rides.suspended).map((suspension) => suspension.id)).toEqual([id])
 expect(yield* rides.resume(id)).toEqual({ _tag: 'Resumed' })
 yield* runtime.settled
@@ -199,7 +199,7 @@ yield* runtime.settled
 expect(yield* rides.inspect(id)).toMatchObject({ state: { _tag: 'Ended', email: 'Sent' }, suspension: null })
 expect((yield* bikes.read('bike-7'))?.projection).toMatchObject({ status: 'Docked', rides: 1 })
 // The customer's retry is answered from the stored reply, and ends nothing twice.
-expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann, keep: 'forever' })).toEqual({ _tag: 'Accepted' })
+expect(yield* rides.send(id, end, { requestId: 'end-1', sender: ann })).toEqual({ _tag: 'Accepted' })
 ```
 
 **`resume(id)` after the deploy of a fix is the one act of an operator.** It activates the entity as after a crash,
@@ -249,7 +249,7 @@ these calls too, each from the handle of one program:
 
 | Call | What it does | Where it is explained |
 | --- | --- | --- |
-| `expire` | Deletes the callers' replies past the `keep` their boundary gave. A reply sent with `keep: 'forever'` is kept for ever. | [The first page](README.md) |
+| `expire` | Deletes the callers' replies past the `keep` of the deploy. Under `keep: 'forever'` it deletes none of them. | [The first page](README.md) |
 | `reindex` | Writes the read model again, after a deploy that added or changed an index. | [Schemas that change](schemas.md#how-a-stored-row-is-read) |
 
 A step that stores a reply deletes its own entity's replies past their time, so `expire` frees the rows of the
@@ -259,7 +259,7 @@ calls `expire` then, which gives how many rows it deleted:
 
 ```ts
 const runtime = yield* launch({ sweep: 'none' })
-const bikes = yield* runtime.deploy(bike)
+const bikes = yield* runtime.deploy(bike, { keep: { millis: 60_000 } })
 // …
 expect(yield* bikes.expire).toBe(1)
 ```

@@ -45,6 +45,8 @@ import {
   type Driver,
   ended,
   type Handle,
+  type Keep,
+  keptFor,
   type Operated,
   Unanswered,
 } from './runtime.ts'
@@ -108,7 +110,7 @@ interface Acts<T extends Types> {
   readonly projection: Effect.Effect<T['projection']>
   /**
    * Delivers an inbound message from a caller, as `Handle.send` does. Given a request id, it is a request the test
-   * names, whose reply is kept for the whole rehearsal, as one sent with `keep: 'forever'`: a second send under the
+   * names, whose reply is kept for the whole rehearsal, as by a deploy with `keep: 'forever'`: a second send under the
    * same request id is given that reply, whatever message it carries. Without a request id, each send is a new
    * request, which stores no reply. A message that is a defect of the program fails the send with that defect: the
    * entity is not suspended, and nothing of the message is stored. A send to the entity while it is suspended fails
@@ -225,14 +227,15 @@ export interface World {
    */
   readonly create: <T extends Types>(program: Program<T>, id: string, ...flags: Flagged<T>) => Effect.Effect<Member<T>>
   /**
-   * The handle of `program`, as the runtime's `deploy` gives it, for a boundary the test runs against the world. It
+   * The handle of `program`, as the runtime's `deploy` gives it, for a boundary the test runs against the world. The
+   * reply to each `send` of the handle is kept for `keep`, on the world's time, as the `keep` of a deploy says. It
    * fails the test when the world runs another program under that name. Each call is an act of the test, at the
    * world's time, answered as the runtime answers it: a send to a suspended entity is answered `Suspended`. A call
    * reaches the version of the program the world runs when it is made, so a handle taken before a deploy reaches the
    * new version. A `readAfter` is no act: a test forks it, and the act that changes the projection answers it.
    * A restart or a deploy interrupts one that still waits, as the death of the process does.
    */
-  readonly handle: <T extends Types>(program: Program<T>) => Effect.Effect<Handle<T>>
+  readonly handle: <T extends Types>(program: Program<T>, options: Readonly<{ keep: Keep }>) => Effect.Effect<Handle<T>>
   /**
    * The process dies after the last commit, and a new one runs every entity from what was stored, as
    * `Rehearsal.restart` says: it activates at once the entities that hold an operation.
@@ -648,8 +651,8 @@ const makeWorld = (sql: SqlClient.SqlClient, scope: Scope.Scope, at: DateTime.Ut
    * The runtime's handle of `program`, each call an act. A call reads the deployment when it runs, since a restart
    * makes a new process. A request id the handle is given is one the test named, which a drawn one never is.
    */
-  const handleOf = <T extends Types>(program: Program<T>): Handle<T> => {
-    const now = () => process.handle(deployments.get(program.name) as Deployment<T>)
+  const handleOf = <T extends Types>(program: Program<T>, keep: number | undefined): Handle<T> => {
+    const now = () => process.handle(deployments.get(program.name) as Deployment<T>, keep)
     const naming = (requestId: string) => Effect.sync(() => void named.add(requestId))
     return {
       create: (id, request) =>
@@ -672,7 +675,9 @@ const makeWorld = (sql: SqlClient.SqlClient, scope: Scope.Scope, at: DateTime.Ut
 
   return {
     memberOf,
-    handle: (program) => act(Effect.as(ownDeployment(program), handleOf(program))),
+    handle: (program, options) =>
+      act(Effect.flatMap(Effect.sync(() => keptFor(options.keep)), (keep) =>
+        Effect.as(ownDeployment(program), handleOf(program, keep)))),
     create: (program, id, ...[flags]) =>
       act(Effect.gen(function*() {
         const d = yield* ownDeployment(program)

@@ -98,14 +98,14 @@ const measure = (rooms: typeof whole | typeof counted, label: string, size: numb
   Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const runtime = yield* launch()
-    const entities = yield* runtime.deploy(rooms as typeof whole, { outbox: true })
+    const entities = yield* runtime.deploy(rooms as typeof whole, { keep: 'forever', outbox: true })
     const sender = { id: 'ada' }
     yield* entities.create('r', { flags: { size }, requestId: 'create', sender })
     yield* runtime.settled
     const before = yield* sql<{ bytes: number }>`SELECT coalesce(sum(length(projection)), 0) AS bytes FROM effecttea_outbox`
     const started = performance.now()
     for (let step = 0; step < steps; step++) {
-      yield* entities.send('r', { _tag: 'Add', label: `added ${step}` }, { requestId: `add-${step}`, sender, keep: 'forever' })
+      yield* entities.send('r', { _tag: 'Add', label: `added ${step}` }, { requestId: `add-${step}`, sender })
     }
     yield* runtime.settled
     const elapsed = performance.now() - started
@@ -181,8 +181,8 @@ test('a step writes the whole state, and the outbox a whole projection per step'
 const alongside = (size: number) =>
   Effect.gen(function*() {
     const runtime = yield* launch()
-    const large = yield* runtime.deploy(whole)
-    const small = yield* runtime.deploy(counted)
+    const large = yield* runtime.deploy(whole, { keep: 'forever' })
+    const small = yield* runtime.deploy(counted, { keep: 'forever' })
     const sender = { id: 'ada' }
     yield* large.create('large', { flags: { size }, requestId: 'create-large', sender })
     yield* small.create('small', { flags: { size: 10 }, requestId: 'create-small', sender })
@@ -198,7 +198,6 @@ const alongside = (size: number) =>
           yield* small.send('small', { _tag: 'Add', label: 'x' }, {
             requestId: `${prefix}-${taken.length}`,
             sender,
-            keep: 'forever',
           })
           taken.push(performance.now() - started)
         }
@@ -212,7 +211,7 @@ const alongside = (size: number) =>
     let done = false
     yield* Effect.forkChild(Effect.forEach(
       Array.from({ length: steps }, (_, step) => step),
-      (step) => large.send('large', { _tag: 'Add', label: 'y' }, { requestId: `large-${step}`, sender, keep: 'forever' }),
+      (step) => large.send('large', { _tag: 'Add', label: 'y' }, { requestId: `large-${step}`, sender }),
       { discard: true },
     ).pipe(Effect.ensuring(Effect.sync(() => {
       done = true

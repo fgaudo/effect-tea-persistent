@@ -38,7 +38,7 @@ import {
   violations,
 } from './machine.test_histories.ts'
 import { InvariantDefect } from './program.ts'
-import { type Handle, launch, launchProbed, type Options, type Point, type Probed } from './runtime.ts'
+import { type Handle, type Keep, launch, launchProbed, type Options, type Point, type Probed } from './runtime.ts'
 import { clientOf, quiet, quietly } from './runtime.test_shared.ts'
 
 /**
@@ -94,12 +94,12 @@ test('a send whose caller gives up anywhere applies its message once, by the end
   run(Effect.scoped(Effect.gen(function*() {
     const runs: Array<Operation> = []
     const runtime = yield* launch()
-    const handle = yield* runtime.deploy(toy(first, recording(runs)))
+    const handle = yield* runtime.deploy(toy(first, recording(runs)), { keep: 'forever' })
     const swept = yield* sweep((at) =>
       Effect.gen(function*() {
         const id = `e${at}`
         const message = { _tag: 'Start', key: 'd', nonce: `n${at}` } as const
-        const request = { requestId: `r${at}`, keep: 'forever' } as const
+        const request = { requestId: `r${at}` } as const
         yield* handle.create(id, { requestId: `c${at}` })
         yield* quiet
         const before = counted(runs, 'd')
@@ -121,7 +121,7 @@ test('a creation whose caller gives up anywhere creates the entity once, by the 
   run(Effect.scoped(Effect.gen(function*() {
     const runs: Array<Operation> = []
     const runtime = yield* launch()
-    const handle = yield* runtime.deploy(toy(first, recording(runs)))
+    const handle = yield* runtime.deploy(toy(first, recording(runs)), { keep: 'forever' })
     const swept = yield* sweep((at) =>
       Effect.gen(function*() {
         const id = `e${at}`
@@ -151,13 +151,13 @@ test('a deploy whose caller gives up anywhere leaves the program deployed whole,
           const sql = yield* SqlClient.SqlClient
           const crashed = yield* Scope.make()
           const deployed = yield* Effect.provideService(
-            Effect.flatMap(launch(), (runtime) => runtime.deploy(toy(first, () => Effect.never))),
+            Effect.flatMap(launch(), (runtime) => runtime.deploy(toy(first, () => Effect.never), { keep: 'forever' })),
             Scope.Scope,
             crashed,
           )
           yield* deployed.create('e', { requestId: 'c' })
-          yield* deployed.send('e', { _tag: 'Start', key: 'd', nonce: 'd' }, { requestId: 'd', keep: 'forever' })
-          yield* deployed.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't', keep: 'forever' })
+          yield* deployed.send('e', { _tag: 'Start', key: 'd', nonce: 'd' }, { requestId: 'd' })
+          yield* deployed.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't' })
           yield* quiet
           yield* Scope.close(crashed, Exit.void)
           const dueOf = Effect.orDie(Effect.map(
@@ -170,12 +170,12 @@ test('a deploy whose caller gives up anywhere leaves the program deployed whole,
           const runs: Array<Operation> = []
           const program = toy(first, recording(runs))
           const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
-          const reached = yield* interrupted(Effect.provideService(runtime.deploy(program), Scope.Scope, scope), at)
+          const reached = yield* interrupted(Effect.provideService(runtime.deploy(program, { keep: 'forever' }), Scope.Scope, scope), at)
           yield* quiet
-          const again = yield* Effect.exit(Effect.provideService(runtime.deploy(program), Scope.Scope, scope))
+          const again = yield* Effect.exit(Effect.provideService(runtime.deploy(program, { keep: 'forever' }), Scope.Scope, scope))
           // A process deploys a name once, so the deploy after a whole one is refused, whichever deploy that was.
           const last = Exit.isSuccess(again)
-            ? yield* Effect.exit(Effect.provideService(runtime.deploy(program), Scope.Scope, scope))
+            ? yield* Effect.exit(Effect.provideService(runtime.deploy(program, { keep: 'forever' }), Scope.Scope, scope))
             : again
           const defect = Exit.isFailure(last) ? Cause.squash(last.cause) : null
           expect(defect instanceof InvariantDefect && defect.reason).toBe(`the program 'Histories' is deployed already`)
@@ -204,21 +204,20 @@ test('a step that drops a droppable run at any yield of the step that starts it 
       ran.key !== 'd' ? Effect.never : Effect.suspend(() => {
         running++
         return Effect.onInterrupt(Effect.never, () => Effect.sync(() => running--))
-      })))
-    const keep = 'forever' as const
+      })), { keep: 'forever' })
     const swept = yield* sweep((at) =>
       Effect.gen(function*() {
         const id = `e${at}`
         yield* handle.create(id, { requestId: 'c' })
         yield* quiet
         const reached = yield* crossed(
-          handle.send(id, { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start', keep }),
-          handle.send(id, { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop', keep }),
+          handle.send(id, { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start' }),
+          handle.send(id, { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop' }),
           at,
         )
         yield* quiet
         // A stop that was stepped before the start left the run under way, and a last stop drops it.
-        yield* handle.send(id, { _tag: 'Stop', key: 'd', nonce: 'last' }, { requestId: 'last', keep })
+        yield* handle.send(id, { _tag: 'Stop', key: 'd', nonce: 'last' }, { requestId: 'last' })
         yield* quiet
         expect(running).toBe(0)
         return reached
@@ -233,7 +232,7 @@ test('two deploys of one name at once deploy the program once, and the other is 
   run(Effect.scoped(Effect.gen(function*() {
     const runtime = yield* launch()
     const program = toy(first, () => Effect.never)
-    const deploying = Effect.exit(Effect.provideService(runtime.deploy(program), Scheduler.MaxOpsBeforeYield, 1))
+    const deploying = Effect.exit(Effect.provideService(runtime.deploy(program, { keep: 'forever' }), Scheduler.MaxOpsBeforeYield, 1))
     const one = yield* Effect.forkChild(deploying)
     const other = yield* Effect.forkChild(deploying)
     const exits = [yield* Fiber.join(one), yield* Fiber.join(other)]
@@ -255,9 +254,10 @@ const id = 'e'
  * A database of its own with the test's clock, where each process launched deploys the toy, and the first one
  * creates the entity `e`. A run of the toy waits for the answer the test gives it, as on a history, and every
  * process starts its runs into one list, so that the promises of a history are read across processes. With
- * `yielding`, the fibers of each runtime yield after each step, as the first call of a crossing does.
+ * `yielding`, the fibers of each runtime yield after each step, as the first call of a crossing does. A reply is kept
+ * for `keep`.
  */
-const world = (options: Probed = {}, yielding = false) =>
+const world = (options: Probed = {}, yielding = false, keep: Keep = 'forever') =>
   Effect.gen(function*() {
     const answers = new Map<string, Deferred.Deferred<Then | 'Die'>>()
     const answerOf = (run: Operation) => {
@@ -294,7 +294,7 @@ const world = (options: Probed = {}, yielding = false) =>
         yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
         const runtime = yield* Effect.provideService(launchProbed(launched), Scope.Scope, scope)
         // A fiber of the runtime is forked with the context of its deploy, which holds the budget.
-        const handle = yield* runtime.deploy(toy(first, runner)).pipe(
+        const handle = yield* runtime.deploy(toy(first, runner), { keep }).pipe(
           Effect.provideService(Scope.Scope, scope),
           yielding ? Effect.provideService(Scheduler.MaxOpsBeforeYield, 1) : (deploy) => deploy,
         )
@@ -310,7 +310,7 @@ const world = (options: Probed = {}, yielding = false) =>
       started,
       /** Sends `message` under its nonce, or under `requestId`, and keeps the answer for the promises. */
       send: (handle: Handle<T>, message: Inbound, requestId: string = message.nonce) =>
-        Effect.map(handle.send(id, message, { requestId, keep: 'forever' }), (answer) => {
+        Effect.map(handle.send(id, message, { requestId }), (answer) => {
           sent.push({ requestId, nonce: message.nonce, answer: answer as Answer })
           return answer
         }),
@@ -334,7 +334,7 @@ const world = (options: Probed = {}, yielding = false) =>
         Effect.gen(function*() {
           yield* idle
           for (const [at, each] of beside ? handles.entries() : []) {
-            yield* each.send(id, { _tag: 'Refuse', nonce: `beside${at}` }, { requestId: `beside${at}`, keep: 'forever' })
+            yield* each.send(id, { _tag: 'Refuse', nonce: `beside${at}` }, { requestId: `beside${at}` })
             yield* idle
           }
           const read = yield* handle.read(id)
@@ -390,10 +390,10 @@ type Crossing = (w: World) => Effect.Effect<
  * of its yields in turn, or wakes a fiber of the runtime that then runs beside the first. With `yielding`, the
  * first call wakes a fiber of the runtime that yields after each step, and waits for its step.
  */
-const crossings = (options: Options, crossing: Crossing, yielding = false) =>
+const crossings = (options: Options, crossing: Crossing, yielding = false, keep: Keep = 'forever') =>
   sweep((at) =>
     Effect.scoped(Effect.gen(function*() {
-      const { one, other, then } = yield* crossing(yield* world(options, yielding))
+      const { one, other, then } = yield* crossing(yield* world(options, yielding, keep))
       const reached = yield* crossed(one, other, at)
       expect({ at, broken: yield* then }).toEqual({ at, broken: [] })
       return reached
@@ -551,11 +551,13 @@ for (const [name, crossing] of Object.entries(looks)) {
 test('the sweep at each yield of a step: a reply past its time is deleted, and the step’s reply is kept', () =>
   swept(crossings({ sweep: { millis: 5 } }, (w) =>
     Effect.gen(function*() {
-      yield* w.handle.send(id, start('d', 'brief'), { requestId: 'brief', keep: { millis: 1 } })
+      yield* w.handle.send(id, start('d', 'brief'), { requestId: 'brief' })
+      // The sweep runs at 5, where the reply of `brief` is past its time and the step's, stored at 4 or 5, is not.
+      yield* TestClock.adjust(4)
       yield* idle
       return {
         one: w.send(w.handle, stop('d', 'one')),
-        other: TestClock.adjust(5),
+        other: TestClock.adjust(1),
         then: Effect.gen(function*() {
           yield* w.send(w.handle, stop('d', 'one'))
           const broken = yield* w.broken(w.handle)
@@ -564,7 +566,7 @@ test('the sweep at each yield of a step: a reply past its time is deleted, and t
           return kept.some(({ request }) => request.includes('brief')) ? [...broken, 'the sweep kept the reply of brief'] : broken
         }),
       }
-    }))), 60_000)
+    }), false, { millis: 5 })), 60_000)
 
 // A process dies with a droppable run under way and a timer armed. The next process deploys, and the timer comes
 // due at each yield of its deploy, so that the waker the deploy started fires beside the deploy's restart of the
@@ -595,7 +597,7 @@ test('a deploy at each yield of a step: a second program is deployed, and both p
   swept(crossings({}, (w) =>
     Effect.gen(function*() {
       const second: Array<Handle<T>> = []
-      const deploy = w.runtime.deploy({ ...toy(first, () => Effect.never), name: 'Second' })
+      const deploy = w.runtime.deploy({ ...toy(first, () => Effect.never), name: 'Second' }, { keep: 'forever' })
       return {
         one: w.send(w.handle, start('d', 'one')),
         other: Effect.map(Effect.provideService(deploy, Scope.Scope, w.scope), (handle) => second.push(handle)),

@@ -94,10 +94,10 @@ test('a step on a full volume dies for its caller, stores none of its rows, and 
     const sql = yield* SqlClient.SqlClient
     yield* createTables([])
     const runtime = yield* launch()
-    const entities = yield* runtime.deploy(notes, { outbox: true })
+    const entities = yield* runtime.deploy(notes, { keep: 'forever', outbox: true })
     const sender = { id: 'ada' }
     yield* entities.create('n', { flags: null, requestId: 'create', sender })
-    yield* entities.send('n', { _tag: 'Add', label: 'first' }, { requestId: 'first', sender, keep: 'forever' })
+    yield* entities.send('n', { _tag: 'Add', label: 'first' }, { requestId: 'first', sender })
     yield* runtime.settled
     const rows = Effect.gen(function*() {
       const [entity] = yield* sql<{ state: string; steps: number }>`SELECT state, steps FROM effecttea_entities`
@@ -110,14 +110,14 @@ test('a step on a full volume dies for its caller, stores none of its rows, and 
     yield* room(2)
     const large = 'x'.repeat(64 * 1024)
     const exit = yield* Effect.exit(
-      entities.send('n', { _tag: 'Add', label: large }, { requestId: 'large', sender, keep: 'forever' }),
+      entities.send('n', { _tag: 'Add', label: large }, { requestId: 'large', sender }),
     )
     expect(Exit.isFailure(exit)).toBe(true)
     const defect = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
     expect(isFull(defect)).toBe(true)
     expect(yield* rows).toEqual(before)
     yield* unbounded
-    const answer = yield* entities.send('n', { _tag: 'Add', label: large }, { requestId: 'large', sender, keep: 'forever' })
+    const answer = yield* entities.send('n', { _tag: 'Add', label: large }, { requestId: 'large', sender })
     expect(answer).toEqual({ _tag: 'Accepted' })
     const after = yield* rows
     expect(after.entity?.steps).toBeGreaterThan(before.entity?.steps ?? 0)

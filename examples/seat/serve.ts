@@ -13,7 +13,7 @@ import { HttpRouter } from 'effect/http'
 import { HttpApiBuilder } from 'effect/http-api'
 import * as Layer from 'effect/Layer'
 import { launch } from '@fgaudo/effect-tea-persistent'
-import { api } from './api.ts'
+import { api, keep } from './api.ts'
 import { boundary, Holds } from './boundary.ts'
 import { hold } from './hold.ts'
 import page from './index.html'
@@ -23,7 +23,7 @@ const holds = Layer.effect(
   Holds,
   Effect.gen(function*() {
     const runtime = yield* launch()
-    const holds = yield* runtime.deploy(hold)
+    const holds = yield* runtime.deploy(hold, { keep })
     yield* holds.create('seat-12', { requestId: 'the-first-hold' })
     return holds
   }),

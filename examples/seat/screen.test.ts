@@ -17,7 +17,7 @@ import * as Opt from 'effect/Option'
 import { TestClock } from 'effect/testing'
 import type { TypesOf } from '@fgaudo/effect-tea-persistent'
 import { type Member, rehearse } from '@fgaudo/effect-tea-persistent/testing'
-import { api } from './api.ts'
+import { api, keep } from './api.ts'
 import { boundary, Holds } from './boundary.ts'
 import { hold } from './hold.ts'
 import { Client, type Command, type Message, type Model, screen, type State, update } from './screen.ts'
@@ -97,7 +97,7 @@ const together = (scenario: (entity: Member<TypesOf<typeof hold>>, shown: Shown)
     at,
     Effect.fnUntraced(function*(world) {
       const entity = yield* world.create(hold, 'seat-12')
-      yield* shownOver(yield* world.handle(hold), (shown) => scenario(entity, shown))
+      yield* shownOver(yield* world.handle(hold, { keep }), (shown) => scenario(entity, shown))
     }),
   ))
 
@@ -131,7 +131,7 @@ test('a screen opened on no hold shows that it is missing', () =>
     at,
     Effect.fnUntraced(function*(world) {
       yield* shownOver(
-        yield* world.handle(hold),
+        yield* world.handle(hold, { keep }),
         Effect.fnUntraced(function*(shown) {
           yield* reads(shown)
           expect((yield* shown.model)._tag).toBe('Missing')

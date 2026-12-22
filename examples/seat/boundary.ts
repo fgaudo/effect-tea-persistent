@@ -6,7 +6,7 @@ import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import { HttpApiBuilder } from 'effect/http-api'
 import type { Handle, TypesOf } from '@fgaudo/effect-tea-persistent'
-import { api, keep } from './api.ts'
+import { api } from './api.ts'
 import type { hold } from './hold.ts'
 
 /** The three calls of the holds' handle that the boundary makes. */
@@ -26,7 +26,7 @@ export const boundary = HttpApiBuilder.group(
       readAfter: ({ params }) => holds.readAfter(params.id, params.step),
       // The runtime's answer is the contract's, tag for tag, so the boundary maps nothing.
       send: ({ params, payload }) =>
-        holds.send(params.id, payload.message, { requestId: payload.requestId, keep }),
+        holds.send(params.id, payload.message, { requestId: payload.requestId }),
     })
   }),
 )

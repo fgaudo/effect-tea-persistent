@@ -25,7 +25,7 @@ nothing it was told.
 The order declares nothing to send. Its deploy asks for the **outbox**:
 
 ```ts
-const orders = yield* Effect.provide(runtime.deploy(order, { outbox: true }), world)
+const orders = yield* Effect.provide(runtime.deploy(order, { keep: 'forever', outbox: true }), world)
 ```
 
 From then on the creation of an order, and each step that changes its projection, writes a row of the table
