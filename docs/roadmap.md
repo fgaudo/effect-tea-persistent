@@ -24,13 +24,14 @@ come first, since no feature is built while more than ten bugs are open.
     give `'forever'`. The step moves `keep` to the options of `deploy`, and decides whether it is required there. It
     reads each example for a handle that sends under two times: where one does, `send` takes a `keep` that overrides.
     It changes Messages of `design.md`, the guide and the examples. It is done when a boundary names its `keep` once.
-43. **A failure of the storage that passes is typed.** (Opus 5.5 · high) It waits for the owner's answer to Whether
-    the library keeps SQLite, in `open-questions.md`, since the failures differ by dialect. A call of a handle turns
-    every `SqlError` into a defect. So a boundary cannot tell a connection that dropped from a bug, and cannot answer
-    that its caller may retry. The step decides which failures pass on each dialect that stays, and gives the calls of
-    a handle an error for them, in their types. It keeps the rule that a step is one transaction, applied once, where
-    a commit's answer is lost. It is done when a test drops a connection during a `send`, the caller is given the
-    error, and a retry under the same request id is applied once.
+43. **A failure of the storage that passes is typed.** (Opus 5.5 · high) It depends on nothing. The drivers of both
+    dialects give a failure one of the reasons of Effect's `SqlError`, each with `isRetryable`, so the step begins
+    there and does not wait for the choice of the dialects. A call of a handle turns every `SqlError` into a defect.
+    So a boundary cannot tell a connection that dropped from a bug, and cannot answer that its caller may retry. The
+    step decides which failures pass on each dialect that stays, and gives the calls of a handle an error for them, in
+    their types. It keeps the rule that a step is one transaction, applied once, where a commit's answer is lost. It
+    is done when a test drops a connection during a `send`, the caller is given the error, and a retry under the same
+    request id is applied once.
 44. **An application is written as an example, from the documentation alone.** (Opus 5.5 · high) It depends on steps
     41 and 42. The owner has no application to give, and chose on 2026-12-22 an example done well. The review of
     2026-11 says the library's measure is an application that runs on it, and agents wrote every page that names a
