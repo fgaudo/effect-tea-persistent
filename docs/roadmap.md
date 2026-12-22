@@ -13,8 +13,8 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-No step is open. The next one comes from the owner's answer to a question under For the owner of
-[`open-questions.md`](open-questions.md), from a bug, or from a user's need. The next number is 48.
+No step is open. The next one comes from a bug, from a user's need, or from a question of
+[`open-questions.md`](open-questions.md) once what would decide it is there. The next number is 48.
 
 ## Later
 
@@ -37,11 +37,12 @@ No step is open. The next one comes from the owner's answer to a question under 
 Step 4 took each piece out, and git keeps it at `pre-restart`. A piece comes back as a step of this file,
 once what it waits for holds. Several machines is parked too, though it was never built since the restart.
 
-- **Several machines, on Effect Cluster and PostgreSQL**, step 22. (Fable 5.2 · high) The owner parked it on
-  2026-12-20, to choose on it once step 27 was done. Step 27 left this file on 2026-12-22, and the question is under
-  For the owner of [`open-questions.md`](open-questions.md). Nothing is decided. Step 27 built the number of a launch
-  for the whole database, in `effecttea_launch`, which is the fence below with one shard. A step reads it under an
-  advisory lock that every step shares and a launch takes alone. The proposal of 2026-12-20 is below, and
+- **Several machines, on Effect Cluster and PostgreSQL**, step 22. (Fable 5.2 · high) It waits for an
+  application that needs a second machine. The owner parked it on 2026-12-20, and chose on 2026-12-22, once step 27 was
+  done, to leave it parked. The agent had advised so, since the step adds Effect Cluster as a dependency, the largest
+  source of bugs before the restart, and no example needs a second machine. Step 27 built the number of a launch for
+  the whole database, in `effecttea_launch`, which is the fence below with one shard. A step reads it under an advisory
+  lock that every step shares and a launch takes alone. The proposal of 2026-12-20 is below, and
   [`cluster.md`](cluster.md) holds what was read of Cluster 4.2.1 for it. Before it begins, the step reads the first
   run of the job `release-postgres` of `ci.yml`, which only the owner starts. On 2026-12-20 no run is there, since
   the three runs started by hand, in November, are older than the job.

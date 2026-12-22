@@ -11,13 +11,7 @@ What only the owner decides, as [`AGENTS.md`](../AGENTS.md) lists under Deciding
 first, what each answer changes for a user of the library, and whether it can be undone. It names the step of the
 roadmap that waits for it.
 
-- **Several machines: build it now, or leave it parked?** The agent's choice is to leave it parked until an
-  application needs a second machine. The owner parked the step on 2026-12-20, to choose on it once step 27 was done,
-  and step 27 left the roadmap on 2026-12-22. Built, the library would add Effect Cluster as a dependency, a fourth
-  entry `./cluster`, and a shard on each entity's row, and a user could run one program on several machines. Parked,
-  a user runs one process on a database, and a deploy is a planned stop and a launch. The review of 2026-11 found
-  Cluster the largest source of bugs before the restart, and no example needs a second machine. Either answer can be
-  undone: the proposal stays in the [roadmap](roadmap.md) under Parked, and no step of Next waits for it.
+No question waits for the owner.
 
 ## Storage and reading
 
