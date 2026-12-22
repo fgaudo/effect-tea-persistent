@@ -9,7 +9,13 @@ sentence of [`design.md`](design.md) or a step of the roadmap decides it.
 
 What only the owner decides, as [`AGENTS.md`](../AGENTS.md) lists under Deciding. A question gives the agent's choice
 first, what each answer changes for a user of the library, and whether it can be undone. It names the step of the
-roadmap that waits for it. No question waits today.
+roadmap that waits for it.
+
+- **Which application of the owner's runs on the library first.** Step 44 of the [roadmap](roadmap.md) waits for it.
+  The agent's choice is the smallest application the owner already has that holds one entity living in time: a
+  timer, an act on the outside world, and a screen that follows the entity. A larger one finds more, and later. The
+  answer changes nothing for a user of the library by itself, and what the slice meets does. It can be undone, since
+  the slice lives outside this repository.
 
 ## Storage and reading
 
@@ -173,16 +179,6 @@ roadmap that waits for it. No question waits today.
   answer before the first keeps one, and act on another answer. It would be decided by:
   - whether two runs at once may act on different answers, as they may act twice on any answer;
   - or whether the answer is read and kept under the receiver's lock, and a test of two runtimes that holds it.
-- **A failure of the storage that passes.** Every call of a handle turns a `SqlError` into a defect, with
-  `Effect.orDie` in `inEntity` and in the storage, so a connection that drops for a second reaches a caller as a
-  defect, the same as a bug. The runtime retries in the database only the end of an operation, by `persisting`, and an
-  operation's send, by `answered`. A boundary that would retry such a failure must catch every defect to find it, and
-  the type of `send`, `Effect<Answer>`, says nothing of it. It waits for the release, since it changes the signature of
-  each call. It would be decided by:
-  - which failures of `SqlError` are transient on each dialect, a lost connection or a serialization failure, and
-    which are not, a full disk or a missing table;
-  - whether a retry inside the runtime keeps the rule that a step is one transaction, applied once, when the commit's
-    answer is lost and the commit is not.
 - **A statement whose condition PostgreSQL reads from its snapshot.** At `READ COMMITTED`, PostgreSQL reads a row a
   concurrent transaction updated again against the outer `WHERE` of an `UPDATE` or a `DELETE`, and a subquery's rows
   stay those of the statement's snapshot. The storage locks the rows a statement reads its condition from, by
@@ -279,13 +275,6 @@ roadmap that waits for it. No question waits today.
     source, at the cost of a write for each item.
 
 ## The surface
-
-- **`read(id, { after })` is typed `Reading | null`, though it never gives null.** The type of `read` of `Handle`, in
-  `src/runtime.ts`, is one signature for the reading that waits and the one that does not. A caller that follows an
-  entity writes `!` or a check that never holds. An overload that gives `Reading` where `after` is given makes the
-  runtime, a rehearsal's world and every fake `Handle` of a user's test cast their implementation, which a reader of
-  the guide met in `examples/seat/http.test.ts` too. It would be decided by:
-  - a shape of `Handle` that types both readings and that an implementation meets with no cast, as two members.
 
 - **The checks of the guide's code and of the quick start read only the blocks fenced `ts`.** The tests of
   `src/form.test.ts` take the blocks fenced exactly `ts`, by the patterns at lines 432 and 451. A block fenced

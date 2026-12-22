@@ -43,6 +43,39 @@ come first, since no feature is built while more than ten bugs are open.
     guide. A reading within a transaction of the runtime's client runs at the caller's level, which no page uses. The
     step refuses `read`, `query`, `inspect`, `suspended` and `check` there, as `create` and `send`. It is done when
     `Options` holds `drain`, or `sweep` too with its use, and a test holds each refusal.
+40. **A rehearsal on PGlite is measured, for one dialect.** (Opus 5.5 · medium) It depends on nothing. The two
+    dialects multiply each statement, each test and each promise, and several machines are planned on PostgreSQL
+    alone. The library's tests already run PostgreSQL on PGlite, so a rehearsal could run there, and SQLite could go.
+    The time decides, since SQLite in memory starts in milliseconds. The step writes
+    `spikes/rehearsal-on-pglite.test.ts`, which times on each the start of a database, the making of the tables and
+    the steps of one scenario by the runtime, with a PGlite for each test and with one shared by a file. It changes
+    no code of `src/`. It then asks the owner under For the owner of `open-questions.md`, with the measure and the
+    agent's choice first, since a peer leaves either way. It is done when the spike runs and the question is written.
+41. **`read` is two calls.** (Opus 5.5 · medium) It depends on nothing. `read(id, { after })` never gives null and is
+    typed `Reading | null`, so a caller that follows an entity writes a check that never holds, and an overload makes
+    each implementation of `Handle` cast. The step gives the reading that waits a call of its own, named by the
+    glossary, and `read(id)` keeps the null of an entity not stored. The runtime, a rehearsal's world and
+    `examples/seat` change with it. It is done when no implementation of `Handle` casts, and no example checks a null
+    that cannot come.
+42. **`keep` is given at the deploy.** (Opus 5.5 · medium) It depends on nothing. Every `send` takes a `keep`, and the
+    time a protocol retries for is its boundary's, not a message's. Of the 26 calls of the examples and the guide, 19
+    give `'forever'`. The step moves `keep` to the options of `deploy`, and decides whether it is required there. It
+    reads each example for a handle that sends under two times: where one does, `send` takes a `keep` that overrides.
+    It changes Messages of `design.md`, the guide and the examples. It is done when a boundary names its `keep` once.
+43. **A failure of the storage that passes is typed.** (Opus 5.5 · high) It depends on step 40 and on the owner's
+    answer to it, since the failures differ by dialect. A call of a handle turns every `SqlError` into a defect. So a
+    boundary cannot tell a connection that dropped from a bug, and cannot answer that its caller may retry. The step
+    decides which failures pass on each dialect that stays, and gives the calls of a handle an error for them, in
+    their types. It keeps the rule that a step is one transaction, applied once, where a commit's answer is lost. It
+    is done when a test drops a connection during a `send`, the caller is given the error, and a retry under the
+    same request id is applied once.
+44. **An application of the owner's runs on the library.** (Opus 5.5 · high) It waits for the owner's answer under For
+    the owner of `open-questions.md`, which names the application. The review of 2026-11 says the library's measure
+    is such an application, right after the base. Every use that step 32 weighed comes from pages that agents wrote.
+    The step builds one slice of the application from the README and `docs/` alone, as a reader of `guide-reader`
+    does: an entity that lives in time, its boundary and its tests, on this checkout, since nothing is published. It
+    changes no code of the library. What it meets becomes a bug, a question or a step of this file, and a use it
+    finds is named in the guide. It is done when the slice's tests pass, and each thing it met is written.
 34. **A runtime that has stopped steps nothing, and one that closes deploys nothing.** (Opus 5.5 · high) It depends
     on nothing. Step 29 found that a closed runtime still steps a call, and that a deploy is taken during a drain
     and once the scope has closed. It wrote both into `design.md` under Deployments, and so made a promise of what
@@ -93,6 +126,13 @@ come first, since no feature is built while more than ten bugs are open.
     the paragraph of the guide on a look under the test's clock, and the question What a look costs beside the steps. It
     is done when no reading of the database runs at an interval for a reading that waits, and a test holds that a commit
     given as failed ends the wait.
+45. **The query is weighed again once the dialects are decided.** (Fable 5.2 · high) It depends on step 40 and on
+    the owner's answer to it. The read model costs paging by ranges of an index, an index of three expressions on
+    PostgreSQL, and the promise that both dialects find and order the same rows. The examples use `=`, `<>`, `<` and
+    `<=`, an order and pages, so those stay, and `>` and `>=` with them, for symmetry. With one dialect that promise
+    goes, with what held it. The step lists what then serves no example and no rule of `design.md`, and takes it
+    out. It is done when each piece of `src/storage/projections.ts` serves a use that an example shows, or a rule
+    with its reason.
 
 ## Later
 
@@ -109,6 +149,10 @@ come first, since no feature is built while more than ten bugs are open.
 - **Several databases.** It is not planned, and no step builds it until an application needs it. It stays possible
   while a step's transaction writes its own entity's rows alone, the second rule of the review's section Where it
   must be able to go.
+- **Children, weighed again.** `src/composition.test.ts` holds 1,079 lines, and a key with a parameter already gives
+  work to each item of a list. Children stay for the symmetry with effect-tea, and for a part that two programs
+  share. It becomes a step once the application of step 44 uses no part, or once the types of composition hold back
+  a change of the API.
 
 ## Parked
 
