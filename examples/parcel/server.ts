@@ -5,6 +5,7 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schedule from 'effect/Schedule'
 import { HttpRouter } from 'effect/http'
+import { patience } from './api.ts'
 import { recordDeliveries } from './deliveries.ts'
 import { ApiLive, HttpOptions } from './http.ts'
 import { PageLive } from './page.ts'
@@ -19,7 +20,7 @@ const HttpOptionsLive = Layer.effect(
       ['staff', yield* Config.Redacted('STAFF_KEY')],
       ['operator', yield* Config.Redacted('OPERATOR_KEY')],
     ])
-    return { keys, patience: '25 seconds', lateOnAPage: 20 }
+    return { keys, patience, lateOnAPage: 20 }
   }),
 )
 

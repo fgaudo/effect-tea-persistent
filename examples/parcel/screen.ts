@@ -33,7 +33,12 @@ type State = {
   /** Drawn anew by each page, so that no two pages give one request id. */
   readonly visit: string
   readonly requests: number
-  readonly shown: Data.TaggedEnum<{ Loading: {}; Missing: {}; Read: { readonly reading: Reading } }>
+  readonly shown: Data.TaggedEnum<{
+    Loading: {}
+    Missing: {}
+    // Not connected, the reading may be old, and the page says so.
+    Read: { readonly reading: Reading; readonly connected: boolean }
+  }>
   readonly address: string
   readonly token: string
   readonly sending: Sending
@@ -42,6 +47,7 @@ type State = {
 export type Message = Data.TaggedEnum<{
   Read: { readonly reading: Reading }
   NotFound: {}
+  ConnectionLost: {}
   AddressTyped: { readonly value: string }
   TokenTyped: { readonly value: string }
   CorrectClicked: {}
@@ -81,9 +87,13 @@ const ask = (state: State, message: CustomerMessage) => {
 const update: Update<State, Message, Command> = (message) => (state) => {
   switch (message._tag) {
     case 'Read':
-      return { state: { ...state, shown: { _tag: 'Read', reading: message.reading } } }
+      return { state: { ...state, shown: { _tag: 'Read', reading: message.reading, connected: true } } }
     case 'NotFound':
       return { state: { ...state, shown: { _tag: 'Missing' } } }
+    case 'ConnectionLost':
+      return state.shown._tag === 'Read'
+        ? { state: { ...state, shown: { ...state.shown, connected: false } } }
+        : defect('a reading that waits was lost while none was shown')
     case 'AddressTyped':
       return { state: { ...state, address: message.value } }
     case 'TokenTyped':
@@ -165,6 +175,7 @@ const makeModel = (state: State) => {
     status: view.failure === null ? statusText[view.status] : `${statusText[view.status]} ${view.failure}`,
     address: view.address,
     price: view.priceInCents === null ? 'No price yet' : `€ ${(view.priceInCents / 100).toFixed(2)}`,
+    connection: state.shown.connected ? '' : 'No connection. What you see may be old.',
     notice: noticeOf(state),
     sendAgain: state.sending._tag === 'Unanswered' ? { _tag: 'SendAgainClicked' } as const : null,
     correction: view.canCorrectAddress
@@ -201,15 +212,19 @@ const reconnecting = Schedule.min([Schedule.exponential('500 millis'), Schedule.
 
 // Ends with the first reading past the one the page shows, which starts the next subscription. The server holds each
 // request until the parcel changes, or for its patience, and gives then the same step again.
-const next = ({ parcel, after }: Key): Subscription<Message, ParcelClient> =>
-  Channel.fromEffectDone(
-    Effect.flatMap(ParcelClient, (client) => client.follow(parcel, after)).pipe(
-      Effect.retry(reconnecting),
-      Effect.repeat({ while: (reading) => reading !== null && reading.step === after }),
-      Effect.map((reading): Message => reading === null ? { _tag: 'NotFound' } : { _tag: 'Read', reading }),
-      Effect.orDie,
-    ),
+const next = ({ parcel, after }: Key): Subscription<Message, ParcelClient> => {
+  const reading = Effect.flatMap(ParcelClient, (client) => client.follow(parcel, after)).pipe(
+    Effect.repeat({ while: (reading) => reading !== null && reading.step === after }),
+    Effect.map((reading): Message => reading === null ? { _tag: 'NotFound' } : { _tag: 'Read', reading }),
   )
+  // A reading that waited and was lost ends too, so that the page says it. The page then asks for the reading that
+  // stands, and asks until it is answered.
+  return Channel.fromEffectDone(
+    after === null
+      ? Effect.orDie(Effect.retry(reading, reconnecting))
+      : Effect.orElseSucceed(reading, (): Message => ({ _tag: 'ConnectionLost' })),
+  )
+}
 
 /** The customer's page, which follows one parcel, corrects its address and accepts its price. */
 export const screen = program<{
@@ -233,7 +248,9 @@ export const screen = program<{
       case 'Missing':
         return []
       case 'Read':
-        return ended.has(shown.reading.projection.status) ? [] : [{ _tag: 'Follow', parcel, after: shown.reading.step }]
+        return ended.has(shown.reading.projection.status)
+          ? []
+          : [{ _tag: 'Follow', parcel, after: shown.connected ? shown.reading.step : null }]
     }
   },
   listen: next,

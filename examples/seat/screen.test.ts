@@ -9,9 +9,10 @@ import { expect, test } from 'bun:test'
 import * as Channel from 'effect/Channel'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
+import * as Equal from 'effect/Equal'
 import * as Fiber from 'effect/Fiber'
-import { HttpServer } from 'effect/http'
-import { HttpApiTest } from 'effect/http-api'
+import { HttpClient, HttpClientResponse, HttpServer } from 'effect/http'
+import { HttpApiClient, HttpApiTest } from 'effect/http-api'
 import * as Layer from 'effect/Layer'
 import * as Opt from 'effect/Option'
 import { TestClock } from 'effect/testing'
@@ -20,16 +21,21 @@ import { type Member, rehearse } from '@fgaudo/effect-tea-persistent/testing'
 import { api, keep } from './api.ts'
 import { boundary, Holds } from './boundary.ts'
 import { hold } from './hold.ts'
+import type { Reading } from './schemas.ts'
 import { Client, type Command, type Message, type Model, screen, type State, update } from './screen.ts'
 
 const flags = { hold: 'seat-12', session: 'screen-1' }
-const held: State = { ...flags, sent: 0, seat: { _tag: 'Shown', status: 'Held' } }
+const shownAt = (step: number, status: Reading['projection']['status']): State['seat'] => ({
+  _tag: 'Shown',
+  reading: { step, projection: { status } },
+})
+const held: State = { ...flags, sent: 0, seat: shownAt(1, 'Held') }
 const seats: ReadonlyArray<State['seat']> = [
   { _tag: 'Reading' },
   { _tag: 'Missing' },
-  { _tag: 'Shown', status: 'Held' },
-  { _tag: 'Shown', status: 'Confirmed' },
-  { _tag: 'Shown', status: 'Released' },
+  shownAt(1, 'Held'),
+  shownAt(2, 'Confirmed'),
+  shownAt(3, 'Released'),
   { _tag: 'Confirming' },
 ]
 
@@ -47,20 +53,26 @@ test('the model shows Confirm exactly where update accepts it', () => {
   }
 })
 
-test('the screen reads the hold under its id, but while a confirmation is under way', () => {
-  for (const seat of seats) {
-    const reads = screen.subscriptions({ ...held, seat }).includes('seat-12')
-    expect(reads).toBe(seat._tag !== 'Confirming')
-  }
+test('the screen asks for the reading past the one it shows, and for none while a confirmation is under way', () => {
+  expect(seats.map((seat) => screen.subscriptions({ ...held, seat }))).toEqual([
+    [{ hold: 'seat-12', after: null }],
+    [{ hold: 'seat-12', after: 0 }],
+    [{ hold: 'seat-12', after: 1 }],
+    [{ hold: 'seat-12', after: 2 }],
+    [{ hold: 'seat-12', after: 3 }],
+    [],
+  ])
 })
 
-test('the same reading again is the very same state, and a second confirmation bears another request id', () => {
-  expect(update({ _tag: 'SeatRead', seat: { status: 'Held' } })(held)).toEqual({ state: held })
+test('a second confirmation bears another request id', () => {
   const { commands } = applyAll(
     update,
-    [{ _tag: 'ConfirmClicked' }, { _tag: 'ConfirmEnded' }, { _tag: 'SeatRead', seat: { status: 'Held' } }, {
-      _tag: 'ConfirmClicked',
-    }],
+    [
+      { _tag: 'ConfirmClicked' },
+      { _tag: 'ConfirmEnded' },
+      { _tag: 'SeatRead', reading: { step: 1, projection: { status: 'Held' } } },
+      { _tag: 'ConfirmClicked' },
+    ],
     held,
   )
   expect(commands.map((command) => command.requestId)).toEqual(['screen-1/0', 'screen-1/1'])
@@ -79,13 +91,15 @@ const shownOver = <A, E>(holds: Holds['Service'], scenario: (shown: Shown) => Ef
   )
 
 /**
- * The screen reads the hold once. A rehearsal runs no subscription, so the test takes the first message of the
- * subscription itself, over the boundary, and the screen hears it.
+ * The screen hears the end of the subscription its state asks for. A rehearsal runs no subscription, so the test runs
+ * it itself, over the boundary.
  */
-const reads = (shown: Shown) =>
-  Channel.runHead(screen.listen('seat-12')).pipe(
-    Effect.flatMap((message) => shown.hear((key) => key === 'seat-12', Opt.getOrThrow(message))),
-  )
+const reads = Effect.fnUntraced(function*(shown: Shown) {
+  for (const key of screen.subscriptions(yield* shown.state)) {
+    const message = yield* Channel.runDrain(screen.listen(key))
+    yield* shown.hear((asked) => Equal.equals(asked, key), message)
+  }
+})
 
 const confirm = (model: Model) => model._tag === 'Held' ? Opt.some(model.confirm) : Opt.none()
 
@@ -207,9 +221,57 @@ test('a confirmation never answered is given up within the time the boundary kee
         const sending = yield* Effect.forkChild(shown.runAll)
         yield* TestClock.adjust('30 seconds')
         yield* Fiber.join(sending)
-        expect(requests.length).toBe(31)
+        expect(requests.length).toBe(30)
         expect((yield* shown.model)._tag).toBe('Reading')
       }),
     ).pipe(Effect.provide(TestClock.layer())),
   )
+})
+
+test('a confirmation whose connection hangs is given up in the same time', () =>
+  Effect.runPromise(
+    shownOver(
+      Holds.of({ ...suspendedFor(0, []), send: () => Effect.never }),
+      Effect.fnUntraced(function*(shown) {
+        yield* reads(shown)
+        yield* shown.send(confirm)
+        const sending = yield* Effect.forkChild(shown.runAll)
+        yield* TestClock.adjust('30 seconds')
+        yield* Fiber.join(sending)
+        expect((yield* shown.model)._tag).toBe('Reading')
+      }),
+    ).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('a screen whose waiting reading is lost shows no old reading, and reads the hold again', () =>
+  Effect.runPromise(
+    shownOver(
+      Holds.of({ ...suspendedFor(0, []), readAfter: () => Effect.fail(new Unavailable({ cause: null })) }),
+      Effect.fnUntraced(function*(shown) {
+        yield* reads(shown)
+        expect((yield* shown.model)._tag).toBe('Held')
+        yield* reads(shown)
+        expect((yield* shown.model)._tag).toBe('Reading')
+        yield* reads(shown)
+        expect((yield* shown.model)._tag).toBe('Held')
+      }),
+    ),
+  ))
+
+// A newer server may refuse what a page left open sends. Sent again for half a minute, it would be refused each time.
+test('a confirmation the server refuses is sent once, and stops the screen', () => {
+  let sent = 0
+  const refusing = HttpClient.make((request) =>
+    Effect.sync(() => {
+      sent++
+      return HttpClientResponse.fromWeb(request, new Response('', { status: 400 }))
+    })
+  )
+  return Effect.runPromise(Effect.gen(function*() {
+    const client = yield* HttpApiClient.makeWith(api, { httpClient: refusing, baseUrl: 'http://server' })
+    const confirming = screen.runCommand({ _tag: 'Confirm', hold: 'seat-12', requestId: 'screen-1/0' })
+    const exit = yield* Effect.exit(Effect.provideService(confirming, Client, client))
+    expect(exit).toMatchObject({ cause: { reasons: [{ _tag: 'Die', defect: { response: { status: 400 } } }] } })
+    expect(sent).toBe(1)
+  }))
 })

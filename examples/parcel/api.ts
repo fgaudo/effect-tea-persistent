@@ -1,3 +1,4 @@
+import * as Duration from 'effect/Duration'
 import * as Schema from 'effect/Schema'
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSecurity } from 'effect/http-api'
 import { Answer, Id } from '@fgaudo/effect-tea-persistent/program'
@@ -12,6 +13,9 @@ import {
   requestOf,
   StaffMessage,
 } from './schemas.ts'
+
+/** How long the server holds a request that waits for a change, before it answers with the reading that stands. */
+export const patience = Duration.seconds(25)
 
 /** The database cannot answer now, and may have applied the request: the caller sends the same request again. */
 export class TryAgain extends Schema.TaggedError<TryAgain>()('TryAgain', {}, { httpApiStatus: 503 }) {}

@@ -16,6 +16,7 @@ export const drawInto = (page: ParentNode, app: App<Model, Message>): () => void
   const details = element(page, '#details', HTMLElement)
   const address = element(page, '#address', HTMLElement)
   const price = element(page, '#price', HTMLElement)
+  const connection = element(page, '#connection', HTMLElement)
   const notice = element(page, '#notice', HTMLElement)
   const sendAgain = element(page, '#send-again', HTMLButtonElement)
 
@@ -64,6 +65,7 @@ export const drawInto = (page: ParentNode, app: App<Model, Message>): () => void
         status.textContent = model.status
         address.textContent = model.address
         price.textContent = model.price
+        connection.textContent = model.connection
         notice.textContent = model.notice
     }
   }

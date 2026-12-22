@@ -11,4 +11,6 @@ export const Confirm = Schema.TaggedStruct('Confirm', {})
 /** What a caller reads of a hold, which is the hold's projection. */
 export const Seat = Schema.Struct({ status: Schema.Literals(['Held', 'Confirmed', 'Released']) })
 
-export type Seat = typeof Seat.Type
+/** A hold's projection, with the step that left it. A caller asks for the reading after the step it holds. */
+export const Reading = Schema.Struct({ step: Schema.Int, projection: Seat })
+export type Reading = typeof Reading.Type

@@ -2,9 +2,11 @@ import { expect, test } from 'bun:test'
 import * as Channel from 'effect/Channel'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
+import * as Equal from 'effect/Equal'
 import * as Fiber from 'effect/Fiber'
 import * as Option from 'effect/Option'
 import * as TestClock from 'effect/testing/TestClock'
+import type { StateOf } from '@fgaudo/effect-tea'
 import { type Rehearsal, rehearse as rehearseScreen } from '@fgaudo/effect-tea/testing'
 import { rehearse, type World } from '@fgaudo/effect-tea-persistent/testing'
 import * as Boundary from './boundary.ts'
@@ -17,12 +19,14 @@ import { makeWorld } from './services.test_doubles.ts'
 const at = DateTime.makeUnsafe('2026-12-22T10:00:00Z')
 const flags = { id: 'p-1', weightInGrams: 1_000, address: '1 Old Road', depot: 'main' }
 
-type Page = Rehearsal<unknown, Model, Message, unknown, never, ParcelClient>
+type Page = Rehearsal<StateOf<typeof screen>, Model, Message, unknown, never, ParcelClient>
 
-/** The page is given the reading that stands, as its subscription gives it. */
-const refresh = Effect.fnUntraced(function*(page: Page) {
-  const reading = yield* Channel.runDrain(screen.listen({ _tag: 'Follow', parcel: 'p-1', after: null }))
-  yield* page.hear(() => true, reading)
+/** The page hears the end of the subscription its state asks for: the next reading, or that the connection was lost. */
+const follow = Effect.fnUntraced(function*(page: Page) {
+  for (const key of screen.subscriptions(yield* page.state)) {
+    const message = yield* Channel.runDrain(screen.listen(key))
+    yield* page.hear((asked) => Equal.equals(asked, key), message)
+  }
 })
 
 const shown = (page: Page) =>
@@ -38,19 +42,19 @@ const click = (page: Page, field: 'correction' | 'acceptance') =>
 const clickSendAgain = (page: Page) =>
   page.send((model) => model._tag === 'Parcel' ? Option.fromNullishOr(model.sendAgain) : Option.none())
 
+type Connection = { answers: 'Come' | 'AreLost' }
+
 /** The server over the world's parcel. Its answers may be lost after it applied the request. */
-const serverOf = Effect.fnUntraced(function*(world: World, connection: { answers: 'Come' | 'AreLost' }) {
+const serverOf = Effect.fnUntraced(function*(world: World, connection: Connection) {
   const parcels = yield* world.handle(parcel, { keep: 'forever' })
   const read = Boundary.follow(parcels, 0)
   const tell = Boundary.tell(parcels, 'Customer')
+  const overConnection = <A, E>(answering: Effect.Effect<A, E>) =>
+    Effect.flatMap(Effect.orDie(answering), (answer) =>
+      connection.answers === 'Come' ? Effect.succeed(answer) : Effect.fail(new Unreachable()))
   return ParcelClient.of({
-    follow: (id, after) => Effect.orDie(read(id, after ?? undefined)),
-    tell: (id, request) =>
-      Effect.orDie(tell(id, request)).pipe(
-        Effect.flatMap((answer) =>
-          connection.answers === 'Come' ? Effect.succeed(answer) : Effect.fail(new Unreachable())
-        ),
-      ),
+    follow: (id, after) => overConnection(read(id, after ?? undefined)),
+    tell: (id, request) => overConnection(tell(id, request)),
   })
 })
 
@@ -68,11 +72,11 @@ test('a price that changed in another tab is refused, and the page then accepts 
         const server = yield* serverOf(world, { answers: 'Come' })
 
         yield* page('first', Effect.fnUntraced(function*(first) {
-          yield* refresh(first)
+          yield* follow(first)
           expect(yield* shown(first)).toMatchObject({ address: '1 Old Road', price: '€ 10.10' })
 
           yield* page('second', Effect.fnUntraced(function*(second) {
-            yield* refresh(second)
+            yield* follow(second)
             yield* fill(second, 'correction', ' 22 New Road ')
             yield* click(second, 'correction')
             yield* second.runAll
@@ -85,10 +89,10 @@ test('a price that changed in another tab is refused, and the page then accepts 
             notice: 'The price has changed since you saw it. Look at the new one.',
           })
 
-          yield* refresh(first)
+          yield* follow(first)
           expect(yield* shown(first)).toMatchObject({ address: '22 New Road', price: 'No price yet', acceptance: null })
           yield* p1.run('price')
-          yield* refresh(first)
+          yield* follow(first)
           yield* click(first, 'acceptance')
           yield* first.runAll
           expect(yield* shown(first)).toMatchObject({ notice: '' })
@@ -102,7 +106,7 @@ test('a price that changed in another tab is refused, and the page then accepts 
 
 test('a click whose answer was lost is sent again, and applied once', () => {
   const { services } = makeWorld()
-  const connection: { answers: 'Come' | 'AreLost' } = { answers: 'AreLost' }
+  const connection: Connection = { answers: 'Come' }
   return Effect.runPromise(
     rehearse.together(
       at,
@@ -112,8 +116,9 @@ test('a click whose answer was lost is sent again, and applied once', () => {
         const server = yield* serverOf(world, connection)
 
         yield* page('first', Effect.fnUntraced(function*(first) {
-          yield* refresh(first)
+          yield* follow(first)
           yield* fill(first, 'acceptance', 'tok')
+          connection.answers = 'AreLost'
           yield* click(first, 'acceptance')
           const sending = yield* Effect.forkChild(first.runAll)
           yield* TestClock.adjust({ seconds: 10 })
@@ -128,6 +133,40 @@ test('a click whose answer was lost is sent again, and applied once', () => {
         })).pipe(Effect.provideService(ParcelClient, server))
 
         expect((yield* p1.state)._tag).toBe('BuyingLabel')
+      }),
+    ).pipe(Effect.provide([services, TestClock.layer()])),
+  )
+})
+
+test('a page that lost its connection says so, and shows the reading that stands once it is back', () => {
+  const { services } = makeWorld()
+  const connection: Connection = { answers: 'Come' }
+  return Effect.runPromise(
+    rehearse.together(
+      at,
+      Effect.fnUntraced(function*(world) {
+        const p1 = yield* world.create(parcel, 'p-1', flags)
+        const server = yield* serverOf(world, connection)
+        yield* page('first', Effect.fnUntraced(function*(first) {
+          yield* follow(first)
+          expect(yield* shown(first)).toMatchObject({ connection: '', price: 'No price yet' })
+
+          connection.answers = 'AreLost'
+          yield* p1.run('price')
+          yield* follow(first)
+          expect(yield* shown(first)).toMatchObject({
+            connection: 'No connection. What you see may be old.',
+            price: 'No price yet',
+          })
+
+          // The page asks again until it is answered, and hears nothing meanwhile.
+          const asking = yield* Effect.forkChild(follow(first))
+          yield* TestClock.adjust({ minutes: 1 })
+          connection.answers = 'Come'
+          yield* TestClock.adjust({ seconds: 30 })
+          yield* Fiber.join(asking)
+          expect(yield* shown(first)).toMatchObject({ connection: '', price: '€ 10.10' })
+        })).pipe(Effect.provideService(ParcelClient, server))
       }),
     ).pipe(Effect.provide([services, TestClock.layer()])),
   )

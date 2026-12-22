@@ -13,7 +13,8 @@ what the documents lack. The reader is a subagent of the session, as [`AGENTS.md
 1. Choose a requirement that no example of `examples/` holds, and that needs every page the check is for. A
    requirement used by an earlier check is not used again: the rental of bikes, the gym membership, the loan of
    books, the bank of parcel lockers, the appointments of a clinic, the print shop,
-   the parcel from its quote to its delivery and the tab of a restaurant's table are taken.
+   the parcel from its quote to its delivery, the tab of a restaurant's table and the waiting list of a restaurant are
+   taken.
 2. Make sure `scratch/` does not exist, since the reader writes there.
 
 ## The reader's brief
@@ -28,7 +29,8 @@ RULES, strict:
 - You may read README.md, CONTRIBUTING.md and anything under docs/. Start with docs/guide/README.md, then
   <the pages checked>. docs/design.md and docs/glossary.md are allowed as reference.
 - You may not open, grep or list anything under src/ or examples/, nor any file of this library's code. You may
-  read node_modules/effect, Effect's own sources and JSDoc, and the compiler's messages, as a user would.
+  read node_modules/effect, Effect's own sources and JSDoc, node_modules/@fgaudo/effect-tea for a page on the screen,
+  and the compiler's messages, as a user would.
 - Write only inside a new directory scratch/<name>/. Modify no other file, commit nothing, and run no git command
   that changes anything.
 - Import the library only as a user does: @fgaudo/effect-tea-persistent, its /program and its /testing.

@@ -30,7 +30,8 @@ const holds = Layer.effect(
 ).pipe(Layer.provide(SqliteClient.layer({ filename: ':memory:' })), Layer.orDie)
 
 HttpRouter.serve(HttpApiBuilder.layer(api).pipe(Layer.provide(boundary), Layer.provide(holds))).pipe(
-  Layer.provide(BunHttpServer.layer({ port: 3000, routes: { '/': page } })),
+  // A screen that waits for a change is cut off after a second, and asks the next process again.
+  Layer.provide(BunHttpServer.layer({ port: 3000, routes: { '/': page }, gracefulShutdownTimeout: '1 second' })),
   Layer.launch,
   BunRuntime.runMain,
 )

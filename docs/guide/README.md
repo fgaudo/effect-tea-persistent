@@ -665,7 +665,7 @@ creates an entity follows the same rule: the id comes from the operation's own d
 The answer of `create` says only that the ride exists. The customer's app then reads the ride's projection with
 `read`, to learn whether the bike unlocked, or why it refused. A reading gives the projection with its `step`. An
 app that follows the ride passes that step to `readAfter(id, step)`, and is answered once a step has changed the
-projection, with no request in between. [`examples/seat`](../../examples/seat) follows a hold so, from a browser.
+projection, with no request in between. The guide's page on [a screen](screen.md) follows an entity so, from a browser.
 
 ## A list across entities
 
@@ -781,6 +781,9 @@ yield* TestClock.adjust({ seconds: 10 })
 yield* Fiber.join(run)
 ```
 
+A function of the boundary called over a world's handle reads that clock too, and not the world's time. A test of one
+that reads the time sets both.
+
 A helper that several scenarios share names its types from `./testing`. `Rehearsal<TypesOf<typeof ride>>` is the
 rehearsal of one entity, `World` is a world, and `Member<TypesOf<typeof ride>>` is an entity of a world.
 
@@ -841,7 +844,8 @@ expect(first._tag === 'Rented' ? (yield* rides.read(first.ride))?.projection : n
     the entity's own data.
 11. **A list is a query by an index of the projection**, and a page starts after the last row of the page before.
 
-The pages of this guide by topic are read when a program needs them. [Items](items.md) holds a list of items
+The pages of this guide by topic are read when a program needs them. [A screen](screen.md) shows an entity in the
+browser, follows it, and sends it messages. [Items](items.md) holds a list of items
 inside an entity, each with work of its own. [The outbox](outbox.md) tells other systems what an entity did.
 [Schemas that change](schemas.md) changes a program whose entities are stored. [The operator's calls](operator.md)
 handle an entity suspended on its own work, and keep the database small.

@@ -7,7 +7,8 @@ droppable operation. A label is bought once, under an idempotency key of the par
 long outage carries too. A courier is booked at most once, and a person checks the booking when nobody can tell. It
 also shows a deadline, finance's table filled from the outbox, a list read a page at a time, a second version that
 reads what the first one stored, and an operator who resumes a parcel after a fix. It was written from the README and
-`docs/` alone, by a writer who had not seen the library's code.
+`docs/` alone, by a writer who had not seen the library's code. The guide's page on
+[a screen](../../docs/guide/screen.md) is written on the customer's page of this example.
 
 Run it from the root of the repository, with a key for each group of callers:
 

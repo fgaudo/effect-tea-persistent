@@ -90,8 +90,8 @@ expect(yield* rides.send(id, cancel, { requestId: 'cancel-1', sender: ann })).to
 **`Suspended` says only that the request has no reply yet.** Every message that arrives while the entity is
 suspended is answered `Suspended`, and is not queued. Nothing of it is stored. A request that has a stored reply is
 still answered by that reply, as the customer's end is here. The caller retries later under the same request id, and
-once the entity is resumed the message is applied once, whichever retry finds it. A boundary answers `Suspended` with
-a status its clients do not retry at once, since the entity waits for a person.
+once the entity is resumed the message is applied once, whichever retry finds it. A boundary gives `Suspended` as an
+answer, and not as a failure its clients retry at once, since the entity waits for a person.
 
 ## How a script reaches the entities
 

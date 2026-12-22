@@ -13,14 +13,8 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-47. **The guide has a page on the screen.** (Opus 5.5 · high) It depends on nothing. The guide teaches the server alone,
-    and sends its reader to `examples/seat` for the browser. The writer of `examples/parcel` could not open it, and
-    guessed what a page would say. The page writes a screen of effect-tea that follows an entity. It says who draws a
-    request id while `update` is pure, how `readAfter` becomes a subscription, and who bounds its wait. It says what a
-    screen does with an answer that was lost or is `Suspended`, how it draws with no bridge, and what a deploy means to a
-    page left open. Its code is cut from `examples/seat` and `examples/parcel`, and the page says where the two differ and
-    why. It is done when a reader of the skill `guide-reader` writes a screen from the pages alone, and when the
-    question A caller that follows a projection, of `open-questions.md`, is decided or names what is left.
+No step is open. The next one comes from the owner's answer to a question under For the owner of
+[`open-questions.md`](open-questions.md), from a bug, or from a user's need. The next number is 48.
 
 ## Later
 

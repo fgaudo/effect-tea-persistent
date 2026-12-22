@@ -24,8 +24,8 @@ const client = Layer.effect(Client, HttpApiClient.make(api, { baseUrl: location.
 
 const { app, run } = start(screen, { flags })
 
-// The screen draws one line, so each new state replaces it. A reading that changes nothing makes no new state, and
-// draws nothing. The screen has no field to type into, so it draws in the call that made the state, with no bridge.
+// The screen draws one line, so each new state replaces it. The screen has no field to type into, so it draws in the
+// call that made the state, with no bridge.
 const draw = () => document.body.replaceChildren(view(app.model(), app.dispatch))
 app.subscribe(draw)
 // The first draw is called by nothing of the run, so what it throws is given to the run to die of.

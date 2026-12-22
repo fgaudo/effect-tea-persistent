@@ -263,8 +263,8 @@ The [site](https://fgaudo.github.io/effect-tea-persistent/) holds the guide, the
 the examples and the API's reference.
 
 - [`docs/guide/README.md`](docs/guide/README.md): the guide, from a requirement to a program, on the rental of
-  bikes. Read it first. Its pages by topic, on items inside an entity, the outbox, schemas that change and the
-  operator's calls, are read when a program needs them.
+  bikes. Read it first. Its pages by topic, on a screen in the browser, items inside an entity, the outbox, schemas
+  that change and the operator's calls, are read when a program needs them.
 - [`docs/concepts.md`](docs/concepts.md): the pieces of a program, what each call answers, and the life of an
   entity, on one page.
 - [`docs/design.md`](docs/design.md): the specification. It says what each piece of a program does, how the runtime

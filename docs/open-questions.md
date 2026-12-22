@@ -69,24 +69,21 @@ roadmap that waits for it.
   - a program with a migration of many branches, whose recorded cases a change could keep while it reads other rows
     otherwise;
   - what an arbitrary of an older version costs to keep, next to the cases recorded of it.
-- **A caller that follows a projection.** `readAfter(id, step)` waits for a projection past the step a caller last
-  read, and the screen of `examples/seat` follows a hold with it, and sends with a command that retries under the
-  same request id while the entity answers `Suspended`. What is left is whether the library ships the client of such
-  a browser, a module that depends on both libraries, and whether a handle gives the readings of an entity as a
-  stream, which a boundary over a socket would take. The screen of `examples/parcel` is the second program that
-  follows one. Its writer had not seen the first, and wrote again some forty lines: a subscription that asks for the
-  reading past the last step, a request id made of the page's name and a count, a request that is sent again or kept
-  for the customer to send, and the client's errors mapped to the few the screen knows. The two differ in what a lost
-  answer shows, and in whether the boundary bounds the wait. It would be decided by:
-  - step 47 of the [roadmap](roadmap.md), whose page says what of the two screens is the same;
-  - a boundary that pushes over a socket or server-sent events, and what it writes around `readAfter` to do so.
+- **The readings of an entity as a stream.** A handle gives one reading at a time, by `readAfter(id, step)`, and a
+  screen that asks over HTTP takes one at a time. A boundary that pushes, over a socket or by server-sent events, would
+  loop over `readAfter` for as long as its connection stands. No example has such a boundary. It would be decided by:
+  - a boundary that pushes, and what it writes around `readAfter` to do so.
+- **A screen that creates its entity, or counts down to a deadline.** The guide's page on [a screen](guide/screen.md)
+  says in prose what each does, since no screen of the examples does either. A reader of the page built both on
+  2026-12-22, for the waiting list of a restaurant, and guessed what the prose now says. It would be decided by:
+  - an example whose page does both, from which the guide would cut its code.
 - **A reading that waits across a deploy that changes `project`.** `reindex` writes a row again and leaves its
   step, so a reading that waits is not answered, and its caller holds the projection of the version before until a
   step changes the projection. The closing of the old process interrupts its readings, and a caller that asks
-  `readAfter` again with the same step waits again. A caller that asks `read` is given the new row. It would be
-  decided by:
-  - whether the guide tells a caller cut off to call `read` once, or `reindex` ends the waits of the rows
-    it changes, by a count of its own on the row.
+  `readAfter` again with the same step waits again. A caller that asks `read` is given the new row. The guide's page on
+  [a screen](guide/screen.md#a-page-left-open-through-a-deploy) says so. It would be decided by:
+  - a program whose open pages must show a new `project` with no step and no reload, and whether `reindex` then ends
+    the waits of the rows it changes, by a count of its own on the row.
 - **A record of every step.** The outbox writes a row only for a creation and a step that changes the projection, as
   `src/runtime.outbox.test.ts` checks. A message that is rejected writes no row, and neither does a message that
   changes the state and leaves the projection as it was. A rejection is not lost to the application, since its sender

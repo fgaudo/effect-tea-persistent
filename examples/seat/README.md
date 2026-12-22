@@ -8,12 +8,11 @@ open `http://localhost:3000`.
 
 The example makes three choices, each the smallest that works:
 
-- **The screen follows the projection by a reading that waits.** The hold's projection is a subscription of the
-  screen under the hold's id. It reads at once, and then asks each time for the reading past the step it last read,
-  which the boundary answers once a step changes the projection. So the screen makes no request while the hold
-  stands, and shows the seat released as the timer's step commits. The subscription stops while a message is under
-  way, and starts anew at its reply with a reading at once. So a reading begun before the reply is never shown
-  after it.
+- **The screen follows the projection by a reading that waits.** The reading past the one shown is a subscription of
+  the screen, under the hold's id and the step shown. The boundary answers it once a step changes the projection. So
+  the screen makes no request while the hold stands, and shows the seat released as the timer's step commits. No
+  reading is asked for while a message is under way, and the first one after its reply waits for nothing. So a
+  reading begun before the reply is never shown after it.
 - **The boundary is one contract, made from the program's schemas.** [`api.ts`](api.ts) declares an `HttpApi` of
   Effect with the hold's inbound message and its projection, and with the library's schemas of an id, a request id
   and an answer. The server implements the contract on the holds'
@@ -24,11 +23,14 @@ The example makes three choices, each the smallest that works:
 A reply never says what the hold became. So after each reply the screen reads the projection again, and works out
 nothing by itself. A confirmation with no reply yet is sent again under the same request id, for half a minute, and
 the boundary keeps each reply for a minute. A request the boundary's database failed for now is answered `503`, and is
-sent again alike.
+sent again alike. A request the server refuses stops the screen, which asks to be loaded again.
+
+The guide's page on [a screen](../../docs/guide/screen.md) is written on this example and on the parcel's.
 
 A reading that waits is a request the server holds open, with no time limit. The server interrupts the request of a
-connection that closed, which ends the wait of a page that was left. A request cut on its way, as by a proxy that
-closes an idle connection, is sent again after a second under the same step, and misses no change.
+connection that closed, which ends the wait of a page that was left. Once a waiting request is cut, as by a proxy that
+closes an idle connection, the screen shows that it is reading, and asks for the reading that stands until it is
+answered.
 
 - [`schemas.ts`](schemas.ts): the message and the projection, which both programs import.
 - [`hold.ts`](hold.ts): the entity.

@@ -6,7 +6,7 @@
 import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup } from 'effect/http-api'
 import * as Schema from 'effect/Schema'
 import { Answer, Id, RequestId } from '@fgaudo/effect-tea-persistent/program'
-import { Confirm, Seat } from './schemas.ts'
+import { Confirm, Reading } from './schemas.ts'
 
 /**
  * How long a caller may send a request again and be answered as the first time. The boundary keeps each reply that
@@ -19,9 +19,6 @@ export const keep = { millis: 60_000 } as const
  * takes.
  */
 const Step = Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))
-
-/** What a caller is given of a hold: its projection, with the step that left it. */
-const Reading = Schema.Struct({ step: Schema.Number, projection: Seat })
 
 /** The boundary's `503`: its database failed the request for now, and the same request may be answered later. */
 const error = HttpApiError.ServiceUnavailable

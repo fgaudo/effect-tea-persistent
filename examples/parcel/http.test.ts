@@ -1,13 +1,17 @@
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { expect, test } from 'bun:test'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
-import { HttpBody, HttpClient, type HttpClientResponse, HttpClientRequest } from 'effect/http'
+import * as TestClock from 'effect/testing/TestClock'
+import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
 import { drive } from '@fgaudo/effect-tea/testing'
+import { patience } from './api.ts'
 import { ParcelClientLive } from './client.ts'
 import { DeployedLive } from './runtime.ts'
-import { type Model, screen } from './screen.ts'
+import { type Model, ParcelClient, screen, Unreachable } from './screen.ts'
 import { makeWorld } from './services.test_doubles.ts'
 import { keys, ServerTest } from './http.test_server.ts'
 
@@ -77,6 +81,48 @@ test('the page of no parcel says so', () =>
       (page) => page.waitFor((model) => model._tag === 'Missing' ? Option.some(model) : Option.none()),
       { flags: { parcel: 'nothing', visit: 'visit' } },
     ).pipe(Effect.provide(ParcelClientLive))
+  ))
+
+/** A client whose requests reach no server: `answer` stands for it. */
+const standIn = (answer: Parameters<typeof HttpClient.make>[0]) =>
+  HttpClient.mapRequest(HttpClient.make(answer), HttpClientRequest.prependUrl('http://server'))
+
+// A newer server may refuse what a page left open sends. Sent again, the request would be refused again.
+test('the page takes a request the server refuses as a defect, and one it fails for now as unanswered', async () => {
+  const answeredWith = (status: number) => {
+    const server = standIn((request) =>
+      Effect.succeed(HttpClientResponse.fromWeb(request, new Response('', { status })))
+    )
+    return Effect.runPromiseExit(
+      Effect.flatMap(ParcelClient, (client) =>
+        client.tell(id, { requestId: 'visit/0', message: { _tag: 'AddressCorrected', address: '22 New Road' } })).pipe(
+          Effect.provide(ParcelClientLive),
+          Effect.provideService(HttpClient.HttpClient, server),
+        ),
+    )
+  }
+  expect(await answeredWith(400)).toMatchObject({ cause: { reasons: [{ _tag: 'Die', defect: { response: { status: 400 } } }] } })
+  expect(await answeredWith(502)).toEqual(Exit.fail(new Unreachable()))
+  expect(await answeredWith(503)).toEqual(Exit.fail(new Unreachable()))
+})
+
+test('a request whose connection hangs is given up, and a reading later than the server would answer it', () =>
+  Effect.runPromise(
+    Effect.gen(function*() {
+      const client = yield* ParcelClient
+      const telling = yield* Effect.forkChild(Effect.exit(
+        client.tell(id, { requestId: 'visit/0', message: { _tag: 'AddressCorrected', address: '22 New Road' } }),
+      ))
+      const following = yield* Effect.forkChild(Effect.exit(client.follow(id, 1)))
+      yield* TestClock.adjust({ seconds: 10 })
+      expect(yield* Fiber.join(telling)).toEqual(Exit.fail(new Unreachable()))
+      yield* TestClock.adjust(patience)
+      expect(yield* Fiber.join(following)).toEqual(Exit.fail(new Unreachable()))
+    }).pipe(
+      Effect.provide(ParcelClientLive),
+      Effect.provideService(HttpClient.HttpClient, standIn(() => Effect.never)),
+      Effect.provide(TestClock.layer()),
+    ),
   ))
 
 test('the boundary refuses what no parcel should be told', () =>
