@@ -3,10 +3,7 @@ import * as Context from 'effect/Context'
 import * as Data from 'effect/Data'
 import type * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
-import { dual, identity } from 'effect/Function'
-import type * as Optic from 'effect/Optic'
-import * as Opt from 'effect/Option'
-import * as Result from 'effect/Result'
+import { identity } from 'effect/Function'
 import * as Schema from 'effect/Schema'
 import * as Str from 'effect/String'
 import type * as EffectTypes from 'effect/Types'
@@ -457,7 +454,7 @@ export type Returned<Operation, Message> =
 
 /**
  * How a program holds its keys: for each name, the schema of its parameter, or null for a key without one. A
- * declaration lists them, and `program` and `part` make this record of the list.
+ * declaration lists them, and `program` makes this record of the list.
  */
 export type Keys<Key extends string, Parameter> = {
   readonly [K in Key]: K extends keyof Parameter ? Schema.Codec<Parameter[K], Json> : null
@@ -857,413 +854,28 @@ type ParametersOf<Keys> = {
     : never
 }
 
-const RaisedTypeId: unique symbol = Symbol.for('@fgaudo/effect-tea-persistent/Raised')
-
-/**
- * A state with the events a child raised for its parent in the same step. An event is handled by the parent's
- * `onEvent` in the step that raised it, and nothing stores it.
- */
-export interface Raised<State, Event> {
-  readonly [RaisedTypeId]: typeof RaisedTypeId
-  /** The child's next state. */
-  readonly state: State
-  /** The events for the parent, in the order they were raised. */
-  readonly events: ReadonlyArray<Event>
-}
-
-/**
- * What a step of a part gives: its next state, or that state with the events it raised for its parent. A part
- * that raises no event steps to a state alone, as a program does.
- */
-export type Step<State, Event = never> = [Event] extends [never] ? State : State | Raised<State, Event>
-
-const isRaised = (step: unknown): step is Raised<unknown, unknown> =>
-  typeof step === 'object' && step !== null && RaisedTypeId in step
-
-/** A step as its state and its events: no event for a state alone. */
-const unfold = (step: unknown): Readonly<{ state: unknown; events: ReadonlyArray<unknown> }> =>
-  isRaised(step) ? { state: step.state, events: step.events } : { state: step, events: [] }
-
-/** The step to `state` with `events`: the state alone when there is none, so that a state stays a state. */
-const stepOf = (state: unknown, events: ReadonlyArray<unknown>): unknown =>
-  events.length === 0 ? state : { [RaisedTypeId]: RaisedTypeId, state, events }
-
-/**
- * An event raised for the parent, the state unchanged: `raise(event)(state)` in a child's `update`, or
- * `onEvent: { Line: (id, event) => raise(event) }` in a parent that passes a child's event on as its own.
- */
-export const raise = <Event>(event: Event) => <State>(state: State): Raised<State, Event> => ({
-  [RaisedTypeId]: RaisedTypeId,
-  state,
-  events: [event],
-})
-
-/**
- * A step followed by another, made from its state: the state is the second's, and the events are both steps', in
- * order. Taking a step's state by hand to make the next one would drop its events. It is dual, for `pipe`. It takes
- * the second step at once, so a chain of messages to children by id puts the children back once per message, a copy
- * of the record of children each time. A step that tells many children is written with `forEach`, over the ids or
- * over the steps already made, which puts them back once.
- */
-export const andThen: {
-  <State, Event2 = never>(
-    next: (state: State) => State | Raised<State, Event2>,
-  ): <Event1 = never>(step: State | Raised<State, Event1>) => Step<State, Event1 | Event2>
-  <State, Event1 = never, Event2 = never>(
-    step: State | Raised<State, Event1>,
-    next: (state: State) => State | Raised<State, Event2>,
-  ): Step<State, Event1 | Event2>
-} = dual(2, (step: unknown, next: (state: unknown) => unknown): unknown => {
-  const first = unfold(step)
-  const second = unfold(next(first.state))
-  return stepOf(second.state, [...first.events, ...second.events])
-})
-
-/**
- * A message to a child by id, as `children.<child>.update(id, message)` makes it, with what tells a run of such
- * messages to their children at once. `forEach` finds it on the step the handle returns.
- */
-type Told = Readonly<{
-  id: unknown
-  message: unknown
-  /** Tells each child its message, in order, as the steps one after the other would. */
-  all: (state: unknown, told: ReadonlyArray<Told>) => unknown
-}>
-
-const toldOf = new WeakMap<(state: unknown) => unknown, Told>()
-
-/**
- * A step followed by one more for each item, in order, each made from the state the one before left: the
- * `andThen` of many, e.g. an order that cancels each of its lines. It is dual, for `pipe`. Messages to children of
- * one name by id, one after the other, put the children back in the parent's state once, and not once per child,
- * with the same step as a result.
- */
-export const forEach: {
-  <Item, State, Event2 = never>(
-    items: Iterable<Item>,
-    next: (item: Item) => (state: State) => State | Raised<State, Event2>,
-  ): <Event1 = never>(step: State | Raised<State, Event1>) => Step<State, Event1 | Event2>
-  <State, Item, Event1 = never, Event2 = never>(
-    step: State | Raised<State, Event1>,
-    items: Iterable<Item>,
-    next: (item: Item) => (state: State) => State | Raised<State, Event2>,
-  ): Step<State, Event1 | Event2>
-} = dual(3, (step: unknown, items: Iterable<unknown>, next: (item: unknown) => (state: unknown) => unknown) => {
-  let folded = unfold(step)
-  const append = (made: unknown) => {
-    const after = unfold(made)
-    folded = { state: after.state, events: [...folded.events, ...after.events] }
-  }
-  // A handle's step is a function of the state alone, so making the steps of a run before taking the first
-  // changes nothing: the run is told at once when a step of another kind comes, and at the end.
-  let run: Array<Told> = []
-  const flush = () => {
-    if (run.length > 0) append(run[0]!.all(folded.state, run))
-    run = []
-  }
-  for (const item of items) {
-    const made = next(item)
-    const told = toldOf.get(made)
-    if (told !== undefined && (run.length === 0 || run[0]!.all === told.all)) {
-      run.push(told)
-      continue
-    }
-    flush()
-    if (told !== undefined) run.push(told)
-    else append(made(folded.state))
-  }
-  flush()
-  return stepOf(folded.state, folded.events)
-})
-
-/** What a part's type says of it: a program's types, and the events it raises and the external messages it takes. */
-export type PartTypes = Types & Readonly<{ event: unknown; external: unknown }>
-
-declare const PartTypeId: unique symbol
-
-/**
- * A child, as a parent holds it: a state with its messages, operations and work, and no name, indexes or
- * migrations. The entity is the parent's, and so are its address, its row of the read model and the versions of its
- * state. A part with children of its own is a part too, so a tree is as deep as a program needs.
- */
-export interface Part<T extends PartTypes> {
-  /** Only in the type, so that a parent reads the part's types back: no part has the property. */
-  readonly [PartTypeId]?: T
-  /** Every key the child's work is held under, as a program's are. The parent holds them under the child's name. */
-  readonly keys: Keys<T['key'], T['parameter']>
-  /**
-   * The schemas the parent's are made of. The parent's state and projection schemas are the parent's own, and hold
-   * the child's where the parent puts it.
-   */
-  readonly schemas: Readonly<{
-    state: Schema.Codec<T['state'], Json>
-    inbound: Schema.Codec<T['inbound'], Json>
-    internal: Schema.Codec<T['internal'], Json>
-    operation: Schema.Codec<T['operation'], Json>
-    rejection: Schema.Codec<T['rejection'], Json>
-  }>
-  /**
-   * The child's first state. A part's `init` never rejects: its parent calls it, in its own `init` or `update`, and
-   * the parent decides there whether the child starts.
-   */
-  readonly init: (flags: T['flags'], at: DateTime.Utc) => T['state']
-  /**
-   * The child's next step for one of its messages, its parent's included: a state, a state with events for the
-   * parent, or a rejection.
-   */
-  readonly update: (
-    message: T['inbound'] | T['internal'] | T['external'],
-    meta: Meta<T['sender']>,
-  ) => (state: T['state']) => Step<T['state'], T['event']> | Rejected<T['rejection']>
-  /** The work the child's state holds, by key, as a program's `work`. */
-  readonly work: (
-    state: T['state'],
-  ) => Readonly<Record<string, Returned<T['operation'], T['internal']> | undefined>>
-  /** The runner of each of the child's operations, by its tag, with its delivery. */
-  readonly operations: Runners<T>
-  /** The child's projection, which the parent reads in its own `project`. */
-  readonly project: (state: T['state']) => T['projection']
-}
-
-type AnyPart = Part<any>
-
-/** The types a part says of itself. */
-type PartTypesOf<P> = P extends { readonly [PartTypeId]?: infer T } ? Exclude<T, undefined> : never
-
-/** The state of a part. */
-type StateOf<P> = PartTypesOf<P> extends Readonly<{ state: infer State }> ? State : never
-
-/** One child, where an optic finds it in the parent's state: where the optic focuses nothing, it is not there. */
-export interface One<State, P> {
-  readonly kind: 'one'
-  /** The part the child runs. */
-  readonly part: P
-  /** Where the child's state is in the parent's. */
-  readonly at: Optic.Optional<State, StateOf<P>>
-}
-
-/**
- * Children by id, as the entries an optic finds in the parent's state: every child there is listed once, and one
- * optic says both where a child is and which children are there. An id is compared by what its
- * schema encodes it to, as a key's parameter is.
- */
-export interface Each<State, Id, P> {
-  readonly kind: 'each'
-  /** The part each child runs. */
-  readonly part: P
-  /** The schema of a child's id, which a message to the child carries. */
-  readonly id: Schema.Codec<Id, Json>
-  /** The children in the parent's state, each its id and its state. */
-  readonly at: Optic.Optional<State, ReadonlyArray<readonly [Id, StateOf<P>]>>
-}
-
-/**
- * One child of a parent, e.g. `child(payment, { at: Optic.id<State>().key('payment') })`, or with
- * `.compose(Optic.some())` for a child that may not be there.
- */
-export const child = <State, P extends AnyPart>(
-  part: P,
-  place: Readonly<{ at: Optic.Optional<State, StateOf<P>> }>,
-): One<State, P> => ({ kind: 'one', part, at: place.at })
-
-/**
- * Children by id, e.g. the lines of an order kept as a record by id:
- * `each(line, { id: Schema.String, at: Optic.id<State>().key('lines').compose(Optic.entries()) })`.
- */
-export const each = <State, Id, P extends AnyPart>(
-  part: P,
-  place: Readonly<{ id: Schema.Codec<Id, Json>; at: Optic.Optional<State, ReadonlyArray<readonly [Id, StateOf<P>]>> }>,
-): Each<State, Id, P> => ({ kind: 'each', part, id: place.id, at: place.at })
-
-type Children<State> = Readonly<Record<string, One<State, AnyPart> | Each<State, any, AnyPart>>>
-
-type Names<C> = keyof C & string
-type PartIn<C> = C extends { readonly part: infer P } ? PartTypesOf<P> : never
-type IdIn<C> = C extends { readonly kind: 'each'; readonly id: Schema.Codec<infer Id, Json> } ? Id : never
-/** Where a child's messages, operations and rejections carry its id: only for children by id. */
-type AtIn<C> = C extends { readonly kind: 'each' } ? Readonly<{ id: IdIn<C> }> : unknown
-
-/** A child's messages of one kind, as its parent's: `{ _tag: <child>, message }`, with `id` for children by id. */
-type Wrapped<C, Kind extends 'inbound' | 'internal'> = {
-  [K in Names<C>]: [PartIn<C[K]>[Kind]] extends [never] ? never
-    : Readonly<{ _tag: K; message: PartIn<C[K]>[Kind] }> & AtIn<C[K]>
-}[Names<C>]
-
-/** A child's operation under the tag `<child>.<tag>`, so that the parent's runners are found by tag, as any are. */
-type LiftedOperation<K extends string, Operation, At> = Operation extends Readonly<{ _tag: infer Tag extends string }>
-  ? Readonly<{ _tag: `${K}.${Tag}`; operation: Operation }> & At
-  : never
-
-type ChildOperation<C> = { [K in Names<C>]: LiftedOperation<K, PartIn<C[K]>['operation'], AtIn<C[K]>> }[Names<C>]
-
-type ChildRejection<C> = {
-  [K in Names<C>]: [PartIn<C[K]>['rejection']] extends [never] ? never
-    : Readonly<{ _tag: K; reason: PartIn<C[K]>['rejection'] }> & AtIn<C[K]>
-}[Names<C>]
-
-type ChildKey<C> = { [K in Names<C>]: `${K}.${PartIn<C[K]>['key']}` }[Names<C>]
-
-declare const NoParameter: unique symbol
-
-/**
- * The parameter of a child's key, as its parent's: the child's own for one child, and for a child by id its id, or
- * the id and the child's own as a pair.
- */
-type ParameterIn<C, Name> = Name extends `${infer K}.${infer Key}` ? K extends Names<C> ? Key extends
-      keyof PartIn<C[K]>['parameter'] ? C[K] extends { readonly kind: 'each' }
-        ? readonly [IdIn<C[K]>, PartIn<C[K]>['parameter'][Key]]
-      : PartIn<C[K]>['parameter'][Key]
-    : C[K] extends { readonly kind: 'each' } ? IdIn<C[K]>
-    : typeof NoParameter
-  : never
-  : never
-
-type ChildParameter<C> = {
-  readonly [Name in ChildKey<C> as ParameterIn<C, Name> extends typeof NoParameter ? never : Name]: ParameterIn<
-    C,
-    Name
-  >
-}
-
-type ChildServices<C> = { [K in Names<C>]: PartIn<C[K]>['services'] }[Names<C>]
-
-/**
- * What a parent can do with a child (`children` in `update` and `onEvent`): give it one of the messages its type
- * says a parent may send, which returns the parent's step. The child answers with its state or an event: one that
- * rejects the message, or is not there, is a defect, since the parent decides when to send.
- */
-type Handles<State, Event, C> = {
-  readonly [K in Names<C>]: Readonly<{
-    update: C[K] extends { readonly kind: 'each' }
-      ? (id: IdIn<C[K]>, message: PartIn<C[K]>['external']) => (state: State) => Step<State, Event>
-      : (message: PartIn<C[K]>['external']) => (state: State) => Step<State, Event>
-  }>
-}
-
-/** The children's projections (`children` in `project`): asking for one of a child that is not there is a defect. */
-type Projections<State, C> = {
-  readonly [K in Names<C>]: C[K] extends { readonly kind: 'each' }
-    ? (state: State, id: IdIn<C[K]>) => PartIn<C[K]>['projection']
-    : (state: State) => PartIn<C[K]>['projection']
-}
-
-type OnEvents<State, Event, C> = {
-  readonly [K in Names<C> as [PartIn<C[K]>['event']] extends [never] ? never : K]: C[K] extends
-    { readonly kind: 'each' } ? (
-      id: IdIn<C[K]>,
-      event: PartIn<C[K]>['event'],
-      children: Handles<State, Event, C>,
-    ) => (state: State) => Step<State, Event>
-    : (
-      event: PartIn<C[K]>['event'],
-      children: Handles<State, Event, C>,
-    ) => (state: State) => Step<State, Event>
-}
-
-/** `onEvent` is required exactly when a child raises events, so that none goes unhandled. */
-type OnEventOf<State, Event, C> = [keyof OnEvents<State, Event, C>] extends [never]
-  ? Readonly<{ onEvent?: OnEvents<State, Event, C> }>
-  : Readonly<{ onEvent: OnEvents<State, Event, C> }>
-
-type TagOf<M> = M extends { readonly _tag: infer Tag } ? Tag : never
-
-/**
- * The names of `Tags` that a value of `Own` may carry as its `_tag`: a member's tag that is `string`, a template or
- * the name itself, and a member with no `_tag` of its type that a value tagged with the name still is, as `unknown`
- * or a record.
- */
-type TakenBy<Own, Tags extends string> = Own extends unknown
-  ? (Tags & TagOf<Own>) | (Tags extends unknown ? Readonly<{ _tag: Tags }> extends Own ? Tags : never : never)
-  : never
-
-/** The children whose operations' tags, `<child>.<tag>`, a value of `Own` may carry as its `_tag`. */
-type OperationsTakenBy<Own, C> = {
-  [K in Names<C>]: [TakenBy<Own, `${K}.${string}`>] extends [never] ? never : K
-}[Names<C>]
-
-/**
- * What the compiler refuses of a parent: an own message, reason or operation whose `_tag` may be a child's, which
- * the composed schemas would refuse, and a child that reads a sender its parent does not have.
- */
-type Checks<Own, Rejection, Operation, Sender, C> =
-  & ([TakenBy<Own, Names<C>>] extends [never] ? unknown
-    : Readonly<{ 'an own message takes the name of a child': TakenBy<Own, Names<C>> }>)
-  & ([TakenBy<Rejection, Names<C>>] extends [never] ? unknown
-    : Readonly<{ 'an own reason takes the name of a child': TakenBy<Rejection, Names<C>> }>)
-  & ([OperationsTakenBy<Operation, C>] extends [never] ? unknown
-    : Readonly<{ "an own operation takes the name of a child's": OperationsTakenBy<Operation, C> }>)
-  & ([{ [K in Names<C>]: [Sender] extends [PartIn<C[K]>['sender']] ? never : K }[Names<C>]] extends [never] ? unknown
-    : Readonly<{
-      'a child reads a sender its parent does not have': {
-        [K in Names<C>]: [Sender] extends [PartIn<C[K]>['sender']] ? never : K
-      }[Names<C>]
-    }>)
-
-/**
- * `work`, the own work: a child's is held while the child is there, under its keys. It may be left out exactly
- * where no key is declared, since a state then holds no work of its own.
- */
+/** `work`: it may be left out exactly where no key is declared, since a state then holds no work. */
 type WorkOf<State, Internal, Operation, Keys> = [keyof Keys] extends [never]
   ? Readonly<{ work?: (state: State) => Work<never, unknown, Operation, Internal> }>
   : Readonly<{ work: (state: State) => Work<Extract<keyof Keys, string>, ParametersOf<Keys>, Operation, Internal> }>
 
-/**
- * `update`, for the own messages, and the external ones for a part: a child's messages are routed to the child. It
- * may be left out exactly where there is no own message, and leaves the state as it is then.
- */
-type UpdateOf<State extends object, Message, Sender, Event, Rejection, C> = [Message] extends [never]
-  ? Readonly<{ update?: OwnUpdate<State, Message, Sender, Event, Rejection, C> }>
-  : Readonly<{ update: OwnUpdate<State, Message, Sender, Event, Rejection, C> }>
-
-type OwnUpdate<State extends object, Message, Sender, Event, Rejection, C> = (
-  message: Message,
-  meta: Meta<Sender>,
-  children: Handles<State, Event, C>,
-) => (state: State) => Step<State, Event> | Rejected<Rejection>
+/** `update`: it may be left out exactly where there is no message, and leaves the state as it is then. */
+type UpdateOf<State, Message, Sender, Rejection> = [Message] extends [never]
+  ? Readonly<{ update?: Update<State, Message, Sender, Rejection> }>
+  : Readonly<{ update: Update<State, Message, Sender, Rejection> }>
 
 /** `operations`, a runner for each kind of operation: left out exactly where there is no kind. */
 type OperationsOf<Operation, Operations> = [Operation] extends [never] ? Readonly<{ operations?: Operations }>
   : Readonly<{ operations: Operations }>
 
-/**
- * What a program and a part declare alike: their keys, children, and what they do. Each declares its own `init`,
- * since only a program's may reject.
- */
-type Pieces<
-  State extends object,
-  Inbound,
-  Internal,
-  Operation extends Readonly<{ _tag: string }>,
-  Rejection,
-  Sender,
-  Projection,
-  Event,
-  External,
-  List extends DeclaredKeys,
-  Operations,
-  C,
-> =
-  & Readonly<{
-    /**
-     * Every key `work` may return a piece under: its name, or `key` with the schema of its parameter. Work under any
-     * other key is refused: by the compiler where the state holds that key alone, and by the machine beside a
-     * declared one. A list whose names are typed `string`, not literals, does not
-     * compile. A name listed twice is a defect where the program is declared. A declaration that
-     * leaves the list out declares no key.
-     */
-    keys?: List & LiteralNames<List>
-    /** The children, each placed with `child` or `each`: their messages, work and keys are the library's to route. */
-    children?: C
-    project: (state: State, children: Projections<State, C>) => Projection
-  }>
-  & UpdateOf<State, Inbound | Internal | External, Sender, Event, Rejection, C>
-  & WorkOf<State, Internal, Operation, KeysOf<List>>
-  & OperationsOf<Operation, Operations>
-  & OnEventOf<State, Event, C>
-  & Checks<Inbound | Internal | External, Rejection, Operation, Sender, C>
+/** What each index a program declares holds, by its name, or none where the program leaves `indexes` out. */
+type IndexValues<Indexes> = string extends keyof Indexes ? {} : {
+  readonly [Name in Extract<keyof Indexes, string>]: Indexes[Name] extends
+    Readonly<{ type: infer Type extends keyof Indexed }> ? Indexed[Type] | null : never
+}
 
-/** The types of a composition: the own ones, and each child's, wrapped. */
-type Composed<
+/** The types of a program, as its schemas, its keys, its runners and its indexes give them. */
+type Declaring<
   State extends object,
   Flags,
   Inbound,
@@ -1274,420 +886,57 @@ type Composed<
   Projection,
   Keys,
   Operations,
-  C,
+  Indexes,
 > = Readonly<{
   state: State
   flags: Flags
-  inbound: Inbound | Wrapped<C, 'inbound'>
-  internal: Internal | Wrapped<C, 'internal'>
-  operation: Operation | ChildOperation<C>
-  key: Extract<keyof Keys, string> | ChildKey<C>
-  parameter: ParametersOf<Keys> & ChildParameter<C>
-  rejection: Rejection | ChildRejection<C>
+  inbound: Inbound
+  internal: Internal
+  operation: Operation
+  key: Extract<keyof Keys, string>
+  parameter: ParametersOf<Keys>
+  rejection: Rejection
   sender: Sender
   projection: Projection
-  services: ServicesOf<Operations> | ChildServices<C>
+  services: ServicesOf<Operations>
+  index: IndexValues<Indexes>
 }>
-
-/** A child as the composition reads it, its types out of the way. */
-type UntypedChild = Readonly<{
-  kind: 'one' | 'each'
-  part: UntypedPart
-  id?: Schema.Codec<unknown, Json>
-  at: Optic.Optional<unknown, unknown>
-}>
-
-type UntypedRunner = Runner<unknown, unknown, unknown>
-
-type UntypedPart = Readonly<{
-  keys: Readonly<Record<string, Schema.Codec<unknown, Json> | null>>
-  schemas: Readonly<Record<'state' | 'inbound' | 'internal' | 'operation' | 'rejection', Schema.Codec<unknown, Json>>>
-  init: (flags: unknown, at: DateTime.Utc) => unknown
-  update: (message: unknown, meta: Meta<unknown>) => (state: unknown) => unknown
-  work: (state: unknown) => Readonly<Record<string, unknown>>
-  operations: Readonly<Record<string, UntypedRunner>>
-  project: (state: unknown) => unknown
-}>
-
-type UntypedDeclaration = Readonly<{
-  keys: Readonly<Record<string, Schema.Codec<unknown, Json> | null>>
-  children?: Readonly<Record<string, UntypedChild>>
-  init: (flags: unknown, at: DateTime.Utc) => unknown
-  update: (message: unknown, meta: Meta<unknown>, children: unknown) => (state: unknown) => unknown
-  work: (state: unknown) => Readonly<Record<string, unknown>>
-  operations: Readonly<Record<string, UntypedRunner>>
-  project: (state: unknown, children: unknown) => unknown
-  onEvent?: Readonly<Record<string, (...args: ReadonlyArray<unknown>) => (state: unknown) => unknown>>
-}>
-
-/** Where a child is: its name, and its id for a child by id. */
-type Place = Readonly<{ name: string; id: unknown }>
-
-const noChildren: Readonly<Record<string, never>> = Object.freeze({})
-
-const fieldOf = (value: unknown, field: string): unknown =>
-  typeof value === 'object' && value !== null ? (value as Readonly<Record<string, unknown>>)[field] : undefined
 
 /**
- * A name a composition gives a child's key, or a child's operation, is `<child>.<name>`. A parent whose own key,
- * operation or child is named with a `.` could share a name with a child's, so it is refused where it is declared.
- */
-const checkNames = (declaration: UntypedDeclaration, names: ReadonlyArray<string>): void => {
-  const refuse = (what: string, name: string): never =>
-    defect(`a parent has ${what} '${name}', and a name of a parent's is a word with no '.'`)
-  for (const name of names) if (name.length === 0 || name.includes('.')) refuse('a child', name)
-  for (const key of Object.keys(declaration.keys)) if (key.includes('.')) refuse('a key', key)
-  for (const tag of Object.keys(declaration.operations)) if (tag.includes('.')) refuse('an operation', tag)
-}
-
-/**
- * The pieces of a program or a part, made of its own and its children's: the library routes each child's
- * messages, holds its work under its keys, lifts its runners and wraps its rejections, as effect-tea routes a
- * child's messages and lifts its commands. Every piece is pure, as the declaration's are.
- */
-const assemble = (
-  schemas: UntypedPart['schemas'],
-  declaration: UntypedDeclaration,
-): UntypedPart => {
-  const children = declaration.children ?? noChildren
-  const names = Object.keys(children)
-  if (names.length === 0) {
-    return {
-      keys: declaration.keys,
-      schemas,
-      init: declaration.init,
-      update: (message, meta) => declaration.update(message, meta, noChildren),
-      work: declaration.work,
-      operations: declaration.operations,
-      project: (state) => declaration.project(state, noChildren),
-    }
-  }
-  checkNames(declaration, names)
-  const childOf = (name: string) => children[name]!
-  const isEach = (name: string) => childOf(name).kind === 'each'
-  const at = ({ name, id }: Place) => (isEach(name) ? { id } : {})
-  const wrap = (place: Place, message: unknown) => ({ _tag: place.name, ...at(place), message })
-  // Two ids are one when they encode alike, as two parameters of a key are.
-  const textOf = (name: string, id: unknown) =>
-    JSON.stringify(ordered(encode(childOf(name).id!, id, `id of a child '${name}'`)))
-  type Entries = ReadonlyArray<readonly [unknown, unknown]>
-  /** The children by id of one name in a state: their entries, and the position of the first with each id's text. */
-  type Listing = Readonly<{ entries: Entries; positions: ReadonlyMap<string, number> }>
-  // A listing is made once per state and kept with the state, so that a step that asks for many children, the
-  // projection of each line or a message to each, encodes each id once and not once per child asked. A state is a
-  // value that nothing changes in place, which the machine relies on when it compares two states by reference, so
-  // a listing never goes stale under its state.
-  const listings = new WeakMap<object, Map<string, Listing>>()
-  const remember = (name: string, state: unknown, listing: Listing): void => {
-    if (typeof state !== 'object' || state === null) return
-    const byName = listings.get(state) ?? new Map<string, Listing>()
-    byName.set(name, listing)
-    listings.set(state, byName)
-  }
-  const listed = (name: string, state: unknown): Listing => {
-    const kept = typeof state === 'object' && state !== null ? listings.get(state)?.get(name) : undefined
-    if (kept !== undefined) return kept
-    const found = childOf(name).at.getResult(state)
-    const entries: Entries = Result.isSuccess(found) ? (found.success as Entries) : []
-    const positions = new Map<string, number>()
-    entries.forEach(([id], position) => {
-      const text = textOf(name, id)
-      if (!positions.has(text)) positions.set(text, position)
-    })
-    const listing = { entries, positions }
-    remember(name, state, listing)
-    return listing
-  }
-  const entriesOf = (name: string, state: unknown): Entries => listed(name, state).entries
-  const getAt = (place: Place, state: unknown): Opt.Option<unknown> => {
-    if (!isEach(place.name)) return Result.getSuccess(childOf(place.name).at.getResult(state))
-    const { entries, positions } = listed(place.name, state)
-    const position = positions.get(textOf(place.name, place.id))
-    return position === undefined ? Opt.none() : Opt.some(entries[position]![1])
-  }
-  /** The children by id listed of `state`, with some values replaced, put back through the optic at once. */
-  const putBack = (name: string, state: unknown, listing: Listing, replaced: Entries): unknown => {
-    const next = childOf(name).at.replace(replaced, state)
-    // The optic reads back what it was given, so the next state's listing is this one with the values replaced,
-    // and a message to each child in turn encodes no id twice.
-    if (next !== state) remember(name, next, { entries: replaced, positions: listing.positions })
-    return next
-  }
-  const setAt = (place: Place, state: unknown, value: unknown): unknown => {
-    if (!isEach(place.name)) return childOf(place.name).at.replace(value, state)
-    const listing = listed(place.name, state)
-    const position = listing.positions.get(textOf(place.name, place.id))
-    if (position === undefined) return state
-    const replaced = listing.entries.map((entry, index) => (index === position ? ([entry[0], value] as const) : entry))
-    return putBack(place.name, state, listing, replaced)
-  }
-  const onEvents = declaration.onEvent ?? {}
-  const onEventAt = (place: Place, event: unknown, meta: Meta<unknown>) => {
-    const handle = onEvents[place.name]
-    // Unreachable through the types: `onEvent` has a handler for every child that raises events.
-    if (handle === undefined) return defect(`the child '${place.name}' raised an event its parent does not handle`)
-    return isEach(place.name) ? handle(place.id, event, handlesOf(meta)) : handle(event, handlesOf(meta))
-  }
-  // A child's step is the parent's: the child's state put back where it was found, then each event it raised
-  // handled in order, each from the state the one before left. An unchanged child leaves the parent's state as it
-  // is, so that a step that changes nothing stores nothing new.
-  const updateAt = (place: Place, message: unknown, meta: Meta<unknown>) => (state: unknown): unknown => {
-    const found = getAt(place, state)
-    if (Opt.isNone(found)) return reject
-    const result = childOf(place.name).part.update(message, meta)(found.value)
-    if (isRejected(result)) {
-      return result === reject ? reject : rejectWith({ _tag: place.name, ...at(place), reason: result.reason })
-    }
-    const { state: next, events } = unfold(result)
-    const placed = next === found.value ? state : setAt(place, state, next)
-    return events.reduce((step: unknown, event) => andThen(step, onEventAt(place, event, meta)), placed)
-  }
-  const tell = (place: Place, message: unknown, meta: Meta<unknown>) => (state: unknown): unknown => {
-    if (Opt.isNone(getAt(place, state))) {
-      return defect(`an external message to the child '${place.name}', which is not in this state`)
-    }
-    const result = updateAt(place, message, meta)(state)
-    if (isRejected(result)) return defect(`the child '${place.name}' rejected an external message, which it takes`)
-    return result
-  }
-  // External messages to children by id of one name, told in order: each child's step is the one `tell` takes, and
-  // the children changed are put back once, before the events a child raised are handled and at the end. A handler
-  // may change any child, so the children are listed again after it. The step is the one the messages told one
-  // after the other give, with a replacement of the record of children per run of messages that raise no event,
-  // and not per message.
-  const tellAll = (name: string, meta: Meta<unknown>) => (state: unknown, told: ReadonlyArray<Told>): unknown => {
-    const { part } = childOf(name)
-    let current = state
-    const events: Array<unknown> = []
-    let listing = listed(name, current)
-    let replaced: Array<readonly [unknown, unknown]> | undefined
-    const settle = () => {
-      if (replaced !== undefined) current = putBack(name, current, listing, replaced)
-      replaced = undefined
-    }
-    for (const { id, message } of told) {
-      const position = listing.positions.get(textOf(name, id))
-      if (position === undefined) {
-        return defect(`an external message to the child '${name}', which is not in this state`)
-      }
-      const value = (replaced ?? listing.entries)[position]![1]
-      const result = part.update(message, meta)(value)
-      if (isRejected(result)) return defect(`the child '${name}' rejected an external message, which it takes`)
-      const { state: next, events: raised } = unfold(result)
-      if (next !== value) {
-        replaced ??= [...listing.entries]
-        replaced[position] = [listing.entries[position]![0], next]
-      }
-      if (raised.length > 0) {
-        settle()
-        const handled = raised.reduce(
-          (step: unknown, event) => andThen(step, onEventAt({ name, id }, event, meta)),
-          current,
-        )
-        if (isRejected(handled)) return defect(`the child '${name}' rejected an external message, which it takes`)
-        const unfolded = unfold(handled)
-        current = unfolded.state
-        events.push(...unfolded.events)
-        listing = listed(name, current)
-      }
-    }
-    settle()
-    return stepOf(current, events)
-  }
-  const handlesOf = (meta: Meta<unknown>) =>
-    Object.fromEntries(names.map((name) => {
-      if (!isEach(name)) return [name, { update: (message: unknown) => tell({ name, id: undefined }, message, meta) }]
-      const all = tellAll(name, meta)
-      return [name, {
-        update: (id: unknown, message: unknown) => {
-          const told: Told = { id, message, all }
-          const step = (state: unknown) => all(state, [told])
-          toldOf.set(step, told)
-          return step
-        },
-      }]
-    }))
-  const update = (message: unknown, meta: Meta<unknown>) => (state: unknown): unknown => {
-    const tag = fieldOf(message, '_tag')
-    if (typeof tag === 'string' && Object.hasOwn(children, tag)) {
-      return updateAt({ name: tag, id: fieldOf(message, 'id') }, fieldOf(message, 'message'), meta)(state)
-    }
-    return declaration.update(message, meta, handlesOf(meta))(state)
-  }
-  const presentIn = (name: string, state: unknown): ReadonlyArray<readonly [unknown, unknown]> =>
-    isEach(name)
-      ? entriesOf(name, state)
-      : Opt.match(Result.getSuccess(childOf(name).at.getResult(state)), {
-        onNone: () => [],
-        onSome: (found) => [[undefined, found]],
-      })
-  const lift = (place: Place, work: unknown): unknown =>
-    isTimer(work)
-      ? timer(work.at, wrap(place, work.message))
-      : { _tag: `${place.name}.${String(fieldOf(work, '_tag'))}`, ...at(place), operation: work }
-  // A child's work is held while the child is there: a child that leaves the state with an operation under way
-  // drops its key, which the machine finds a defect. A work that a cast lets through as no plain
-  // record is given back as it is, since spreading it would make it a record of no work, and the machine refuses it.
-  const work = (state: unknown): Readonly<Record<string, unknown>> => {
-    const own: unknown = declaration.work(state)
-    if (!isPlainRecord(own)) return own as Readonly<Record<string, unknown>>
-    const all: Record<string, unknown> = { ...own }
-    for (const name of names) {
-      const { part } = childOf(name)
-      for (const [id, held] of presentIn(name, state)) {
-        const place = { name, id }
-        const given: unknown = part.work(held)
-        if (!isPlainRecord(given)) return given as Readonly<Record<string, unknown>>
-        for (const [key, piece] of Object.entries(given)) {
-          if (piece === undefined) continue
-          const composed = `${name}.${key}`
-          const takes = (part.keys[key] ?? null) !== null
-          const pieces: ReadonlyArray<readonly [unknown, unknown]> = takes
-            ? (piece as ReadonlyArray<readonly [unknown, unknown]>).map(([parameter, one]) => [
-              isEach(name) ? [id, parameter] : parameter,
-              lift(place, one),
-            ])
-            : [[id, lift(place, piece)]]
-          if (!isEach(name)) all[composed] = takes ? pieces : pieces[0]![1]
-          else all[composed] = [...((all[composed] as ReadonlyArray<unknown> | undefined) ?? []), ...pieces]
-        }
-      }
-    }
-    return all
-  }
-  const liftRunner = (name: string, runner: UntypedRunner): UntypedRunner => {
-    const wrapOf = (operation: unknown, message: unknown) => wrap({ name, id: fieldOf(operation, 'id') }, message)
-    const run = (operation: unknown, key: IdempotencyKey) =>
-      Effect.map(
-        (runner.run as (operation: unknown, key: IdempotencyKey) => Effect.Effect<unknown, never, unknown>)(
-          fieldOf(operation, 'operation'),
-          key,
-        ),
-        (message) => wrapOf(operation, message),
-      )
-    return runner.delivery === 'AtMostOnce'
-      ? {
-        delivery: 'AtMostOnce',
-        run,
-        unknown: (operation) => wrapOf(operation, runner.unknown(fieldOf(operation, 'operation'))),
-      } as UntypedRunner
-      : ({ delivery: runner.delivery, run } as UntypedRunner)
-  }
-  const keys: Record<string, Schema.Codec<unknown, Json> | null> = { ...declaration.keys }
-  const operations: Record<string, UntypedRunner> = { ...declaration.operations }
-  const inbound: Array<Schema.Codec<unknown, Json>> = []
-  const internal: Array<Schema.Codec<unknown, Json>> = []
-  const operation: Array<Schema.Codec<unknown, Json>> = []
-  const rejection: Array<Schema.Codec<unknown, Json>> = []
-  for (const name of names) {
-    const { part, id } = childOf(name)
-    const idField = isEach(name) ? { id: id! } : {}
-    const struct = (fields: Readonly<Record<string, Schema.Codec<unknown, Json>>>) =>
-      Schema.Struct({ ...fields, ...idField }) as unknown as Schema.Codec<unknown, Json>
-    for (const [key, schema] of Object.entries(part.keys)) {
-      keys[`${name}.${key}`] = !isEach(name)
-        ? schema
-        : schema === null
-        ? id!
-        : (Schema.Tuple([id!, schema]) as unknown as Schema.Codec<unknown, Json>)
-    }
-    const tags = Object.keys(part.operations)
-    for (const tag of tags) operations[`${name}.${tag}`] = liftRunner(name, part.operations[tag]!)
-    inbound.push(struct({ _tag: Schema.Literal(name), message: part.schemas.inbound }))
-    internal.push(struct({ _tag: Schema.Literal(name), message: part.schemas.internal }))
-    if (tags.length > 0) {
-      operation.push(struct({
-        _tag: Schema.Literals(tags.map((tag) => `${name}.${tag}`)) as unknown as Schema.Codec<unknown, Json>,
-        operation: part.schemas.operation,
-      }))
-    }
-    rejection.push(struct({ _tag: Schema.Literal(name), reason: part.schemas.rejection }))
-  }
-  // A union takes the first member that fits, so a child's wrappers stand before the own schema, and the own schema
-  // refuses a value tagged as a child's. An own schema as wide as `unknown` would otherwise take a child's wrapper and
-  // drop its fields, and an own value tagged with a child's name would be routed to the child.
-  const isOperationOfChild = (tag: string) => names.some((name) => tag.startsWith(`${name}.`))
-  const isChild = (tag: string) => names.includes(tag)
-  const own = (schema: Schema.Codec<unknown, Json>, taken: (tag: string) => boolean, what: string) =>
-    schema.check(Schema.makeFilter((value: unknown) => {
-      const tag = fieldOf(value, '_tag')
-      return typeof tag !== 'string' || !taken(tag) || `${what} of the parent's own is tagged '${tag}', a child's`
-    })) as Schema.Codec<unknown, Json>
-  const union = (members: ReadonlyArray<Schema.Codec<unknown, Json>>, last: Schema.Codec<unknown, Json>) =>
-    Schema.Union([...members, last]) as unknown as Schema.Codec<unknown, Json>
-  const projectAt = (place: Place, state: unknown) =>
-    Opt.match(getAt(place, state), {
-      onNone: () => defect(`the projection of the child '${place.name}', which is not in this state`),
-      onSome: (found) => childOf(place.name).part.project(found),
-    })
-  const projections = Object.fromEntries(names.map((name) => [
-    name,
-    isEach(name)
-      ? (state: unknown, id: unknown) => projectAt({ name, id }, state)
-      : (state: unknown) => projectAt({ name, id: undefined }, state),
-  ]))
-  return {
-    keys,
-    schemas: {
-      state: schemas.state,
-      inbound: union(inbound, own(schemas.inbound, isChild, 'a message')),
-      internal: union(internal, own(schemas.internal, isChild, 'a message')),
-      operation: union(operation, own(schemas.operation, isOperationOfChild, 'an operation')),
-      rejection: union(rejection, own(schemas.rejection, isChild, 'a reason')),
-    },
-    init: declaration.init,
-    update,
-    work,
-    operations,
-    project: (state) => declaration.project(state, projections),
-  }
-}
-
-/** What each index a program declares holds, by its name, or none where the program leaves `indexes` out. */
-type IndexValues<Indexes> = string extends keyof Indexes ? {} : {
-  readonly [Name in Extract<keyof Indexes, string>]: Indexes[Name] extends
-    Readonly<{ type: infer Type extends keyof Indexed }> ? Indexed[Type] | null : never
-}
-
-/**
- * The schemas as a program or a part declares them: the schema of the internal messages, the operations, the reasons
- * or the sender may be left out.
+ * The schemas as a program declares them: those of the internal messages, the operations, the reasons and the sender
+ * may be left out.
  */
 type DeclaredSchemas = Readonly<Record<'state' | 'flags' | 'inbound' | 'projection', Schema.Codec<unknown, Json>>>
   & Partial<Readonly<Record<'internal' | 'operation' | 'rejection' | 'sender', Schema.Codec<unknown, Json>>>>
 
 /**
  * The schemas with each one left out in its place: `Schema.Never` for the internal messages, the operations and the
- * reasons, since a program without them has none to store. A part's sender left out stays out, since
- * a part then reads no sender. `??` and not `Struct.assign`: a schema given as `undefined` from JavaScript would
- * replace the default under `assign`.
+ * reasons, since a program without them has none to store, and `Schema.Null` for the sender, as for a program that
+ * reads none. `??` and not `Struct.assign`: a schema given as `undefined` from JavaScript would replace the default
+ * under `assign`.
  */
 const filledSchemas = <S extends DeclaredSchemas>(schemas: S) => ({
   ...schemas,
   internal: schemas.internal ?? Schema.Never,
   operation: schemas.operation ?? Schema.Never,
   rejection: schemas.rejection ?? Schema.Never,
-})
-
-/** A program's schemas filled in, with `Schema.Null` for a sender left out, as for a program that reads none. */
-const filledProgramSchemas = <S extends DeclaredSchemas>(schemas: S) => ({
-  ...filledSchemas(schemas),
   sender: schemas.sender ?? Schema.Null,
 })
 
 /**
- * A declaration as it may be written: its keys a list, and with no keys, no runners, no work and no `update`, where
- * it has none.
+ * The pieces a declaration may leave out, their types out of the way: `UpdateOf`, `WorkOf` and `OperationsOf` say
+ * when each may be, which the compiler does not read back from a type parameter.
  */
-type LeftOut =
-  & Omit<UntypedDeclaration, 'keys' | 'operations' | 'work' | 'update'>
-  & Partial<Omit<UntypedDeclaration, 'keys'>>
-  & Readonly<{ keys?: DeclaredKeys }>
+type LeftOut = Readonly<{
+  update?: Update<unknown, unknown, unknown, unknown>
+  work?: (state: unknown) => Readonly<Record<string, unknown>>
+  operations?: Readonly<Record<string, Runner<unknown, unknown, unknown>>>
+}>
 
 const noRunners: Readonly<Record<string, never>> = Object.freeze({})
 const noIndexes: Readonly<Record<string, never>> = Object.freeze({})
-const noOwnWork = () => noWork
-const noOwnMessages = () => identity
+const noWorkHeld = () => noWork
+const noMessages = () => identity
 
 const isKeyWithParameter = (entry: unknown): entry is KeyWithParameter<string, unknown> =>
   typeof entry === 'object' && entry !== null && KeyWithParameterTypeId in entry
@@ -1696,7 +945,7 @@ const isKeyWithParameter = (entry: unknown): entry is KeyWithParameter<string, u
  * The record of a declaration's list of keys. A list may hold a name twice, which a record cannot, so a name listed
  * twice is refused where it is declared, with or without a parameter.
  */
-const keysOf = (list: DeclaredKeys): UntypedDeclaration['keys'] => {
+const keysOf = (list: DeclaredKeys): Readonly<Record<string, Schema.Codec<unknown, Json> | null>> => {
   const keys = new Map<string, Schema.Codec<unknown, Json> | null>()
   for (const entry of list) {
     const [name, schema] = isKeyWithParameter(entry) ? [entry.name, entry.parameter] : [entry, null]
@@ -1708,26 +957,14 @@ const keysOf = (list: DeclaredKeys): UntypedDeclaration['keys'] => {
 }
 
 /**
- * The declaration with its keys a record, each record left out empty, `work` left out holding no work, and `update`
- * left out leaving the state as it is.
- */
-const filledDeclaration = (declaration: LeftOut): UntypedDeclaration => ({
-  ...declaration,
-  keys: keysOf(declaration.keys ?? []),
-  operations: declaration.operations ?? noRunners,
-  work: declaration.work ?? noOwnWork,
-  update: declaration.update ?? noOwnMessages,
-})
-
-/**
  * The one place a program is declared: its schemas, which give every type the program is written in, and then
  * what it does. An object literal typed `Program<T>` names each type twice, and holds neither
  * the keys `work` may use nor the messages an operation answers. Here each piece says its own type. The
  * schemas say what the state, the flags, the messages, the operations, the rejections, the senders and the
  * projection are. `keys` says the space of keys the work is held under. Each runner says which
  * messages its kind of operation answers, and which services it needs. `indexes` says what a
- * query filters and orders by. `children` says the parts the state holds, whose messages, work and keys the
- * library derives.
+ * query filters and orders by. A piece left out is empty: `keys` and `operations` hold nothing, `work` holds no
+ * work, and `update` leaves the state as it is.
  */
 export const program = <
   State extends object,
@@ -1763,108 +1000,77 @@ export const program = <
   const Name extends string,
   const List extends DeclaredKeys = [],
   Operations extends Declared<Operation, Internal> = Declared<Operation, Internal>,
-  const C extends Children<State> = {},
 >(
   declaration:
-    & Pieces<State, Inbound, Internal, Operation, Rejection, Sender, Projection, never, never, List, Operations, C>
     & Readonly<{
       name: Name
+      /**
+       * Every key `work` may return a piece under: its name, or `key` with the schema of its parameter. Work under any
+       * other key is refused: by the compiler where the state holds that key alone, and by the machine beside a
+       * declared one. A list whose names are typed `string`, not literals, does not
+       * compile. A name listed twice is a defect where the program is declared. A declaration that
+       * leaves the list out declares no key.
+       */
+      keys?: List & LiteralNames<List>
       /**
        * The first state, from the flags and the time of the creation. It may reject the flags, as `update` rejects
        * a message, with its own reasons: the entity is not created, and nothing is stored.
        */
       init: (flags: Flags, at: DateTime.Utc) => State | Rejected<Rejection>
+      /** What callers read of a state, with the actions it allows. */
+      project: (state: State) => Projection
       /** What a query filters and orders by: a program that leaves it out has no index. */
       indexes?: Indexes
       /** How the versions before this one are read, in order: none for a first version. */
       migrations?: ReadonlyArray<Migration>
-    }>,
+    }>
+    & UpdateOf<State, Inbound | Internal, Sender, Rejection>
+    & WorkOf<State, Internal, Operation, KeysOf<List>>
+    & OperationsOf<Operation, Operations>,
 ): Program<
-  & Composed<State, Flags, Inbound, Internal, Operation, Rejection, Sender, Projection, KeysOf<List>, Operations, C>
-  & Readonly<{ index: IndexValues<Indexes> }>,
+  Declaring<
+    State,
+    Flags,
+    Inbound,
+    Internal,
+    Operation,
+    Rejection,
+    Sender,
+    Projection,
+    KeysOf<List>,
+    Operations,
+    Indexes
+  >,
   Name
 > => {
-  type Of =
-    & Composed<State, Flags, Inbound, Internal, Operation, Rejection, Sender, Projection, KeysOf<List>, Operations, C>
-    & Readonly<{ index: IndexValues<Indexes> }>
-  const filled = filledProgramSchemas(schemas as unknown as DeclaredSchemas)
-  const pieces = assemble(filled, filledDeclaration(declaration as unknown as LeftOut))
+  type Of = Declaring<
+    State,
+    Flags,
+    Inbound,
+    Internal,
+    Operation,
+    Rejection,
+    Sender,
+    Projection,
+    KeysOf<List>,
+    Operations,
+    Indexes
+  >
+  const { update, work, operations } = declaration as unknown as LeftOut
   return {
     name: declaration.name,
     indexes: (declaration.indexes ?? noIndexes) as unknown as Program<Of>['indexes'],
     ...(declaration.migrations === undefined ? {} : { migrations: declaration.migrations }),
-    // The pieces are made of the declaration's, with the types the composition derives, which `Of` writes out.
-    keys: pieces.keys as unknown as Program<Of>['keys'],
-    schemas: { ...filled, ...pieces.schemas } as unknown as Program<Of>['schemas'],
-    init: pieces.init as Program<Of>['init'],
-    update: (message, meta) => (state) => {
-      const step = pieces.update(message, meta)(state)
-      // Unreachable through the types: an entity's program raises no event, since it has no parent.
-      if (isRaised(step)) return defect('a program raised an event, and an entity has no parent to handle it')
-      return step as Of['state'] | Rejected<Of['rejection']>
-    },
-    work: pieces.work as Program<Of>['work'],
-    operations: pieces.operations as unknown as Runners<Of>,
-    project: pieces.project as Program<Of>['project'],
+    // The declaration's pieces as they are, with the types `Of` writes out of the list of keys and of the runners.
+    keys: keysOf(declaration.keys ?? []) as unknown as Program<Of>['keys'],
+    schemas: filledSchemas(schemas as unknown as DeclaredSchemas) as unknown as Program<Of>['schemas'],
+    init: declaration.init,
+    update: (update ?? noMessages) as Program<Of>['update'],
+    work: (work ?? noWorkHeld) as Program<Of>['work'],
+    operations: (operations ?? noRunners) as unknown as Runners<Of>,
+    project: declaration.project,
   }
 }
-
-/**
- * A part, declared as a program is, without a name, indexes or migrations, which are its parent's.
- * Its schemas say what the program's say, and the sender it reads when it reads one. It may raise events for its
- * parent, and take external messages from it, whose schemas give their types: neither is stored, since a parent
- * handles them in the step.
- */
-export const part = <
-  State extends object,
-  Flags,
-  Inbound,
-  // A part's projection is JSON, as a program's is, since the parent's projection holds it.
-  Projection extends Json,
-  // A schema left out is its default, as a program's is. A part reads no sender unless it says so.
-  Internal = never,
-  Operation extends Readonly<{ _tag: string }> = never,
-  Rejection = never,
-  Sender = unknown,
-  Event = never,
-  External = never,
->(
-  schemas: Readonly<{
-    state: Schema.Codec<State, Json>
-    flags: Schema.Codec<Flags, Json>
-    inbound: Schema.Codec<Inbound, Json>
-    internal?: Schema.Codec<Internal, Json>
-    operation?: Schema.Codec<Operation, Json>
-    rejection?: Schema.Codec<Rejection, Json>
-    projection: Schema.Codec<Projection, Json>
-    sender?: Schema.Codec<Sender, Json>
-    event?: Schema.Codec<Event, Json>
-    external?: Schema.Codec<External, Json>
-  }>,
-) =>
-<
-  const List extends DeclaredKeys = [],
-  Operations extends Declared<Operation, Internal> = Declared<Operation, Internal>,
-  const C extends Children<State> = {},
->(
-  declaration:
-    & Pieces<State, Inbound, Internal, Operation, Rejection, Sender, Projection, Event, External, List, Operations, C>
-    & Readonly<{
-      /** The child's first state: its parent decides whether the child starts, and a part's `init` never rejects. */
-      init: (flags: Flags, at: DateTime.Utc) => State
-    }>,
-): Part<
-  & Composed<State, Flags, Inbound, Internal, Operation, Rejection, Sender, Projection, KeysOf<List>, Operations, C>
-  & Readonly<{ index: {}; event: Event; external: External }>
-> =>
-  assemble(
-    filledSchemas(schemas as unknown as DeclaredSchemas),
-    filledDeclaration(declaration as unknown as LeftOut),
-  ) as unknown as Part<
-    & Composed<State, Flags, Inbound, Internal, Operation, Rejection, Sender, Projection, KeysOf<List>, Operations, C>
-    & Readonly<{ index: {}; event: Event; external: External }>
-  >
-
 
 /**
  * What creating an entity is answered. Only `Created` is stored, as the request that created the entity.

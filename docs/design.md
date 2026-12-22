@@ -29,16 +29,14 @@ that fires after a cancellation and a payment taken twice. Rows with no life of 
 | `name`       | what the runtime stores the entity under, and what other entities see it as               |
 | `keys`       | every key the work under way is held under: a name, or `key` with its parameter's schema  |
 | `init`       | the first state, from the flags and the time of the creation, or a rejection of the flags |
-| `update`     | `(message, meta, children) => (state) =>` the next state, a rejection, or a defect        |
+| `update`     | `(message, meta) => (state) =>` the next state, a rejection, or a defect                  |
 | `work`       | the work under way in each state, by key: operations, as data, and timers                 |
 | `operations` | how each kind of operation runs, what it answers, and what a crash does to it             |
-| `project`    | what callers read of the state, with the actions it allows, from the children's too       |
-| `children`   | the parts the state holds, each placed with `child` or `each`                             |
-| `onEvent`    | what the program does with each event a child raises                                      |
+| `project`    | what callers read of the state, with the actions it allows                                |
 | `indexes`    | what a query across the program's entities filters and orders by, read off the projection |
 | `migrations` | how the versions before this one are read, in order                                       |
 
-An entity's loop runs every piece of the table, with its children:
+An entity's loop runs every piece of the table:
 
 ```mermaid
 flowchart LR
@@ -48,11 +46,7 @@ flowchart LR
   caller -->|inbound message, with a request id| update
   update -->|Accepted, Rejected or Suspended| caller
   update --> state
-  update -->|wrapped message| child[a child's update]
-  child -->|raised event| onEvent
-  onEvent --> state
-  child --> state
-  state --> work[work, by key, the children's included]
+  state --> work[work, by key]
   work -->|operations| runner[runners]
   work -->|timers| timers
   runner -->|completion, same incarnation| update
@@ -87,31 +81,6 @@ The library checks nothing of the rules below. A rule that no type and no defect
   and an operation changed in place is never seen to change.
 - **Only the library writes its tables.** An application reads them, and deletes the rows of the outbox it handled.
   The library reads a row as it wrote it, and promises nothing of a row written by hand.
-
-## Children
-
-A program may hold children inside its entity, in its one state, as effect-tea's parent does. A child is a **part**,
-`part(schemas)(…)`: a program's pieces without a name, indexes or migrations, which are the parent's. A part may hold
-parts, and may give two schemas that only type it. **`event`** is what it raises for its parent, with
-`raise(event)(state)`, and the parent's `onEvent` handles it in the same step. **`external`** is what only its parent
-sends it, by `children.Line.update(id, message)` in the parent's `update`, so a fact the parent hands down as one
-truth, as a checkout, reaches the child from the parent alone. `children` places each child with `child(part, { at })`
-or, by id, `each(part, { id, at })`, where an optic of Effect focuses. [`examples/cart`](../examples/cart) holds a
-line for each article, and [the guide's page](guide/children.md) shows each piece.
-
-- **The library derives the rest.** A child's message, key, operation and reason are the parent's, wrapped under the
-  child's name: `{ _tag: 'Line', id, message }`, the key `Line.<key>`, the operation `Line.<tag>`. A key of a child by
-  id takes the id as parameter. An inbound message to a child that is not there is rejected.
-- **A name with a `.` is composition's**, and so is a child's name. An own key, operation or child with a `.` is
-  refused where it is declared. An own message, reason or operation whose `_tag` may be a child's does not compile,
-  and the composed schemas refuse one that a cast lets through, so no field is dropped.
-- **An id is its encoding.** Two ids are one when they encode alike, as the parameters of a key are. A child by id
-  removed and added again comes back under new incarnations, so an answer of its earlier run is dropped.
-- **A child's work is the parent's.** A child that leaves the state with an operation under way is a defect, as any
-  key dropped while its operation runs. A part's `init` never rejects: the parent decides whether the child starts.
-  An external message a child rejects, or sent to a child not there, is a defect.
-- **A step that tells many children is one `forEach`.** It puts the children back once, where one `andThen` after
-  the other puts them back once per message.
 
 ## Messages
 
@@ -196,11 +165,18 @@ may give an item again after the `keep`, so the entity rejects an offset at or b
 ### Keys with a parameter
 
 A key with a parameter is `key(name, schema)`, as in `keys: ['fee', key('charge', Schema.String)]`, and `work` gives
-it a list of pairs of a parameter and its work. A name listed twice is a defect. A list written without `as const`
-does not compile, since each name is a literal type. A key is a name and a parameter as its schema encodes it, so two
-parameters that encode alike are one key, and two pieces of work under one key are a defect, as is a parameter its
-schema refuses. Every row holds the name and the parameter apart. The idempotency key holds them in place:
-`["Order","o-1",["charge","line-7"],4]`.
+it a list of pairs of a parameter and its work. A name listed twice is a defect. A list of keys written outside the
+declaration without `as const` does not compile, since each name is a literal type. A key is a name and a parameter as
+its schema encodes it, so two parameters that encode alike are one key, and two pieces of work under one key are a
+defect, as is a parameter its schema refuses. Every row holds the name and the parameter apart. The idempotency key
+holds them in place: `["Order","o-1",["charge","line-7"],4]`.
+
+**An item inside an entity is a value of its state, with its work under a key with a parameter.** effect-tea's parent
+holds children, and a program here holds none. An item is inside an entity when a rule holds across it and the rest
+within one step, and its id is then the parameter. Any other item is an entity, and so is a concern two programs share.
+[`examples/cart`](../examples/cart) holds a line for each article in this way, and
+[the guide's page](guide/items.md) shows each piece. [Where it departs from effect-tea](#where-it-departs-from-effect-tea)
+says why.
 
 ### Incarnations
 
@@ -240,8 +216,8 @@ changes what happens next, never what happened.
 
 **What a step costs.** A step writes the state whole, and the projection where it changed. The spike
 `spikes/large-states.test.ts` saw about 5 ms for a state of 48 KB, 21 ms for 0.5 MB and 240 ms for 5 MB, with the state
-as projection. `spikes/many-children.test.ts` saw 3.5 ms for 1 000 children by id and 10 ms for 10 000. A step is
-synchronous and holds the process's other entities, so the program splits a large state, and no size is refused.
+as projection. A step is synchronous and holds the process's other entities, so the program splits a large state, and
+no size is refused.
 
 ### The tables
 
@@ -307,12 +283,11 @@ stores nothing of a browser, so no migration stands between the two, and one sch
 | `schemas.projection`                  | has its row of the read model read by the migrations of `projection`, until a step or `reindex` writes it                                                                                                                                   | decodes a reading by its own schema. One it refuses stops the screen of `examples/seat`, which asks for a reload |
 | a key's name, or its parameter's JSON | holds another key. A timer or a droppable operation under the old key ends, and starts anew under the new one. Any other operation under way is dropped, a defect                                                                           | reads no key                                                                                                     |
 | `init`                                | is left as it is, since `init` runs for a new entity alone                                                                                                                                                                                  | sends flags the new `init` may reject                                                                            |
-| `update`, `onEvent`                   | steps by the new ones from then on, and keeps its stored replies. A suspended one is resumed by a version that handles the message it died on                                                                                               | sends a message the new `update` may reject, as any message that does not apply                                  |
+| `update`                              | steps by the new one from then on, and keeps its stored replies. A suspended one is resumed by a version that handles the message it died on                                                                                               | sends a message the new `update` may reject, as any message that does not apply                                  |
 | `work`                                | has its stored work compared with the new work, by key. The same work keeps its incarnation, and new work starts. A timer or a droppable operation that changed starts anew. Any other operation under way that changed or left is a defect | reads no work                                                                                                    |
 | `operations`                          | runs an operation under way again by the new runner, as its stored delivery says. Another delivery, or no runner, is a defect. A droppable one delivered otherwise starts as new work, since its run acted on nothing                       | reads none                                                                                                       |
 | `project`                             | keeps its row of the read model until a step or `reindex` writes it. Its `step` stays, and no row of the outbox is written                                                                                                                  | reads the row of the version before until then                                                                   |
 | `indexes`                             | keeps the indexes of the version that wrote its row until a step or `reindex` writes it, so a query by an index that is new, or declared with another type, misses it                                                                       | reads no index                                                                                                   |
-| `children`                            | holds a child's keys, messages, operations and reasons as its own, under the child's name. A child added, removed, named or placed otherwise changes each as its row above says                                                             | sends and reads a child's values wrapped, as the rows above say                                                  |
 | `migrations`                          | is read by a migration added. A migration removed, or a deploy of a version before, leaves rows of a version the program does not have. Each fails the call that meets it, and the process serves the rest. A fire that dies, on such a row or in a migration, is logged once, and the waker reads that entity again only when a new process deploys the program, which fires its timers if it reads the row. A deploy that must restart such an entity dies, and its process serves no call of the program | reads no version                                                                                                 |
 
 **No migration reads a stored key.** A key is its name and its parameter's JSON, which the idempotency key of a run and
@@ -321,10 +296,9 @@ and ask the other entities again. A parameter whose type changes and whose JSON 
 an operation otherwise declares the new key beside the old one, and its state says which work is under which.
 
 **A stored value that still decodes is read as the new version reads it.** So a tag given another meaning needs a
-migration, as an own message named like a child the new version adds. The composed schema refuses such a value where
-it fits no wrapper of the child. A case of the table is a test, or holds by the reason its cell gives. The tests are
-those of `a new program` and of `keys with a parameter` in [`src/machine.test.ts`](../src/machine.test.ts), of
-`a deploy` and `a retry after a deploy` in [`src/rehearse.test.ts`](../src/rehearse.test.ts), of
+migration. A case of the table is a test, or holds by the reason its cell gives. The tests are those of
+`a new program` and of `keys with a parameter` in [`src/machine.test.ts`](../src/machine.test.ts), of `a deploy` and
+`a retry after a deploy` in [`src/rehearse.test.ts`](../src/rehearse.test.ts), of
 [`src/check.test.ts`](../src/check.test.ts), and of the migrations in [`src/storage.test.ts`](../src/storage.test.ts).
 
 ### Checking a program before its deploy
@@ -504,12 +478,11 @@ deploys. Each act holds the world's lock, so acts from two fibers step one after
 | a model, with the messages the view sends               | a projection, JSON, with the actions it allows                | a caller is remote: it receives data, never functions                  |
 | a rejection is silent                                   | a rejection is answered, with its reason                      | a remote caller must know whether its message applied                  |
 | a defect ends the run                                   | a defect fails one request, or suspends one entity            | one entity's bug must not stop the others                              |
-| `init` never rejects                                    | a program's `init` may reject the flags, and a part's may not | a caller's flags may break a rule of the domain                        |
-| one program, whose children the library keeps apart     | many entities, by id, each a tree of parts in one state       | an entity is the unit of storage and of concurrency                    |
-| a child is any program                                  | a child is a part: no name, indexes or migrations             | the entity, its row and its versions are the parent's                  |
-| `external` is answered apart from `update`, after a `tell` | a parent calls `children.X.update` within its step         | the child's answer is part of the parent's one transaction             |
-| `childById` takes the ids from the parent's state       | `each` takes one optic over the entries                       | every child there holds work, so a step lists them all                 |
-| the ids of children, compared with `Equal`              | ids and parameters, compared by their canonical JSON          | the machine compares by what is stored, and `Equal` is not stored      |
+| `init` never rejects                                    | `init` may reject the flags                                   | a caller's flags may break a rule of the domain                        |
+| one program, with one state                             | many entities of a program, by id, each with one state        | an entity is the unit of storage and of concurrency                    |
+| a parent holds children, and the library routes their messages, commands, subscriptions and models | no children: an item inside an entity is a value of its state, with its work under a key with a parameter | a child spares its parent the mapping of a view, commands and subscriptions, and an entity has none: its work is data, which `work` lists by key |
+| a child is a program two parents may hold               | a concern two programs share is an entity, which each asks by a request | an entity has a name, rows and migrations of its own, which a child would leave to each of its parents |
+| the keys of subscriptions, compared with `Equal`        | the parameters of keys, compared by their canonical JSON      | the machine compares by what is stored, and `Equal` is not stored      |
 | no persistence                                          | the state after each message                                  | the state is the data                                                  |
 | a step is one synchronous step, which no fiber divides  | a step is a transaction under its entity's lock               | the database answers across yields, and serves other processes         |
 | the engine holds the state                              | a process holds facts, and the machine decides from them      | the state lies in the database, and a process may lack a fact          |

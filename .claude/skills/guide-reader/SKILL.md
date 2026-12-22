@@ -12,8 +12,8 @@ what the documents lack. The reader is a subagent of the session, as [`AGENTS.md
 
 1. Choose a requirement that no example of `examples/` holds, and that needs every page the check is for. A
    requirement used by an earlier check is not used again: the rental of bikes, the gym membership, the loan of
-   books, the bank of parcel lockers, the appointments of a clinic, the print shop
-   and the parcel from its quote to its delivery are taken.
+   books, the bank of parcel lockers, the appointments of a clinic, the print shop,
+   the parcel from its quote to its delivery and the tab of a restaurant's table are taken.
 2. Make sure `scratch/` does not exist, since the reader writes there.
 
 ## The reader's brief

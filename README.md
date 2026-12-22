@@ -241,7 +241,7 @@ Each example is a program with its scenarios as tests. If an example reads badly
 | [`quick-start`](examples/quick-start)        | a seat held until a deadline                | a state, a timer derived from it, a rejection, a rehearsal, a launch on SQLite                                               |
 | [`order`](examples/order)                    | an order, from its payment to its shipment  | operations with idempotency keys, an email sent at most once, a query across orders, a report from the outbox |
 | [`subscription`](examples/subscription)      | a subscription billed every month           | a timer that repeats, a declined charge tried again behind a timer, with its attempts counted in the state                   |
-| [`cart`](examples/cart)                      | a cart whose lines reserve their stock      | children by id, each with work of its own                                                                                     |
+| [`cart`](examples/cart)                      | a cart whose lines reserve their stock      | a list of items inside an entity, each with work of its own under a key with a parameter                                      |
 | [`booking`](examples/booking)                | a booking that holds seats of an event      | two entities that talk, rehearsed together and run on the runtime                                                             |
 | [`rental`](examples/rental)                  | bikes rented by the minute                  | the guide's running example: a value sent with the request and refused once changed, an id derived from the request id, an email carried into the end, a look-up of a route that another station starts anew, a window a timer closes, a table of the application, a migration, a ride suspended and resumed by a fix |
 | [`stream`](examples/stream)                  | meters fed by a stream of readings          | a boundary that acknowledges an item once its answer is stored, an offset kept in the state, a reading its meter dies on, left unacknowledged until a fix applies it |
@@ -263,8 +263,8 @@ The [site](https://fgaudo.github.io/effect-tea-persistent/) holds the guide, the
 the examples and the API's reference.
 
 - [`docs/guide/README.md`](docs/guide/README.md): the guide, from a requirement to a program, on the rental of
-  bikes. Read it first. Its pages by topic, on children, the outbox, schemas that change and the operator's
-  calls, are read when a program needs them.
+  bikes. Read it first. Its pages by topic, on items inside an entity, the outbox, schemas that change and the
+  operator's calls, are read when a program needs them.
 - [`docs/concepts.md`](docs/concepts.md): the pieces of a program, what each call answers, and the life of an
   entity, on one page.
 - [`docs/design.md`](docs/design.md): the specification. It says what each piece of a program does, how the runtime

@@ -13,14 +13,6 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-46. **Children are weighed again.** (Fable 5.2 · high) It depends on nothing. `src/composition.test.ts` holds 1,079
-    lines, and a key with a parameter already gives work to each item of a list. The parcel of `examples/parcel` was
-    written from the documentation alone, and uses no part. Its label, its booking and its pickup follow one another in
-    one state machine that `update` reads, so the guide's own questions make them states. A depot is shared, so it is an
-    entity. `examples/cart` alone holds children. Two reasons speak for them: the symmetry with effect-tea, and a part
-    that two programs share. The step looks for a use that a key with a parameter and an entity serve worse, and then
-    keeps children or takes them out, with their page, their example and their words. It is done when `design.md` gives
-    the use beside the rule, or when no file names a part.
 47. **The guide has a page on the screen.** (Opus 5.5 · high) It depends on nothing. The guide teaches the server alone,
     and sends its reader to `examples/seat` for the browser. The writer of `examples/parcel` could not open it, and
     guessed what a page would say. The page writes a screen of effect-tea that follows an entity. It says who draws a

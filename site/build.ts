@@ -16,7 +16,7 @@ const revision = (await $`git rev-parse HEAD`.cwd(root).text()).trim()
 /** A path of the repository, with forward slashes, from its root. */
 const repo = (path: string) => relative(root, path).replaceAll('\\', '/')
 
-const guide = ['README.md', 'children.md', 'outbox.md', 'schemas.md', 'operator.md'].map((page) =>
+const guide = ['README.md', 'items.md', 'outbox.md', 'schemas.md', 'operator.md'].map((page) =>
   `docs/guide/${page}`
 )
 const examples = readdirSync(join(root, 'examples')).filter((name) => existsSync(join(root, 'examples', name, 'README.md')))

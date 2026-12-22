@@ -14,9 +14,6 @@ so.
 - **Check.** `check(program, { limit })` reads every stored entity of a program, before its deploy, as an
   activation of the new program would, and gives the entities it would not run, with the cause of each. It launches
   nothing and writes nothing.
-- **Child, parent.** A part a program or another part holds in its state, declared in its `children` with `child`
-  for one, or `each` for children by id; the one that holds it is its parent. The library routes a child's messages,
-  holds its work under `<child>.<key>`, and runs its operations under `<child>.<tag>`.
 - **Crash.** The process dies at a point of the crash table. A transaction that fails rolls back, and stores
   nothing of its event.
 - **Crossing.** A test that runs an actor's act at each yield of a step in turn: a second call, the end of an operation,
@@ -39,11 +36,9 @@ so.
 - **Entity.** One long-lived thing with an id, an order or a booking, with one state, one mailbox and one message
   handled at a time.
 - **Event.** What moves the machine: a message arriving, an operation completing or dying, a timer firing, a step, the
-  process dying, an operator resuming. What a child tells its parent is a raised event, not an event.
-- **External message.** What a parent sends a child through `children.<child>.update`, of a type the child's schema
-  `external` gives. It is no inbound message: no caller can send it, and a child takes it in every state.
-- **Flags.** What an entity is created with, which `init` reads and nothing else keeps. A program's `init` may
-  reject them, and the entity is then not created.
+  process dying, an operator resuming.
+- **Flags.** What an entity is created with, which `init` reads and nothing else keeps. `init` may reject them, and
+  the entity is then not created.
 - **Handle.** What `deploy` gives: `create`, `send`, `read`, `readAfter` and `query` for callers, `reindex` and
   `expire`, and `suspended`, `inspect` and `resume` for an operator.
 - **Idempotency key.** The entity's program and id, the operation's key and its incarnation, given to an idempotent
@@ -87,15 +82,13 @@ so.
   its `step`, and holds the kind, the version, the time, the message and the projection. The rows of one entity
   commit in the order of `step`, and no order holds across entities. The library never deletes a row, and a reader
   deletes the rows it handled.
-- **Part.** A child, as declared in `part(schemas)(…)`: a program's pieces without a name, indexes or migrations,
-  which are its parent's, and with the schemas of the events it raises and the external messages it takes.
 - **Planned stop, drain.** The closing of the scope of a runtime launched with `drain: { millis }`: the timers and
   the sweeps stop, and the closing waits up to `millis` for the at-most-once operations under way, so that a deploy
   gives none of them `unknown`. Whatever runs after the wait stops as in a crash.
 - **Probe.** A hook of the library's own tests, which runs at three points of an event's transaction: `Recorded`,
   `BeforeCommit` and `AfterCommit`. `launchProbed` of `src/runtime.ts` takes it, and no entry exports that function.
-- **Program.** Everything declared in `program(schemas)(…)`: `name`, `keys`, `children`, `init`, `update`,
-  `onEvent`, `work`, `operations`, `project`, `indexes` and `migrations`.
+- **Program.** Everything declared in `program(schemas)(…)`: `name`, `keys`, `init`, `update`, `work`, `operations`,
+  `project`, `indexes` and `migrations`.
 - **Projection, read model.** `project(state)`: what a caller reads of an entity, with the actions it allows, as JSON,
   a time as its milliseconds. Stored as a row with the value of each index, which `read` and a query read. The row
   bears the `step` of the last step that changed the projection. The read model answers what the program's application
@@ -105,8 +98,6 @@ so.
   step of a reading before, so a caller follows an entity with no call while its projection stands.
 - **Reference, `reference`.** A program's name with its types, and none of its code, which `send` and `create`
   name a receiver by. `reference<typeof p>(name)` makes one, and the compiler checks the name against `p`'s.
-- **Raised event.** What a child's `update` tells its parent with `raise(event)(state)`, handled by the parent's
-  `onEvent` in the same step, and never stored.
 - **Report.** A question over the entities the read model does not answer: a count, a grouping, a disjunction, a
   search in a text, a join across programs, a series over time. It is answered by a store made for it, which a
   reader of the outbox fills.

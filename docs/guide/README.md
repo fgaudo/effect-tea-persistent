@@ -67,7 +67,7 @@ starts with `effecttea_` is the runtime's, so an application names nothing of it
 
 An item is an entity when others address it, or when it has a life of its own: a timer, an operation, a rule
 that holds across its messages. Otherwise it is a row, or a field of an entity's state. The guide's page on
-[children](children.md#where-an-item-goes) says when an item is a **child** inside an entity instead.
+[items](items.md#where-an-item-goes) says when an item with work of its own stays inside an entity.
 
 ## The states of a ride
 
@@ -146,9 +146,8 @@ export const ride = program({
 The keys of the schemas are `state`, `flags`, `inbound`, `internal`, `operation`, `rejection`, `sender` and
 `projection`. A program leaves out what it does not have: the bike declares no `internal` and no `operation`, and
 the ride no `rejection`. `state`, `flags`, `inbound` and `projection` are always given, and so is `project`. A
-program with no message of its own, such as a parent whose only messages are its children's, gives
-`inbound: Schema.Never` and leaves out `update`. The operations are one schema, usually a `Schema.TaggedUnion`, whose cases make the values
-`work` returns:
+program with no message gives `inbound: Schema.Never` and leaves out `update`. The operations are one schema,
+usually a `Schema.TaggedUnion`, whose cases make the values `work` returns:
 
 ```ts
 const Operation = Schema.TaggedUnion({
@@ -505,8 +504,7 @@ The projection shows the actions it allows, as `canEnd` and `canCancel`. It show
 and every one it accepts. `projectionViolations(program, allows)` checks it for generated states, in
 [`ride.test.ts`](../../examples/rental/ride.test.ts). `allows` gives, for each inbound message, whether the
 projection allows it to its sender, as `{ EndRequested: (projection) => projection.canEnd }`. Each function is given
-the projection, the message and the sender, `(projection, message, sender) => boolean`. A parent's key for a child's
-messages is the child's name, and its message is the wrapped one, `{ _tag: 'Line', id, message }`. The function
+the projection, the message and the sender, `(projection, message, sender) => boolean`. The function
 `projectionViolations` returns takes a state, the candidates as `{ message, sender }`, and a time, and gives every
 violation: `Rejected` for a message the projection allows and `update` rejects, `Missing` for the other way round.
 A projection that shows the actions of several senders says in `allows` whose each action is. In
@@ -843,7 +841,7 @@ expect(first._tag === 'Rented' ? (yield* rides.read(first.ride))?.projection : n
     the entity's own data.
 11. **A list is a query by an index of the projection**, and a page starts after the last row of the page before.
 
-The pages of this guide by topic are read when a program needs them. [Children](children.md) holds items inside
-an entity, each with a life of its own. [The outbox](outbox.md) tells other systems what an entity did.
+The pages of this guide by topic are read when a program needs them. [Items](items.md) holds a list of items
+inside an entity, each with work of its own. [The outbox](outbox.md) tells other systems what an entity did.
 [Schemas that change](schemas.md) changes a program whose entities are stored. [The operator's calls](operator.md)
 handle an entity suspended on its own work, and keep the database small.

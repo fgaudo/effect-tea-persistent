@@ -10,13 +10,11 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Match from 'effect/Match'
-import * as Optic from 'effect/Optic'
 import * as Schema from 'effect/Schema'
 import fc from 'fast-check'
 import {
   Answer,
   checkProgram,
-  child,
   Creation,
   Id,
   RequestId,
@@ -28,7 +26,6 @@ import {
   type Json,
   noWork,
   operation,
-  part,
   type Program,
   program,
   reference,
@@ -132,12 +129,9 @@ const charge = { _tag: 'Charge' } as const
 
 test('a projection is JSON: a schema that decodes to a DateTime is refused where the program is declared', () => {
   const json = program({ ...schemas, projection: Schema.Struct({ until: Schema.Number }) })
-  const ofPart = part({ ...schemas, projection: Schema.Struct({ until: Schema.Number }) })
   // @ts-expect-error the projection is read as it is, so its type is JSON, which a `DateTime.Utc` is not
   const decoded = program({ ...schemas, projection: Schema.Struct({ until: Schema.DateTimeUtcFromMillis }) })
-  // @ts-expect-error a part's projection is JSON too, since the parent's projection holds it
-  const decodedPart = part({ ...schemas, projection: Schema.Struct({ until: Schema.DateTimeUtcFromMillis }) })
-  expect([json, ofPart, decoded, decodedPart]).toHaveLength(4)
+  expect([json, decoded]).toHaveLength(2)
 })
 
 test('every schema of a program encodes to what JSON holds, and one that encodes to a DateTime does not compile', () => {
@@ -160,7 +154,7 @@ test('every schema of a program encodes to what JSON holds, and one that encodes
   expect([json, state, flags, inbound, internal, operation, rejection, sender]).toHaveLength(8)
 })
 
-test("a program's and a part's state, flags, inbound and projection schemas are required", () => {
+test("a program's state, flags, inbound and projection schemas are required", () => {
   const { state, flags, inbound, projection, ...others } = schemas
   // @ts-expect-error a program says what its state is
   const stateless = program({ flags, inbound, projection, ...others })
@@ -170,24 +164,7 @@ test("a program's and a part's state, flags, inbound and projection schemas are 
   const inboundless = program({ state, flags, projection, ...others })
   // @ts-expect-error a program says what its callers read
   const projectionless = program({ state, flags, inbound, ...others })
-  // @ts-expect-error a part says what its state is, as a program does
-  const statelessPart = part({ flags, inbound, projection, ...others })
-  // @ts-expect-error a part says what its flags are
-  const flaglessPart = part({ state, inbound, projection, ...others })
-  // @ts-expect-error a part says what its inbound messages are
-  const inboundlessPart = part({ state, flags, projection, ...others })
-  // @ts-expect-error a part says what its parent reads of it
-  const projectionlessPart = part({ state, flags, inbound, ...others })
-  expect([
-    stateless,
-    flagless,
-    inboundless,
-    projectionless,
-    statelessPart,
-    flaglessPart,
-    inboundlessPart,
-    projectionlessPart,
-  ]).toHaveLength(8)
+  expect([stateless, flagless, inboundless, projectionless]).toHaveLength(4)
 })
 
 test('a state is an object: a program whose state is a string does not compile', () => {
@@ -238,14 +215,8 @@ test('a list of keys whose names widened to string does not compile, since it wo
     keys: [key(named, Schema.String)],
     work: () => noWork,
   })
-  const ofPart = part(schemas)({
-    ...pieces,
-    // @ts-expect-error a part's list of keys is checked as a program's is
-    keys: pieces.keys,
-    work: () => noWork,
-  })
   const literal = program(schemas)({ ...pieces, keys: ['charge'], work: () => ({ charge }) })
-  expect([widened, parameterOf, ofPart, literal]).toHaveLength(4)
+  expect([widened, parameterOf, literal]).toHaveLength(3)
 })
 
 test('a runner that answers a message the program does not have does not compile', () => {
@@ -413,12 +384,6 @@ test('a program without work leaves out what it does not have, and each piece le
   expect(doors.schemas.sender).toBe(Schema.Null)
   expect([doors.keys, doors.operations, doors.indexes, doors.work({ open: true })]).toEqual([{}, {}, {}, {}])
   expect(() => checkProgram(doors)).not.toThrow()
-  // A part leaves out what a program does.
-  const latch = part(bare)(pieces)
-  expect([latch.keys, latch.operations, latch.work({ open: true })]).toEqual([{}, {}, {}])
-  expect(latch.schemas.operation).toBe(Schema.Never)
-  // A part that leaves out its sender reads none, and holds no schema of one.
-  expect('sender' in latch.schemas).toBe(false)
 })
 
 test('work is left out only with no key, and operations only with no kind of operation', () => {
@@ -437,7 +402,7 @@ test('work is left out only with no key, and operations only with no kind of ope
   expect([workless, runnerless, whole]).toHaveLength(3)
 })
 
-test("a program's init may reject with the program's reasons, and a part's may not", () => {
+test("a program's init may reject with the program's reasons, and with no other", () => {
   const schemas = {
     state: Schema.Struct({ seats: Schema.Int }),
     flags: Schema.Struct({ seats: Schema.Int }),
@@ -456,9 +421,7 @@ test("a program's init may reject with the program's reasons, and a part's may n
   })
   // @ts-expect-error a program's init rejects with the reasons of its schema, and no other
   const misreasoned = program(schemas)({ ...pieces, name: 'Hall', init: () => rejectWith('Closed') })
-  // @ts-expect-error a part's init never rejects: its parent decides whether the child starts
-  const room = part(schemas)({ ...pieces, init: ({ seats }) => seats < 10 ? reject : { seats } })
-  expect([misreasoned, room]).toHaveLength(2)
+  expect([misreasoned]).toHaveLength(1)
   expect(hall.init({ seats: 3 }, DateTime.makeUnsafe(0))).toEqual(rejectWith('TooFew'))
 })
 
@@ -921,57 +884,6 @@ test('update gives a state or a rejection, and never sends', () => {
     update: () => () => send(charges, 'charge-2', 'Charge', 'charge'),
   })
   expect([charges, sending]).toHaveLength(2)
-})
-
-test('a part takes no name, indexes or migrations, which are its parent\'s', () => {
-  const pieces = {
-    keys: ['charge'],
-    init: () => ({ charging: true }),
-    update: () => () => ({ charging: false }),
-    work: ({ charging }: { charging: boolean }) => (charging ? { charge } : noWork),
-    operations: { Charge: operation(() => Effect.succeed('Charged' as const)) },
-    project: () => null,
-  } as const
-  const whole = part(schemas)(pieces)
-  // @ts-expect-error a part has no name: it is stored under its parent's
-  const named = part(schemas)({ ...pieces, name: 'Charges' })
-  // @ts-expect-error a part has no index: a query reads the parent's projection
-  const indexed = part(schemas)({ ...pieces, indexes: { charging: index.boolean(() => true) } })
-  // @ts-expect-error a part has no migration: its versions are its parent's
-  const migrated = part(schemas)({ ...pieces, migrations: [] })
-  expect([whole, named, indexed, migrated]).toHaveLength(4)
-})
-
-test("a caller sends no child's external message: the types leave it out, and the inbound schema refuses one cast", () => {
-  const Latch = Schema.Struct({ open: Schema.Boolean })
-  const latch = part({
-    state: Latch,
-    flags: Schema.Null,
-    inbound: Schema.TaggedStruct('Close', {}),
-    external: Schema.TaggedStruct('Lock', {}),
-    projection: Schema.Boolean,
-  })({
-    init: () => ({ open: true }),
-    update: () => () => ({ open: false }),
-    project: ({ open }) => open,
-  })
-  const Door = Schema.Struct({ latch: Latch })
-  const door = program({ state: Door, flags: Schema.Null, inbound: Schema.Never, projection: Schema.Boolean })({
-    name: 'Door',
-    children: { Latch: child(latch, { at: Optic.id<typeof Door.Type>().key('latch') }) },
-    init: (flags, at) => ({ latch: latch.init(flags, at) }),
-    project: (state, children) => children.Latch(state),
-  })
-  type Inbound = TypesOf<typeof door>['inbound']
-  const close: Inbound = { _tag: 'Latch', message: { _tag: 'Close' } }
-  // @ts-expect-error an external message is the parent's to send, and no inbound message of the program
-  const lock: Inbound = { _tag: 'Latch', message: { _tag: 'Lock' } }
-  const decode = Schema.decodeUnknownSync(door.schemas.inbound as Schema.Codec<unknown, unknown>)
-  const encodes = (message: unknown) => () => encode(door.schemas.inbound as Schema.Codec<unknown, Json>, message, 'message')
-  expect(decode(close)).toEqual(close)
-  expect(encodes(close)).not.toThrow()
-  expect(() => decode(lock)).toThrow()
-  expect(encodes(lock)).toThrow()
 })
 
 // Nothing here runs: each call is typed against a handle, a runtime or a check that the test never makes.

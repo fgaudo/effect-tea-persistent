@@ -944,7 +944,6 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: '',
     killedBy: [
       ['src/runtime.test.ts', 'settled ends while a timer is armed for later and no operation runs'],
-      ['src/runtime.children.test.ts', 'two ids of a child that encode alike are one child, and its work is held under one key'],
     ],
   },
   {
@@ -1553,7 +1552,6 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: '',
     killedBy: [
       ['src/runtime.test.ts', 'settled ends when the waker fires a timer while settled reads what is due'],
-      ['src/runtime.children.test.ts', 'a migration of internal reads a child\'s message as it is stored, wrapped under the child\'s name'],
     ],
   },
   // What a process holds of an entity, and what the machine decides from it.

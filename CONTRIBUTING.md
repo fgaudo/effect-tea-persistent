@@ -78,7 +78,7 @@ module alone. Each module is built on the one above it:
 
 ```mermaid
 flowchart TB
-  program["program.ts: program(schemas)(…), with init, update, work,<br/>operations, project, indexes and migrations;<br/>part, child and each, which compose children"]
+  program["program.ts: program(schemas)(…), with init, update, work,<br/>operations, project, indexes and migrations"]
   machine["machine.ts: the pure machine, from an event<br/>to the next machine and the rows it writes"]
   rehearse["rehearse.ts: a scenario on the runtime's step, driven by the test,<br/>over SQLite in memory, of one entity or of a world"]
   testing["testing.ts: the checks of a program's migrations and projections"]

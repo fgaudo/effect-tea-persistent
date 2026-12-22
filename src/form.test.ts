@@ -480,7 +480,7 @@ describe('the form of the examples', () => {
     const holds = (file: ReadonlyArray<string>, part: ReadonlyArray<string>) =>
       file.some((_, at) => part.every((line, offset) => file[at + offset] === line))
     const pages = ['README.md', ...readdirSync(join(root, 'docs', 'guide')).map((page) => `docs/guide/${page}`)]
-    expect(pages).toContain('docs/guide/children.md')
+    expect(pages).toContain('docs/guide/items.md')
     const missing = pages.flatMap((page) => {
       const text = read(page)
       return [...text.matchAll(/^```ts\n([\s\S]*?)^```$/gm)].flatMap((block) => {

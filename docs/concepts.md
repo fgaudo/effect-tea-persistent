@@ -21,10 +21,9 @@ pieces are written in.
 | `project`    | `(state) => projection`                                     | the **projection** callers read, as JSON                                       |
 | `indexes`    | `{ name: index.number((projection) => value) }`             | what a query across entities filters and orders by                             |
 | `migrations` | a list, each a record of pure functions on JSON, by kind     | how this version reads what the versions before it stored                      |
-| `children`   | `{ Name: child(part, { at }) }` or `each(part, { id, at })` | the **parts** the state holds, with `onEvent` for what they raise              |
 
 A program leaves out what it does not have: `keys`, `work` and `operations` for a program with no work, `update`
-for one with no message of its own. [A program](design.md#a-program) says what each piece left out is.
+for one with no message. [A program](design.md#a-program) says what each piece left out is.
 
 ## The work a state holds
 

@@ -61,10 +61,7 @@ const hasty: typeof ride = {
 }
 ```
 
-The pieces of a program, as values, are the ones the runtime calls, not those of the declaration. A program's
-`update` is `(message, meta) => (state) =>`, a parent's with its children's messages wrapped in `message`. The
-library gives the declaration's third argument, `children`, so a variant that changes a parent's `update` wraps
-this one.
+A program's `update`, as a value, is the declaration's, `(message, meta) => (state) =>`, so a variant wraps it.
 
 A customer ends a ride while its email is under way, the bike docks it, and the mail server answers after. The step
 that handles the email's completion dies. No caller waits for that message, so no request can fail in its place.

@@ -67,8 +67,7 @@ expect(rows.map(({ kind, message, projection }) => [
 ```
 
 Here `outbox` is the test's own query of the table, by `id` and `step`. The step that tells the warehouse changes
-only `canCancel`, and writes a row all the same, since the projection changed. A step of a child is the parent's
-step, and its row holds the message as the parent received it, wrapped with the child's name.
+only `canCancel`, and writes a row all the same, since the projection changed.
 
 ## One reader, which deletes what it handled
 
