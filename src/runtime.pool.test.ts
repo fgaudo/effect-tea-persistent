@@ -19,7 +19,7 @@ import { inventory } from './fixtures/inventory.ts'
 import { first, type T, toy } from './machine.test_histories.ts'
 import { type Address, operation, type Program, send, type Types } from './program.ts'
 import { server } from './storage.test_databases.ts'
-import { type Handle, launch, type Options, type Point } from './runtime.ts'
+import { type Handle, launchProbed, type Point, type Probed } from './runtime.ts'
 import { clientOf, fixed, quiet, quietly } from './runtime.test_shared.ts'
 
 const onServer = test.skipIf(server === undefined)
@@ -57,7 +57,7 @@ const gate = (id: string, point: Point = 'BeforeCommit') => {
   const held = Deferred.makeUnsafe<void>()
   const release = Deferred.makeUnsafe<void>()
   const state = { armed: false }
-  const probe: NonNullable<Options['probe']> = (at, entity) =>
+  const probe: NonNullable<Probed['probe']> = (at, entity) =>
     Effect.suspend(() => {
       if (!state.armed || at !== point || entity.id !== id) return Effect.void
       state.armed = false
@@ -67,10 +67,10 @@ const gate = (id: string, point: Point = 'BeforeCommit') => {
 }
 
 /** A process with the toy deployed, whose runs wait for ever. */
-const toyOn = (options: Options) =>
+const toyOn = (options: Probed) =>
   Effect.gen(function*() {
     const scope = yield* Scope.make()
-    const runtime = yield* Effect.provideService(launch(options), Scope.Scope, scope)
+    const runtime = yield* Effect.provideService(launchProbed(options), Scope.Scope, scope)
     const deployed = runtime.deploy(toy(first, () => Effect.never))
     const handle: Handle<T> = yield* Effect.provideService(deployed, Scope.Scope, scope)
     return { handle, die: Scope.close(scope, Exit.void) }
@@ -155,7 +155,7 @@ onServer('a hold whose transaction of the inventory a deadlock ends sends again 
     const otherHeld = Deferred.makeUnsafe<void>()
     // The caller's step of `other` holds its row, and waits for the hold's step of `gig`, which waits for the row of
     // `other`. The step of `gig` waits first, so PostgreSQL's check of deadlocks ends it, and the other commits.
-    const probe: NonNullable<Options['probe']> = (point, entity) =>
+    const probe: NonNullable<Probed['probe']> = (point, entity) =>
       Effect.suspend(() => {
         if (!armed.now || point !== 'BeforeCommit') return Effect.void
         if (entity.id === other.id) {
@@ -170,7 +170,7 @@ onServer('a hold whose transaction of the inventory a deadlock ends sends again 
         return Effect.andThen(Deferred.await(otherHeld), lockRow(sql, other))
       })
     const scope = yield* Scope.make()
-    const runtime = yield* Effect.provideService(launch({ retry, probe }), Scope.Scope, scope)
+    const runtime = yield* Effect.provideService(launchProbed({ retry, probe }), Scope.Scope, scope)
     const deploy = <P extends Types>(program: Program<P>) =>
       Effect.provideService(runtime.deploy(program), Scope.Scope, scope)
     const inventories = yield* deploy(inventory)
@@ -248,10 +248,10 @@ const overlapping = (event: 'gig' | 'none', first: 'receiver' | 'asker') =>
     const program = unsure(go)
     const receiving = gate(event)
     const asking = gate('b1')
-    const processOf = (options: Options) =>
+    const processOf = (options: Probed) =>
       Effect.gen(function*() {
         const scope = yield* Scope.make()
-        const runtime = yield* Effect.provideService(launch(options), Scope.Scope, scope)
+        const runtime = yield* Effect.provideService(launchProbed(options), Scope.Scope, scope)
         const deploy = <P extends Types>(deployed: Program<P>) =>
           Effect.provideService(runtime.deploy(deployed), Scope.Scope, scope)
         return { deploy, die: Scope.close(scope, Exit.void) }

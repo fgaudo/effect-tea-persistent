@@ -33,7 +33,7 @@ import {
 } from './machine.test_histories.ts'
 import { InvariantDefect } from './program.ts'
 import { type Dialect, storage } from './storage.ts'
-import { type Handle, launch, type Point } from './runtime.ts'
+import { type Handle, launchProbed, type Point } from './runtime.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
 
 const id = 'history'
@@ -87,7 +87,7 @@ const onRuntime = Effect.gen(function*() {
   const start = (deployed: Version) =>
     Effect.gen(function*() {
       version = deployed
-      const runtime = yield* launch({ probe }).pipe(
+      const runtime = yield* launchProbed({ probe }).pipe(
         Effect.provideService(Scope.Scope, scope),
         Effect.provideService(SqlClient.SqlClient, sql),
       )

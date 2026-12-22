@@ -38,7 +38,7 @@ import {
   violations,
 } from './machine.test_histories.ts'
 import { InvariantDefect } from './program.ts'
-import { type Handle, launch, type Options, type Point } from './runtime.ts'
+import { type Handle, launch, launchProbed, type Options, type Point, type Probed } from './runtime.ts'
 import { clientOf, quiet, quietly } from './runtime.test_shared.ts'
 
 /**
@@ -257,7 +257,7 @@ const id = 'e'
  * process starts its runs into one list, so that the promises of a history are read across processes. With
  * `yielding`, the fibers of each runtime yield after each step, as the first call of a crossing does.
  */
-const world = (options: Options = {}, yielding = false) =>
+const world = (options: Probed = {}, yielding = false) =>
   Effect.gen(function*() {
     const answers = new Map<string, Deferred.Deferred<Then | 'Die'>>()
     const answerOf = (run: Operation) => {
@@ -288,11 +288,11 @@ const world = (options: Options = {}, yielding = false) =>
     // The handle of each process of the world, in the order of their launches.
     const handles: Array<Handle<T>> = []
     /** A process of the world, in a scope of its own, which the end of the attempt closes if the test did not. */
-    const process = (launched: Options = options) =>
+    const process = (launched: Probed = options) =>
       Effect.gen(function*() {
         const scope = yield* Scope.make()
         yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
-        const runtime = yield* Effect.provideService(launch(launched), Scope.Scope, scope)
+        const runtime = yield* Effect.provideService(launchProbed(launched), Scope.Scope, scope)
         // A fiber of the runtime is forked with the context of its deploy, which holds the budget.
         const handle = yield* runtime.deploy(toy(first, runner)).pipe(
           Effect.provideService(Scope.Scope, scope),

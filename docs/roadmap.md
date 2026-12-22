@@ -13,11 +13,6 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-39. **`probe` leaves the options of `launch`.** (Opus 5.5 · medium) It depends on nothing. `probe` runs at each point
-    of an event's transaction, for the library's tests of a crash and of a crossing. It is no feature of a user's: a
-    test of a program crashes by a rehearsal's `restart`, and `Options` names a type, `Point`, that no entry exports.
-    The step gives the library's tests an entry that `src/index.ts` does not export. `retry`, `sweep` and `drain`
-    stay as they are. It is done when `Options` names no `probe`, and the tests of `src/` that used it pass.
 40. **A rehearsal on PGlite is measured, for one dialect.** (Opus 5.5 · medium) It depends on nothing. The two
     dialects multiply each statement, each test and each promise, and several machines are planned on PostgreSQL
     alone. The library's tests already run PostgreSQL on PGlite, so a rehearsal could run there, and SQLite could go.

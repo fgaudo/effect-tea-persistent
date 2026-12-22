@@ -34,7 +34,7 @@ import {
   timer,
   type Types,
 } from './program.ts'
-import { type Handle, launch, type Point } from './runtime.ts'
+import { type Handle, launch, launchProbed, type Point } from './runtime.ts'
 import { dialectOf } from './storage.ts'
 import { onEach } from './storage.test_databases.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
@@ -270,7 +270,7 @@ test('a resumption while the process still holds a dead operation starts the ope
         resuming = undefined
         return Effect.map(resume, (answer) => void resumed.push(answer))
       })
-    const runtime = yield* Effect.provideService(launch({ probe }), Scope.Scope, scope)
+    const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
     const handle = yield* Effect.provideService(
       runtime.deploy(toy(first, (run) =>
         Effect.suspend(() => {
@@ -317,7 +317,7 @@ test('a resumption that fails in the database leaves the death it stepped to the
       const failing = { left: 0 }
       const probe = (point: Point) =>
         Effect.suspend(() => point === 'BeforeCommit' && failing.left-- > 0 ? Effect.die(failure) : Effect.void)
-      const runtime = yield* Effect.provideService(launch({ retry, probe }), Scope.Scope, scope)
+      const runtime = yield* Effect.provideService(launchProbed({ retry, probe }), Scope.Scope, scope)
       const handle = yield* Effect.provideService(
         runtime.deploy(toy(first, (run) =>
           Effect.suspend(() => {
@@ -359,7 +359,7 @@ test('a run that a step drops before the process starts its fiber is not started
         stopping = undefined
         return Effect.asVoid(stop)
       })
-    const runtime = yield* Effect.provideService(launch({ probe }), Scope.Scope, scope)
+    const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
     const handle = yield* Effect.provideService(
       runtime.deploy(toy(first, (run) => Effect.andThen(Effect.sync(() => calls.push(run.key)), Effect.never))),
       Scope.Scope,
@@ -395,7 +395,7 @@ test('a deploy whose restart of an interrupted entity fails in the database rest
         })
       const scope = yield* Scope.make()
       const runs: Array<Operation> = []
-      const runtime = yield* Effect.provideService(launch({ probe }), Scope.Scope, scope)
+      const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
       const deploying = yield* Effect.forkChild(Effect.provideService(
         runtime.deploy(toy(first, (run) => Effect.andThen(Effect.sync(() => runs.push(run)), Effect.never))),
         Scope.Scope,
@@ -529,7 +529,7 @@ test('a timer read as due does not fire once its entity suspends before the fire
           expect((yield* handle.suspended).map(({ id }) => id)).toEqual(['e2'])
         })
       const scope = yield* Scope.make()
-      const runtime = yield* Effect.provideService(launch({ probe }), Scope.Scope, scope)
+      const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
       const runner = (run: Operation) =>
         run.key === 'd' ? Effect.as(Deferred.await(breaks), { _tag: 'Done', run, then: 'Break' } as const) : Effect.never
       handle = yield* Effect.provideService(runtime.deploy(toy(first, runner)), Scope.Scope, scope)
@@ -1402,7 +1402,7 @@ test('a transaction that fails before its commit leaves no run claimed, and sett
         armed.now = false
         return Effect.die(failure)
       })
-    const runtime = yield* Effect.provideService(launch({ probe }), Scope.Scope, scope)
+    const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
     const handle = yield* Effect.provideService(runtime.deploy(toy(first, () => Effect.never)), Scope.Scope, scope)
     // The creation stores the run under `b`, and its commit fails.
     expect(Exit.isFailure(yield* Effect.exit(handle.create('e', { requestId: 'creation' })))).toBe(true)
@@ -1470,7 +1470,7 @@ test('a droppable operation dropped by a step whose commit was given as failed s
     const runner: Runner = (run) =>
       run.key === 'd' ? Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++)) : Effect.never
     const scope = yield* Scope.make()
-    const runtime = yield* Effect.provideService(launch({ probe }), Scope.Scope, scope)
+    const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
     const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner)), Scope.Scope, scope)
     const keep = 'forever' as const
     yield* handle.create('e', { requestId: 'creation' })
@@ -1515,7 +1515,7 @@ test('an operation started by a step whose commit was given as failed runs with 
         return { _tag: 'Done', run, then: 'End' } as const
       })
     const scope = yield* Scope.make()
-    const runtime = yield* Effect.provideService(launch({ probe }), Scope.Scope, scope)
+    const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
     const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner)), Scope.Scope, scope)
     yield* handle.create('e', { requestId: 'creation' })
     yield* runtime.settled
@@ -1535,7 +1535,7 @@ test('a step owed after a commit given as failed that fails in the database is t
       const runs: Array<string> = []
       const runner: Runner = (run) => Effect.andThen(Effect.sync(() => runs.push(run.key)), Effect.never)
       const scope = yield* Scope.make()
-      const runtime = yield* Effect.provideService(launch({ probe, retry: { millis: 100 } }), Scope.Scope, scope)
+      const runtime = yield* Effect.provideService(launchProbed({ probe, retry: { millis: 100 } }), Scope.Scope, scope)
       const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner)), Scope.Scope, scope)
       yield* handle.create('e', { requestId: 'creation' })
       yield* quiet
@@ -1574,7 +1574,7 @@ test('a commit given as failed while the step owed to its entity commits is owed
       const runner: Runner = (run) =>
         run.key === 'd' ? Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++)) : Effect.never
       const scope = yield* Scope.make()
-      const runtime = yield* Effect.provideService(launch({ probe, retry: { millis: 100 } }), Scope.Scope, scope)
+      const runtime = yield* Effect.provideService(launchProbed({ probe, retry: { millis: 100 } }), Scope.Scope, scope)
       handle = yield* Effect.provideService(runtime.deploy(toy(first, runner)), Scope.Scope, scope)
       yield* handle.create('e', { requestId: 'creation' })
       yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'start' }, { requestId: 'start', keep })
@@ -1601,7 +1601,7 @@ test('a step owed whose own commit is given as failed is taken again at the retr
       const runs: Array<string> = []
       const runner: Runner = (run) => Effect.andThen(Effect.sync(() => runs.push(run.key)), Effect.never)
       const scope = yield* Scope.make()
-      const runtime = yield* Effect.provideService(launch({ probe, retry: { millis: 100 } }), Scope.Scope, scope)
+      const runtime = yield* Effect.provideService(launchProbed({ probe, retry: { millis: 100 } }), Scope.Scope, scope)
       const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner)), Scope.Scope, scope)
       yield* handle.create('e', { requestId: 'creation' })
       yield* quiet
@@ -1636,7 +1636,8 @@ test('a timer due before the retry fires at its time while a step owed fails in 
           return point === 'BeforeCommit' ? Effect.die(failure) : Effect.void
         })
       const scope = yield* Scope.make()
-      const runtime = yield* Effect.provideService(launch({ probe, retry: { millis: 1_000 } }), Scope.Scope, scope)
+      const launching = launchProbed({ probe, retry: { millis: 1_000 } })
+      const runtime = yield* Effect.provideService(launching, Scope.Scope, scope)
       const handle = yield* Effect.provideService(runtime.deploy(toy(first, () => Effect.never)), Scope.Scope, scope)
       const keep = 'forever' as const
       yield* handle.create('e', { requestId: 'e' })
@@ -1661,7 +1662,7 @@ test('a step owed after a commit given as failed that dies is passed over, and s
     const { armed, probe } = planned(['Lost', 'Dies'])
     const runner: Runner = (run) => Effect.succeed({ _tag: 'Done', run, then: 'End' })
     const scope = yield* Scope.make()
-    const runtime = yield* Effect.provideService(launch({ probe }), Scope.Scope, scope)
+    const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
     const handle = yield* Effect.provideService(runtime.deploy(toy(first, runner)), Scope.Scope, scope)
     yield* handle.create('e', { requestId: 'creation' })
     yield* runtime.settled

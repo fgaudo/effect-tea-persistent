@@ -127,7 +127,10 @@ export interface Options {
    * first, and calls are served meanwhile. Whatever still runs once the wait ends stops as in a crash.
    */
   readonly drain?: Readonly<{ millis: number }>
-  /** What runs at each point of an event's transaction, given the entity of the event: a test's hook. */
+}
+
+/** What a launch of the library's own tests takes: `probe` runs at each point of a transaction, given its entity. */
+export interface Probed extends Options {
   readonly probe?: (point: Point, entity: Address) => Effect.Effect<void>
 }
 
@@ -1047,18 +1050,8 @@ const drained = (p: Process): Effect.Effect<void> =>
     return Effect.void
   })
 
-const processOf = (
-  sql: SqlClient.SqlClient,
-  retry: number,
-  look: number,
-  probe: Options['probe'],
-  driver: Driver | undefined,
-): Process => ({
-  sql,
-  retry,
-  look,
-  probe: probe ?? (() => Effect.void),
-  driver,
+const processOf = (given: Pick<Process, 'sql' | 'retry' | 'look' | 'probe' | 'driver'>): Process => ({
+  ...given,
   deployments: new Map(),
   operations: new Map(),
   activated: new Set(),
@@ -1159,7 +1152,7 @@ export const drive = (sql: SqlClient.SqlClient, driver: Driver) => {
   const unforked: Fork = () => {
     throw new Error('a driven process forks no fiber')
   }
-  const p = processOf(sql, 1, 1, undefined, driver)
+  const p = processOf({ sql, retry: 1, look: 1, probe: () => Effect.void, driver })
   return {
     /** The process is killed: its readings that wait are interrupted, as the closing of a runtime's scope does. */
     stop: () => halt(p),
@@ -1201,12 +1194,8 @@ export const drive = (sql: SqlClient.SqlClient, driver: Driver) => {
 /** A process driven by hand, as `drive` gives it. */
 export type Driven = ReturnType<typeof drive>
 
-/**
- * Launches the runtime on the client. It creates the tables of the storage, and holds no database: another runtime
- * may run on the same one. A retry, a sweep or a look that is no positive integer of milliseconds is the launcher's
- * defect, and so is a drain that is no non-negative one.
- */
-export const launch = (options: Options = {}): Effect.Effect<Runtime, never, SqlClient.SqlClient | Scope.Scope> =>
+/** `launch` with a probe, for the library's own tests: `index.ts` does not export it. */
+export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never, SqlClient.SqlClient | Scope.Scope> =>
   Effect.gen(function*() {
     const retry = options.retry?.millis ?? 50
     if (!isMillis(retry, 1)) {
@@ -1229,7 +1218,7 @@ export const launch = (options: Options = {}): Effect.Effect<Runtime, never, Sql
     yield* createTables([])
     const work = yield* Scope.make()
     const clocks = yield* Scope.make()
-    const p = processOf(sql, retry, look, options.probe, undefined)
+    const p = processOf({ sql, retry, look, probe: options.probe ?? (() => Effect.void), driver: undefined })
     // The fibers live in two scopes of the runtime's own, which one finalizer closes in its order, whatever order
     // the launcher's scope runs its finalizers in. The timers and the sweeps stop first, so that the wait is for
     // what already runs and what it starts. A reading that waits runs on its caller's fiber, which `halt` interrupts.
@@ -1284,3 +1273,11 @@ export const launch = (options: Options = {}): Effect.Effect<Runtime, never, Sql
 
     return { deploy, settled }
   })
+
+/**
+ * Launches the runtime on the client. It creates the tables of the storage, and holds no database: another runtime
+ * may run on the same one. A retry, a sweep or a look that is no positive integer of milliseconds is the launcher's
+ * defect, and so is a drain that is no non-negative one.
+ */
+export const launch = (options: Options = {}): Effect.Effect<Runtime, never, SqlClient.SqlClient | Scope.Scope> =>
+  launchProbed(options)

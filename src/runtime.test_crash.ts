@@ -9,7 +9,7 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import { appendFileSync } from 'node:fs'
 import { desk, World } from './runtime.test_desk.ts'
-import { launch } from './runtime.ts'
+import { launchProbed } from './runtime.ts'
 
 const [filename = '', world = '', act = '', stop = ''] = Bun.argv.slice(2)
 
@@ -28,7 +28,7 @@ const acting = Layer.succeed(
 
 await Effect.runPromise(
   Effect.scoped(Effect.gen(function*() {
-    const runtime = yield* launch({ probe: (point) => armed && point === stop ? stopped : Effect.void })
+    const runtime = yield* launchProbed({ probe: (point) => armed && point === stop ? stopped : Effect.void })
     const desks = yield* Effect.provide(runtime.deploy(desk), acting)
     yield* desks.create('d', { requestId: 'create' })
     armed = true

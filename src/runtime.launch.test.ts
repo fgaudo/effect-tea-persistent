@@ -17,7 +17,7 @@ import { SqlClient, SqlError, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { first as firstToy, type Runner, type T, toy } from './machine.test_histories.ts'
 import { InvariantDefect, program, reject, timer } from './program.ts'
-import { type Handle, launch, type Options, type Point } from './runtime.ts'
+import { type Handle, launch, launchProbed, type Options, type Point } from './runtime.ts'
 import { first } from './runtime.test_note.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
 import { client, onEach } from './storage.test_databases.ts'
@@ -70,7 +70,7 @@ const seenBy = (handle: Handle<T>, id: string) =>
 test('a transaction that fails in the database logs a warning, and is tried again after 50 milliseconds by default', () =>
   run(Effect.gen(function*() {
     const { armed, probe } = failingOnce()
-    const runtime = yield* launch({ probe })
+    const runtime = yield* launchProbed({ probe })
     const handle = yield* runtime.deploy(toy(firstToy, (operation) =>
       operation.key === 'd'
         ? Effect.sync(() => {
@@ -99,7 +99,7 @@ test('a transaction that fails in the database logs a warning, and is tried agai
 test('a caller’s call whose transaction fails in the database is not tried again, and the caller is given the failure', () =>
   run(Effect.gen(function*() {
     const { armed, probe } = failingOnce()
-    const runtime = yield* launch({ probe })
+    const runtime = yield* launchProbed({ probe })
     const handle = yield* runtime.deploy(toy(firstToy, () => Effect.never))
     yield* handle.create('e', { requestId: 'creation' })
     armed.now = true
@@ -176,7 +176,7 @@ test('a step whose transaction dies before its commit writes no row of the outbo
         armed.now = false
         return Effect.die(new Error('the process dies'))
       })
-    const runtime = yield* launch({ probe })
+    const runtime = yield* launchProbed({ probe })
     const notes = yield* runtime.deploy(first, { outbox: true })
     yield* notes.create('n', { requestId: 'c' })
     armed.now = true
@@ -483,7 +483,7 @@ test('settled ends when the commit of a step that started an operation fails', (
         armed.now = false
         return Effect.andThen(Deferred.await(gate), Effect.die(failure))
       })
-    const runtime = yield* launch({ probe })
+    const runtime = yield* launchProbed({ probe })
     const handle = yield* runtime.deploy(toy(firstToy, (operation) =>
       operation.key === 'b' ? Effect.succeed({ _tag: 'Done', run: operation, then: 'End' } as const) : Effect.never))
     yield* handle.create('e', { requestId: 'creation' })

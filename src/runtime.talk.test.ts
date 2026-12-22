@@ -15,7 +15,7 @@ import { booking } from './fixtures/booking.ts'
 import { inventory } from './fixtures/inventory.ts'
 import { create, defect, operation, type Program, rejectWith, send, type Types } from './program.ts'
 import { storage } from './storage.ts'
-import { launch, type Options } from './runtime.ts'
+import { launchProbed, type Options, type Probed } from './runtime.ts'
 import { onEach } from './storage.test_databases.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
 
@@ -32,10 +32,10 @@ const failure = new SqlError.SqlError({
 const hour = { retry: { millis: 3_600_000 } }
 
 /** A process: a runtime launched in a scope of its own, which `die` closes as a crash does. */
-const launched = (options?: Options) =>
+const launched = (options?: Probed) =>
   Effect.gen(function*() {
     const scope = yield* Scope.make()
-    const runtime = yield* Effect.provideService(launch(options), Scope.Scope, scope)
+    const runtime = yield* Effect.provideService(launchProbed(options), Scope.Scope, scope)
     const deploy = <T extends Types>(program: Program<T>) => runtime.deploy(program)
     return { deploy, die: Scope.close(scope, Exit.void) }
   })
@@ -246,7 +246,7 @@ test('a hold whose transaction of the inventory fails in the database sends agai
  */
 const failingBooking = (nth: number) => {
   const reached = { count: 0 }
-  const probe: Options['probe'] = (point, entity) =>
+  const probe: Probed['probe'] = (point, entity) =>
     Effect.suspend(() => {
       if (point !== 'BeforeCommit' || entity.name !== 'Booking') return Effect.void
       reached.count++

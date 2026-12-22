@@ -91,8 +91,8 @@ so.
 - **Planned stop, drain.** The closing of the scope of a runtime launched with `drain: { millis }`: the timers and
   the sweeps stop, and the closing waits up to `millis` for the at-most-once operations under way, so that a deploy
   gives none of them `unknown`. Whatever runs after the wait stops as in a crash.
-- **Probe.** The launch's option `probe`, a test's hook, which runs at three points of an event's transaction:
-  `Recorded`, `BeforeCommit` and `AfterCommit`.
+- **Probe.** A hook of the library's own tests, which runs at three points of an event's transaction: `Recorded`,
+  `BeforeCommit` and `AfterCommit`. `launchProbed` of `src/runtime.ts` takes it, and no entry exports that function.
 - **Program.** Everything declared in `program(schemas)(…)`: `name`, `keys`, `children`, `init`, `update`,
   `onEvent`, `work`, `operations`, `project`, `indexes` and `migrations`.
 - **Projection, read model.** `project(state)`: what a caller reads of an entity, with the actions it allows, as JSON,
