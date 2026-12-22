@@ -8,40 +8,8 @@ sentence of [`design.md`](design.md) or a step of the roadmap decides it.
 ## For the owner
 
 What only the owner decides, as [`AGENTS.md`](../AGENTS.md) lists under Deciding. A question gives the agent's choice
-first, what each answer changes for a user of the library, and whether it can be undone. It names the steps
-of the roadmap that wait for it.
-
-- **Whether the library keeps SQLite.** Step 45 of the [roadmap](roadmap.md) waits for the answer. A rehearsal
-  runs on SQLite in memory, so dropping SQLite means rehearsing on PGlite. `spikes/rehearsal-on-pglite.test.ts` times
-  one rehearsal of the booking on each, on the owner's Linux machine on 2026-12-22, by medians in milliseconds.
-  The rehearsals of the library and of the examples passed on both, on one PGlite emptied between them. The 57 tests
-  of the examples took 0.5 s on SQLite and 2.7 s on PGlite, and the 118 of `src/rehearse.test.ts` and
-  `src/composition.test.ts` took 3.1 s and 17 s.
-
-  | database                          | start | tables | scenario | whole |
-  | --------------------------------- | ----- | ------ | -------- | ----- |
-  | SQLite in memory                  | 0.3   | 1      | 4        | 7     |
-  | PGlite, new for each test         | 922   | 15     | 16       | 972   |
-  | PGlite, a copy for each test      | 173   | 14     | 15       | 200   |
-  | PGlite, a copy with the tables    | 177   | 2      | 14       | 188   |
-  | PGlite, one shared, a schema each | 5     | 12     | 13       | 31    |
-  | PGlite, one shared, emptied       | 5     | 1      | 13       | 21    |
-
-  - **Keep both, the agent's choice.** Nothing changes for a user. An application runs on a file with no server, and
-    each rehearsal has a database of its own. The library's own tests of a killed process, of two processes on one
-    database and of the crossings run on SQLite too. The cost is a second form of some statements in four files of
-    `src/storage/`, the storage's tests run twice, ten spikes of SQLite, and the promise that both dialects order
-    alike.
-  - **Keep PostgreSQL alone.** An application needs a server. PGlite on a directory does not take the place of a file
-    of SQLite: in a spike of `@effect/sql-pglite` 4.1.3, at commit `1ab1424`, a second client opened the directory
-    with no error, and a write of the first was lost. The tests of two processes need a server too, which the
-    owner's machine does not have today. A rehearsal takes three times as long, and the suites above took five
-    times as long. A runner that gives each file a process pays a first start of about one second for each. That
-    holds only where the rehearsals of a process share one database and take turns on it, which `rehearse` would have
-    to arrange. The times were taken on Bun alone, and none on Node. The peer `@effect/sql-sqlite-node` leaves, and
-    `@effect/sql-pglite` takes its place, with the 27 MB of PGlite. A test then runs on the engine of production.
-  - **Whether it can be undone.** Dropping SQLite stays possible until the release. Adding it back later is a port of
-    whatever was built on PostgreSQL alone meanwhile. Once users hold data on SQLite, dropping it breaks them.
+first, what each answer changes for a user of the library, and whether it can be undone. It names the step of the
+roadmap that waits for it. No question waits today.
 
 ## Storage and reading
 

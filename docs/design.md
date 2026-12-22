@@ -484,11 +484,10 @@ agreement with `update`, which `projectionViolations` checks as effect-tea's `di
 migrations, which `migrationViolations` checks against their recorded cases; and the defects.
 
 **`rehearse`** runs a scenario on the runtime's own step, over SQLite in memory through `@effect/sql-sqlite-node`, an
-optional peer that only `./testing` imports. It stores and answers what the runtime does, through the migrations.
-It runs an operation, fires a timer and restarts the entities by the runtime's own functions, and chooses only when.
-It steps no machine and writes no storage itself, as a test of `src/form.test.ts` checks, so it is no second runtime.
-Nothing happens by itself: the test sends, answers an operation, fires a timer, advances time, restarts and deploys.
-Each act holds the world's lock, so acts from two fibers step one after the other.
+optional peer that only `./testing` imports. It runs an operation, fires a timer and restarts the entities by the
+runtime's own functions, and chooses only when. It steps no machine and writes no storage itself, so it is no second
+runtime. Nothing happens by itself: the test sends, answers an operation, fires a timer, advances time, restarts and
+deploys. Each act holds the world's lock, so acts from two fibers step one after the other.
 
 - **Time** stands until a timer fires or `advance` moves it, by whole milliseconds, and timers fire in the runtime's
   order. A key armed again at no later time, and an `answer` whose step returns the same operation, fail the test,
@@ -543,7 +542,8 @@ rows. An index missing under such a role is the deploy's defect, since a query b
 ### Databases
 
 The two dialects hold the same tables and columns. Any other dialect is the launcher's defect. A query finds and
-orders the same rows on both, for values of one kind, so a test on SQLite says what PostgreSQL will answer.
+orders the same rows on both, for values of one kind, so a test on SQLite says what PostgreSQL will answer. The owner
+chose on 2026-12-22 to keep both: SQLite needs no server, and gives a rehearsal its own database in milliseconds.
 
 - **Levels.** On PostgreSQL every transaction of the runtime states its level. A write begins at `READ COMMITTED`,
   so each statement after the lock reads what the lock's last holder committed. A page of a query, `inspect`,

@@ -26,12 +26,11 @@ come first, since no feature is built while more than ten bugs are open.
     It changes Messages of `design.md`, the guide and the examples. It is done when a boundary names its `keep` once.
 43. **A failure of the storage that passes is typed.** (Opus 5.5 · high) It depends on nothing. The drivers of both
     dialects give a failure one of the reasons of Effect's `SqlError`, each with `isRetryable`, so the step begins
-    there and does not wait for the choice of the dialects. A call of a handle turns every `SqlError` into a defect.
-    So a boundary cannot tell a connection that dropped from a bug, and cannot answer that its caller may retry. The
-    step decides which failures pass on each dialect that stays, and gives the calls of a handle an error for them, in
-    their types. It keeps the rule that a step is one transaction, applied once, where a commit's answer is lost. It
-    is done when a test drops a connection during a `send`, the caller is given the error, and a retry under the same
-    request id is applied once.
+    there. A call of a handle turns every `SqlError` into a defect. So a boundary cannot tell a connection that
+    dropped from a bug, and cannot answer that its caller may retry. The step decides which failures pass on each
+    dialect, and gives the calls of a handle an error for them, in their types. It keeps the rule that a step is one
+    transaction, applied once, where a commit's answer is lost. It is done when a test drops a connection during a
+    `send`, the caller is given the error, and a retry under the same request id is applied once.
 44. **An application is written as an example, from the documentation alone.** (Opus 5.5 · high) It depends on steps
     41 and 42. The owner has no application to give, and chose on 2026-12-22 an example done well. The review of
     2026-11 says the library's measure is an application that runs on it, and agents wrote every page that names a
@@ -92,13 +91,14 @@ come first, since no feature is built while more than ten bugs are open.
     the paragraph of the guide on a look under the test's clock, and the question What a look costs beside the steps. It
     is done when no reading of the database runs at an interval for a reading that waits, and a test holds that a commit
     given as failed ends the wait.
-45. **The query is weighed again once the dialects are decided.** (Fable 5.2 · high) It waits for the owner's answer
-    to Whether the library keeps SQLite, in `open-questions.md`. The read model costs paging by ranges of an index, an
-    index of three expressions on PostgreSQL, and the promise that both dialects find and order the same rows. The
-    examples use `=`, `<>`, `<` and `<=`, an order and pages, so those stay, and `>` and `>=` with them, for symmetry.
-    With one dialect that promise goes, with what held it. The step lists what then serves no use that makes sense for
-    a user and no rule of `design.md`, and takes it out. It is done when each piece of `src/storage/projections.ts`
-    serves such a use, or a rule with its reason.
+45. **The query is weighed again.** (Fable 5.2 · high) It depends on nothing. The owner chose on 2026-12-22 to keep
+    both dialects. The read model costs paging by ranges of an index, an index of three expressions on PostgreSQL, and
+    the promise that both dialects find and order the same rows. The examples use `=`, `<>`, `<` and `<=`, an order
+    and pages, so those stay, and `>` and `>=` with them, for symmetry. The step weighs an index that declares the
+    type of its values: each dialect would then need one expression for it, and no order of mixed types, at the cost
+    of a breaking change of `indexes`. The idea is not checked against the code. The step lists what then serves no
+    use that makes sense for a user and no rule of `design.md`, and takes it out. It is done when each piece of
+    `src/storage/projections.ts` serves such a use, or a rule with its reason.
 
 ## Later
 
