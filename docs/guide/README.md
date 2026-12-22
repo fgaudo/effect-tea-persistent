@@ -570,8 +570,17 @@ does. A program that wants to ask again starts the operation anew from its state
 answer. The parcel of [`examples/parcel`](../../examples/parcel/parcel.ts) asks again after an hour for a place in a
 depot that is full, or not open yet.
 
-The two programs talk both ways, so each imports only the other's types, through a **reference**:
-`reference<typeof bike>('Bike')`. Design.md's [entities that talk](../design.md#entities-that-talk) says the rest.
+The two programs name each other, so each imports only the other's types, through a **reference**:
+`reference<typeof bike>('Bike')`. Only the ride sends. Where both programs send, or where a program sends to its own
+kind, one runner's return type is written, since TypeScript cannot infer types that depend on themselves. The accounts
+of [`examples/transfer`](../../examples/transfer/account.ts) pay each other this way:
+
+```ts
+const pay = Effect.fn('Pay')(function*({ to, cents }: Operation): Effect.fn.Return<Internal, never, Entities> {
+  const reply = yield* send(Account, to, { _tag: 'Paid', cents }, 'pay')
+```
+
+Design.md's [entities that talk](../design.md#entities-that-talk) says the rest.
 
 ## The boundary
 

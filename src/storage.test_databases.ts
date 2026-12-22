@@ -35,8 +35,9 @@ export const copied = () =>
 
 // The first database of PGlite takes seconds to make, and more under load. A test that made it would spend its own
 // timeout on it, so every file that imports this module makes it first, in a hook with a timeout of its own. A run of
-// one process makes it once, and each shard or worker once per file.
-if (server === undefined) beforeAll(async () => void await copied(), 60_000)
+// one process makes it once, and each shard or worker once per file. A process that a test starts is no run of
+// `bun test`, which alone has hooks: its main file is one that only tests import.
+if (server === undefined && !/\.test_\w+\.ts$/.test(Bun.main)) beforeAll(async () => void await copied(), 60_000)
 
 let made = 0
 

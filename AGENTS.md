@@ -133,9 +133,9 @@ its third agent or fails its third review, or when every open step waits for the
   the commit that first imports it adds the spike of what the code rests on in it.
 - [`src/machine.ts`](src/machine.ts) is the runtime's semantics. A rule it adds or changes changes its sentence of
   `docs/design.md`, and [`src/machine.test.ts`](src/machine.test.ts) has a test that fails without it.
-- A history of [`src/machine.test_histories.ts`](src/machine.test_histories.ts) that fails prints its seed and its
-  path. `HISTORY_SEED` and `HISTORY_PATH` play it again, on the machine first, before the failure is called the
-  host's. A history that showed a bug of the library joins `fixed` there, in the commit of the fix.
+- A history of [`src/machine.test_histories.ts`](src/machine.test_histories.ts) that fails is played again by the
+  `HISTORY_SEED` and `HISTORY_PATH` it prints, on the machine first. One that showed a bug joins `fixed` there. A
+  world that `bun run test:worlds` prints joins [`src/runtime.worlds.test.ts`](src/runtime.worlds.test.ts).
 - A spike is a test in `spikes/`, run by `bun run test:spikes` and by a job of the CI, never by `bun test`. It
   checks what a rule rests on, never a detail of a version, so a move of Bun or Effect fails it only where that fell.
 - A fact about Effect is looked up first in the JSDoc of the pinned version, and a promise of a stable API there is

@@ -31,32 +31,24 @@ takes out a cause, and a bug is fixed where its cause goes. The fix proposed in 
 6. **Each check verifies a list, and the bugs stood outside the lists.** The histories play one entity, its acts one
    after another, on a toy that holds integers and strings. The bugs are two of one thing at once, a feature met by a
    deploy, a restart or a suspension, a value at its end, and a size. effect-tea said the same of its own hunt of
-   that day, in its commit `580e661`.
+   that day, in its commit `580e661`. The worlds of `src/runtime.test_worlds.ts` answer the first three.
 
 A step that fixes bugs is done when their tests are each a `test` in the file of the tests of what they fix, their
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. The runtime and the storage have about as many lines as their budget allows, so a step
 looks first for what it can take out. The next number is 62.
 
-- **Step 54. Histories of a world, on every target.** (Opus 5.5 · high) It depends on no step. It is the net under
-  the steps that change the code, so it comes first. A history becomes a world: two programs that send to each other,
-  three entities, acts forked at once, readings that wait, `reindex`, a deploy that moves a timer, and values drawn
-  from the schemas, with dates and nulls at their ends. One world is played on the runtime over SQLite, on the runtime
-  over PGlite and on a rehearsal, and the three give a caller and a runner the same. Two programs that send to each
-  other are bug 158, which the step fixes first. The open bugs measure the generator. The step is done when drawn
-  worlds find bugs 135, 145, 147, 148 and 150, and one of bugs 142, 143 and 157, with no help of their `test.failing`,
-  and its report names for each other open bug the form the generator lacks. While a bug the worlds reach is open,
-  the drawn worlds run by a script of their own, and each world that found a bug is kept and played as a
-  `test.failing`.
-- **Step 55. A search of the orders of the runtime's fibers.** (Opus 5.5 · high) It depends on step 54. It brings
-  over the scheduler of effect-tea's tests, `test/scheduled.test_scheduler.ts`, which rests only on what Effect's
-  `Scheduler` documents, and plays the worlds of step 54 under orders drawn by a seed. Step 29 did not bring it over.
-  A crossing runs one act whole at each yield of one step, so no test divides two fibers at more than one point each,
-  and none orders three. Bugs 138 and 151 are such orders. The search is an alarm and holds no check: it runs by a
-  script of its own and by a job of the CI, and an order it finds becomes a test that a gate decides. It is done when
-  a seed finds bug 151, and another finds bug 138 on a client whose commits fail as told.
+- **Step 55. A search of the orders of the runtime's fibers.** (Opus 5.5 · high) It depends on no step. It brings over
+  the scheduler of effect-tea's tests, `test/scheduled.test_scheduler.ts`, which rests only on what Effect's `Scheduler`
+  documents, and plays the worlds of `src/runtime.test_worlds.ts` under orders drawn by a seed. Step 29 did not bring it
+  over. A crossing runs one act whole at each yield of one step, so no test divides two fibers at more than one point
+  each, and none orders three. Bugs 138 and 151 are such orders. The search is an alarm and holds no check: it runs by a
+  script of its own and by a job of the CI, and an order it finds becomes a test that a gate decides. It is done when a
+  seed finds bug 151, and another finds bug 138 on a client whose commits fail as told. The worlds lack two forms that
+  these need: a run whose requests at once are the first to reach a program, and a commit given as failed. After acts at
+  once that do not commute, a world checks its promises alone, and no longer that the hosts show the same.
 - **Step 56. One owner of a step, and one process under the runtime and a rehearsal: the design and its spike.**
-  (Fable 5.2 · high) It depends on step 54. It writes Fibers and locks of `docs/design.md` again, and builds a spike
+  (Fable 5.2 · high) It depends on no step. It writes Fibers and locks of `docs/design.md` again, and builds a spike
   before anything is deleted. The reading proposed what follows, and no test holds any of it yet.
   - **An owner of each entity in the process**, held from before the transaction until the process has acted on the
     commit. No claim is then made before a commit and undone. The review of November took the locks of the process
@@ -76,32 +68,41 @@ looks first for what it can take out. The next number is 62.
   - **Promises to cut**: the acts of a rehearsal from two fibers, which effect-tea left unspecified, and the deploy of
     a program at the first send of a run in a world.
 
-  It is done when the spike passes the worlds of step 54 and the crossings with no claim before a commit, the runtime
-  and the storage have fewer lines than today, and step 57 holds what the spike found and what it dropped.
+  It is done when the spike passes the worlds, without the forms of the bugs it leaves open, and the crossings with no
+  claim before a commit, the runtime and the storage have fewer lines than today, and step 57 holds what the spike found
+  and what it dropped.
 - **Step 57. The process, built as step 56 designed it.** (Opus 5.5 · high) It depends on steps 55 and 56. Bugs 135,
-  136, 138 to 141 and 145 to 151. It passes `bun run test:release` too, and the search of step 55. It reads again the
-  open questions on a send given up while it waits for its lock, on a droppable operation's finalizer, on a run that
-  sends again at every `retry`, and on a suspension told to another act of a rehearsal.
+  136, 138 to 141 and 145 to 151. It passes `bun run test:release` too, the search of step 55, and `bun run test:worlds`
+  without the forms of the bugs that step 59 fixes. It reads again the open questions on a send given up while it waits
+  for its lock, on a droppable operation's finalizer, on a run that sends again at every `retry`, and on a suspension
+  told to another act of a rehearsal.
 - **Step 58. One gate for every write.** (Opus 5.5 · high) It depends on no step. Bugs 137, 152 and 156. Every
   transaction that writes passes one function of the storage, which reads the launch, refuses a transaction of the
   client, and runs on a client that renames nothing. A function that writes takes a value that only the gate gives,
   so that an entrance added later leaves no guard out. Bug 152 also corrects the doc comment of `Handle` on a process
   whose launch is behind. The step reads again the open question on `transformQueryNames`.
-- **Step 59. What is stored comes back.** (Opus 5.5 · high) It depends on step 54, whose values it draws. Bugs 142,
-  143, 144, 153, 154 and 157. One function of `src/machine.ts` admits what a step stores: it decodes what it encoded,
-  and compares the two, for the state, the work, a reason and a projection. The step measures what that costs a
-  step, with `spikes/runtime-cost.test.ts`, before it chooses. `checkProgram` refuses a name that becomes an
-  identifier or a path of SQL outside one grammar, and two names that differ by case alone, in place of a quoting
-  for each dialect. The step reads again the open question on the name of a long index.
+- **Step 59. What is stored comes back.** (Opus 5.5 · high) It depends on no step. Bugs 142, 143, 144, 153, 154 and 157.
+  One function of `src/machine.ts` admits what a step stores: it decodes what it encoded, and compares the two, for the
+  state, the work, a reason and a projection. The step measures what that costs a step, with
+  `spikes/runtime-cost.test.ts`, before it chooses. `checkProgram` refuses a name that becomes an identifier or a path
+  of SQL outside one grammar, and two names that differ by case alone, in place of a quoting for each dialect. The step
+  reads again the open question on the name of a long index.
 - **Step 60. A plan for each statement.** (Opus 5.5 · medium) It depends on step 57, which changes the waker's
   reading. Bug 155. A test reads the plan of each statement that a step or a round runs, on both dialects, with rows
   enough to tell a scan from an index. A test of `src/form.test.ts` checks that it leaves out no statement of
   `src/storage/`. The step reads again the open question on the sweep.
 - **Step 61. A second hunt, as the measure.** (Opus 5.5 · high) It depends on steps 57 to 60. A hunt as that of
   2026-12-22 reads the six areas again, with a reviewer for each, and each reviewer keeps the programs it writes as
-  tests. The drawn worlds of step 54 join `bun test`. The step is done when the hunt finds no bug in
-  `src/machine.ts`, `src/runtime.ts` and `src/rehearse.ts`. A bug it finds there names its cause, among the six or a
-  seventh, and the step that takes the cause out comes before any feature.
+  tests. The step is done when the hunt finds no bug in `src/machine.ts`, `src/runtime.ts` and `src/rehearse.ts`. A bug
+  it finds there names its cause, among the six or a seventh, and the step that takes the cause out comes before any
+  feature.
+
+  The drawn worlds join `bun test`, in the place of the histories of one entity on the runtime and on a rehearsal, which
+  two mutations name. The worlds found 10 bugs of the first hunt, and lack the form of the others, where the reviewers
+  look first: a chain of thousands of operations (136), a runner's own transaction (137), a commit given as failed
+  (138), a timer that arms itself again from the time before (139), a host's clock that stands still (140), a deploy
+  given up (141), a program not deployed (149), an order of fibers (151), a call of a process whose launch is behind
+  (152), the names of indexes (153, 154), the plan of a statement (155) and the options of a client (156).
 
 ## Later
 

@@ -21,6 +21,12 @@ quicker run while a change is under way. A commit passes `bun test`. `bun run te
 case, and a step of the roadmap that changes the runtime passes it. [`AGENTS.md`](AGENTS.md) says when each one is
 run.
 
+`bun run test:worlds` draws worlds for 50 seconds: histories of three entities of two programs that send to each
+other, each played on the runtime and on a rehearsal. It prints the smallest world it finds for each kind of fault,
+and fails where it finds one. It finds bugs that are open today, so no other command and no job of the CI runs it.
+[`scripts/worlds.ts`](scripts/worlds.ts) says how to leave out the forms that show an open bug, and how to play one
+world again.
+
 `bun test` runs PostgreSQL on PGlite, which runs one statement at a time on one session. `bun run test:postgres`
 runs the storage's tests and the runtime's on a server of PostgreSQL instead, with the tests of
 [`src/postgres.test.ts`](src/postgres.test.ts) that only a server with many connections runs. Its role makes and

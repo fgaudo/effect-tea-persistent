@@ -500,6 +500,54 @@ test('a reference is the name of its program, which the compiler checks, and typ
   expect([misnamed, unchecked]).toHaveLength(2)
 })
 
+// The return type of one runner is written, `serve`'s, and no other annotation stands in either program.
+test('two programs whose operations send to each other are declared, once the return type of one runner is written', () => {
+  const Ball = Schema.TaggedStruct('Ball', { count: Schema.Int })
+  const Hit = Schema.TaggedStruct('Hit', { count: Schema.Int })
+  const Sent = Schema.TaggedStruct('Sent', {})
+  const Left = reference<typeof left>('Left')
+  const Right = reference<typeof right>('Right')
+  const serve = Effect.fn('Serve')(function*(
+    { count }: typeof Hit.Type,
+  ): Effect.fn.Return<typeof Sent.Type, never, Entities> {
+    yield* send(Right, 'r', { _tag: 'Ball', count, spin: 1 }, 'ball')
+    // @ts-expect-error a message to a program that sends back is checked as any other is
+    yield* send(Right, 'r', { _tag: 'Ball', count }, 'no spin')
+    return { _tag: 'Sent' }
+  })
+  const answer = Effect.fn('Answer')(function*({ count }: typeof Hit.Type) {
+    yield* send(Left, 'l', { _tag: 'Ball', count }, 'ball')
+    return { _tag: 'Sent' } as const
+  })
+  const State = Schema.Struct({ count: Schema.NullOr(Schema.Int) })
+  const left = program({ state: State, flags: Schema.Null, inbound: Ball, internal: Sent, operation: Hit, projection: State })({
+    name: 'Left',
+    keys: ['hit'],
+    init: () => ({ count: 0 }),
+    update: (message) => () => ({ count: message._tag === 'Ball' ? message.count + 1 : null }),
+    work: ({ count }) => (count === null ? noWork : { hit: { _tag: 'Hit', count } as const }),
+    operations: { Hit: operation(serve) },
+    project: (state) => state,
+  })
+  const right = program({
+    state: State,
+    flags: Schema.Null,
+    inbound: Schema.TaggedStruct('Ball', { count: Schema.Int, spin: Schema.Int }),
+    internal: Sent,
+    operation: Hit,
+    projection: State,
+  })({
+    name: 'Right',
+    keys: ['hit'],
+    init: () => ({ count: null }),
+    update: (message) => () => ({ count: message._tag === 'Ball' ? message.count + message.spin : null }),
+    work: ({ count }) => (count === null ? noWork : { hit: { _tag: 'Hit', count } as const }),
+    operations: { Hit: operation(answer) },
+    project: (state) => state,
+  })
+  expect([left.name, right.name]).toEqual(['Left', 'Right'])
+})
+
 test('TypesOf gives the types of a program, and of a reference to it, and never of anything else', () => {
   const hall = program({
     state: Schema.Struct({ seats: Schema.Int }),

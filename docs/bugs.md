@@ -9,6 +9,9 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 - Each bug has a `test.failing` on `main`, named in its entry, so that `bun test` passes while the bug holds and fails
   once a change fixes it. The fix makes that test a `test`. A bug of the types has `@ts-expect-error` in its place,
   so that `bun run typecheck` fails once a change fixes it.
+- A bug that a drawn world finds has a world in [`src/runtime.worlds.test.ts`](../src/runtime.worlds.test.ts) too,
+  under its number. The fix declares the world by `kept` in place of `open`, and takes the bug's line out of `forms`
+  in [`scripts/worlds.ts`](../scripts/worlds.ts).
 - The agent that fixes a bug chooses its fix by the values of [`AGENTS.md`](../AGENTS.md), and says the choice in a
   line of the commit. A bug is fixed where its cause goes. The step of the [roadmap](roadmap.md) that holds a bug
   names the cause the bug shares with others. A third bug of one cause gets no fix of its own: a step takes out or
@@ -20,8 +23,8 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 A hunt of 2026-12-22 found every bug below, at `7a3e5e5`, with a reviewer for each area. Each was run again by the
 session that wrote it here. PostgreSQL was PGlite throughout, so no bug was seen on a server. The number of a bug
-stands above its test, in `src/runtime.bugs.test.ts` for 135 to 144, `src/rehearse.bugs.test.ts` for 145 to 151,
-`src/storage.bugs.test.ts` for 152 to 157, and `src/program.bugs.test.ts` for 158.
+stands above its test, in `src/runtime.bugs.test.ts` for 135 to 144, `src/rehearse.bugs.test.ts` for 145 to 151, and
+`src/storage.bugs.test.ts` for 152 to 157. Drawn worlds found 135, 142 to 148, 150 and 157 again.
 
 ### High
 
@@ -100,12 +103,6 @@ stands above its test, in `src/runtime.bugs.test.ts` for 135 to 144, `src/rehear
   storage run on `sql.withoutTransforms()`, which a probe ran on both dialects. The open question on
   `transformQueryNames` may go with it. The test is `a client that renames the columns of its results serves an
   entity, or is refused at the launch`.
-- **158. Two programs that send to each other do not compile, nor one that sends to its own kind.** The type of a
-  program holds the services of its runners, which hold the type of the reference, which is the type of the program.
-  `docs/design.md`, under Entities that talk, and the guide promise the opposite. No example shows it, since in each
-  pair only one program sends. A return type written on one runner ends the circle. The fix types a reference without
-  the runners, or teaches that annotation with an example where both sides send. `src/program.bugs.test.ts` holds
-  it.
 
 ### Low
 

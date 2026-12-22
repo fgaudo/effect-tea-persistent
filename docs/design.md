@@ -206,6 +206,10 @@ A receiver is named by its program or by a reference, `reference<typeof inventor
 that talk both ways import only each other's types. A program whose name is typed `string` has no reference.
 [`examples/booking`](../examples/booking) holds seats in an inventory this way.
 
+A program that sends to its own kind, or to a program that sends back, writes the return type of one of its runners.
+The types of a program hold the services of its runners, so TypeScript finds a circle where every runner's are
+inferred. [`examples/transfer`](../examples/transfer) shows it, with accounts that pay each other.
+
 ## Persistence
 
 Each step stores, in one transaction that locks the entity first: the state when it changed; the work, by key, with
@@ -691,7 +695,9 @@ once. A crossing orders two fibers on one connection, and `runtime.pool.test.ts`
 The machine's properties ([`src/machine.test.ts`](../src/machine.test.ts)) check that what an event writes takes the
 rows before it to the rows after it, and the storage's tests that it writes them. The histories of
 [`src/machine.test_histories.ts`](../src/machine.test_histories.ts) are played on the machine, a rehearsal and the
-runtime. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts) kills a process at each line of [what survives a
+runtime. The worlds of [`src/runtime.test_worlds.ts`](../src/runtime.test_worlds.ts) hold three entities of two
+programs that send to each other. The runtime over SQLite, the runtime over PostgreSQL and a rehearsal must show a
+caller and a runner the same of each world. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts) kills a process at each line of [what survives a
 crash](#what-survives-a-crash), by a `probe`, and [one](../src/runtime.interruption.test.ts) interrupts a `send`, a
 `create` and a `deploy` at each of their yields in turn, and runs each actor of [Who may act, and
 when](#who-may-act-and-when) at each yield of a step. A test waits for `settled`.
