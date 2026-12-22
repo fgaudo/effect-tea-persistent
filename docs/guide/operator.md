@@ -26,7 +26,7 @@ behind each rule.
 
 A defect is what the program does: what one of its functions or schemas throws, or a rule of the design it breaks,
 such as an operation dropped while it runs. What the runtime itself throws, such as a write that fails, is no defect.
-It crashes the entity alone, and the next call loads the entity again from what is stored.
+Its event rolls back, and its caller is given what was thrown.
 
 **A defect on a caller's message fails that request alone.** The first page warns that a ride whose end drops its
 email is a defect. That defect is on the customer's end, a caller's message. Nothing of the message is stored, and
@@ -141,10 +141,10 @@ It gives the entities that are not suspended and the suspended ones apart. For e
 `checked`, how many are `failing`, and the first `limit` of them in `failed`, each with its `id`, where it fails
 and the `cause`. A failure `on: 'Load'` is a migration or a schema that does not read a stored row, so every call
 that loads the entity would die. A failure `on: 'Activation'` is a program that dies on the stored state, or that
-changes an operation under way, so the deploy would suspend the entity. A suspended entity is checked as a `resume`
-by the new program would activate it. The message it died on is not handled, so a fix that dies on that message
-still passes the check. The check is a reading of a moment: an operation under way at the check may have ended by
-the deploy.
+changes an operation under way, so its activation would suspend the entity. A suspended entity is checked as a
+`resume` by the new program would activate it. The message it died on is not handled, so a fix that dies on that
+message still passes the check. The check is a reading of a moment: an operation under way at the check may have
+ended by the deploy.
 
 ## Resuming with a fix
 
@@ -237,4 +237,4 @@ growing and does not shrink.
 6. **A new program is checked before its deploy**, and the check writes nothing.
 7. **A fix is a deploy, and a resume follows it.** No call drops the message an entity died on.
 8. **The runtime sweeps.** The sweep runs `expire` at an interval.
-9. **A deploy stops the old process with a drain**, so that no at-most-once operation under way is left not known.
+9. **A deploy stops the old process with a drain**, so that an at-most-once operation that ends within it is known.

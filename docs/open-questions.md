@@ -13,10 +13,6 @@ roadmap that waits for it. No question waits today.
 
 ## Storage and reading
 
-- **An array with an own property besides its indices.** `isJson` of `src/program.ts` reads only the indices of an
-  array, and `JSON.stringify` drops any other own property. So what is stored would differ from what the schema
-  encoded. Only a schema whose encoding gives such an array reaches the case, and none was tried.
-  - A test of `src/program.test.ts` that gives `isJson` such an array would decide it.
 - **A state written back to the text `reindex` read, at the version it read.** `reindex` of
   `src/storage/projections.ts` writes a row only where the stored state and version are those it computed from. A
   step that changes a state and a step that changes it back both land between the reading and the writing. `reindex`
@@ -37,11 +33,6 @@ roadmap that waits for it. No question waits today.
   given a row twice or not at all.
   - Whether the guide says that a query paged across such a deploy may repeat or skip a row, or a test that pages
     across `reindex` and counts the rows given, would decide it.
-- **The indexes of a row of the read model read without their schema.** `storedIndexes` of
-  `src/storage/projections.ts` reads a row's `indexes` with `JSON.parse` and a cast. A row whose `indexes` is JSON
-  but no object, as `null`, fails a query with a `TypeError`, a defect that names no table.
-  - A test of `src/storage.test.ts` with a row of `indexes` written by hand as `null` or as an array would decide it,
-    and a reading through a schema of `src/storage/rows.ts` would fix it.
 - **A reading on SQLite that waits for another runtime's write lock.** A runtime holds no database, and another may
   run on the same file. `query`, `inspect`, `suspended` and the readings of `check` run in `snapshot` of
   `src/storage/held.ts`, a transaction. A transaction of a writable `SqliteClient` takes the write lock for its
@@ -152,11 +143,6 @@ roadmap that waits for it. No question waits today.
 
 ## Running
 
-- **A stored `due` before the time the entity's work holds.** `due` of `src/storage/entities.ts` compares `due` in
-  SQL and reads the id alone. The waker of `src/runtime.ts` then fires the timer that `Machine.nextTimer` finds in
-  the stored work, which has none due where `work` holds a later time. So nothing fires, and the waker reads the entity
-  again after each `retry` until the time in `work`, with nothing logged. Only a row written by hand reaches it.
-  - A test of `src/runtime.test.ts` that writes such a `due` and counts the waker's readings would decide it.
 - **A boundary's clock against the runtime's, for a reply's `keep`.** A caller's reply is kept for the window its
   boundary gives, counted on the runtime's clock alone. A boundary counts its protocol's retries on its own clock, so
   a skew between the two clocks shortens or lengthens the window by that skew. A window shortened past a retry applies
@@ -171,16 +157,6 @@ roadmap that waits for it. No question waits today.
   - a test of the runtime under `TestClock.adjust(Duration.micros(1500n))` that arms a timer from the time of a
     message;
   - a guard that floors the time where `inEntity` reads it, or refuses a clock that is not whole.
-- **An internal message given to `update` as its runner gave it, or decoded from its JSON.** A completion recorded
-  and handled in one transaction reaches `update` as the runner returned it. A completion that waited in the mailbox
-  of a suspended entity is decoded from its row by `load` of `src/storage/entities.ts`. So `update` may be given `-0`
-  at once and `0` after a resumption, for the same message. A schema whose decoding is not the inverse of its
-  encoding gives two values that differ more. A caller's message is never stored, so `update` is always given it as
-  sent. It would be decided by:
-  - a test that completes an operation with a message holding `-0`, once handled at once and once behind a
-    suspension, and compares what `update` is given;
-  - whether the runtime gives `update` the message decoded from what it stores, at the cost of a decoding for each
-    message.
 - **Two versions of a program, or two releases of the library, on one database at once.** `docs/design.md` leaves
   it to the launcher that one version of a program runs on a database at a time, under What is left to you, and
   nothing checks it. A runtime holds no database, so a rolling deploy runs an older and a newer runtime on one

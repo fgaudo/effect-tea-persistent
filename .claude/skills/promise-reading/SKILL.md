@@ -39,6 +39,22 @@ A sentence the diff removes is looked for where it went. A test that was removed
 sentence looked for among the promises, and then another test of it. A diff that holds most of the documents is a
 reading of everything, and so is a reading where no last one is named.
 
+## The origin of a sentence
+
+A sentence is weighed before its test is looked for, since a test holds a sentence that only says what the code did
+as well as one that was chosen. A sentence has one of three origins:
+
+- The owner chose it, in `docs/review-2026-11.md`, in `AGENTS.md`, or in an answer that `docs/open-questions.md` or a
+  commit records.
+- It follows from such a choice or from a value of `AGENTS.md`, and its reason stands beside it in `docs/design.md`.
+- It says what the code does.
+
+A sentence of the third origin stays only for a use that the README, the guide or an example shows, and that use is
+written beside it. Any other goes one of three ways. A detail of how the runtime works leaves the contract, and its
+code stays. A form that no page shows is refused where it enters, or becomes a rule of What is left to you. A feature
+with no use is removed by a step of `docs/roadmap.md`. The first reading by origin was step 32 of the roadmap, which
+read `2217766`, and its commit lists what it cut.
+
 ## Before it starts
 
 1. Run the diffs, and choose the changes or everything.
@@ -79,11 +95,14 @@ HOW:
    name the part that none checks, often one case of several the sentence names. SERVER ALONE: only a test that runs
    where POSTGRES_URL names a server checks it. Mark a gap NEGATIVE where the sentence says what the library never
    does: a test holds it for the cases it tries, and you name those a user would try and no test does.
-5. Note as you read: a sentence that the code or a test shows to be false; a sentence that two places say with a
+5. Mark each row by its use, from the pages alone. TAUGHT: a page shows a form a user writes that relies on it, and
+   you name the form. WARNS: it keeps a user from a likely mistake. CORNER: it says what happens at an input or a
+   moment that no page shows a user reaching. In doubt, CORNER.
+6. Note as you read: a sentence that the code or a test shows to be false; a sentence that two places say with a
    difference, with both quoted; and a doc comment that says what the library does where no page says it.
 
 YOUR REPORT, in this order: the table of step 1, each row with its test or its gap; the gaps, each with its kind,
-the tests you read for it, and the test that would hold it; the notes of step 5, each with its file and line; the
+the tests you read for it, and the test that would hold it; the notes of step 6, each with its file and line; the
 sentences you could not sort, each with why; and what you did not read.
 ```
 
@@ -92,10 +111,10 @@ sentences you could not sort, each with why; and what you did not read.
 - Check each gap before it counts: search the tests for it yourself, in the files the reader did not name.
 - Settle a match you doubt by the code: change the code so that the sentence is false, run the test named, which must
   fail, and put the code back.
-- **A sentence with no test** is weighed first as a sentence: in doubt, a behaviour is unspecified. One that stays
-  gets its test, beside its module, seen to fail once as above. A part that none checks is a case added to the test
-  that has the others. A negative gets the test of a case only where a user would try that case. A sentence that goes
-  is cut, or says in a few words that the behaviour is unspecified.
+- **A sentence with no test** is weighed first as a sentence, by its origin: in doubt, a behaviour is no promise.
+  One that stays gets its test, beside its module, seen to fail once as above. A part that none checks is a case
+  added to the test that has the others. A negative gets the test of a case only where a user would try that case. A
+  sentence that goes is cut, with what served it alone.
 - **A sentence false of the code** is a bug of one of the two. Where it is the code's, it is a bug of `docs/bugs.md`,
   with its `test.failing`. Where it is the sentence's, the sentence is written again.
 - **Two places that differ**: `docs/design.md` rules, and the other is set to it or cut for a link.

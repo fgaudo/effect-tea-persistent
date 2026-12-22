@@ -13,23 +13,36 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-32. **Each promise of `design.md` was chosen, follows from a choice, or is confirmed.** (Fable 5.2 · high) It
-    depends on nothing. The owner asked for it on 2026-12-21: the rule that several runtimes share a database was
-    written by an agent on 2026-11-21 from what the runtime did, and no one had chosen it. `644cc96` wrote the
-    design again "from what exists", so other sentences may say what the code did, as a promise. Tests then hold
-    such a sentence, and bugs are opened against it. The skill `promise-reading` reads a sentence against its test,
-    and so confirms it. The step reads each sentence that promises a behaviour, in `design.md` before How the
-    runtime keeps it, in `README.md` and in `docs/guide/`, with readers that change no file. It gives each one of
-    three origins. The owner chose it, in `review-2026-11.md` or in an answer that `open-questions.md` or a commit
-    records. Or it follows from such a choice, or from an axiom of `AGENTS.md`. Or it says what the code does. It
-    leaves out the rule of several runtimes, which step 27 replaces. For a sentence of the third origin that costs a
-    mechanism, as an option, a table, a fiber or a file of tests, the step says who uses it and what it costs. No
-    one uses the library yet, and a change that breaks a caller costs nothing. So such a sentence stays only for a
-    use that the README or the guide names, with its reason beside it in `design.md`, and otherwise a step of this
-    file removes it. A question goes to the owner only where the answer changes who the library is for, and it asks
-    by the use, not by the mechanism, since the owner said that the use cases are not the owner's to judge. The step
-    adds to `AGENTS.md` the rule that keeps a behaviour no one chose from becoming a promise, and to the skill the
-    origin of a sentence. It is done when each such sentence has its reason beside it or a step that removes it.
+36. **Droppable operations go.** (Opus 5.5 · high) It depends on nothing. Step 32 found that an agent added
+    `operation.droppable` on 2026-11-04, that no one chose it, and that no page and no example uses it. It costs a
+    delivery, the stop of a run after a commit, a refusal by the types and two open questions. Work that may be cut is
+    a timer, and an operation runs to its end while the state holds its key. The step takes out the export with its
+    tests and mutations, its sentences of `design.md` and the glossary, the clause of step 27 on a droppable run, and
+    the questions A droppable operation dropped and An `Entities` a runner keeps from another run. It is done when
+    no export, sentence or test names a droppable operation, and the runtime's budget is lowered by what left.
+37. **`suspended` lists no operation that waits.** (Opus 5.5 · medium) It depends on nothing. Step 32 found that the
+    guide shows no use of `waiting`: an operator resumes the suspended entity, the senders go on by their retry, and
+    `inspect` of a sender shows its operation. The list costs the table `effecttea_waiting`, a write at a first answer
+    `Suspended`, the type `Waiting` and the widest key of the storage. The step takes them out, the table from the
+    first migration, with their sentences of `design.md` and of `docs/guide/operator.md`, and the question A wait
+    whose operation, run again, sends elsewhere. It says under Texts which key is then the widest. It is done when no
+    statement names `effecttea_waiting`, and a test holds what `suspended` still lists.
+38. **A launch makes the tables, and the launcher keeps the database.** (Opus 5.5 · medium) It depends on nothing.
+    Step 32 found three pieces of `src/storage/tables.ts` for forms no page shows. `createTables` is exported for a
+    role that only reads and writes rows. `onFirstSchema` refuses one misuse of a `search_path` and leaves two open.
+    The keys' table refuses a time written by hand. The step takes out the export, with its spike and its sentences,
+    the guard and the check. It writes in What is left to you that every connection resolves the library's names in
+    one schema, and that the client changes no name. It closes the questions on `transformQueryNames`, on a
+    `search_path`, twice, on a check under a role of rows, and on a spike's comment. It is done when `src/index.ts`
+    exports no `createTables` and no statement reads `pg_namespace`.
+39. **`launch` takes `drain` alone, and a handle is called outside a transaction.** (Opus 5.5 · medium) It depends
+    on nothing. Step 32 found that no example gives `launch` an option, and that the guide names a use for `drain`
+    alone. `retry`, `sweep` and `probe` serve the library's tests, and `look` leaves with step 33. The step moves the
+    three to an entry that `src/index.ts` does not export, with their sentences. It first measures a test that moves
+    thirty days under `TestClock` with the sweep at its default: where it is slow, `sweep` stays, with that use in the
+    guide. A reading within a transaction of the runtime's client runs at the caller's level, which no page uses. The
+    step refuses `read`, `query`, `inspect`, `suspended` and `check` there, as `create` and `send`. It is done when
+    `Options` holds `drain`, or `sweep` too with its use, and a test holds each refusal.
 34. **A runtime that has stopped steps nothing, and one that closes deploys nothing.** (Opus 5.5 · high) It depends
     on nothing. Step 29 found that a closed runtime still steps a call, and that a deploy is taken during a drain
     and once the scope has closed. It wrote both into `design.md` under Deployments, and so made a promise of what

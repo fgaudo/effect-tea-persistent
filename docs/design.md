@@ -1,8 +1,9 @@
 # Design
 
 This is the specification of the library: what a program does, how the runtime runs it, and what holds wherever
-the process may die. Its words are in [`glossary.md`](glossary.md). The sections up to [Where it runs](#where-it-runs)
-are the contract, and [How the runtime keeps it](#how-the-runtime-keeps-it) is for whoever changes the runtime.
+the process may die. Its words are in [`glossary.md`](glossary.md). The sections before
+[How the runtime keeps it](#how-the-runtime-keeps-it) are the contract, and what they do not say is no promise,
+whatever the code does. That last section is for whoever changes the runtime.
 
 ## In brief
 
@@ -90,6 +91,8 @@ The library checks nothing of the rules below. A rule that no type and no defect
 - **One version of a program runs on a database at a time.** A deploy stops the processes of the version before. A
   process activates an entity by its own program, and sees no other's. So an older one would suspend an entity whose
   operation a newer one started, and would read no row of a version it does not have.
+- **Only the library writes its tables.** An application reads them, and deletes the rows of the outbox it handled.
+  The library reads a row as it wrote it, and promises nothing of a row written by hand.
 
 ## Children
 
@@ -258,11 +261,11 @@ Each row carries the version that wrote it.
   names dies, and leaves none behind. On PostgreSQL the runtime makes every object in the first schema of the
   `search_path`, and no statement names a schema. A launch dies where a schema further on holds the tables, since the
   database cannot tell a schema put in front on purpose from one made by chance.
-- **A row is read through its table's schema.** Nothing is filled in or cast, and a row it refuses fails the call.
 - **What JSON holds.** A schema whose encoded side is no JSON does not compile: a time is
   `Schema.DateTimeUtcFromMillis`. A value that encodes to `NaN`, `Infinity` or an array with a hole cannot be stored,
   and a step that would store one is a defect. An inbound message or flags that do not encode are their caller's
-  defect. A `-0` is stored as `0`, and a reason is given as a caller reads it from its JSON, so a retry gives the same.
+  defect. What is stored comes back as its schema decodes its JSON, and what is not stored as it was given. So a
+  program relies on no difference that JSON does not hold, as `-0` from `0`.
 - **U+0000 is held**, since a column of JSON is text on both dialects. A refusal would suspend an entity whose
   operation completes with a text it does not control, and no statement reads into the JSON, so `jsonb` would gain the
   runtime nothing. An application that reads the tables as `jsonb` refuses U+0000 in its own schemas.
@@ -270,10 +273,10 @@ Each row carries the version that wrote it.
 ### The sweep
 
 The runtime runs `expire` on each program at the `sweep` of `launch`, `{ millis }`, 300 000 by default, or `'none'`.
-Anything else is the launcher's defect. The first runs one interval after the deploy, and one that fails logs a
-warning. A sweep changes no answer. It deletes the replies past their `keep`, and the replies and answers kept for
-work that ended, never a row of the outbox. It deletes in batches of one transaction each, to hold SQLite's one
-writer briefly. SQLite gives no room back, so a sweep bounds the file's growth and shrinks nothing.
+Anything else is the launcher's defect. A sweep that fails logs a warning, and a sweep changes no answer. It deletes
+the replies past their `keep`, and the replies and answers kept for work that ended, never a row of the outbox. It
+deletes in batches of one transaction each, to hold SQLite's one writer briefly. SQLite gives no room back, so a
+sweep bounds the file's growth and shrinks nothing. A test or a rehearsal calls `expire` itself.
 
 ## Schemas that change
 
@@ -319,7 +322,7 @@ stores nothing of a browser, so no migration stands between the two, and one sch
 | `project`                             | keeps its row of the read model until a step or `reindex` writes it. Its `step` stays, and no row of the outbox is written                                                                                                                  | reads the row of the version before until then                                                                   |
 | `indexes`                             | keeps the indexes of the version that wrote its row until a step or `reindex` writes it, so a query by a new index misses it                                                                                                                | reads no index                                                                                                   |
 | `children`                            | holds a child's keys, messages, operations and reasons as its own, under the child's name. A child added, removed, named or placed otherwise changes each as its row above says                                                             | sends and reads a child's values wrapped, as the rows above say                                                  |
-| `migrations`                          | is read by a migration added. A migration removed, or a deploy of a version before, leaves rows of a version the program does not have. Each fails the call that meets it, and the process serves the rest. A fire that dies, on such a row or in a migration, is logged once, and the waker reads that entity again only when a new process deploys the program, which fires its timers if it reads the row. Each round of the waker reads again the ids of the entities passed over, never their rows, since a version lies on each row and no index holds it. A deploy that must restart such an entity dies, and its process serves no call of the program | reads no version                                                                                                 |
+| `migrations`                          | is read by a migration added. A migration removed, or a deploy of a version before, leaves rows of a version the program does not have. Each fails the call that meets it, and the process serves the rest. A fire that dies, on such a row or in a migration, is logged once, and the waker reads that entity again only when a new process deploys the program, which fires its timers if it reads the row. A deploy that must restart such an entity dies, and its process serves no call of the program | reads no version                                                                                                 |
 
 **No migration reads a stored key.** A key is its name and its parameter's JSON, which the idempotency key of a run
 and the requests the run sent are made of. A key read otherwise would run the operation again under another
@@ -529,6 +532,8 @@ starts the operations of the other, which it does not run itself, so an at-most-
 while it still runs elsewhere, and never runs twice. `launch` gives a runtime, and `deploy(program)` a handle:
 `create`, `send`, `read`, `query`, `reindex` and `expire`, and `suspended`, `inspect` and `resume` for an operator.
 The operations run with the services the program was deployed with ([`src/runtime.ts`](../src/runtime.ts)).
+`runtime.settled` ends once no operation runs in the process, no stored timer is due, save one the waker passed
+over, and no step is owed, so a test waits for it before it reads.
 
 A launch runs the tables' migrations not yet recorded in `effecttea_migrations`, with Effect's `Migrator`, in one
 transaction, so two launches run each once. The first is the first release's schema. A role that may only read and
@@ -537,7 +542,8 @@ write rows launches once the owner has run `createTables` for the release.
 ### Databases
 
 The two dialects hold the same tables and columns, and a statement both read alike is written once. Any other dialect
-is the launcher's defect. A query finds and orders the same rows on both, for values of one kind.
+is the launcher's defect. A query finds and orders the same rows on both, for values of one kind, so a test on SQLite
+says what PostgreSQL will answer.
 
 - **Levels.** On PostgreSQL every transaction of the runtime states its level. A write begins at `READ COMMITTED`,
   so each statement after the lock reads what the lock's last holder committed. A page of a query, `inspect`,
@@ -551,7 +557,6 @@ is the launcher's defect. A query finds and orders the same rows on both, for va
   process acts on nothing of a commit given as failed, so the waker, which already steps entities by itself, owes the
   entity a step with no event of its own, which acts on what the commit stored. A rehearsal has no waker, and its next
   step takes the step owed. A process whose timers have stopped leaves its steps owed to the next one, as a crash does.
-- **Integers** come from a driver as a number or a bigint, and are read as numbers up to 2^53.
 - **Texts.** An id, a request id, a name, a key's name, the name an operation sends under and a string an index holds
   have no U+0000, which PostgreSQL holds in no text, and no lone surrogate, which no database gives back. The JSON of
   each, and of a key's parameter, holds at most 256 bytes, since a request holds them as JSON, and the widest key of
@@ -561,7 +566,6 @@ is the launcher's defect. A query finds and orders the same rows on both, for va
 - **Ids** are not empty, since the waker and `reindex` page from the empty id up. A request id may be empty. The
   schemas `Id` and `RequestId` of `./program` decode what a handle takes, so a boundary refuses the rest as a bad
   request, not a defect.
-- **Tests** run on both dialects, PostgreSQL on PGlite, and the CI runs them on a server with a pool too.
 
 ### Deployments
 

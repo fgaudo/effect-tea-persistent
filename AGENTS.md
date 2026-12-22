@@ -70,6 +70,10 @@ its third agent or fails its third review, or when every open step waits for the
 
 - **One specification, kept true.** `docs/design.md` says what holds. A commit that changes a behaviour changes its
   sentence in the same commit. Why a rule holds is a sentence beside the rule. There are no notes beside it.
+- **A promise is chosen, never read off the code.** A sentence of the contract, which is `docs/design.md` before How
+  the runtime keeps it, the README and the guide, promises what the owner chose, what follows from a choice or a
+  value, or what a page names a use for, with its reason beside it. The rest gets no sentence, no test of its own and
+  no bug. A form no page shows is refused where it enters or left to the user, until a user reports it.
 - **A rule the code keeps has a test that fails without it.** A fact about a dependency that a rule rests on has a
   spike. Each check of `src/machine.ts`, and each region, lock and fork of `src/runtime.ts` that a rule rests on, has
   a mutation in `scripts/mutations.ts` with the tests that fail under it. A commit that changes either file passes
@@ -82,8 +86,7 @@ its third agent or fails its third review, or when every open step waits for the
   lines buy.
 - **No feature while more than ten bugs are open.**
 - **What a session finds is a failing test, a bug of `docs/bugs.md`, a question of `docs/open-questions.md` or a
-  step of the roadmap.** A finding is never left in a report or in the chat alone. A bug fixed leaves its file, and
-  git keeps it.
+  step of the roadmap.** A finding is never left in a report or in the chat alone.
 - **A step under way can be continued by a session that knows nothing of the one before it.** Before a session stops
   inside a step, the step in the roadmap names the parts done and the part next, and what only the conversation held
   is written there: a premise found, a test still red, a choice the owner made in chat.
@@ -144,18 +147,16 @@ its third agent or fails its third review, or when every open step waits for the
 - Bun is pinned by `packageManager` in `package.json`, as the workflow installs it. A move of Bun runs the spikes.
 - A move of Effect's version pins `effect` and every `@effect/` package together, the drivers `@effect/sql-pg` and
   `@effect/sql-pglite` among them, as a test of `src/form.test.ts` checks. The move runs
-  `bun scripts/compare-docs.ts <old> <new>`, runs the spikes, and reads Effect's release policy again. A move to a new major reads every rule
-  that rests on Effect again.
+  `bun scripts/compare-docs.ts <old> <new>`, runs the spikes, and reads Effect's release policy again. A move to a
+  new major reads every rule that rests on Effect again.
 - The workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the checks on Linux on every push and pull
   request: `bun audit`, `bun run typecheck`, `bun run links`, and the audit and the build of the site. It runs
   `bun test` in four jobs, each with `--shard`, and jobs of their own run `bun run test:spikes` and
-  `bun run test:postgres` against a container of PostgreSQL. A test of
-  `src/form.test.ts` checks that the jobs run every shard and every script. A change of the storage or of a statement
-  passes the job of PostgreSQL once the owner pushes `main`, since PGlite runs one session and hides what a pool does.
-  Where no `POSTGRES_URL` names a server, the report of the step says that the job is owed at the push. Run by
-  hand from the repository's Actions, the workflow also runs `bun run test:release`, and every case of
-  `bun run test:postgres` on the server. The site's audit ignores two
-  advisories of minimatch, and the workflow's comment says when the ignores go.
+  `bun run test:postgres` against a container of PostgreSQL. A test of `src/form.test.ts` checks that the jobs run
+  every shard and every script. A change of the storage or of a statement passes the job of PostgreSQL once the owner
+  pushes `main`, since PGlite runs one session and hides what a pool does. Where no `POSTGRES_URL` names a server,
+  the report of the step says that the job is owed at the push. Run by hand from the repository's Actions, the
+  workflow also runs `bun run test:release`, and every case of `bun run test:postgres` on the server.
 
 ## The documents
 

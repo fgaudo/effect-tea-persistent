@@ -54,7 +54,7 @@ runtime drops an answer whose run is no longer the current one.
 Callers read a **projection**, data made from the state, such as `{ status: 'Paid' }`. A caller that follows an entity
 waits for the reading past the one it holds, and makes no call while the projection stands. A query across entities
 reads the projection too. The **outbox** publishes it for other systems: a program deployed with it gets a row in one
-table each time its projection changes, which another system reads with its own SQL.
+table at each creation and each time its projection changes, which another system reads with its own SQL.
 
 ```mermaid
 flowchart LR

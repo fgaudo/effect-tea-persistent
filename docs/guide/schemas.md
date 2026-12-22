@@ -99,7 +99,8 @@ program's, and decoding it with the program's schema. So the program sees values
 A row is written again at the program's version only when an event changes it. A bike that takes no step after the
 deploy keeps the state version 1 wrote, migrated at every read. The read model works the same way: a query reads
 each row through the projection's migrations. An index that version 2 adds or changes is computed only when a row is
-written, so an operator runs `reindex` after such a deploy, and every row of the read model is written again.
+written, so an operator runs `reindex` after such a deploy. It writes again every row it can compute, and names the
+entities whose row it cannot.
 
 ## Work under way
 
@@ -120,7 +121,8 @@ the new one, and an operation under way under the old key is dropped, which susp
 type changes while its JSON stays keeps its key.
 
 **An entity meets the new version when it is activated.** A deploy activates at once the entities that hold an
-operation. Any other entity meets the new version at its next transaction: the time of a stored timer, or a message.
+operation, and a suspended one at its `resume`. Any other entity meets the new version at its next transaction: the
+time of a stored timer, or a message.
 So work that a new version adds to a stored state does not start on an entity that holds no timer and that no one
 sends to. A rehearsal's `deploy` does as the runtime does, so a test acts on the entity before it reads the new work.
 [`design.md`](../design.md#what-a-deploy-may-change) lists what a deploy may change of each piece of a program.
