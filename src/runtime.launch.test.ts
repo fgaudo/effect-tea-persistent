@@ -19,7 +19,7 @@ import { first as firstToy, type Runner, type T, toy } from './machine.test_hist
 import { InvariantDefect, program, reject, timer } from './program.ts'
 import { type Handle, type Keep, launch, launchProbed, type Options, type Point } from './runtime.ts'
 import { first } from './runtime.test_note.ts'
-import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
+import { clientOf, dialects, quiet, quietBeside, quietly } from './runtime.test_shared.ts'
 import { client, onEach } from './storage.test_databases.ts'
 
 
@@ -474,13 +474,17 @@ test('a drain that is no non-negative integer of milliseconds is the launcher’
 // fails, and the run leaves with no fiber to end, so only the transaction can tell `settled` to look again.
 test('settled ends when the commit of a step that started an operation fails', () =>
   run(Effect.gen(function*() {
+    const held = yield* Deferred.make<void>()
     const gate = yield* Deferred.make<void>()
     const armed = { now: false }
     const probe = (point: Point) =>
       Effect.suspend(() => {
         if (point !== 'BeforeCommit' || !armed.now) return Effect.void
         armed.now = false
-        return Effect.andThen(Deferred.await(gate), Effect.die(failure))
+        return Deferred.succeed(held, undefined).pipe(
+          Effect.andThen(Deferred.await(gate)),
+          Effect.andThen(Effect.die(failure)),
+        )
       })
     const runtime = yield* launchProbed({ probe })
     const handle = yield* runtime.deploy(toy(firstToy, (operation) =>
@@ -491,10 +495,10 @@ test('settled ends when the commit of a step that started an operation fails', (
     const sending = yield* Effect.forkChild(Effect.exit(
       handle.send('e', { _tag: 'Start', key: 'd', nonce: 'd' }, { requestId: 'd' }),
     ))
-    yield* quiet
+    yield* Deferred.await(held)
     const settled = { now: false }
     yield* Effect.forkChild(Effect.andThen(runtime.settled, Effect.sync(() => (settled.now = true))))
-    yield* quiet
+    yield* quietBeside(1)
     expect(settled.now).toBe(false)
     yield* Deferred.succeed(gate, undefined)
     expect(Exit.isFailure(yield* Fiber.join(sending))).toBe(true)

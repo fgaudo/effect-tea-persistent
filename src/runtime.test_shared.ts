@@ -19,18 +19,22 @@ const macrotask = Effect.promise(() => new Promise<void>((resolve) => setTimeout
 /**
  * Ends once the runtime's work has ended, for a test run by `quietly`. On a pool of `fixed` connections the pool is
  * read after each task of the host's timers. A connection being opened is counted neither idle nor used, so every
- * connection the pool holds is waited for.
+ * connection the pool holds is waited for. A transaction the test itself holds open uses its connection until the test
+ * lets it go, so the test says how many it holds, and waits first until each is held.
  */
-export const quiet: Effect.Effect<void> = Effect.gen(function*() {
+export const quietBeside = (held: number): Effect.Effect<void> => Effect.gen(function*() {
   yield* macrotask
   const found = yield* Effect.serviceOption(PgClient.PgClient)
   if (Option.isNone(found)) return
   while (true) {
     const { idle, used, pending, min } = yield* found.value.poolStats
-    if (used === 0 && pending === 0 && idle >= min) return
+    if (used <= held && pending === 0 && idle + used >= min) return
     yield* macrotask
   }
 })
+
+/** Ends once the runtime's work has ended, where the test holds no transaction open. */
+export const quiet: Effect.Effect<void> = quietBeside(0)
 
 /** Runs `effect` with every fiber it forks on the scheduler that `quiet` waits for. */
 export const quietly = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
