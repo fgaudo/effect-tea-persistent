@@ -10,7 +10,9 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
   once a change fixes it. The fix makes that test a `test`. A bug of the types has `@ts-expect-error` in its place,
   so that `bun run typecheck` fails once a change fixes it.
 - The agent that fixes a bug chooses its fix by the values of [`AGENTS.md`](../AGENTS.md), and says the choice in a
-  line of the commit.
+  line of the commit. A bug is fixed where its cause goes. The step of the [roadmap](roadmap.md) that holds a bug
+  names the cause the bug shares with others. A third bug of one cause gets no fix of its own: a step takes out or
+  replaces what the cause comes from.
 - A bug fixed leaves this file in the commit of its fix. A bug whose piece of the library goes leaves with it.
 - A bug found is added under its severity, with the next number. The next number is 159.
 
