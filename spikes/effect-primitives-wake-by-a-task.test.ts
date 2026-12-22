@@ -4,6 +4,11 @@
  * JSDoc of the three says it. `Deferred` and `Fiber.join` are run the same way, as a check that the spike sees an
  * inline resumption where one happens: both resume their waiter in the task of the fiber that completes them.
  *
+ * `Effect.tx` wakes a transaction that waits on a `TxRef` by a task too, which the signals of the process rest on.
+ * A transaction that read a `TxRef` before a commit and retries after it runs again at once, so a wait that takes a
+ * count before it checks misses no commit between the two. The JSDoc of `Effect.txRetry` says that a transaction
+ * retries on any change of what it read, and not on whose stack.
+ *
  * The scheduler here holds every task and the test runs them one at a time, in order, and never asks a fiber to
  * yield. So a task number names the synchronous turn a fiber ran in, and the waiter ran inline exactly when it logs in
  * the turn of its resumer's wake. A budget of `MaxOpsBeforeYield` cannot blur it, since no fiber is made to yield.
@@ -16,6 +21,7 @@ import * as Latch from 'effect/Latch'
 import * as Queue from 'effect/Queue'
 import type * as Scheduler from 'effect/Scheduler'
 import * as Semaphore from 'effect/Semaphore'
+import * as TxRef from 'effect/TxRef'
 
 /** A primitive's waiter and the step that wakes it. */
 type Pair = { readonly wait: Effect.Effect<unknown>; readonly wake: Effect.Effect<unknown> }
@@ -79,6 +85,27 @@ const join = Effect.gen(function*() {
   const done = yield* Deferred.make<void>()
   const joined = yield* Effect.forkChild(Deferred.await(done))
   return { wait: Fiber.join(joined), wake: Deferred.succeed(done, undefined) } satisfies Pair
+})
+
+/** A wait until a count in a `TxRef` is past the one taken, as a signal of the process is awaited. */
+const past = (count: TxRef.TxRef<number>, taken: number) =>
+  Effect.tx(Effect.flatMap(TxRef.get(count), (now) => now === taken ? Effect.txRetry : Effect.void))
+const tx = Effect.map(TxRef.make(0), (count): Pair => ({
+  wait: past(count, 0),
+  wake: TxRef.update(count, (told) => told + 1)
+}))
+
+test('a transaction that waits on a TxRef is woken by a task, after the fiber that commits goes on', () => {
+  expect(inline(tx)).toBe(false)
+})
+
+test('a wait that takes a count before a commit, and begins after it, ends at once', async () => {
+  await Effect.runPromise(Effect.gen(function*() {
+    const count = yield* TxRef.make(0)
+    const taken = yield* TxRef.get(count)
+    yield* TxRef.update(count, (told) => told + 1)
+    yield* Effect.timeoutOrElse(past(count, taken), { duration: '1 second', orElse: () => Effect.die('the wait missed the commit') })
+  }))
 })
 
 test('a Latch wakes its waiter by a task, after its opener goes on', () => {

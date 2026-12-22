@@ -41,6 +41,8 @@ so.
   the entity is then not created.
 - **Handle.** What `deploy` gives: `create`, `send`, `read`, `readAfter` and `query` for callers, `reindex` and
   `expire`, and `suspended`, `inspect` and `resume` for an operator.
+- **Host.** What runs a process: the runtime, or a rehearsal. A host decides only when a run of an operation lives,
+  when a round is taken, and how long a send with no reply waits. The process is the same under both.
 - **Idempotency key.** The entity's program and id, the operation's key and its incarnation, given to an idempotent
   operation, which passes it to the service it calls. A restarted operation gets the same one. Its *digest*, 43
   characters whatever the id's length, is given instead to a runner declared with `operation.digest`.
@@ -82,6 +84,9 @@ so.
   its `step`, and holds the kind, the version, the time, the message and the projection. The rows of one entity
   commit in the order of `step`, and no order holds across entities. The library never deletes a row, and a reader
   deletes the rows it handled.
+- **Owner.** Of an entity, in a process: what a step holds from before its transaction until the process has acted on
+  its commit, so that no two steps of the entity overlap in the process. The lock is the database's, and holds off
+  another process.
 - **Planned stop, drain.** The closing of the scope of a runtime launched with `drain: { millis }`: the timers and
   the sweeps stop, and the closing waits up to `millis` for the at-most-once operations under way, so that a deploy
   gives none of them `unknown`. Whatever runs after the wait stops as in a crash.
@@ -113,6 +118,8 @@ so.
   run of an operation and the name it gave `send`. A request is applied once, whichever retry finds it while its
   reply is kept. A request under a request id that has a stored reply is given that reply, whatever it carries, and
   changes nothing.
+- **Round.** What the waker does at each waking: it takes the steps owed, reads a page of the entities with a timer
+  due, and fires one timer of each. A rehearsal takes a round where the test moves the time.
 - **Runner.** Of an operation: the function in `operations` that runs its kind.
 - **Sweep.** What the runtime runs for each program at the interval `launch`'s `sweep` gives: `expire` alone, in
   batches.
@@ -121,6 +128,8 @@ so.
   part of a request.
 - **Settled.** The runtime's wait until no operation runs in the process, the waker owes no step, and no stored timer
   is due, save one the waker passed over because its fire died, which the tests use.
+- **Signal, mark.** A signal is a count of the times it was told. A wait takes its mark, the counts of its signals,
+  before it checks, and ends once one of them is told again.
 - **Spike.** A test in [`spikes/`](../spikes) that shows what a dependency does at the pinned version.
 - **State.** The one truth of an entity, an object, stored after each step. Everything durable is derived from it.
 - **Step.** `update` applied to one message: the next state, checked, and stored in one transaction that locks the

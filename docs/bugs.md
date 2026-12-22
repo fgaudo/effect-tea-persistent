@@ -87,9 +87,10 @@ orders, `bun run test:orders`, found 138 and 151.
   is stepped on the new process. In the runtime the operation runs again. The fix steps nothing for a run whose process
   was replaced. The test is `a restart while a runner is between two sends leaves its operation under way`.
 - **148. `answer` and `run` say `Dropped` of a completion that is kept.** `outcome` of `src/rehearse.ts` knows only
-  what was delivered, and a completion of a suspended entity waits behind the message it is suspended on. The fix
-  tells the two apart. The test is `an answer kept behind the message an entity is suspended on is not told as
-  dropped`.
+  what was delivered, and a completion of a suspended entity waits behind the message it is suspended on. A run
+  that dies while its entity is suspended is told `Dropped` too, where the resumption runs it again: the form of
+  `scripts/worlds.ts` leaves that path in, so a search without the form may still show the bug. The fix tells them
+  apart. The test is `an answer kept behind the message an entity is suspended on is not told as dropped`.
 - **152. `reindex` of a process whose launch is behind undoes the newer version's.** `reindex` of
   `src/storage/projections.ts` reads no launch, where a step does. So the older process writes its rows, without the
   new index, and answers that it wrote them. The fix reads the launch in the transaction of each write. The test is

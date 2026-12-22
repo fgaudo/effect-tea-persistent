@@ -38,38 +38,53 @@ entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run ty
 and `bun run mutations` pass. The runtime and the storage have about as many lines as their budget allows, so a step
 looks first for what it can take out. The next number is 62.
 
-- **Step 56. One owner of a step, and one process under the runtime and a rehearsal: the design and its spike.**
-  (Fable 5.2 · high) It depends on no step. It writes Fibers and locks of `docs/design.md` again, and builds a spike
-  before anything is deleted. The reading proposed what follows, and no test holds any of it yet.
-  - **An owner of each entity in the process**, held from before the transaction until the process has acted on the
-    commit. No claim is then made before a commit and undone. The review of November took the locks of the process
-    out, and the chain of bugs 130 to 133 and 138 is the new fact.
-  - **A step performs nothing itself.** It changes the facts of the process, and queues each fork, wake and poke for
-    one fiber of the runtime, as effect-tea's engine queues its jobs. effect-tea did not bound its yields. Its step
-    is one synchronous thunk, and an entry made during a step acts as the same entry made once the step has returned.
-  - **One primitive for a check that waits**, in place of the four written by hand that the open question lists.
-    `Effect.tx` and the modules `Tx*`, stable in Effect 4.2.1, were weighed on 2026-12-21 and left, since no bug was
-    open in the waits. Bug 135 is the new fact.
-  - **The same yields on both dialects.** A statement of SQLite is synchronous, so SQLite hides the orders of a pool,
-    and shows orders no pool has. Bugs 135 and 136 are SQLite's alone, and bug 151 needs yields that SQLite lacks.
-    `bun run test:orders` has a fiber yield anywhere, and still overlaps no two transactions, since SQLite holds one
-    connection.
-  - **One round of the waker and one life of a run**, which the runtime loops over and a rehearsal calls, so that a
-    host decides only when. effect-tea first ran its tools on the whole engine, and went back: a tool that waited for
-    a fiber of the engine hung. Its tools share the store and the function that runs a command, and a lint refuses
-    them any other import. Here a test of `src/form.test.ts` would hold what `src/rehearse.ts` imports.
-  - **Promises to cut**: the acts of a rehearsal from two fibers, which effect-tea left unspecified, and the deploy of
-    a program at the first send of a run in a world.
+- **Step 57. The process, built as the spike runs it.** (Opus 5.5 · high) It depends on no step. Bugs 135, 136, 138 to
+  141 and 145 to 151. Step 56 designed the process, in Fibers and locks of `docs/design.md`, and built it beside `src/`,
+  in [`spikes/process/`](../spikes/process/process.ts): `process.ts` is the process, `runtime.ts` its fibers, and
+  `rehearse.ts` a rehearsal on the process alone. `instead.ts` loads them in place of `src/runtime.ts` and
+  `src/rehearse.ts`, as its comment says. This step moves the three into `src/`, and deletes `spikes/process/` and
+  `spikes/process.test.ts`. It passes `bun run test:release` too, and `bun run test:worlds` and `bun run test:orders`
+  without the forms of the bugs that step 59 fixes, for a minute or more each.
+  - **What the spike holds.** The worlds on the three hosts and the orders, by `--without=142,143,144,157`, the 37
+    crossings, every test of `src/rehearse.test.ts`, and the `test.failing` of each of the thirteen bugs, which passes.
+    `bun run test:spikes` plays the worlds and the orders on it. On SQLite in memory a send took 141 µs where it
+    takes 132, and a run of a chain of operations 403 µs where it takes 352: the owner and the signals, not optimized.
+  - **Tests to write again.** Three tests of `src/runtime.test.ts` and one of `src/runtime.talk.test.ts` step an
+    entity from the probe `AfterCommit` of its own step, and now wait for the owner for ever: `a resumption while the
+    process still holds a dead operation`, `a run that a step drops before the process starts its fiber`, `a commit
+    given as failed while the step owed to its entity commits`, and `a resumption between the answer Suspended and the
+    wait`. Each becomes a test that the second step waits for the first. `src/runtime.read.test.ts` imports `drive`,
+    which went. A test of `examples/booking` and one of `examples/rental` send by a reference to a program their world
+    does not run, and are answered `NotFound` today: the fix of bug 149 fails the run, so each names the program
+    first. No other test of `bun test` fails on the spike. The mutations of `scripts/mutations.ts` name texts of
+    `src/runtime.ts` that moved or went.
+  - **What the step changes beside the code.** The first sentence of Fibers and locks goes. The moment In the
+    transaction of Who may act, and when, claims no run. The glossary's Waker, Settled and Rehearsal, the diagram of
+    `CONTRIBUTING.md`, and the doc comments of `World` and `Member` follow. A test of `src/form.test.ts` holds that
+    `src/rehearse.ts` imports nothing of `src/runtime.ts`. `Unanswered` is the rehearsal's, so the tests import it from
+    there, and the line of `runtime.ts` that gives it goes.
+  - **Decided by the spike.** `answer` and `run` fail with `EntitySuspended` where a suspension keeps the end: a
+    completion behind the message, or a death that the resumption runs again. That is bug 148, and the form of
+    `scripts/worlds.ts` lacks its second path. A deploy waits for its restarts, which the waker takes. A run's end
+    whose step failed in the database is owed after `retry`, with no loop of its own.
+  - **Dropped by the spike.** Effect's `RcMap` for the owners: its map closes with its scope, and a `get` after that
+    interrupts its caller. `Effect.tx` for the facts and the owner: a synchronous act is atomic at no cost, and a
+    map in one `TxRef` wakes every wait at each step. A yield added on SQLite: the fiber of the jobs and the signals
+    took out the orders that SQLite alone showed, and `bun run test:orders` gives SQLite the yields of a pool. The cut
+    of the world's lock: without it an order shows `the state holds an operation that does not run`, within a minute
+    of `bun run test:orders`, so the acts of a rehearsal stay one at a time.
+  - **Left to this step.** The world deploys a program at the first send of a run, under a lock, in the spike. This
+    step cuts it, as the runtime deploys nothing by itself: `World.deploy` of a name the world does not run deploys it
+    in the process that runs, `onRehearsal` of `src/runtime.test_hosts.ts` deploys `late`, and the test of bug 151
+    names its program first. The probe is some 24 lines that only tests use: a client that wraps `withTransaction`,
+    as `losing` of the hosts does, may give `BeforeCommit` and `AfterCommit` in its place.
+  - **The budget.** `process.ts` and `runtime.ts` have 1,367 lines, where `src/runtime.ts` has 1,270. The owner said on
+    2026-12-22 that a budget is raised rather than fought. So this step raises the budget of the runtime and the
+    storage in `AGENTS.md`, and says in its commit what the lines buy: thirteen bugs closed by construction.
 
-  It is done when the spike passes the worlds, without the forms of the bugs it leaves open, under orders too, and the
-  crossings with no claim before a commit, the runtime and the storage have fewer lines than today, and step 57 holds
-  what the spike found and what it dropped.
-- **Step 57. The process, built as step 56 designed it.** (Opus 5.5 · high) It depends on step 56. Bugs 135, 136, 138
-  to 141 and 145 to 151. It passes `bun run test:release` too, and `bun run test:worlds` and `bun run test:orders`
-  without the forms of the bugs that step 59 fixes. Played on its smallest world, bug 138 shows under one seed in
-  four, and bug 151 under two in five, so a search of a minute or more says that they are gone. It reads again the
-  open questions on a send given up while it waits for its lock, on a droppable operation's finalizer, on a run that
-  sends again at every `retry`, and on a suspension told to another act of a rehearsal.
+  It reads again the open questions on a send given up while it waits for its lock, on a droppable operation's
+  finalizer, on a run that sends again at every `retry`, and on a suspension told to another act of a rehearsal. The
+  wait for the owner is the caller's to give up now, and the wait for the database's lock is not.
 - **Step 58. One gate for every write.** (Opus 5.5 · high) It depends on no step. Bugs 137, 152 and 156. Every
   transaction that writes passes one function of the storage, which reads the launch, refuses a transaction of the
   client, and runs on a client that renames nothing. A function that writes takes a value that only the gate gives,

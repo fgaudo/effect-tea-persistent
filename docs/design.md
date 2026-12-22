@@ -623,43 +623,68 @@ compared. No statement of PostgreSQL parses the program's JSON, which may escape
 
 ### Fibers and locks
 
-The database's lock of the entity is the only lock of a step alone: `pg_advisory_xact_lock` of the name and the id on
-PostgreSQL, so two creations of one id wait for each other, and `BEGIN IMMEDIATE` on SQLite. On PostgreSQL a step then
-shares an advisory lock keyed by the table `effecttea_launch`, which a launch takes alone to raise its number, as
-SQLite's one writer orders them. So a step has committed before a launch, or reads its number. Otherwise it could store
-an operation after the newer deploy read what to restart, which no process would run. A process replaced ends its
-readings, forgets its runs and interrupts its fibers, waiting for none, since the step may be a fiber's own. The commit
-and what follows are one region no interruption divides, so a caller that gives up after the commit leaves its
-operations running. The runs a transaction stores are claimed in the process before the commit, so a transaction between
-the commit and the fork starts none again. A fiber is forked by a set of fibers with the context of its deploy, which
-holds no transaction since a deploy refuses one. It starts interruptible, on the stack that forks it, so its finalizers
-stand before any interruption. The wakers and the sweeps live in one scope of the runtime's own, and the operations in a
-second. One finalizer closes the first, drains and closes the second, whatever order the launcher's scope runs in.
+The process of [`spikes/process/`](../spikes/process/process.ts) keeps this section, and `src/` keeps it once step 57
+of the [roadmap](roadmap.md) has built it.
+
+**An entity has one owner in the process.** A step takes the owner before its transaction, and gives it back once the
+process has acted on its commit. So no two steps of an entity overlap in a process, and a fact of an entity changes
+under its owner alone. Without an owner the process acted after the database's lock had gone, and each rule that
+filled that gap, as a run claimed before its commit and given back, was found by a bug. The wait for the owner is the
+caller's to give up. From the owner on, the step is one region no interruption divides, so a caller that gives up after
+the commit leaves its operations to run.
+
+**The database's lock holds off another process**: `pg_advisory_xact_lock` of the name and the id on PostgreSQL, so two
+creations of one id wait for each other, and `BEGIN IMMEDIATE` on SQLite. On PostgreSQL a step then shares an advisory
+lock keyed by the table `effecttea_launch`, which a launch takes alone to raise its number, as SQLite's one writer
+orders them. So a step has committed before a launch, or reads its number. Otherwise it could store an operation after
+the newer deploy read what to restart, which no process would run. A process replaced ends its readings, forgets its
+runs and interrupts its fibers, waiting for none, since the step may be a fiber's own. It acts on no commit from then
+on.
 
 **A process holds facts, and the machine decides from them.** The facts are the runs the process started, each with
 the event it ended with, and the entities it activated. A transaction gives them to the machine's `meet` with what
 it read, and the runtime chooses no event from what it lacks: a stored operation with no fiber may have died, may
-run in an older process, or may never have started. A run's end is stepped by the entity's next transaction, whoever
-began it, and again until the process forgets the run after a commit, since the machine drops an end stepped again.
+run in an older process, or may never have started. A run's end is stepped by the entity's next step, whoever began it.
+The facts change after a commit alone, in one synchronous act, as in effect-tea, since Effect may make a fiber yield
+between any two of its steps. A transaction that failed changes none.
 
-**A check of what another fiber may change, and the act it guards, are one synchronous step**, as in effect-tea. Effect
-may make a fiber yield between any two of its steps. So all a step does after its commit is one step: it forgets the
-runs it ended, stops each droppable run no key stored holds, whoever dropped it, as only the process knows the run's
-delivery then, pokes the waker, tells the senders and the readings, and forks last each run still held, since a fiber
-starts on the stack that forks it. A deploy checks the name and registers the deployment in one step, so two deploys of
-one name take it once. A sender's wait, a reading's, a drain's and `settled`'s take their signal before they read, so a
-step that commits in between ends the wait. One `Effect.acquireUseRelease` enlists and delists a reading, so an
-interruption leaves nothing. A reading reads as it begins and at each signal, so a wait costs nothing between.
+**A step performs nothing itself.** Its act changes the facts, tells the signals, and leaves each run to start, and
+each fiber of a droppable run dropped to stop, as a job to the host of the process. The runtime has one fiber for the
+jobs, in the order of the commits. It forks each run that the process still holds, on its own stack and never on that
+of the step, so a chain of runs that end at once nests no stack, and a run dropped before its start is never started.
+A fiber is forked by a set of fibers with the context of its deploy, which holds no transaction since a deploy refuses
+one. It starts interruptible, so its finalizers stand before any interruption. The wakers and the sweeps live in one
+scope of the runtime's own, and the operations in a second. One finalizer closes the first, drains and closes the
+second, whatever order the launcher's scope runs in.
 
-The waker takes the steps owed before it reads what is due. One that fails is owed again after `retry`, and one that
-dies is passed over, as a fire is. A step owed is done once it commits and no commit of its entity was lost after its
-lock, so `settled` waits for it. The waker then signals the entity's readings, which the lost commit did not. A signal
-at the loss itself could come before a commit the server is still making, which the owed step's lock waits for, and a
-reading would fail with the database. Only a new step owed wakes the waker, so one whose own commit is lost waits for
-`retry`. The waker sleeps by `Effect.sleep`, then reads the clock and the due timers again, so a clock set back fires
-nothing early. Every timer armed while it reads wakes it again, since on a pool another entity's step may commit after
-its snapshot. The keys' table refuses a time that is no integer of milliseconds within 2^53, so a row written by hand
-cannot stop the waker. Effect sets a sleep past 2^31 − 1 milliseconds as several timers of the host.
+**A commit given as failed owes its entity a step.** It may have committed a run to start or to stop, and its caller
+may never step the entity again. The step owed reads what is stored, under the owner, and the machine starts what the
+process does not hold. An entity leaves the steps owed at its next commit, whoever began the step, and that commit
+tells the entity's readings, which the lost one did not. The entities a deploy restarts are steps owed too, read and
+taken by the waker, so a deploy whose caller gives up leaves them restarted. The deploy waits for them, and dies of
+what a restart died of. A run whose end's step failed in the database owes it after `retry`.
+
+**A wait takes its mark before it checks**, so that what changes between the check and the wait ends the wait. A signal
+is a count in a `TxRef`, and a mark is its counts as taken. `Effect.tx` wakes a fiber that waits by a task of the
+scheduler, where a `Deferred` resumes its waiter on the stack of the fiber that completes it, inside that fiber's step.
+A sender's wait, a reading's, a drain's, a deploy's, `settled`'s and the waker's sleep are this one wait. A reading
+holds its entity's signal and nothing of the database while it waits, and the stop of the process ends it.
+
+**The process has two hosts, the runtime and a rehearsal, and a host decides only when.** Both take one round of the
+waker and one life of a run from the process. The runtime takes a round at each time its clock gives, and forks a life
+for each job. A rehearsal takes a round where the test moves the time, and a life where the test runs an operation. A
+send with no reply waits for `retry` or a resumption in the runtime. In a rehearsal it ends the run beside its runner,
+so a runner that handles defects is told of none.
+
+**A round** takes the steps owed, reads a page of the entities with a timer due, and fires one timer of each, so an
+entity whose timers catch up holds back no other, and the next round reads past the page. A step or a fire that fails
+in the database is taken again after `retry`, and one that dies is passed over. The waker sleeps by `Effect.sleep`
+until the earliest time stored, an hour at most, since a sleep counts no time while the host is suspended, and for a
+signal alone where no time is stored. It then
+reads the clock and the due timers again, so a clock set back fires nothing early. It takes its mark before the round,
+so every timer armed while it reads wakes it, as on a pool another entity's step may commit after its snapshot. The
+keys' table refuses a time that is no integer of milliseconds within 2^53, so a row written by hand cannot stop the
+waker. Effect sets a sleep past 2^31 − 1 milliseconds as several timers of the host.
 
 ### Who may act, and when
 

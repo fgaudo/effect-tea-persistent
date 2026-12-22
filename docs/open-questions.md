@@ -179,13 +179,6 @@ No question waits for the owner.
   - a test of the runtime whose operation sends to one entity, crashes, and sends to another once run again;
   - whether an operator is misled by such a wait, or reads it as the history of the run;
   - whether a run's wait could be dropped by the run's next send, at the cost of a write per send.
-- **One primitive for a check that waits.** Three places of `src/runtime.ts` take a signal before they check, so that
-  no change between the check and the wait is missed: `until`, on `changed`, which `settled` and a drain wait by,
-  `answered` in `entitiesOf`, on `resumed`, and `awaited`, on a signal of each reading. The waker takes a sliding queue,
-  `poke`, that a step offers to. Each is written by hand. It would be decided by:
-  - whether a module of Effect at the version pinned does the same, among the unstable ones too;
-  - whether they take their signal alike, or the waker's queue needs another form.
-
 - **A send given up while it waits for its lock.** The step of `send` is one region no interruption divides, in
   `inEntity` of `src/runtime.ts`, and the wait for the entity's lock is inside it. On 2026-12-22
   `Effect.timeoutOption(send, 200)` ended after three seconds, while another transaction held SQLite's writer, and the
