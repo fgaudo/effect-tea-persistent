@@ -11,13 +11,15 @@
  * [`rows.ts`](storage/rows.ts), and what the parts share in [`held.ts`](storage/held.ts). A module outside the
  * storage imports this one alone.
  */
-import type * as Effect from 'effect/Effect'
-import type { SqlClient } from 'effect/sql'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import { SqlClient } from 'effect/sql'
 import type * as Machine from './machine.ts'
-import type { Program, Request, Types } from './program.ts'
+import { checkProgram, defect, type Program, type Request, type Types } from './program.ts'
 import { type Due, entitiesOf, type Examined, type Inspection, type Suspended } from './storage/entities.ts'
 import { heldOf } from './storage/held.ts'
 import { type Found, projectionsOf, type Query, type Reading, type Reindexed } from './storage/projections.ts'
+import { migrate } from './storage/tables.ts'
 
 export { type Suspended, type Suspension, type Waiting } from './storage/entities.ts'
 export { batch } from './storage/rows.ts'
@@ -30,7 +32,7 @@ export {
   type Reading,
   type Reindexed,
 } from './storage/projections.ts'
-export { createTables, type Dialect, dialectOf, migrate, tablesMade, transaction } from './storage/tables.ts'
+export { type Dialect, dialectOf, migrate, tablesMade, transaction } from './storage/tables.ts'
 
 export interface Storage<T extends Types> {
   /**
@@ -89,8 +91,9 @@ export interface Storage<T extends Types> {
    */
   readonly due: (now: number, after?: string) => Effect.Effect<Due>
   /**
-   * Creates one expression index per index the program declares, so that a query over it is a lookup. Run once,
-   * where the program is deployed: an index the program no longer declares is left behind, and costs nothing.
+   * Creates the expression index of each index the program declares, where it is missing, so that a query over it is
+   * a lookup. One that is missing and that the client's role may not make is a defect. `createTables` and a deploy
+   * run it, and leave behind an index the program no longer declares.
    */
   readonly indexed: Effect.Effect<void>
   /** The entities of the program whose indexes match, with what callers read of them. */
@@ -152,3 +155,22 @@ export const storage = <T extends Types>(
   const held = heldOf(program, sql)
   return { ...entitiesOf(held, outbox), ...projectionsOf(held) }
 }
+
+/**
+ * Makes the runtime's tables, and the indexes of `programs`, where they are missing: what `launch` and the deploys
+ * of the programs make, with nothing of the programs run. The owner of a database runs it at each release, with every
+ * program the server deploys, where the server's role may only read and write rows. It refuses a program as a deploy
+ * does, before it makes anything, and dies within a transaction of its client.
+ */
+export const createTables = (programs: ReadonlyArray<Program<any>>): Effect.Effect<void, never, SqlClient.SqlClient> =>
+  Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    // Within a transaction, that of the migrations would be a savepoint, which begins after the caller's snapshot and
+    // does not take SQLite's write lock.
+    if (Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
+      defect('createTables runs within a transaction of its client: run it on the client outside any transaction')
+    }
+    for (const program of programs) checkProgram(program)
+    yield* migrate
+    for (const program of programs) yield* storage(program, sql).indexed
+  })

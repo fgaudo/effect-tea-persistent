@@ -31,7 +31,7 @@ const counter = program({
 test('a role that may only read and write rows creates no table, runs migrations recorded, steps a runtime and checks a program', () =>
   Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
-    yield* createTables
+    yield* createTables([])
     yield* sql`CREATE ROLE app`
     yield* sql`REVOKE CREATE ON SCHEMA public FROM PUBLIC`
     yield* sql`GRANT USAGE ON SCHEMA public TO app`
@@ -39,7 +39,7 @@ test('a role that may only read and write rows creates no table, runs migrations
     yield* sql`SET ROLE app`
     const refused = yield* Effect.exit(sql`CREATE TABLE effecttea_other (name TEXT)`)
     expect(Exit.isFailure(refused) ? String(refused.cause) : null).toContain('permission denied for schema public')
-    yield* createTables
+    yield* createTables([])
     const runtime = yield* launch()
     const counters = yield* runtime.deploy(counter)
     const sender = null

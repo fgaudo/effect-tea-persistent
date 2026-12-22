@@ -26,12 +26,12 @@ import {
   checkProgram,
   type Answer,
   type Creation,
+  defect,
   encode,
   Entities,
   type Flagged,
   type FlagsOf,
   idFault,
-  InvariantDefect,
   isText,
   type Key,
   type Origin,
@@ -798,19 +798,16 @@ const entitiesOf = (p: Process, entity: Address, key: Key, incarnation: number, 
   const used = new Set<string>()
   const requested = (kind: 'sent' | 'created', program: string, id: string, name: string) =>
     Effect.sync(() => {
-      const refuse = (reason: string): never => {
-        throw new InvariantDefect({ reason })
-      }
-      if (droppable) refuse(`the droppable operation under '${Machine.shownKey(key)}' sent to ${program} '${id}'`)
+      if (droppable) defect(`the droppable operation under '${Machine.shownKey(key)}' sent to ${program} '${id}'`)
       const fault = idFault(id)
-      if (fault !== undefined) refuse(fault)
+      if (fault !== undefined) defect(fault)
       // The storage keys a wait by the name, and a reply by the request, which holds the name.
       if (!isText(name)) {
-        refuse(`the operation sent under the name ${JSON.stringify(name)}, which is no text a database holds`)
+        defect(`the operation sent under the name ${JSON.stringify(name)}, which is no text a database holds`)
       }
       // A name used twice with one entity would be answered the first request's reply, and never applied.
       const to = JSON.stringify([kind, program, id, name])
-      if (used.has(to)) refuse(`the operation ${kind} '${name}' to ${program} '${id}' twice`)
+      if (used.has(to)) defect(`the operation ${kind} '${name}' to ${program} '${id}' twice`)
       used.add(to)
       return { _tag: 'Operation', entity, key, incarnation, name } as const
     })
@@ -997,11 +994,10 @@ const inspected = <T extends Types>(
 const asked = <T extends Types, A>(query: Query<T>, read: (query: Query<T>) => Effect.Effect<A>): Effect.Effect<A> =>
   Effect.suspend(() => {
     if (typeof query !== 'object' || query === null) {
-      return Effect.die(new InvariantDefect({ reason: `the query is ${String(query)}, which is no object` }))
+      return defect(`the query is ${String(query)}, which is no object`)
     }
     if (!Number.isSafeInteger(query.limit) || query.limit < 0) {
-      const reason = `the limit is ${query.limit}, which is no non-negative integer`
-      return Effect.die(new InvariantDefect({ reason }))
+      return defect(`the limit is ${query.limit}, which is no non-negative integer`)
     }
     return read(query)
   })
@@ -1023,7 +1019,7 @@ const checked = <A>(
     (open) => {
       const reason = idFault(id) ?? (requestId === null ? undefined : requestIdFault(requestId)) ??
         (Option.isSome(open) ? 'the call runs within a transaction of the client of the runtime' : undefined)
-      return reason === undefined ? effect : Effect.die(new InvariantDefect({ reason }))
+      return reason === undefined ? effect : defect(reason)
     },
   )
 
@@ -1036,7 +1032,7 @@ const keptFor = (keep: Keep): number | undefined => {
   if (keep === 'forever') return undefined
   const millis = (keep as { millis?: unknown } | null | undefined)?.millis
   if (isMillis(millis, 0)) return millis
-  throw new InvariantDefect({ reason: `the reply is kept ${JSON.stringify(keep)}, which is no non-negative integer of milliseconds` })
+  return defect(`the reply is kept ${JSON.stringify(keep)}, which is no non-negative integer of milliseconds`)
 }
 
 /** Ends once the process holds no run that acts at most once. It takes its signal before it looks, as `settled`. */
@@ -1083,8 +1079,7 @@ const deployed = <T extends Types>(
     yield* Effect.sync(() => checkProgram(program))
     // A deploy steps the entities a crash interrupted, so it is refused within a transaction, as a call is.
     if (Option.isSome(yield* Effect.serviceOption(p.sql.transactionService))) {
-      const reason = 'the deploy runs within a transaction of the client of the runtime'
-      return yield* Effect.die(new InvariantDefect({ reason }))
+      return defect('the deploy runs within a transaction of the client of the runtime')
     }
     const d: Deployment<T> = {
       program,
@@ -1102,7 +1097,7 @@ const deployed = <T extends Types>(
     // name take it once, and a deploy refused as deployed already finds a whole deployment.
     return yield* Effect.suspend(() => {
       if (p.deployments.has(program.name)) {
-        return Effect.die(new InvariantDefect({ reason: `the program '${program.name}' is deployed already` }))
+        return defect(`the program '${program.name}' is deployed already`)
       }
       p.deployments.set(program.name, d)
       tell(p, 'resumed')
@@ -1139,8 +1134,7 @@ const handleOf = <T extends Types>(p: Process, d: Deployment<T>): Handle<T> => {
       if (after === undefined) return checked(id, null, d.storage.projected(id))
       const waited = Effect.suspend(() => {
         if (Number.isSafeInteger(after) && after >= 0) return awaited(p, d, id, after)
-        const reason = `the reading is after ${String(after)}, which is no non-negative integer`
-        return Effect.die(new InvariantDefect({ reason }))
+        return defect(`the reading is after ${String(after)}, which is no non-negative integer`)
       })
       return checked(id, null, waited, p.sql)
     },
@@ -1216,26 +1210,23 @@ export const launch = (options: Options = {}): Effect.Effect<Runtime, never, Sql
   Effect.gen(function*() {
     const retry = options.retry?.millis ?? 50
     if (!isMillis(retry, 1)) {
-      return yield* Effect.die(new InvariantDefect({ reason: `the retry is ${retry} milliseconds, and it is a positive integer` }))
+      return defect(`the retry is ${retry} milliseconds, and it is a positive integer`)
     }
     // Only a sweep left out is the default: a `null` from JavaScript is refused.
     const sweep = options.sweep === undefined ? { millis: 300_000 } : options.sweep
     if (sweep !== 'none' && !(typeof sweep === 'object' && sweep !== null && isMillis(sweep.millis, 1))) {
-      const reason = `the sweep is ${JSON.stringify(sweep)}, which is neither 'none' nor a positive integer of millis`
-      return yield* Effect.die(new InvariantDefect({ reason }))
+      return defect(`the sweep is ${JSON.stringify(sweep)}, which is neither 'none' nor a positive integer of millis`)
     }
     const look = options.look === undefined ? 1_000 : (options.look as { millis?: unknown } | null)?.millis
     if (!isMillis(look, 1)) {
-      const reason = `the look is ${JSON.stringify(options.look)}, which is no positive integer of millis`
-      return yield* Effect.die(new InvariantDefect({ reason }))
+      return defect(`the look is ${JSON.stringify(options.look)}, which is no positive integer of millis`)
     }
     const drain = options.drain === undefined ? 0 : (options.drain as { millis?: unknown } | null)?.millis
     if (!isMillis(drain, 0)) {
-      const reason = `the drain is ${JSON.stringify(options.drain)}, which is no non-negative integer of millis`
-      return yield* Effect.die(new InvariantDefect({ reason }))
+      return defect(`the drain is ${JSON.stringify(options.drain)}, which is no non-negative integer of millis`)
     }
     const sql = yield* SqlClient.SqlClient
-    yield* createTables
+    yield* createTables([])
     const work = yield* Scope.make()
     const clocks = yield* Scope.make()
     const p = processOf(sql, retry, look, options.probe, undefined)

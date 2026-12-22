@@ -139,7 +139,7 @@ const database = <A>(
 ) =>
   onEach(dialects, (dialect) =>
     Effect.runPromise(
-      Effect.flatMap(createTables, () => Effect.flatMap(SqlClient.SqlClient, body)).pipe(
+      Effect.flatMap(createTables([]), () => Effect.flatMap(SqlClient.SqlClient, body)).pipe(
         Effect.provide(client(dialect)),
         Effect.orDie,
       ),
@@ -764,15 +764,38 @@ test('createTables dies within a transaction of its client and makes nothing, an
     Effect.runPromise(
       Effect.gen(function*() {
         const sql = yield* SqlClient.SqlClient
-        expect(yield* diesWith(sql.withTransaction(createTables))).toBe(
+        expect(yield* diesWith(sql.withTransaction(createTables([])))).toBe(
           'createTables runs within a transaction of its client: run it on the client outside any transaction',
         )
         const made = dialect === 'sqlite'
           ? yield* sql`SELECT name FROM sqlite_master WHERE name LIKE 'effecttea%'`
           : yield* sql`SELECT relname FROM pg_class WHERE relname LIKE 'effecttea%'`
         expect(made).toEqual([])
-        yield* createTables
+        yield* createTables([])
         yield* tablesMade
+      }).pipe(Effect.provide(client(dialect)), Effect.orDie),
+    )))
+
+test('createTables makes the indexes of the programs it is given, and refuses a program before it makes anything', () =>
+  onEach(['sqlite', 'pg'], (dialect) =>
+    Effect.runPromise(
+      Effect.gen(function*() {
+        const sql = yield* SqlClient.SqlClient
+        const made = Effect.map(
+          dialect === 'sqlite'
+            ? sql<{ name: string }>`SELECT name FROM sqlite_master WHERE name LIKE 'effecttea%'`
+            : sql<{ name: string }>`SELECT relname AS name FROM pg_class WHERE relname LIKE 'effecttea%'`,
+          (rows) => rows.map(({ name }) => name),
+        )
+        expect(yield* diesWith(createTables([ranked, { ...ranked, name: '' }]))).toContain('name')
+        expect(yield* made).toEqual([])
+        yield* createTables([])
+        const tables = yield* made
+        // Run again, it makes what is missing and nothing twice.
+        yield* createTables([ranked])
+        yield* createTables([ranked])
+        expect((yield* made).filter((name) => !tables.includes(name)))
+          .toEqual(Object.keys(ranked.indexes).map((index) => `effecttea_projections ${ranked.name} ${index} by id`))
       }).pipe(Effect.provide(client(dialect)), Effect.orDie),
     )))
 
@@ -907,7 +930,7 @@ test('a launch leaves alone the tables of an application named as the runtime on
       yield* sql`INSERT INTO consumers VALUES ('Receiver')`
       yield* sql`INSERT INTO log VALUES ('info', 'started')`
       const columns = (table: string) => columnsOf(sql, table)
-      yield* Effect.provideService(createTables, SqlClient.SqlClient, sql)
+      yield* Effect.provideService(createTables([]), SqlClient.SqlClient, sql)
       yield* storage(receiver, sql).write('r', created(), 0)
       expect(yield* columns('versions')).toEqual([{ name: 'name' }, { name: 'version' }])
       expect(yield* columns('consumers')).toEqual([{ name: 'name' }])
@@ -927,7 +950,7 @@ test('a launch on a database that holds a table named as one of the runtime’s 
         const sql = yield* SqlClient.SqlClient
         yield* sql`CREATE TABLE effecttea_answers (name TEXT NOT NULL)`
         yield* sql`INSERT INTO effecttea_answers VALUES ('Receiver')`
-        const launched = yield* Effect.exit(createTables)
+        const launched = yield* Effect.exit(createTables([]))
         expect(Exit.isFailure(launched) ? String(launched.cause) : null).toContain('effecttea_answers')
         const names = dialect === 'sqlite'
           ? yield* sql<{ name: string }>`SELECT name FROM sqlite_master WHERE name <> 'sqlite_sequence' ORDER BY name`
@@ -962,7 +985,7 @@ test('a launch dies on a table of the application under the name of any table or
     const made = await Effect.runPromise(
       Effect.gen(function*() {
         const sql = yield* SqlClient.SqlClient
-        yield* createTables
+        yield* createTables([])
         // `effecttea_migrations` is made by `Migrator` before the migration, and is no object of the migration.
         return (yield* relations(sql)).map(({ name }) => name).filter((name) => name !== 'effecttea_migrations')
       }).pipe(Effect.provide(client(dialect)), Effect.orDie),
@@ -974,7 +997,7 @@ test('a launch dies on a table of the application under the name of any table or
         Effect.gen(function*() {
           const sql = yield* SqlClient.SqlClient
           yield* sql.unsafe(`CREATE TABLE "${name}" (x TEXT)`)
-          const launched = yield* Effect.exit(createTables)
+          const launched = yield* Effect.exit(createTables([]))
           return Exit.isFailure(launched)
         }).pipe(Effect.provide(client(dialect)), Effect.orDie),
       )

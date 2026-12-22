@@ -5,12 +5,14 @@
  * read on PGlite as on a server.
  */
 import { expect, test } from 'bun:test'
+import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Scope from 'effect/Scope'
 import { SqlClient } from 'effect/sql'
 import { check } from './check.ts'
 import { first, type T, toy } from './machine.test_histories.ts'
+import { InvariantDefect } from './program.ts'
 import { type Handle, launch } from './runtime.ts'
 import { createTables } from './storage.ts'
 import { client, server } from './storage.test_databases.ts'
@@ -68,7 +70,7 @@ test.skipIf(server !== undefined)(
   () =>
     Effect.runPromise(Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
-      yield* createTables
+      yield* createTables([])
       yield* sql.unsafe('CREATE ROLE effecttea_rows NOLOGIN')
       yield* sql.unsafe('GRANT USAGE ON SCHEMA public TO effecttea_rows')
       yield* sql.unsafe('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO effecttea_rows')
@@ -89,16 +91,20 @@ test.skipIf(server !== undefined)(
     }).pipe(Effect.provide(client('pg')), quietly)),
 )
 
-// Bug 134: PostgreSQL refuses `CREATE INDEX IF NOT EXISTS` to a role that does not own the table, though it exists.
-// It runs on PGlite alone, as the test above.
-;(server === undefined ? test.failing : test.skip)(
+/** The history's program under `name`, with an index. */
+const indexed = (name: string) =>
+  ({ ...toy(first, () => Effect.never), name, indexes: { held: () => 1 } }) as unknown as ReturnType<typeof toy>
+
+// PostgreSQL refuses `CREATE INDEX IF NOT EXISTS` to a role that does not own the table, though the index exists. It
+// runs on PGlite alone, as the test above.
+test.skipIf(server !== undefined)(
   'on PostgreSQL a role that may only read and write rows deploys a program with an index its owner made',
   () =>
     Effect.runPromise(Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
       const deployed = Effect.scoped(Effect.gen(function*() {
         const runtime = yield* launch()
-        yield* runtime.deploy({ ...toy(first), indexes: { held: () => 1 } } as ReturnType<typeof toy>)
+        yield* runtime.deploy(indexed('Made'))
       }))
       yield* deployed
       yield* sql.unsafe('CREATE ROLE effecttea_rows NOLOGIN')
@@ -107,4 +113,34 @@ test.skipIf(server !== undefined)(
       yield* sql.unsafe('SET ROLE effecttea_rows')
       yield* deployed
     }).pipe(Effect.provide(client('pg')), quietly)),
+)
+
+test.skipIf(server !== undefined)(
+  'on PostgreSQL a deploy under a role that may only read and write rows takes the indexes createTables made, and dies on one missing',
+  () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      // A name PostgreSQL would cut is found in the catalogue as the storage cut it.
+      const long = indexed('é'.repeat(40))
+      yield* createTables([indexed('Made'), long])
+      yield* sql.unsafe('CREATE ROLE effecttea_rows NOLOGIN')
+      yield* sql.unsafe('GRANT USAGE ON SCHEMA public TO effecttea_rows')
+      yield* sql.unsafe('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO effecttea_rows')
+      yield* sql.unsafe('SET ROLE effecttea_rows')
+      const runtime = yield* launch()
+      yield* runtime.deploy(indexed('Made'))
+      yield* runtime.deploy(long)
+      const refused = yield* Effect.exit(runtime.deploy(indexed('Missing')))
+      expect(Exit.isFailure(refused) ? Cause.squash(refused.cause) : null).toEqual(
+        new InvariantDefect({
+          reason: "the index 'held' of the program 'Missing' is not made, and the client's role may not make it: "
+            + 'the owner of the tables makes it, with createTables',
+        }),
+      )
+      // The owner makes it beside the server, whose next deploy of the program is taken.
+      yield* sql.unsafe('RESET ROLE')
+      yield* createTables([indexed('Missing')])
+      yield* sql.unsafe('SET ROLE effecttea_rows')
+      yield* runtime.deploy(indexed('Missing'))
+    })).pipe(Effect.provide(client('pg')), quietly)),
 )

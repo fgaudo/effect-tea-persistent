@@ -726,7 +726,7 @@ const inWorld = <A, E, R>(
         Effect.flatMap(Layer.buildWithScope(memory, scope), (context) => {
           const sql = Context.get(context, SqlClient.SqlClient)
           return Effect.andThen(
-            Effect.provideService(createTables, SqlClient.SqlClient, sql),
+            Effect.provideService(createTables([]), SqlClient.SqlClient, sql),
             Effect.suspend(() => body(makeWorld(sql, scope, at, watch))),
           )
         }),

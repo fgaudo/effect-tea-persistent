@@ -92,7 +92,7 @@ const notes = program({
 test('a step on a full volume dies for its caller, stores none of its rows, and the runtime steps on once there is room', () =>
   onFile(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
-    yield* createTables
+    yield* createTables([])
     const runtime = yield* launch()
     const entities = yield* runtime.deploy(notes, { outbox: true })
     const sender = { id: 'ada' }

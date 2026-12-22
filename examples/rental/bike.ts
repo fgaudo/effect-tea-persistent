@@ -111,6 +111,9 @@ export const bike = program({
     canUnlock: state._tag === 'Docked',
   }),
 
+  // "The bikes in a dock", which the operator's page lists: a query takes one status at a time.
+  indexes: { status: ({ status }) => status },
+
   // Version 2 counts the rides. The projection's migration gives what `project` gives of the migrated state, so a
   // row of the read model that version 1 wrote shows what version 2 would show. `bike.test.ts` records each case.
   migrations: [{ state: withNoRides, projection: withNoRides }],

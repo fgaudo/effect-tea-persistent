@@ -3,10 +3,9 @@
  * speaks, the transaction of the runtime, and the migrations that make every table.
  */
 import * as Effect from 'effect/Effect'
-import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { Migrator, SqlClient, type SqlError } from 'effect/sql'
-import { InvariantDefect } from '../program.ts'
+import { defect } from '../program.ts'
 import { Count } from './rows.ts'
 
 /** The dialects the storage speaks. */
@@ -22,7 +21,7 @@ export const dialectOf = (sql: SqlClient.SqlClient): Dialect => {
     clickhouse: () => 'clickhouse',
   })
   if (dialect === 'sqlite' || dialect === 'pg') return dialect
-  throw new InvariantDefect({ reason: `the storage speaks SQLite and PostgreSQL, and the client speaks ${dialect}` })
+  return defect(`the storage speaks SQLite and PostgreSQL, and the client speaks ${dialect}`)
 }
 
 /**
@@ -45,30 +44,15 @@ export const transaction = <A, E, R>(
 
 /**
  * The tables, made by the migrations not yet recorded in `effecttea_migrations`. Every entity of every program sits in
- * them: the name of the program and the id are the entity's address. Every table, index, trigger and
- * function the runtime makes is named with `effecttea_`, so that the tables of an application in the same database are
- * never taken for its own. The first migration creates each object without `IF NOT EXISTS`, so that a launch on a
- * database that already holds an object under one of those names dies, and leaves none of its own.
- * `Migrator` runs the pending migrations in one transaction, so that two
- * launches on one database run each migration once. On SQLite the transaction takes the file's write
- * lock as it begins, which the driver does by default and this asks for by name, since a transaction begun without
- * it dies while another runs; on PostgreSQL `Migrator` locks its table.
+ * them: the name of the program and the id are the entity's address. Every table, index, trigger and function the
+ * runtime makes is named with `effecttea_`, so that the tables of an application in the same database are never taken
+ * for its own. The first migration creates each object without `IF NOT EXISTS`, so that a launch on a database that
+ * already holds an object under one of those names dies, and leaves none of its own. `Migrator` runs the pending
+ * migrations in one transaction, so that two launches on one database run each migration once. On SQLite the
+ * transaction takes the file's write lock as it begins, which the driver does by default and this asks for by name,
+ * since a transaction begun without it dies while another runs; on PostgreSQL `Migrator` locks its table.
  *
- * Dies within a transaction of its client, and makes nothing. Within one, the migrations' transaction would be a
- * savepoint, which begins after the caller's snapshot and does not take SQLite's write lock.
- */
-export const createTables: Effect.Effect<void, never, SqlClient.SqlClient> = Effect.gen(function*() {
-  const sql = yield* SqlClient.SqlClient
-  if (Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
-    const reason = 'createTables runs within a transaction of its client: run it on the client outside any transaction'
-    return yield* Effect.die(new InvariantDefect({ reason }))
-  }
-  yield* migrate
-})
-
-/**
- * The migrations of `createTables`, run on the transaction they are given. Only tests call it so, where a
- * `SET LOCAL` of a caller's transaction gives the migrations a `search_path`.
+ * `createTables` runs it outside a transaction, and only tests within one, where `SET LOCAL` gives a `search_path`.
  */
 export const migrate: Effect.Effect<void, never, SqlClient.SqlClient> = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient
@@ -93,13 +77,13 @@ const onFirstSchema = (sql: SqlClient.SqlClient) =>
         (SELECT nspname FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
          WHERE pg_class.oid = to_regclass('effecttea_migrations')) AS holder
     `
-    const first = found?.first ?? null
-    const holder = found?.holder ?? null
+    const { first, holder } = found!
     if (holder !== null && holder !== first) {
-      const reason = `the tables are in the schema '${holder}', and the search_path names '${first}' before it, ` +
-        `where a launch would make tables of its own: set the role's search_path to the schema that holds the ` +
-        `tables, or move the tables into '${first}'`
-      return yield* Effect.die(new InvariantDefect({ reason }))
+      defect(
+        `the tables are in the schema '${holder}', and the search_path names '${first}' before it, where a launch ` +
+          `would make tables of its own: set the role's search_path to the schema that holds the tables, or move ` +
+          `the tables into '${first}'`,
+      )
     }
   })
 
@@ -117,10 +101,8 @@ export const tablesMade: Effect.Effect<void, never, SqlClient.SqlClient> = Effec
   const held = recorded.map(({ migration_id, name }) => `${String(migration_id).padStart(4, '0')}_${name}`)
   const made = Object.keys(migrations)
   if (held.join(',') !== made.join(',')) {
-    const reason = `the tables are made by the migrations [${held.join(', ')}], and this release reads those of [${
-      made.join(', ')
-    }]`
-    return yield* Effect.die(new InvariantDefect({ reason }))
+    const read = made.join(', ')
+    defect(`the tables are made by the migrations [${held.join(', ')}], and this release reads those of [${read}]`)
   }
 }).pipe(Effect.orDie)
 
@@ -135,8 +117,8 @@ const tables = Effect.gen(function*() {
   const text = sql.literal(dialect === 'pg' ? 'TEXT COLLATE "C"' : 'TEXT')
   // The state, the request that created the entity, and the suspension: one row per entity. `suspended_at` is the
   // time the entity suspended, kept while it stays suspended, which an operator reads.
-  // `incarnations` is the last incarnation the entity drew, which never goes back. `steps` counts
-  // the entity's writes, its creation the first, and numbers its rows of the outbox.
+  // `incarnations` is the last incarnation the entity drew, which never goes back. `steps` counts the entity's
+  // writes, its creation the first, and numbers its rows of the outbox.
   yield* sql`
     CREATE TABLE effecttea_entities (
       name ${text} NOT NULL,
@@ -152,13 +134,13 @@ const tables = Effect.gen(function*() {
       PRIMARY KEY (name, id)
     )
   `
-  // One row per key the state holds work under, with its incarnation. A key whose work is gone has no row, since
-  // the entity's counter keeps its incarnations from going back. `due` is a timer's time, by which
-  // an entity nothing else holds loaded is woken. `key` is the key's name and `parameter` the JSON
-  // of its parameter, or '' for a key without one: no JSON is empty, and a NULL in a primary key would let two rows
-  // of one key coexist. The table refuses a time the waker would not read, so that a row an
-  // operator writes by hand stops no timer. A time is an integer of milliseconds within 2^53, as a driver gives it
-  // to the reading. An integer column of SQLite holds any value, so its check names the type.
+  // One row per key the state holds work under, with its incarnation. A key whose work is gone has no row, since the
+  // entity's counter keeps its incarnations from going back. `due` is a timer's time, by which an entity nothing else
+  // holds loaded is woken. `key` is the key's name and `parameter` the JSON of its parameter, or '' for a key without
+  // one: no JSON is empty, and a NULL in a primary key would let two rows of one key coexist. The table refuses a time
+  // the waker would not read, so that a row an operator writes by hand stops no timer. A time is an integer of
+  // milliseconds within 2^53, as a driver gives it to the reading. An integer column of SQLite holds any value, so its
+  // check names the type.
   const time = sql.literal(
     dialect === 'pg'
       ? `CHECK (due BETWEEN ${-Number.MAX_SAFE_INTEGER} AND ${Number.MAX_SAFE_INTEGER})`

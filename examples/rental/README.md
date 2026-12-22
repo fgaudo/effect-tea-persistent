@@ -8,8 +8,8 @@ looked up by a **droppable** operation, which another station starts anew and th
 window in which a cancellation is free. The customers are a table of the application, in the runtime's database. The
 bike's second version reads what the first wrote through a migration. A first version of the ride dies on its email's
 completion after the end, which suspends the ride, and a fix deployed later resumes it. A bike suspended lists the
-ride that waits to unlock it. On PostgreSQL the owner of the database makes the tables, and the server runs under a
-role that makes none.
+ride that waits to unlock it. On PostgreSQL the owner of the database makes the tables and the index of the bikes, and
+the server runs under a role that makes none.
 
 - [`bike.ts`](bike.ts): the bike.
 - [`ride.ts`](ride.ts): the ride.

@@ -15,8 +15,4 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 ## The list
 
-- **134. A role that may only read and write rows deploys no program with an index, on PostgreSQL.** A deploy runs
-  `CREATE INDEX IF NOT EXISTS` for each index of its program, in `indexed` of `src/storage/projections.ts`.
-  PostgreSQL refuses the statement to a role that does not own the table, even where the index exists, so the deploy
-  dies with `must be owner of table effecttea_projections`. The test is `on PostgreSQL a role that may only read and
-  write rows deploys a program with an index its owner made` of `src/runtime.postgres.test.ts`.
+No bug is open.

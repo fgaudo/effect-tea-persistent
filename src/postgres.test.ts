@@ -177,7 +177,7 @@ describe('the level of a step’s transaction', () => {
   // the other step wrote and committed meanwhile, fails. Only a server runs two transactions at once.
   onServer('a step that waits for its entity commits under a database whose default level is serializable', (url, sql) =>
     Effect.gen(function*() {
-      yield* on(sql)(createTables)
+      yield* on(sql)(createTables([]))
       const [{ name } = { name: '' }] = yield* sql<{ name: string }>`SELECT current_database() AS name`
       yield* sql.unsafe(`ALTER DATABASE ${name} SET default_transaction_isolation TO 'serializable'`)
       // Each connection of a new pool takes the database's default.
@@ -223,7 +223,7 @@ describe('a step that meets a deadlock', () => {
   // `deadlock_timeout` has passed. The other transaction is undone, so that it writes nothing either.
   onServer('a step whose transaction is ended by a deadlock dies with DeadlockError, and writes nothing', (url, sql) =>
     Effect.gen(function*() {
-      yield* on(sql)(createTables)
+      yield* on(sql)(createTables([]))
       const store = storage(ranked, sql, true)
       yield* transaction(sql, store.write('a', created(), 0))
       yield* transaction(sql, store.write('b', created(), 0))
@@ -304,20 +304,20 @@ describe('a page of the read model', () => {
 
   onServer('a page read in its own transaction gives a row once though a step moves it between its parts', (url, sql) =>
     Effect.gen(function*() {
-      yield* on(sql)(createTables)
+      yield* on(sql)(createTables([]))
       expect(yield* pageWhileMoved(url, sql, (effect) => effect)).toEqual(['b'])
     }))
 
   // Inside a transaction the caller left open, the page reads at the caller's level.
   onServer('a page read in a caller’s transaction gives a row twice at READ COMMITTED, and once at REPEATABLE READ', (url, sql) =>
     Effect.gen(function*() {
-      yield* on(sql)(createTables)
+      yield* on(sql)(createTables([]))
       expect(yield* pageWhileMoved(url, sql, (effect) => transaction(sql, effect))).toEqual(['b', 'b'])
     }))
 
   onServer('a page read in a caller’s transaction at REPEATABLE READ gives a row once', (url, sql) =>
     Effect.gen(function*() {
-      yield* on(sql)(createTables)
+      yield* on(sql)(createTables([]))
       const repeatable = <A, E>(effect: Effect.Effect<A, E>) =>
         sql.withTransaction(effect).pipe(
           Effect.provideService(SqlClient.BeginTransaction, 'BEGIN ISOLATION LEVEL REPEATABLE READ'),
@@ -333,7 +333,7 @@ describe('a role whose search_path is set by ALTER ROLE', () => {
       const connections = 4
       const roleUrl = as(url, role)
       const owned = yield* connect(roleUrl, { maxConnections: connections })
-      yield* on(owned)(createTables)
+      yield* on(owned)(createTables([]))
       const schemas = yield* sql<{ schema: string; tables: number }>`
         SELECT nspname AS schema, count(*)::int AS tables FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
         WHERE relkind = 'r' AND starts_with(relname, 'effecttea_')
@@ -484,7 +484,7 @@ describe('the migrations of createTables', () => {
         yield* Deferred.await(release)
       })))
       yield* Deferred.await(locked)
-      const runs = yield* Effect.forEach(runners, (runner) => Effect.forkChild(Effect.exit(on(runner)(createTables))))
+      const runs = yield* Effect.forEach(runners, (runner) => Effect.forkChild(Effect.exit(on(runner)(createTables([])))))
       yield* waitingOnLocks(sql, 2)
       yield* Deferred.succeed(release, undefined)
       yield* Fiber.join(holder)
@@ -496,7 +496,7 @@ describe('the migrations of createTables', () => {
   onServer('two runs begun at once on a new database make its tables once, and both succeed', (url, sql) =>
     Effect.gen(function*() {
       const other = yield* connect(url)
-      const runs = yield* Effect.all([Effect.exit(on(sql)(createTables)), Effect.exit(on(other)(createTables))], {
+      const runs = yield* Effect.all([Effect.exit(on(sql)(createTables([]))), Effect.exit(on(other)(createTables([])))], {
         concurrency: 'unbounded',
       })
       expect(runs.every(Exit.isSuccess)).toBe(true)
@@ -523,7 +523,7 @@ describe('a reply to work that ends while its receiver stores it', () => {
   for (const [kept, first] of cases) {
     onServer(`${kept} kept while the work ends at once, ${first}, goes at the next sweep`, (url, sql) =>
       Effect.gen(function*() {
-        yield* on(sql)(createTables)
+        yield* on(sql)(createTables([]))
         const other = yield* connect(url)
         const asking = storage(asker, sql)
         yield* transaction(sql, asking.write('a', {

@@ -536,14 +536,14 @@ The operations run with the services the program was deployed with ([`src/runtim
 over, and no step is owed, so a test waits for it before it reads.
 
 A launch runs the tables' migrations not yet recorded in `effecttea_migrations`, with Effect's `Migrator`, in one
-transaction, so two launches run each once. The first is the first release's schema. A role that may only read and
-write rows launches once the owner has run `createTables`, and deploys no program with an index, by bug 134.
+transaction, so two launches run each once. A deploy makes the indexes of its program that are missing.
+`createTables(programs)` makes both and runs no program, for an owner whose server's role only reads and writes
+rows. An index missing under such a role is the deploy's defect, since a query by it would be slow in silence.
 
 ### Databases
 
-The two dialects hold the same tables and columns, and a statement both read alike is written once. Any other dialect
-is the launcher's defect. A query finds and orders the same rows on both, for values of one kind, so a test on SQLite
-says what PostgreSQL will answer.
+The two dialects hold the same tables and columns. Any other dialect is the launcher's defect. A query finds and
+orders the same rows on both, for values of one kind, so a test on SQLite says what PostgreSQL will answer.
 
 - **Levels.** On PostgreSQL every transaction of the runtime states its level. A write begins at `READ COMMITTED`,
   so each statement after the lock reads what the lock's last holder committed. A page of a query, `inspect`,

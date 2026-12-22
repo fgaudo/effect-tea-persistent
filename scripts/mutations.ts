@@ -1022,8 +1022,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a droppable operation may send',
     file: runtime,
-    from: '      if (droppable) refuse(',
-    to: '      if (false) refuse(',
+    from: '      if (droppable) defect(',
+    to: '      if (false) defect(',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a droppable operation that sends dies, and suspends its entity'],
       ['src/rehearse.test.ts', 'a world > fails a run of a droppable operation that sends'],
@@ -1032,7 +1032,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an operation sends to an id a database does not hold',
     file: runtime,
-    from: '      if (fault !== undefined) refuse(fault)\n',
+    from: '      if (fault !== undefined) defect(fault)\n',
     to: '',
     killedBy: [
       ['src/rehearse.test.ts', 'a world > fails a creation and a send under an id that is empty'],
@@ -1041,8 +1041,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an operation sends under a name a database does not hold',
     file: runtime,
-    from: '      if (!isText(name)) {\n        refuse(',
-    to: '      if (false) {\n        refuse(',
+    from: '      if (!isText(name)) {\n        defect(',
+    to: '      if (false) {\n        defect(',
     killedBy: [
       ['src/rehearse.test.ts', 'a failure a scenario catches > of an operation\'s defect suspends its entity, as in the runtime'],
     ],
@@ -1050,8 +1050,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an operation sends twice under one name',
     file: runtime,
-    from: '      if (used.has(to)) refuse(',
-    to: '      if (false) refuse(',
+    from: '      if (used.has(to)) defect(',
+    to: '      if (false) defect(',
     killedBy: [
       ['src/runtime.talk.test.ts', 'an operation that sends twice under a name to an entity dies at the second, and suspends its entity'],
       ['examples/booking/runtime.test.ts', 'an operation that creates twice under one name is suspended'],

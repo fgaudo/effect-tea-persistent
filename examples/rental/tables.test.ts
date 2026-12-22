@@ -1,6 +1,6 @@
 /**
  * The rental on PostgreSQL, under a role that may only read and write rows. The owner of the database makes the
- * tables at each release, the runtime's and the application's, and the server's role makes none.
+ * tables and the indexes at each release, the runtime's and the application's, and the server's role makes none.
  */
 import { PgliteClient } from '@effect/sql-pglite'
 import { expect, test } from 'bun:test'
@@ -15,7 +15,8 @@ import { Mailer, ride, Routes } from './ride.ts'
 /** What the owner runs at each release, before the server's new version starts. */
 const release = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient
-  yield* createTables
+  // Every program the server deploys, so that the indexes they declare are made too.
+  yield* createTables([bike, ride])
   yield* createCustomers
   // A release may add a table, so the role is granted the rows of every table again.
   yield* sql`GRANT USAGE ON SCHEMA public TO rental_server`
@@ -48,5 +49,8 @@ test('a server whose role makes no table runs on the tables its owner made', () 
       yield* runtime.settled
       expect(rented._tag === 'Rented' ? (yield* rides.read(rented.ride))?.projection : null)
         .toMatchObject({ status: 'Riding' })
+      yield* bikes.create('bike-8', { flags: { centsPerMinute: 25 }, requestId: 'add-bike-8', sender: operator })
+      const docked = yield* bikes.query({ where: [{ index: 'status', is: '=', value: 'Docked' }], limit: 10 })
+      expect(docked.map(({ id }) => id)).toEqual(['bike-8'])
     })).pipe(Effect.provide(PgliteClient.layer({}))),
   ), 60_000)

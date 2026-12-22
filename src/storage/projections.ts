@@ -6,7 +6,7 @@ import * as Effect from 'effect/Effect'
 import * as Hash from 'effect/Hash'
 import type { Statement } from 'effect/sql'
 import * as Machine from '../machine.ts'
-import { InvariantDefect, isHeld, type Json, type Scalar, type Types } from '../program.ts'
+import { defect, isHeld, type Json, type Scalar, type Types } from '../program.ts'
 import type { Storage } from '../storage.ts'
 import type { Held } from './held.ts'
 import { batch, Rows } from './rows.ts'
@@ -190,15 +190,25 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
   const kindOf = (index: string) => sql.literal(expressionsOf(index)[0]!)
 
   const indexed = Effect.gen(function*() {
+    // PostgreSQL refuses `CREATE INDEX IF NOT EXISTS` to a role that does not own the table, though the index exists.
+    // So the indexes made are read first, and a role that may only read and write rows deploys on those.
+    const made = dialect === 'sqlite' ? [] : yield* sql<{ name: string }>`
+      SELECT relname AS name FROM pg_index JOIN pg_class ON pg_class.oid = indexrelid
+      WHERE indrelid = 'effecttea_projections'::regclass
+    `
     for (const index of Object.keys(program.indexes)) {
       // The id follows the value, so that the rows that tie are in the order of their id and a page reads them past
       // its cursor as a range. PostgreSQL takes an expression of an index in parentheses, and cuts a name past
-      // 63 bytes, so the storage cuts a longer name itself, and ends it with a hash of the whole. Every
-      // deploy makes the indexes its program declares, so an index is made only where it is missing.
+      // 63 bytes, so the storage cuts a longer name itself, and ends it with a hash of the whole.
       const whole = `effecttea_projections ${name} ${index} by id`
-      const named = quoted(dialect === 'pg' ? indexName(whole) : whole)
+      const named = dialect === 'pg' ? indexName(whole) : whole
+      if (made.some(({ name }) => name === named)) continue
       const on = `effecttea_projections (name, ${expressionsOf(index).join(', ')}, id)`
-      yield* sql.unsafe(`CREATE INDEX IF NOT EXISTS ${named} ON ${on}`)
+      yield* Effect.mapError(sql.unsafe(`CREATE INDEX IF NOT EXISTS ${quoted(named)} ON ${on}`), (error) =>
+        error.reason._tag !== 'AuthorizationError' ? error : defect(
+          `the index '${index}' of the program '${name}' is not made, and the client's role may not make it: ` +
+            `the owner of the tables makes it, with createTables`,
+        ))
     }
   }).pipe(Effect.orDie)
 
@@ -245,17 +255,17 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
    */
   const cursorOf = (after: After<T>, index: string | undefined) => {
     if (typeof after !== 'object' || after === null) {
-      throw new InvariantDefect({ reason: `the row after is ${String(after)}, which is no row` })
+      return defect(`the row after is ${String(after)}, which is no row`)
     }
     // The id is compared as a criterion's string is: PostgreSQL takes no U+0000 in a parameter of text, and a long id
     // is a parameter that no index holds.
     if (typeof after.id !== 'string' || !isHeld(after.id)) {
-      throw new InvariantDefect({ reason: `the id after is ${shownValue(after.id)}, which is no string a query compares` })
+      return defect(`the id after is ${shownValue(after.id)}, which is no string a query compares`)
     }
     if (index === undefined) return null
     const value: unknown = (after.indexes as Readonly<Record<string, unknown>> | undefined)?.[index]
     if (!isCompared(value)) {
-      throw new InvariantDefect({ reason: `the index '${index}' after is ${shownValue(value)}, which is no scalar` })
+      return defect(`the index '${index}' after is ${shownValue(value)}, which is no scalar`)
     }
     return value
   }
@@ -304,9 +314,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
       // SQLite finds no row under `NaN`, where PostgreSQL holds it a number past every other, and PostgreSQL takes
       // no U+0000 in a parameter of text: so the dialects would answer the same question otherwise.
       if (!isCompared(value)) {
-        throw new InvariantDefect({
-          reason: `the value compared with the index '${index}' is ${shownValue(value)}, which is no scalar a query compares`,
-        })
+        defect(`the value compared with the index '${index}' is ${shownValue(value)}, which is no scalar a query compares`)
       }
       clauses.push(
         // Nothing but `=` and `<>` says anything of an index that holds no value, as in SQL, where a

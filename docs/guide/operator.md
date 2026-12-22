@@ -290,16 +290,27 @@ has nothing to do with a runner's own retries of a service, which `Effect.retry`
 
 ## Tables made by their owner
 
-`launch` makes the runtime's tables, and runs the migrations of a new release of the library. So by default the server
-logs in to the database as a role that may create tables. Where the server's role may only read and write rows, the
-owner of the database makes the tables first. **`createTables` makes the runtime's tables, and is what the owner runs
-at each release**, on the owner's own `SqlClient`, before the new version of the server starts. It is imported from the main entry:
+`launch` makes the runtime's tables, and runs the migrations of a new release of the library. A deploy makes an index
+of the database for each of its program's `indexes`. So by default the server logs in to the database as the role that
+owns the tables. Where the server's role may only read and write rows, the owner of the database makes both first.
+**`createTables(programs)` makes the runtime's tables and the indexes of the programs, and is what the owner runs at
+each release**, on the owner's own `SqlClient`, before the new version of the server starts. It starts nothing of the
+programs. It is imported from the main entry. The bike declares an index, by which the operator's page lists the bikes
+in a dock:
+
+```ts
+// bike.ts
+indexes: { status: ({ status }) => status },
+```
+
+The owner gives `createTables` every program the server deploys:
 
 ```ts
 /** What the owner runs at each release, before the server's new version starts. */
 const release = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient
-  yield* createTables
+  // Every program the server deploys, so that the indexes they declare are made too.
+  yield* createTables([bike, ride])
   yield* createCustomers
   // A release may add a table, so the role is granted the rows of every table again.
   yield* sql`GRANT USAGE ON SCHEMA public TO rental_server`
@@ -307,14 +318,15 @@ const release = Effect.gen(function*() {
 })
 ```
 
-The server then calls `launch` as always, which finds every migration recorded and makes nothing. Run again,
-`createTables` makes only what a new release of the library adds. It runs outside any transaction of its client, and
-dies within one. The test takes the server's role with `SET ROLE` on `@effect/sql-pglite`, a PostgreSQL in memory
-with one session. A launch before the owner has run it dies under such a role, since the role may not make the tables.
+The server then calls `launch` and `deploy` as always, which find everything made, and make nothing. Run again,
+`createTables` makes only what is missing: what a new release of the library adds, and the indexes a new version of a
+program adds. It runs outside any transaction of its client, and dies within one. The test takes the server's role
+with `SET ROLE` on `@effect/sql-pglite`, a PostgreSQL in memory with one session.
 
-On PostgreSQL such a role deploys only a program that declares no `indexes`. A deploy makes its program's indexes, and
-PostgreSQL lets only the owner of a table do so. It is [bug 134](../bugs.md). Until it is fixed, a server that deploys
-a program with an index logs in as the role that owns the tables.
+Under such a role, a launch before the owner has made the tables dies. **So does the deploy of a program with an index
+the owner has not made**, with a defect that names the index and the program. The owner runs `createTables` with the
+program, and the server starts again. The rows stored before a new index hold no value for it until
+[`reindex`](schemas.md#how-a-stored-row-is-read) runs, which the server's role may do.
 
 ## The rules, in one list
 
@@ -329,5 +341,6 @@ a program with an index logs in as the role that owns the tables.
 6. **A new program is checked before its deploy**, and the check writes nothing.
 7. **A fix is a deploy, and a resume follows it.** No call drops the message an entity died on.
 8. **The runtime sweeps.** The sweep runs `expire` at an interval.
-9. **A server that may not make tables runs on the ones its owner made**, with `createTables`, at each release.
+9. **A server that may not make tables runs on what its owner made**, the tables and the indexes, with
+   `createTables`, at each release.
 10. **A deploy stops the old process with a drain**, so that an at-most-once operation that ends within it is known.

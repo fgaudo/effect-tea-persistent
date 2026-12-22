@@ -120,7 +120,7 @@ const drivers: ReadonlyArray<readonly [pkg: Package, file: string]> = [
 /** The sources under `effect`'s `src/` whose code a rule rests on, compared whole. */
 const effectSources: ReadonlyArray<string> = [
   // `run` takes its lock before it reads the history, and a unique violation on the history is read as `Locked`. Two
-  // launches at once rest on both, in `createTables` of `src/storage/tables.ts`.
+  // launches at once rest on both, in `migrate` of `src/storage/tables.ts`.
   'sql/Migrator.ts',
 ]
 

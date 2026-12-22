@@ -143,7 +143,7 @@ afterEach(() => {
 const onFile = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient>) => {
   const directory = mkdtempSync(join(tmpdir(), 'large-states-'))
   return Effect.runPromise(
-    Effect.scoped(Effect.flatMap(createTables, () => body)).pipe(
+    Effect.scoped(Effect.flatMap(createTables([]), () => body)).pipe(
       Effect.provide([SqliteClient.layer({ filename: join(directory, 'db.sqlite') }), collected]),
       Effect.orDie,
     ),

@@ -13,13 +13,6 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-46. **A role that only reads and writes rows deploys a program with an index.** (Opus 5.5 · high) It depends on
-    nothing. It is bug 134. Step 36 found it as it taught `createTables`. A deploy that finds its indexes made has
-    nothing to make, so it may read the catalogue first, and make only the missing ones. That leaves the owner no way
-    to make a program's indexes but a deploy, which starts the program's operations. So the step decides how the owner
-    makes them, as by giving `createTables` the programs, and what a deploy does where one is missing and the role may
-    not make it. It takes the paragraph on the bug out of `operator.md`, and the sentence out of `design.md`. It is
-    done when the `test.failing` of the bug is a `test`, and `operator.md` shows the owner making an index.
 39. **`probe` leaves the options of `launch`.** (Opus 5.5 · medium) It depends on nothing. `probe` runs at each point
     of an event's transaction, for the library's tests of a crash and of a crossing. It is no feature of a user's: a
     test of a program crashes by a rehearsal's `restart`, and `Options` names a type, `Point`, that no entry exports.

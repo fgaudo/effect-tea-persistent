@@ -162,7 +162,7 @@ export const tester = { _tag: 'Tester' } as const
 export const database = <A, E>(test: Effect.Effect<A, E, SqlClient.SqlClient>, dialects: ReadonlyArray<Dialect> = ['sqlite']) =>
   onEach(dialects, (dialect) =>
     Effect.runPromise(
-      Effect.scoped(Effect.flatMap(createTables, () => test)).pipe(
+      Effect.scoped(Effect.flatMap(createTables([]), () => test)).pipe(
         Effect.provide(client(dialect)),
         Effect.provide(TestClock.layer()),
         Effect.orDie,
