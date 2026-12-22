@@ -22,6 +22,7 @@ import {
   type Address,
   defect as dies,
   Id,
+  index,
   InvariantDefect,
   isTimer,
   noWork,
@@ -463,7 +464,7 @@ test('a completion whose step writes a long index is stepped or suspends its ent
           : Effect.never)
       const indexed = {
         ...base,
-        indexes: { done: (state: T['state']) => (state.seen.some(({ tag }) => tag === 'Done') ? long : 'none') },
+        indexes: { done: index.string((state: T['state']) => (state.seen.some(({ tag }) => tag === 'Done') ? long : 'none')) },
       } as unknown as typeof base
       const scope = yield* Scope.make()
       const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
@@ -595,7 +596,7 @@ const tally = (factor: number) =>
     init: ({ count }) => ({ count }),
     update: ({ n }) => (state) => ({ count: state.count + n }),
     project: ({ count }) => ({ count: count * factor }),
-    indexes: { count: ({ count }) => count },
+    indexes: { count: index.number(({ count }) => count) },
   })
 
 test('a query reads the read model by its indexes, and a reindex writes it again with the program deployed', () =>

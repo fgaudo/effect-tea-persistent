@@ -340,7 +340,7 @@ in a dock:
 
 ```ts
 // bike.ts
-indexes: { status: ({ status }) => status },
+indexes: { status: index.string(({ status }) => status) },
 ```
 
 The owner gives `createTables` every program the server deploys:

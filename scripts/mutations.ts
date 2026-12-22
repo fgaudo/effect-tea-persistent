@@ -145,9 +145,9 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'an index that is no scalar is admitted',
+    name: 'an index that is not of its type is admitted',
     file: machine,
-    from: "if (value !== null && typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {",
+    from: 'if (value !== null && typeof value !== type) {',
     to: 'if (false) {',
     killedBy: [
       ['src/machine.test.ts', 'what a runtime writes > a state whose projection or work does not encode to JSON is a defect, and is not stored'],

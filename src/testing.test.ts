@@ -27,7 +27,7 @@ describe('migrationViolations', () => {
     rejection: never
     sender: null
     projection: string
-    index: never
+    index: {}
     services: never
   }
 

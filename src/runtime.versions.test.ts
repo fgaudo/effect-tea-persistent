@@ -13,7 +13,7 @@ import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import type { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
-import { type IdempotencyKey, type Json, type Migration, noWork, operation, program, timer } from './program.ts'
+import { type IdempotencyKey, type Index, index, type Json, type Migration, noWork, operation, program, timer } from './program.ts'
 import { launch, type Runtime } from './runtime.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
 import { batch } from './storage.ts'
@@ -72,7 +72,10 @@ const bell = (migrations: ReadonlyArray<Migration>, indexed = false) =>
     update: (message) => (state) => message._tag === 'Ring' ? { ...state, rang: true } : state,
     work: (state) => state.rang ? noWork : { ring: timer(DateTime.makeUnsafe(state.at), { _tag: 'Ring' }) },
     project: ({ rang }) => ({ rang }),
-    indexes: indexed ? { rang: ({ rang }: { rang: boolean }) => rang } : {},
+    // The version without the index is typed as the one with it, so that one handle's type queries both.
+    indexes: (indexed ? { rang: index.boolean(({ rang }: { rang: boolean }) => rang) } : {}) as {
+      rang: Index<{ rang: boolean }, 'boolean'>
+    },
     migrations,
   })
 

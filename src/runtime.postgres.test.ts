@@ -12,7 +12,7 @@ import * as Scope from 'effect/Scope'
 import { SqlClient } from 'effect/sql'
 import { check } from './check.ts'
 import { first, type T, toy } from './machine.test_histories.ts'
-import { InvariantDefect } from './program.ts'
+import { index, InvariantDefect } from './program.ts'
 import { type Handle, launch } from './runtime.ts'
 import { createTables } from './storage.ts'
 import { client, server } from './storage.test_databases.ts'
@@ -93,7 +93,7 @@ test.skipIf(server !== undefined)(
 
 /** The history's program under `name`, with an index. */
 const indexed = (name: string) =>
-  ({ ...toy(first, () => Effect.never), name, indexes: { held: () => 1 } }) as unknown as ReturnType<typeof toy>
+  ({ ...toy(first, () => Effect.never), name, indexes: { held: index.number(() => 1) } }) as unknown as ReturnType<typeof toy>
 
 // PostgreSQL refuses `CREATE INDEX IF NOT EXISTS` to a role that does not own the table, though the index exists. It
 // runs on PGlite alone, as the test above.

@@ -158,10 +158,47 @@ export type Migration = Readonly<{
 export type Migrated = keyof Migration
 
 /**
- * What an index holds, and what a query compares it with: the scalars of JSON, which a store orders and
- * indexes. A time is its milliseconds, as a stored time is.
+ * What an index holds, and what a query compares it with: a string, a number or a boolean, or null where the entity
+ * holds no value of the index. A time is its milliseconds, as a stored time is.
  */
 export type Scalar = string | number | boolean | null
+
+/** What an index of each type holds, by the name `typeof` gives the type. */
+type Indexed = Readonly<{ string: string; number: number; boolean: boolean }>
+
+/** The types an index is declared with. */
+const indexTypes: ReadonlyArray<keyof Indexed> = ['string', 'number', 'boolean']
+
+/**
+ * An index, as `index` declares it: the type of its values, and the pure function that reads one off the projection,
+ * or null for an entity that holds none. A store keeps the values of one type in one order, so an index has one.
+ */
+export type Index<Projection, Type extends keyof Indexed = keyof Indexed> = {
+  readonly [Name in Type]: Readonly<{
+    /** The type of the index's values, as `typeof` names it. */
+    type: Name
+    /** The value of the index on a projection, or null where the entity holds none. */
+    read: (projection: Projection) => Indexed[Name] | null
+  }>
+}[Type]
+
+/**
+ * Declares an index by the type of its values: `index.string`, `index.number` or `index.boolean` of the function
+ * that reads the value off the projection. Strings are ordered by their bytes of UTF-8, numbers as numbers, and
+ * `false` before `true`.
+ */
+export const index: {
+  /** An index of strings, or null. */
+  readonly string: <Projection>(read: (projection: Projection) => string | null) => Index<Projection, 'string'>
+  /** An index of finite numbers, or null. */
+  readonly number: <Projection>(read: (projection: Projection) => number | null) => Index<Projection, 'number'>
+  /** An index of booleans, or null. */
+  readonly boolean: <Projection>(read: (projection: Projection) => boolean | null) => Index<Projection, 'boolean'>
+} = {
+  string: (read) => ({ type: 'string', read }),
+  number: (read) => ({ type: 'number', read }),
+  boolean: (read) => ({ type: 'boolean', read }),
+}
 
 /** An entity: the name of its program and its id. */
 export type Address = Readonly<{ name: string; id: string }>
@@ -471,7 +508,7 @@ type LiteralNames<List extends DeclaredKeys> = string extends NameOf<List[number
 export const noWork: Readonly<Record<string, never>> = Object.freeze({})
 
 /**
- * The types of a program, as one record: what its schemas decode to, and the names of its keys and indexes.
+ * The types of a program, as one record: what its schemas decode to, the names of its keys, and what its indexes hold.
  * `TypesOf<typeof program>` gives the record of a declared program, which a handle and a rehearsal are typed by.
  */
 export type Types = Readonly<{
@@ -488,8 +525,8 @@ export type Types = Readonly<{
   rejection: unknown
   sender: unknown
   projection: unknown
-  /** The names of the indexes a query across the program's entities filters and orders by. */
-  index: string
+  /** What each index holds, by its name: a query across the program's entities filters and orders by them. */
+  index: Readonly<Record<string, Scalar>>
   services: unknown
 }>
 
@@ -514,12 +551,18 @@ export type FlagsOf<T extends Types> = [T['flags']] extends [null] ? Readonly<{ 
 export type Flagged<T extends Types> = [T['flags']] extends [null] ? [flags?: null] : [flags: T['flags']]
 
 
+/** The type an index is declared with, from what it holds. */
+type IndexTypeOf<Value> = Value extends string ? 'string'
+  : Value extends number ? 'number'
+  : Value extends boolean ? 'boolean'
+  : never
+
 /**
- * The columns a query reads the entities by: for each name of `T['index']`, a pure function from the
- * projection to a scalar. A program asked nothing across its entities declares none.
+ * The columns a query reads the entities by: for each name of `T['index']`, an index of the type the name holds. A
+ * program asked nothing across its entities declares none.
  */
 export type Indexes<T extends Types> = {
-  readonly [Name in T['index']]: (projection: T['projection']) => Scalar
+  readonly [Name in keyof T['index']]: Index<T['projection'], IndexTypeOf<T['index'][Name]>>
 }
 
 /** A runner for each kind of operation, by its tag. */
@@ -732,7 +775,7 @@ const isWord = (name: string) => /^[A-Za-z][A-Za-z0-9_]*$/.test(name)
 
 /**
  * Refuses a program that cannot run as it is written: an empty name, a name no database holds as it is, an index
- * whose name is not a word. It is pure, and
+ * whose name is not a word or that `index` did not declare. It is pure, and
  * called where a program enters, before anything is stored or run: `deploy`, which a fix is too, and `rehearse`. A
  * program is never mutated, so the check holds for as long as the program runs. A missing
  * runner is the machine's to find, where an operation is held.
@@ -747,8 +790,12 @@ export const checkProgram = <T extends Types>(program: Program<T>): void => {
   for (const key of Object.keys(program.keys)) {
     if (!isText(key)) refuse(`has a key ${JSON.stringify(key)} whose name is no text a database holds`)
   }
-  for (const index of Object.keys(program.indexes)) {
-    if (!isWord(index)) refuse(`has an index '${index}' whose name is not a word`)
+  for (const [name, declared] of Object.entries(declaredIndexes(program))) {
+    if (!isWord(name)) refuse(`has an index '${name}' whose name is not a word`)
+    // The types do not hold a cast, and a store writes the type into a statement as it writes the name.
+    if (!indexTypes.includes(declared?.type) || typeof declared.read !== 'function') {
+      refuse(`has an index '${name}' that is not declared by index.string, index.number or index.boolean`)
+    }
   }
 }
 
@@ -768,19 +815,28 @@ export const runnerOf = <T extends Types>(
 }
 
 /**
+ * The indexes of a program by any name: `Indexes` has an index for every name of `T['index']`, which TypeScript
+ * cannot index by a name it holds.
+ */
+export const declaredIndexes = <T extends Types>(
+  program: Pick<Program<T>, 'indexes'>,
+): Readonly<Record<string, Index<T['projection']>>> =>
+  program.indexes as unknown as Readonly<Record<string, Index<T['projection']>>>
+
+/**
  * The value of each index on a projection: what the machine checks and a runtime writes. An index that dies is
  * a defect, as a `project` that dies is.
  */
 export const indexesOf = <T extends Types>(
   program: Program<T>,
   projection: T['projection'],
-): Readonly<Record<string, Scalar>> => {
-  // `Indexes` has a function for every name of `T['index']`, which TypeScript cannot index by a name it holds.
-  const indexes = program.indexes as Readonly<Record<string, (projection: T['projection']) => Scalar>>
-  return Object.fromEntries(
-    Object.entries(indexes).map(([name, read]): readonly [string, Scalar] => [name, read(projection)]),
+): Readonly<Record<string, Scalar>> =>
+  Object.fromEntries(
+    Object.entries(declaredIndexes(program)).map(([name, { read }]): readonly [string, Scalar] => [
+      name,
+      read(projection),
+    ]),
   )
-}
 
 /**
  * A runner for each kind of operation, as a program declares it: the runner says which messages the operation
@@ -1587,8 +1643,11 @@ const assemble = (
   }
 }
 
-/** The names of the indexes a program declares, or none where it leaves `indexes` out. */
-type IndexNames<Indexes> = string extends keyof Indexes ? never : Extract<keyof Indexes, string>
+/** What each index a program declares holds, by its name, or none where the program leaves `indexes` out. */
+type IndexValues<Indexes> = string extends keyof Indexes ? {} : {
+  readonly [Name in Extract<keyof Indexes, string>]: Indexes[Name] extends
+    Readonly<{ type: infer Type extends keyof Indexed }> ? Indexed[Type] | null : never
+}
 
 /**
  * The schemas as a program or a part declares them: the schema of the internal messages, the operations, the reasons
@@ -1698,8 +1757,8 @@ export const program = <
 <
   // No default for either: a type parameter is fixed to its default before a context-sensitive selector is typed,
   // and the selectors' parameters would be the default's. With none, a record left out is inferred as its
-  // constraint, whose keys are any string, and `IndexNames` reads that as none.
-  Indexes extends Readonly<Record<string, (projection: Projection) => Scalar>>,
+  // constraint, whose keys are any string, and `IndexValues` reads that as none.
+  Indexes extends Readonly<Record<string, Index<Projection>>>,
   // The name is a type too, so that a reference made without the program's code is checked against it.
   const Name extends string,
   const List extends DeclaredKeys = [],
@@ -1722,17 +1781,17 @@ export const program = <
     }>,
 ): Program<
   & Composed<State, Flags, Inbound, Internal, Operation, Rejection, Sender, Projection, KeysOf<List>, Operations, C>
-  & Readonly<{ index: IndexNames<Indexes> }>,
+  & Readonly<{ index: IndexValues<Indexes> }>,
   Name
 > => {
   type Of =
     & Composed<State, Flags, Inbound, Internal, Operation, Rejection, Sender, Projection, KeysOf<List>, Operations, C>
-    & Readonly<{ index: IndexNames<Indexes> }>
+    & Readonly<{ index: IndexValues<Indexes> }>
   const filled = filledProgramSchemas(schemas as unknown as DeclaredSchemas)
   const pieces = assemble(filled, filledDeclaration(declaration as unknown as LeftOut))
   return {
     name: declaration.name,
-    indexes: (declaration.indexes ?? noIndexes) as Indexes,
+    indexes: (declaration.indexes ?? noIndexes) as unknown as Program<Of>['indexes'],
     ...(declaration.migrations === undefined ? {} : { migrations: declaration.migrations }),
     // The pieces are made of the declaration's, with the types the composition derives, which `Of` writes out.
     keys: pieces.keys as unknown as Program<Of>['keys'],
@@ -1796,14 +1855,14 @@ export const part = <
     }>,
 ): Part<
   & Composed<State, Flags, Inbound, Internal, Operation, Rejection, Sender, Projection, KeysOf<List>, Operations, C>
-  & Readonly<{ index: never; event: Event; external: External }>
+  & Readonly<{ index: {}; event: Event; external: External }>
 > =>
   assemble(
     filledSchemas(schemas as unknown as DeclaredSchemas),
     filledDeclaration(declaration as unknown as LeftOut),
   ) as unknown as Part<
     & Composed<State, Flags, Inbound, Internal, Operation, Rejection, Sender, Projection, KeysOf<List>, Operations, C>
-    & Readonly<{ index: never; event: Event; external: External }>
+    & Readonly<{ index: {}; event: Event; external: External }>
   >
 
 

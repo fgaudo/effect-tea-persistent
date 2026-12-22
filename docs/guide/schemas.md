@@ -105,7 +105,8 @@ program's, and decoding it with the program's schema. So the program sees values
 A row is written again at the program's version only when an event changes it. A bike that takes no step after the
 deploy keeps the state version 1 wrote, migrated at every read. The read model works the same way: a query reads
 each row through the projection's migrations. An index that version 2 adds or changes is computed only when a row is
-written, so an operator runs `reindex` after such a deploy. It writes again every row it can compute, and names the
+written, so an operator runs `reindex` after such a deploy. Until then a row holds no value of an index that is new,
+or whose type changed. It writes again every row it can compute, and names the
 entities whose row it cannot. It is a call of the new version's handle, and runs while the server serves: an entity
 that takes a step meanwhile keeps the row its step wrote.
 

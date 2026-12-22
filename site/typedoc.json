@@ -7,7 +7,6 @@
   "validation": { "notExported": false, "notDocumented": true },
   "requiredToBeDocumented": ["Function", "Variable", "Interface", "TypeAlias", "Class", "Enum"],
   "intentionallyNotDocumented": [
-    "@fgaudo/effect-tea-persistent/program.program.__type.Indexes",
     "@fgaudo/effect-tea-persistent/program.program.__type.__type.services.__type.run",
     "@fgaudo/effect-tea-persistent/program.part.__type.__type.services.__type.run"
   ],

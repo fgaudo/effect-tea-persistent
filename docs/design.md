@@ -73,8 +73,8 @@ Everything that leaves the process has a schema, and every schema encodes to JSO
 effect-tea's commands are, and its runner sees it, never the state. A state is an object. One state machine per
 concern is how the examples are written, since it gives `work` and `project` a case to match on. A program is
 checked where it enters, by `deploy` and `rehearse`, before anything is stored or run: an empty name, or an index
-that is not a word, is refused. `TypesOf<typeof p>` gives the types of a program or a reference, which `Handle` and
-`Rehearsal` take. [`examples/order/order.ts`](../examples/order/order.ts) is a whole program.
+whose name is not a word, is refused. `TypesOf<typeof p>` gives the types of a program or a reference, which `Handle`
+and `Rehearsal` take. [`examples/order/order.ts`](../examples/order/order.ts) is a whole program.
 
 ### What is left to you
 
@@ -311,7 +311,7 @@ stores nothing of a browser, so no migration stands between the two, and one sch
 | `work`                                | has its stored work compared with the new work, by key. The same work keeps its incarnation, and new work starts. A timer or a droppable operation that changed starts anew. Any other operation under way that changed or left is a defect | reads no work                                                                                                    |
 | `operations`                          | runs an operation under way again by the new runner, as its stored delivery says. Another delivery, or no runner, is a defect. A droppable one delivered otherwise starts as new work, since its run acted on nothing                       | reads none                                                                                                       |
 | `project`                             | keeps its row of the read model until a step or `reindex` writes it. Its `step` stays, and no row of the outbox is written                                                                                                                  | reads the row of the version before until then                                                                   |
-| `indexes`                             | keeps the indexes of the version that wrote its row until a step or `reindex` writes it, so a query by a new index misses it                                                                                                                | reads no index                                                                                                   |
+| `indexes`                             | keeps the indexes of the version that wrote its row until a step or `reindex` writes it, so a query by an index that is new, or declared with another type, misses it                                                                       | reads no index                                                                                                   |
 | `children`                            | holds a child's keys, messages, operations and reasons as its own, under the child's name. A child added, removed, named or placed otherwise changes each as its row above says                                                             | sends and reads a child's values wrapped, as the rows above say                                                  |
 | `migrations`                          | is read by a migration added. A migration removed, or a deploy of a version before, leaves rows of a version the program does not have. Each fails the call that meets it, and the process serves the rest. A fire that dies, on such a row or in a migration, is logged once, and the waker reads that entity again only when a new process deploys the program, which fires its timers if it reads the row. A deploy that must restart such an entity dies, and its process serves no call of the program | reads no version                                                                                                 |
 
@@ -434,19 +434,19 @@ next steps, which fails the reading with `Unavailable`, or closes. No wait reads
 process that steps nothing stores nothing. A wait holds no connection, transaction or lock, only a fiber and an entry in
 memory, so readings wait in any number beside a small pool. How many wait, and how long, is the boundary's to bound.
 
-**A query** reads the rows of many entities. `indexes` gives pure functions from the projection to a scalar, which a
-query filters and orders by, so nothing is queried that a caller cannot read. An index that gives anything but null, a
-string, a boolean or a finite number is the program's defect. `query` takes `where`, a list of `{ index, is, value }`
-with `is` one of `=`, `<>`, `<`, `<=`, `>` and `>=`; `order`, `{ index, descending }`; a required `limit`, since a whole
-read model in one array is never meant; and `after`. A row found is `{ id, step, projection, indexes }`. `<> null` finds
-the rows with a value and `= null` the others, which any other comparison leaves out. A criterion's value, and the row
-passed as `after`, holds null, a boolean, a finite number or a string with no U+0000 and no lone surrogate, else it is
-the caller's defect, since the dialects would answer otherwise.
+**A query** reads the rows of many entities by the program's `indexes`, pure functions of the projection, so nothing is
+queried that a caller cannot read. **An index declares the type of its values**, as `index.number(…)`, since a database
+orders one type alone. It gives a string, a finite number or a boolean, or null, else it is the program's defect, and a
+comparison with a value of another type does not compile. `query` takes `where`, a list of `{ index, is, value }` with
+`is` one of `=`, `<>`, `<`, `<=`, `>` and `>=`; `order`, `{ index, descending }`; a required `limit`, since a whole read
+model in one array is never meant; and `after`. A row found is `{ id, step, projection, indexes }`. `<> null` finds the
+rows with a value and `= null` the others, which any other comparison leaves out. A criterion's value and the row given
+as `after` hold such values, else it is the caller's defect, since the dialects would answer otherwise.
 
-A query pages after the last row it gave. Each row carries `indexes`, the values the query compared, and a caller
-passes the last row as `after`. The next page starts past its value, and past its id among ties. Nothing is held
-between pages, so a row no step changes is given once, and a moved row where it stands. A descending order is the
-ascending one reversed, so rows with no value come last. Values of mixed kinds have no promised order.
+A query pages after the last row it gave. Each row carries `indexes`, the values the query compared, and a caller passes
+the last row as `after`. The next page starts past its value, and past its id among ties. Nothing is held between pages,
+so a row no step changes is given once, and a moved row where it stands. Strings are ordered by their bytes of UTF-8,
+and `false` before `true`. Rows with no value come first, and a descending order reverses it all.
 
 A question added is an index, a deploy and a `reindex`. Any other question, as a count or a search, is a **report**,
 built from the outbox in a store made for it. **`reindex`** writes each row from its stored state, and only if that
@@ -539,8 +539,8 @@ rows. An index missing under such a role is the deploy's defect, since a query b
 ### Databases
 
 The two dialects hold the same tables and columns. Any other dialect is the launcher's defect. A query finds and
-orders the same rows on both, for values of one kind, so a test on SQLite says what PostgreSQL will answer. The owner
-chose on 2026-12-22 to keep both: SQLite needs no server, and gives a rehearsal its own database in milliseconds.
+orders the same rows on both, so a test on SQLite says what PostgreSQL will answer. The owner chose on 2026-12-22 to
+keep both: SQLite needs no server, and gives a rehearsal its own database in milliseconds.
 
 - **Levels.** On PostgreSQL every transaction of the runtime states its level. A write begins at `READ COMMITTED`,
   so each statement after the lock reads what the lock's last holder committed. A page of a query, `inspect`,
@@ -632,10 +632,10 @@ LOCKED`, so a reply a retry is writing again with a new time is left to a later 
 **A cause is stored as text**, by the machine's `render`, with each U+0000 and lone surrogate escaped as JSON escapes
 it, so every database holds it and every place shows it alike. No code compares a cause.
 
-**Indexes.** An integer index beyond 2^53 is written with the exact digits of its double, which both databases read
-as the number compared. A page is read as at most three ranges of the index by value and id. On PostgreSQL an index is
-three expressions, its kind, its number and its string by bytes, which order as SQLite's `json_extract` does. No
-statement of PostgreSQL parses the program's JSON, which may escape U+0000.
+**Indexes.** A row holds each value under its index's name and type, and the database's index is one expression over
+that path, named with the type. So a row holds no value of an index its version typed otherwise, and no cast dies on
+one. An integer beyond 2^53 is written with the exact digits of its double, which both databases read as the number
+compared. No statement of PostgreSQL parses the program's JSON, which may escape U+0000.
 
 ### Fibers and locks
 

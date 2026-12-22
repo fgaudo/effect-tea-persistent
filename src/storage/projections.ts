@@ -6,19 +6,10 @@ import * as Effect from 'effect/Effect'
 import * as Hash from 'effect/Hash'
 import type { Statement } from 'effect/sql'
 import * as Machine from '../machine.ts'
-import { defect, isHeld, type Json, type Scalar, type Types } from '../program.ts'
+import { declaredIndexes, defect, isHeld, type Json, type Scalar, type Types } from '../program.ts'
 import type { Storage } from '../storage.ts'
 import type { Held } from './held.ts'
 import { batch, Rows } from './rows.ts'
-
-/**
- * Whether a caller's value is one a query compares alike on both dialects: null, a boolean, a finite number, or a
- * string every database holds. A query binds the value as a parameter, which no index holds, so a string has no bound
- * of length.
- */
-const isCompared = (value: unknown): value is Scalar =>
-  value === null || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))
-  || (typeof value === 'string' && isHeld(value))
 
 /** A caller's value as a reason shows it: a string as JSON writes it, so that U+0000 is read. */
 const shownValue = (value: unknown): string =>
@@ -30,12 +21,14 @@ export type Comparison = '=' | '<>' | '<' | '<=' | '>' | '>='
 const comparisons: ReadonlyArray<Comparison> = ['=', '<>', '<', '<=', '>', '>=']
 
 /**
- * One thing that holds of the entities a query finds: the value of an index, compared with a value. Against
- * `null`, `=` and `<>` ask whether the index holds one; an order against `null` finds nothing, as in SQL. A value
- * that is a number but not finite, or a string with U+0000 or a lone surrogate, is the caller's defect, since the
- * dialects would answer it otherwise. A string of any length is compared.
+ * One thing that holds of the entities a query finds: the value of an index, compared with a value of the index's
+ * type. Against `null`, `=` and `<>` ask whether the index holds one; an order against `null` finds nothing, as in
+ * SQL. A value of another type, a number that is not finite, or a string with U+0000 or a lone surrogate, is the
+ * caller's defect, since the dialects would answer it otherwise. A string of any length is compared.
  */
-export type Criterion<T extends Types> = Readonly<{ index: T['index']; is: Comparison; value: Scalar }>
+export type Criterion<T extends Types> = {
+  readonly [Name in Extract<keyof T['index'], string>]: Readonly<{ index: Name; is: Comparison; value: T['index'][Name] }>
+}[Extract<keyof T['index'], string>]
 
 /** What a query across the entities of one program asks. */
 export type Query<T extends Types> = Readonly<{
@@ -45,7 +38,7 @@ export type Query<T extends Types> = Readonly<{
    * The index they are ordered by, then the id, ascending unless `descending`, which reverses both: entities whose
    * index is null come first ascending and last descending.
    */
-  order?: Readonly<{ index: T['index']; descending?: boolean }>
+  order?: Readonly<{ index: Extract<keyof T['index'], string>; descending?: boolean }>
   /** How many at most, in that order: a query is a page. */
   limit: number
   /**
@@ -57,7 +50,7 @@ export type Query<T extends Types> = Readonly<{
 }>
 
 /** A row a query gave, as a later page reads past it. */
-export type After<T extends Types> = Readonly<{ id: string; indexes: Readonly<Record<T['index'], Scalar>> }>
+export type After<T extends Types> = Readonly<{ id: string; indexes: Readonly<T['index']> }>
 
 /**
  * An entity a query found, as a caller reads it, with the value of each index as its row stores it: the values the
@@ -68,7 +61,7 @@ export type Found<T extends Types> = Readonly<{
   /** The step of the projection, as `Reading` gives it: what `readAfter` takes to wait for the next. */
   step: number
   projection: T['projection']
-  indexes: Readonly<Record<T['index'], Scalar>>
+  indexes: Readonly<T['index']>
 }>
 
 /**
@@ -104,18 +97,19 @@ const indexName = (whole: string) => {
 }
 
 /**
- * The JSON of a row's indexes, as `json_extract` reads them equal to the value a query binds. An integer beyond
- * 2^53 is written with the exact digits of its double, since `JSON.stringify` writes the fewest digits that read
- * back as it, which SQLite reads as the exact integer they spell, another number.
+ * The JSON of a row's indexes, each value under its index's name and then its type, as `json_extract` reads them
+ * equal to the value a query binds. An integer beyond 2^53 is written with the exact digits of its double, since
+ * `JSON.stringify` writes the fewest digits that read back as it, which SQLite reads as the exact integer they
+ * spell, another number.
  */
-const indexesText = (indexes: Machine.Shown['indexes']) =>
+const indexesText = <T extends Types>(program: Held<T>['program'], indexes: Machine.Shown['indexes']) =>
   `{${
     Object.entries(indexes).map(([index, value]) =>
-      `${JSON.stringify(index)}:${
+      `${JSON.stringify(index)}:{"${declaredIndexes(program)[index]!.type}":${
         typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value)
           ? BigInt(value).toString()
           : JSON.stringify(value)
-      }`
+      }}`
     ).join(',')
   }}`
 
@@ -125,19 +119,20 @@ const indexesText = (indexes: Machine.Shown['indexes']) =>
  * step counted before this, as the step's row of the outbox does. A row whose projection the step left keeps the
  * `step` it had, so that a reading that waits is not told of a step that changed nothing a caller reads.
  */
-export const rowOf =
-  <T extends Types>({ sql, name, version }: Held<T>) => (id: string, shown: Machine.Shown, published: boolean) =>
-    sql`
+export const rowOf = <T extends Types>(held: Held<T>) => (id: string, shown: Machine.Shown, published: boolean) => {
+  const { sql, name, version } = held
+  return sql`
       INSERT INTO effecttea_projections (name, id, projection, indexes, version, step)
       SELECT name, id, CAST(${JSON.stringify(shown.projection)} AS TEXT), CAST(${
-      indexesText(shown.indexes)
-    } AS TEXT), CAST(${version} AS INTEGER), steps
+    indexesText(held.program, shown.indexes)
+  } AS TEXT), CAST(${version} AS INTEGER), steps
       FROM effecttea_entities WHERE name = ${name} AND id = ${id}
       ON CONFLICT (name, id)
       DO UPDATE SET projection = excluded.projection, indexes = excluded.indexes, version = excluded.version${
-      sql.literal(published ? ', step = excluded.step' : '')
-    }
+    sql.literal(published ? ', step = excluded.step' : '')
+  }
     `
+}
 
 /** The part of the storage of one program that reads and writes its read model. */
 export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
@@ -147,47 +142,33 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
   const { program, sql, name, version, dialect, rows, up, snapshot, lockingTheCondition } = held
   const { state, projection } = held.codecs
 
-  /**
-   * The path of an index in the JSON of a row's indexes. A program's indexes are words, which its check made sure of
-   * where it entered.
-   */
-  const pathOf = (index: string) => {
-    if (!Object.hasOwn(program.indexes, index)) {
-      throw new Error(`'${index}' is no index of the program '${name}'`)
-    }
-    return `'$.${index}'`
-  }
-
-  /** The jsonb value of an index on PostgreSQL, SQL's NULL where the row lacks the index. */
-  const valueOf = (index: string) => `((indexes::jsonb) -> '${index}')`
+  const declared = declaredIndexes(program)
 
   /**
-   * The expressions that read an index out of the row and order it, each written once. The index created and the
-   * query must share them, since a database uses an index of an expression only where the query writes the
-   * expression the same way. On SQLite the expression is what `json_extract` gives. On PostgreSQL three expressions
-   * order a value as `json_extract` does: its kind, null first, then numbers and booleans, then strings; its
-   * number, a boolean being 1 or 0; and its string, compared by its bytes as SQLite compares text.
+   * The type of an index. A statement writes the name and the type as they are, so only the program's own are
+   * written: its check made sure of both where the program entered, and a query names an index the program declares.
    */
-  const expressionsOf = (index: string): ReadonlyArray<string> => {
-    const path = pathOf(index)
-    if (dialect === 'sqlite') return [`json_extract(indexes, ${path})`]
-    const value = valueOf(index)
-    return [
-      `(CASE jsonb_typeof(${value}) WHEN 'number' THEN 1 WHEN 'boolean' THEN 1 WHEN 'string' THEN 2 ELSE 0 END)`,
-      `(CASE jsonb_typeof(${value}) WHEN 'number' THEN CAST(${value} AS NUMERIC)`
-      + ` WHEN 'boolean' THEN CASE WHEN CAST(${value} AS BOOLEAN) THEN 1 ELSE 0 END ELSE 0 END)`,
-      `((CASE WHEN jsonb_typeof(${value}) = 'string' THEN ${value} #>> '{}' ELSE '' END) COLLATE "C")`,
-    ]
+  const typeOf = (index: string) => {
+    if (!Object.hasOwn(declared, index)) throw new Error(`'${index}' is no index of the program '${name}'`)
+    return declared[index]!.type
   }
 
-  /** The index as one value, or as the row of its expressions on PostgreSQL, which compares as one. */
-  const columnOf = (index: string) => {
-    const expressions = expressionsOf(index)
-    return sql.literal(expressions.length === 1 ? expressions[0]! : `(${expressions.join(', ')})`)
+  /**
+   * The expression that reads an index out of a row, written once. The index created and the query must share it,
+   * since a database uses an index of an expression only where the query writes the expression the same way. The
+   * value lies under the index's name and then its type. So a row holds no value of an index whose type its version
+   * declared otherwise, as it holds none of an index its version did not declare, and each database orders values of
+   * one type alone. On SQLite `json_extract` gives the value, a boolean as 1 or 0. On PostgreSQL the value's text is
+   * cast to the index's type, and a string is compared by its bytes, as SQLite compares text.
+   */
+  const expressionOf = (index: string) => {
+    const type = typeOf(index)
+    if (dialect === 'sqlite') return `json_extract(indexes, '$.${index}.${type}')`
+    const text = `((indexes::jsonb) #>> '{${index},${type}}')`
+    return type === 'string' ? `(${text} COLLATE "C")` : `(CAST(${text} AS ${type === 'number' ? 'NUMERIC' : 'BOOLEAN'}))`
   }
 
-  /** The kind of an index on PostgreSQL, 0 where it holds no value. */
-  const kindOf = (index: string) => sql.literal(expressionsOf(index)[0]!)
+  const columnOf = (index: string) => sql.literal(expressionOf(index))
 
   const indexed = Effect.gen(function*() {
     // PostgreSQL refuses `CREATE INDEX IF NOT EXISTS` to a role that does not own the table, though the index exists.
@@ -196,14 +177,16 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
       SELECT relname AS name FROM pg_index JOIN pg_class ON pg_class.oid = indexrelid
       WHERE indrelid = 'effecttea_projections'::regclass
     `
-    for (const index of Object.keys(program.indexes)) {
+    for (const index of Object.keys(declared)) {
       // The id follows the value, so that the rows that tie are in the order of their id and a page reads them past
-      // its cursor as a range. PostgreSQL takes an expression of an index in parentheses, and cuts a name past
-      // 63 bytes, so the storage cuts a longer name itself, and ends it with a hash of the whole.
-      const whole = `effecttea_projections ${name} ${index} by id`
+      // its cursor as a range. The name holds the type, so that an index declared again with another type is made
+      // beside the one before. PostgreSQL takes an expression of an index in parentheses, and cuts a name past
+      // 63 bytes, so the storage cuts a longer name itself, and ends it with a hash of the whole. PostgreSQL keeps
+      // the rows that hold no value last unless the index says first, which is where SQLite keeps them.
+      const whole = `effecttea_projections ${name} ${index} ${typeOf(index)} by id`
       const named = dialect === 'pg' ? indexName(whole) : whole
       if (made.some(({ name }) => name === named)) continue
-      const on = `effecttea_projections (name, ${expressionsOf(index).join(', ')}, id)`
+      const on = `effecttea_projections (name, ${expressionOf(index)}${dialect === 'pg' ? ' NULLS FIRST' : ''}, id)`
       yield* Effect.mapError(sql.unsafe(`CREATE INDEX IF NOT EXISTS ${quoted(named)} ON ${on}`), (error) =>
         error.reason._tag !== 'AuthorizationError' ? error : defect(
           `the index '${index}' of the program '${name}' is not made, and the client's role may not make it: ` +
@@ -213,37 +196,46 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
   }).pipe(Effect.orDie)
 
   /**
+   * Whether a caller's value is one a query compares with the index alike on both dialects: null, or a value of the
+   * index's type, a number finite and a string one every database holds. A query binds the value as a parameter,
+   * which no index holds, so a string has no bound of length.
+   */
+  const isCompared = (index: string, value: unknown): value is Scalar =>
+    value === null
+    || (typeof value === typeOf(index) && (typeof value !== 'number' || Number.isFinite(value))
+      && (typeof value !== 'string' || isHeld(value)))
+
+  /**
    * A value as a query compares an index with it. On SQLite a boolean is stored as JSON's, which `json_extract`
-   * gives as 1 or 0. On PostgreSQL the value is the row of its kind, its number and its string, as the expressions of
-   * an index read a row of it. A number is bound by the digits a row of it holds: the exact digits of an integer
-   * beyond 2^53.
+   * gives as 1 or 0. On PostgreSQL the value is cast from its text, as the expression of an index reads a row of it.
+   * A number is bound by the digits a row of it holds: the exact digits of an integer beyond 2^53.
    */
   const bound = (value: Exclude<Scalar, null>): Statement.Fragment => {
     if (dialect === 'sqlite') return sql`${typeof value === 'boolean' ? (value ? 1 : 0) : value}`
-    const none = sql.literal(`CAST('' AS TEXT) COLLATE "C"`)
-    if (typeof value === 'string') return sql`(2, CAST(0 AS NUMERIC), CAST(${value} AS TEXT) COLLATE "C")`
-    if (typeof value === 'boolean') return sql`(1, CAST(${value ? 1 : 0} AS NUMERIC), ${none})`
+    if (typeof value === 'string') return sql`CAST(${value} AS TEXT)`
+    if (typeof value === 'boolean') return sql`CAST(${String(value)} AS BOOLEAN)`
     const digits = Number.isInteger(value) && !Number.isSafeInteger(value) ? BigInt(value).toString() : String(value)
-    return sql`(1, CAST(${digits} AS NUMERIC), ${none})`
+    return sql`CAST(${digits} AS NUMERIC)`
   }
 
-  /**
-   * An index compared with a value. As in SQL, an index that holds no value holds of no comparison, which the
-   * kind says on PostgreSQL, where the row of a null compares as any other.
-   */
+  /** An index compared with a value. As in SQL, an index that holds no value holds of no comparison. */
   const compared = (index: string, is: Comparison, value: Exclude<Scalar, null>) =>
-    dialect === 'pg'
-      ? sql`${kindOf(index)} <> 0 AND ${columnOf(index)} ${sql.literal(is)} ${bound(value)}`
-      : sql`${columnOf(index)} ${sql.literal(is)} ${bound(value)}`
+    sql`${columnOf(index)} ${sql.literal(is)} ${bound(value)}`
 
-  /** Whether an index holds no value, as the expressions of each dialect give it. */
-  const isNull = (index: string) => dialect === 'pg' ? sql`${kindOf(index)} = 0` : sql`${columnOf(index)} IS NULL`
-  const isNotNull = (index: string) =>
-    dialect === 'pg' ? sql`${kindOf(index)} <> 0` : sql`${columnOf(index)} IS NOT NULL`
+  /** Whether an index holds no value. */
+  const isNull = (index: string) => sql`${columnOf(index)} IS NULL`
+  const isNotNull = (index: string) => sql`${columnOf(index)} IS NOT NULL`
 
-  /** The order of an index, each of its expressions in `direction`. */
-  const orderOf = (index: string, direction: 'ASC' | 'DESC') =>
-    sql.literal(expressionsOf(index).map((expression) => `${expression} ${direction}`).join(', '))
+  /**
+   * The order of an index. The rows that hold no value come first ascending and last descending, which SQLite does
+   * by itself and PostgreSQL where the order says so, as the index made says it.
+   */
+  const orderOf = (index: string, descending: boolean) =>
+    sql.literal(
+      `${expressionOf(index)} ${descending ? 'DESC' : 'ASC'}${
+        dialect === 'pg' ? (descending ? ' NULLS LAST' : ' NULLS FIRST') : ''
+      }`,
+    )
 
   /** The clauses every row holds, and no row holds, written alike in both dialects. */
   const always = sql`1 = 1`
@@ -251,7 +243,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
 
   /**
    * Checks `after`, and gives its value for the index ordered by, or null without an order. A row that holds no id,
-   * or no scalar of that index, is the caller's defect.
+   * or neither null nor a value of that index's type, is the caller's defect.
    */
   const cursorOf = (after: After<T>, index: string | undefined) => {
     if (typeof after !== 'object' || after === null) {
@@ -264,8 +256,8 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
     }
     if (index === undefined) return null
     const value: unknown = (after.indexes as Readonly<Record<string, unknown>> | undefined)?.[index]
-    if (!isCompared(value)) {
-      return defect(`the index '${index}' after is ${shownValue(value)}, which is no scalar`)
+    if (!isCompared(index, value)) {
+      return defect(`the index '${index}' after is ${shownValue(value)}, which is no ${typeOf(index)} a query compares`)
     }
     return value
   }
@@ -284,21 +276,20 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
       cursorOf(after, undefined)
       return [{ clause: sql`id > ${after.id}`, by }]
     }
-    const ordered = sql`${orderOf(order.index, descending ? 'DESC' : 'ASC')}, id ${direction}`
+    const ordered = sql`${orderOf(order.index, descending)}, id ${direction}`
     if (after === undefined) return [{ clause: always, by: ordered }]
     const value = cursorOf(after, order.index)
     const id = sql`id ${sql.literal(descending ? '<' : '>')} ${after.id}`
-    // The rows that tie hold one value, so the order of the index is their order by id. PostgreSQL does not know
-    // that the expressions of a value are the same for each of them, and sorts rows ordered by the id alone.
+    // The rows that tie hold one value, so the order of the index is their order by id. PostgreSQL is given the
+    // order of the index all the same, since it reads rows ordered by the id alone by the primary key, and filters
+    // them.
     const byId = dialect === 'pg' ? ordered : sql`id ${direction}`
     if (value === null) {
       const tied = { clause: sql`${isNull(order.index)} AND ${id}`, by: byId }
       // On SQLite every value an index stores but null is greater than -Infinity, which no stored value is, since
       // the indexes are written by `JSON.stringify`: so the rows past the nulls are a range, where `IS NOT NULL` is
-      // not. On PostgreSQL the kind of every value but null is past 0.
-      const past = dialect === 'pg'
-        ? sql`${kindOf(order.index)} > 0`
-        : sql`${columnOf(order.index)} > ${-Infinity}`
+      // not. PostgreSQL reads `IS NOT NULL` as a range of the index.
+      const past = dialect === 'pg' ? isNotNull(order.index) : sql`${columnOf(order.index)} > ${-Infinity}`
       return descending ? [tied] : [tied, { clause: past, by: ordered }]
     }
     const tied = { clause: sql`${compared(order.index, '=', value)} AND ${id}`, by: byId }
@@ -311,10 +302,14 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
     const clauses = [sql`name = ${name}`]
     for (const { index, is, value } of where) {
       if (!comparisons.includes(is)) throw new Error(`'${is}' is no comparison`)
-      // SQLite finds no row under `NaN`, where PostgreSQL holds it a number past every other, and PostgreSQL takes
-      // no U+0000 in a parameter of text: so the dialects would answer the same question otherwise.
-      if (!isCompared(value)) {
-        defect(`the value compared with the index '${index}' is ${shownValue(value)}, which is no scalar a query compares`)
+      // SQLite finds no row under `NaN`, where PostgreSQL holds it a number past every other. PostgreSQL takes no
+      // U+0000 in a parameter of text, and casts no text of another type, where SQLite compares it: so the dialects
+      // would answer the same question otherwise.
+      if (!isCompared(index, value)) {
+        defect(
+          `the value compared with the index '${index}' is ${shownValue(value)}, ` +
+            `which is no ${typeOf(index)} a query compares`,
+        )
       }
       clauses.push(
         // Nothing but `=` and `<>` says anything of an index that holds no value, as in SQL, where a
@@ -355,13 +350,13 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
     }).pipe(Effect.orDie)
 
   /**
-   * The value of each index of the program in a stored row, as a query reads it: an index the row lacks, one a
-   * later version added, is null, as `json_extract` gives it.
+   * The value of each index of the program in a stored row, as a query reads it: an index the row lacks under its
+   * type, one a later version added or declared with another type, is null, as `json_extract` gives it.
    */
   const storedIndexes = (text: string): Found<T>['indexes'] => {
-    const stored = JSON.parse(text) as Readonly<Record<string, Scalar>>
+    const stored = JSON.parse(text) as Readonly<Record<string, Readonly<Record<string, Scalar>> | null>>
     return Object.fromEntries(
-      Object.keys(program.indexes).map((index) => [index, Object.hasOwn(stored, index) ? stored[index] : null]),
+      Object.entries(declared).map(([index, { type }]) => [index, stored[index]?.[type] ?? null]),
     ) as Found<T>['indexes']
   }
 
@@ -415,7 +410,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
         const rewritten = yield* rows('effecttea_projections', Rows.id)(sql`
           INSERT INTO effecttea_projections (name, id, projection, indexes, version, step)
           SELECT name, id, CAST(${JSON.stringify(shown.projection)} AS TEXT), CAST(${
-          indexesText(shown.indexes)
+          indexesText(program, shown.indexes)
         } AS TEXT), CAST(${version} AS INTEGER), steps
           FROM effecttea_entities WHERE name = ${name} AND id = ${held.id} AND state = ${held.state}
             AND version = ${held.version} ${lockingTheCondition}

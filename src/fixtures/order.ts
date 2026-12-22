@@ -15,6 +15,7 @@ import * as Schema from 'effect/Schema'
 import {
   defect,
   type IdempotencyKey,
+  index,
   noWork,
   type Origin,
   operation,
@@ -298,8 +299,8 @@ export const order = program({
   // order, which a query orders by. "The orders in a status": its status, which a query takes one status at a time.
   // How many orders are in each status is a report, built from the outbox in `report.ts`.
   indexes: {
-    unpaidUntil: ({ deadline, status }) => (status === 'AwaitingPayment' ? deadline : null),
-    owedInCents: ({ status, totalInCents }) => (status === 'AwaitingPayment' ? totalInCents : null),
-    status: ({ status }) => status,
+    unpaidUntil: index.number(({ deadline, status }) => (status === 'AwaitingPayment' ? deadline : null)),
+    owedInCents: index.number(({ status, totalInCents }) => (status === 'AwaitingPayment' ? totalInCents : null)),
+    status: index.string(({ status }) => status),
   },
 })

@@ -10,7 +10,7 @@ import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 import type { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
-import { defect, type IdempotencyKey, noWork, operation, type Program, rejectWith, timer } from './program.ts'
+import { defect, type IdempotencyKey, index, noWork, operation, type Program, rejectWith, timer } from './program.ts'
 import { launch, type Options, type Runtime } from './runtime.ts'
 import { createTables, type Dialect } from './storage.ts'
 import { client, onEach } from './storage.test_databases.ts'
@@ -67,7 +67,7 @@ export type T = {
   rejection: 'Refused'
   sender: Sender
   projection: number
-  index: 'wanted'
+  index: { wanted: number | null }
   services: Hands
 }
 
@@ -122,7 +122,7 @@ export const program: Program<T> = {
     C: operation.atLeastOnce(({ key }) => acts(key, null)),
   },
   project: (state) => state.want.length,
-  indexes: { wanted: (projection) => projection },
+  indexes: { wanted: index.number((projection) => projection) },
 }
 
 /**

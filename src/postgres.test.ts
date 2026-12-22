@@ -16,7 +16,7 @@ import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { Migrator, SqlClient, SqlError, Statement } from 'effect/sql'
 import * as Machine from './machine.ts'
-import { InvariantDefect, noWork, operation, type Program, type Scalar } from './program.ts'
+import { index, InvariantDefect, noWork, operation, type Program } from './program.ts'
 import { launch } from './runtime.ts'
 import { createTables, migrate, storage, transaction } from './storage.ts'
 import { database, pool, server } from './storage.test_databases.ts'
@@ -32,7 +32,7 @@ type T = {
   rejection: never
   sender: null
   projection: string
-  index: 'rank'
+  index: { rank: number | null }
   services: never
 }
 
@@ -58,7 +58,7 @@ const ranked: Program<T> = {
   work: () => noWork,
   operations: { Ask: operation(() => Effect.succeed('asked')) },
   project: ({ last }) => last,
-  indexes: { rank: (projection) => projection },
+  indexes: { rank: index.number((projection) => JSON.parse(projection) as number | null) },
 }
 
 /** What an event that writes nothing but `rows` gives the storage. */
@@ -83,7 +83,7 @@ const written = (rows: Partial<Machine.Written>): Machine.Written => ({
 const creation = { _tag: 'Caller', id: 'creation' } as const
 
 /** The first rows of an entity of rank `rank`, as a creation writes them. */
-const created = (rank: Scalar = 1): Machine.Written =>
+const created = (rank: number | null = 1): Machine.Written =>
   written({
     created: true,
     entity: { state: { last: 'start' }, creation },
@@ -289,7 +289,7 @@ describe('a page of the read model', () => {
         Effect.gen(function*() {
           const [text] = statement.compile()
           if (text.trimStart().startsWith('SELECT') && ++selects === 2) {
-            yield* other`UPDATE effecttea_projections SET indexes = '{"rank":2}' WHERE name = 'Ranked' AND id = 'b'`.pipe(
+            yield* other`UPDATE effecttea_projections SET indexes = '{"rank":{"number":2}}' WHERE name = 'Ranked' AND id = 'b'`.pipe(
               Effect.provideService(Statement.CurrentTransformer, undefined),
               Effect.orDie,
             )

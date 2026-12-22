@@ -13,14 +13,6 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-45. **The query is weighed again.** (Fable 5.2 · high) It depends on nothing. The owner chose on 2026-12-22 to keep
-    both dialects. The read model costs paging by ranges of an index, an index of three expressions on PostgreSQL, and
-    the promise that both dialects find and order the same rows. The examples use `=`, `<>`, `<` and `<=`, an order
-    and pages, so those stay, and `>` and `>=` with them, for symmetry. The step weighs an index that declares the
-    type of its values: each dialect would then need one expression for it, and no order of mixed types, at the cost
-    of a breaking change of `indexes`. The idea is not checked against the code. The step lists what then serves no
-    use that makes sense for a user and no rule of `design.md`, and takes it out. It is done when each piece of
-    `src/storage/projections.ts` serves such a use, or a rule with its reason.
 46. **Children are weighed again.** (Fable 5.2 · high) It depends on nothing. `src/composition.test.ts` holds 1,079
     lines, and a key with a parameter already gives work to each item of a list. The parcel of `examples/parcel` was
     written from the documentation alone, and uses no part. Its label, its booking and its pickup follow one another in

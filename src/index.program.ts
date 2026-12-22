@@ -22,6 +22,8 @@ export {
   forEach,
   Id,
   type IdempotencyKey,
+  type Index,
+  index,
   type Indexes,
   type Key,
   InvariantDefect,

@@ -14,6 +14,7 @@ import * as Machine from './machine.ts'
 import {
   InvariantDefect,
   isTimer,
+  index,
   type Json,
   keyedBytes,
   type Migration,
@@ -50,7 +51,7 @@ type T = {
   rejection: never
   sender: null
   projection: string
-  index: never
+  index: {}
   services: never
 }
 
@@ -795,7 +796,9 @@ test('createTables makes the indexes of the programs it is given, and refuses a 
         yield* createTables([ranked])
         yield* createTables([ranked])
         expect((yield* made).filter((name) => !tables.includes(name)))
-          .toEqual(Object.keys(ranked.indexes).map((index) => `effecttea_projections ${ranked.name} ${index} by id`))
+          .toEqual(
+            Object.entries(ranked.indexes).map(([index, { type }]) => `effecttea_projections ${ranked.name} ${index} ${type} by id`),
+          )
       }).pipe(Effect.provide(client(dialect)), Effect.orDie),
     )))
 
@@ -1039,16 +1042,12 @@ test('on PostgreSQL two long names of indexes that share their first bytes name 
     }).pipe(Effect.orDie), ['pg']))
 
 // PostgreSQL uses an index of an expression only where the statement writes the expression as the index does. The
-// test records the statements the storage runs, and reads the plan of each with scans of whole tables turned off: an
-// index that serves a page holds its order, so that no plan sorts.
+// test records the statements the storage runs, and reads the plan of each with every other plan turned off: a scan
+// of the whole table, a bitmap and a sort, which the planner prefers on three rows. An index that serves a page
+// holds its order, so that no plan sorts.
 test('on PostgreSQL a page and a reply are read by their indexes', () =>
   database((sql) =>
     Effect.gen(function*() {
-      const store = storage(ranked, sql)
-      yield* store.indexed
-      for (const [id, rank] of [['a', 1], ['b', 'x'], ['c', null]] as const) {
-        yield* store.write(id, created({ shown: { projection: id, indexes: { rank } } }), 0)
-      }
       const plans = <A>(reading: Effect.Effect<A>) =>
         Effect.gen(function*() {
           const ran: Array<readonly [string, ReadonlyArray<unknown>]> = []
@@ -1061,6 +1060,8 @@ test('on PostgreSQL a page and a reply are read by their indexes', () =>
           const read: Array<string> = []
           yield* sql.withTransaction(Effect.gen(function*() {
             yield* sql`SET LOCAL enable_seqscan = off`
+            yield* sql`SET LOCAL enable_bitmapscan = off`
+            yield* sql`SET LOCAL enable_sort = off`
             for (const [text, params] of ran) {
               if (!text.trimStart().startsWith('SELECT')) continue
               const plan = yield* sql.unsafe<{ 'QUERY PLAN': string }>(`EXPLAIN ${text}`, params)
@@ -1069,17 +1070,27 @@ test('on PostgreSQL a page and a reply are read by their indexes', () =>
           }))
           return read
         })
-      const page = /Index (Only )?Scan (Backward )?using "effecttea_projections Ranked rank by id"/
-      const pages = [
-        ...yield* plans(store.query({ limit: all, order: { index: 'rank' }, after: { id: 'a', indexes: { rank: 1 } } })),
-        ...yield* plans(
-          store.query({ limit: all, order: { index: 'rank', descending: true }, after: { id: 'b', indexes: { rank: 'x' } } }),
-        ),
-      ]
-      expect(pages.length).toBeGreaterThan(3)
-      for (const plan of pages) {
-        expect(plan).toMatch(page)
-        expect(plan).not.toContain('Sort')
+      // An index of each type has an expression of its own, and each page is read past a value and past a null.
+      for (const [program, low, high] of [[ranked, 1, 2], [worded, 'a', 'x'], [flagged, false, true]] as const) {
+        const store = storage<Sorted>(program, sql)
+        yield* store.indexed
+        for (const [id, rank] of [['a', low], ['b', high], ['c', null]] as const) {
+          yield* store.write(id, created({ shown: { projection: id, indexes: { rank } } }), 0)
+        }
+        const type = program.indexes.rank.type
+        const page = new RegExp(`Index (Only )?Scan (Backward )?using "effecttea_projections ${program.name} rank ${type} by id"`)
+        const pages = [
+          ...yield* plans(store.query({ limit: all, order: { index: 'rank' }, after: { id: 'a', indexes: { rank: low } } })),
+          ...yield* plans(store.query({ limit: all, order: { index: 'rank' }, after: { id: 'c', indexes: { rank: null } } })),
+          ...yield* plans(
+            store.query({ limit: all, order: { index: 'rank', descending: true }, after: { id: 'b', indexes: { rank: high } } }),
+          ),
+        ]
+        expect(pages.length).toBeGreaterThan(5)
+        for (const plan of pages) {
+          expect(plan).toMatch(page)
+          expect(plan).not.toContain('Sort')
+        }
       }
       const replies = yield* plans(storage(receiver, sql).reply('r', { _tag: 'Caller', id: 'x' }, 0))
       expect(replies.at(-1)).toContain('effecttea_replies_pkey')
@@ -1229,18 +1240,35 @@ test('a query by an index the program does not declare dies, naming it', () =>
       }
     })))
 
-/** A receiver whose projection is its rank, as JSON: an index of numbers that tie, of nulls and of a string. */
-type Ranked = Omit<T, 'index'> & { index: 'rank' }
+/** A receiver whose projection is its rank, as JSON: an index of numbers that tie and of nulls. */
+type Ranked = Omit<T, 'index'> & { index: { rank: number | null } }
 const ranked: Program<Ranked> = {
   ...(named('Ranked') as unknown as Program<Ranked>),
-  indexes: { rank: (projection) => JSON.parse(projection) as Scalar },
+  indexes: { rank: index.number((projection) => JSON.parse(projection) as number | null) },
 }
+
+/** The same receiver ranked by a string. */
+type Worded = Omit<T, 'index'> & { index: { rank: string | null } }
+const worded: Program<Worded> = {
+  ...(named('Worded') as unknown as Program<Worded>),
+  indexes: { rank: index.string((projection) => JSON.parse(projection) as string | null) },
+}
+
+/** The same receiver ranked by a boolean. */
+type Flagged = Omit<T, 'index'> & { index: { rank: boolean | null } }
+const flagged: Program<Flagged> = {
+  ...(named('Flagged') as unknown as Program<Flagged>),
+  indexes: { rank: index.boolean((projection) => JSON.parse(projection) as boolean | null) },
+}
+
+/** A receiver ranked by an index of any one type, for a test that holds of each. */
+type Sorted = Omit<T, 'index'> & { index: { rank: Scalar } }
 
 test('a query pages past the last row it gave, through ties and nulls, in either order', () =>
   database((sql) =>
     Effect.gen(function*() {
       const store = storage(ranked, sql)
-      const ranks: Readonly<Record<string, Scalar>> = { a: 2, b: null, c: 1, d: 2, e: null, f: 1, g: 2, h: 'x' }
+      const ranks: Readonly<Record<string, number | null>> = { a: 2, b: null, c: 1, d: 2, e: null, f: 1, g: 2, h: 3 }
       for (const [id, rank] of Object.entries(ranks)) {
         const projection = JSON.stringify(rank)
         yield* store.write(id, created({ shown: { projection, indexes: { rank } } }), 0)
@@ -1258,9 +1286,8 @@ test('a query pages past the last row it gave, through ties and nulls, in either
             if (after === undefined || ids.length > Object.keys(ranks).length) return ids
           }
         })
-      // SQLite sorts null first, numbers before text, and the id breaks the ties: a descending order is the
-      // ascending one reversed, ids included. A criterion compares across types in the same
-      // order, so 'x' is `>= 1`.
+      // A row that holds no value comes first, and the id breaks the ties: a descending order is the ascending one
+      // reversed, ids included. A criterion leaves out the rows that hold no value.
       const orders = [
         [{}, ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']],
         [{ order: { index: 'rank' } }, ['b', 'e', 'c', 'f', 'a', 'd', 'g', 'h']],
@@ -1284,20 +1311,18 @@ test('a query pages past the last row it gave, through ties and nulls, in either
 test('an index of the program holds the value and the id', () =>
   database((sql) =>
     Effect.gen(function*() {
-      const column = `json_extract(indexes, '$.rank')`
+      const column = `json_extract(indexes, '$.rank.number')`
       yield* storage(ranked, sql).indexed
       const made = yield* sql<{ name: string; sql: string }>`
         SELECT name, sql FROM sqlite_master WHERE type = 'index' AND name LIKE 'effecttea_projections %'
       `
       expect(made).toEqual([{
-        name: 'effecttea_projections Ranked rank by id',
-        sql: `CREATE INDEX "effecttea_projections Ranked rank by id" ON effecttea_projections (name, ${column}, id)`,
+        name: 'effecttea_projections Ranked rank number by id',
+        sql: `CREATE INDEX "effecttea_projections Ranked rank number by id" ON effecttea_projections (name, ${column}, id)`,
       }])
     }).pipe(Effect.orDie), ['sqlite']))
 
-// Under every schedule within one deviation, a step moves a row from the rows that tie with the cursor to the rows
-// past its value while a page reads them, and the page gives it once.
-test('a cursor that holds no id, or no scalar of the index ordered by, is its caller’s defect', () =>
+test('a cursor that holds no id, or no value of the type of the index ordered by, is its caller’s defect', () =>
   database((sql) =>
     Effect.gen(function*() {
       const store = storage(ranked, sql)
@@ -1308,6 +1333,7 @@ test('a cursor that holds no id, or no scalar of the index ordered by, is its ca
         store.query({ limit: all, order, after: { id: 'a', indexes: {} } as never }),
         store.query({ limit: all, order, after: { id: 'a', indexes: { rank: Number.NaN } } }),
         store.query({ limit: all, order, after: { id: 'a', indexes: { rank: [] } } as never }),
+        store.query({ limit: all, order, after: { id: 'a', indexes: { rank: 'x' } } as never }),
       ]
       for (const call of refused) {
         const exit = yield* Effect.exit(call)
@@ -1316,34 +1342,42 @@ test('a cursor that holds no id, or no scalar of the index ordered by, is its ca
       }
     })))
 
-// SQLite finds no row under `NaN`, where PostgreSQL holds it a number past every other, and PostgreSQL takes no
-// U+0000 in a parameter of text: each dialect would answer otherwise, so each is refused alike.
-test('a criterion or a cursor that is no scalar a query compares is its caller’s defect, on both dialects', () =>
+// SQLite finds no row under `NaN`, where PostgreSQL holds it a number past every other. PostgreSQL takes no U+0000 in
+// a parameter of text, and casts no text of another type, where SQLite compares it. Each dialect would answer
+// otherwise, so each is refused alike.
+test('a criterion or a cursor that is no value a query compares with the index is its caller’s defect, on both dialects', () =>
   database((sql) =>
     Effect.gen(function*() {
-      const store = storage(ranked, sql)
-      yield* store.write('a', created({ shown: { projection: '1', indexes: { rank: 1 } } }), 0)
-      const unheld: ReadonlyArray<unknown> = [Number.NaN, Number.POSITIVE_INFINITY, 'a\u0000', '\ud800', undefined, []]
-      for (const value of unheld) {
-        const where = [{ index: 'rank', is: '<', value: value as never }] as const
-        const shown = typeof value === 'string' || typeof value === 'object' ? JSON.stringify(value) : String(value)
-        const exit = yield* Effect.exit(store.query({ limit: all, where }))
-        const cause = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
-        expect(cause instanceof InvariantDefect && cause.reason)
-          .toBe(`the value compared with the index 'rank' is ${shown}, which is no scalar a query compares`)
+      const numbers = storage<Sorted>(ranked, sql)
+      const strings = storage<Sorted>(worded, sql)
+      yield* numbers.write('a', created({ shown: { projection: '1', indexes: { rank: 1 } } }), 0)
+      const unheld = [
+        [numbers, 'number', [Number.NaN, Number.POSITIVE_INFINITY, undefined, [], '1', true]],
+        [strings, 'string', ['a\u0000', '\ud800', 1, false]],
+        [storage<Sorted>(flagged, sql), 'boolean', [1, 'true']],
+      ] as const
+      for (const [store, type, values] of unheld) {
+        for (const value of values) {
+          const where = [{ index: 'rank', is: '<', value: value as never }] as const
+          const shown = typeof value === 'string' || typeof value === 'object' ? JSON.stringify(value) : String(value)
+          const exit = yield* Effect.exit(store.query({ limit: all, where }))
+          const cause = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
+          expect(cause instanceof InvariantDefect && cause.reason)
+            .toBe(`the value compared with the index 'rank' is ${shown}, which is no ${type} a query compares`)
+        }
       }
       const order = { index: 'rank' } as const
       const cursors = [
-        [{ id: 'a\u0000', indexes: { rank: 1 } }, 'the id after is "a\\u0000", which is no string a query compares'],
-        [{ id: 'a', indexes: { rank: 'x\u0000' } }, `the index 'rank' after is "x\\u0000", which is no scalar`],
+        [numbers, { id: 'a\u0000', indexes: { rank: 1 } }, 'the id after is "a\\u0000", which is no string a query compares'],
+        [strings, { id: 'a', indexes: { rank: 'x\u0000' } }, `the index 'rank' after is "x\\u0000", which is no string a query compares`],
       ] as const
-      for (const [after, reason] of cursors) {
+      for (const [store, after, reason] of cursors) {
         const exit = yield* Effect.exit(store.query({ limit: all, order, after }))
         const cause = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
         expect(cause instanceof InvariantDefect && cause.reason).toBe(reason)
       }
       // A criterion every database holds still finds the row.
-      expect(yield* store.query({ limit: all, where: [{ index: 'rank', is: '<', value: 2 }] })).toHaveLength(1)
+      expect(yield* numbers.query({ limit: all, where: [{ index: 'rank', is: '<', value: 2 }] })).toHaveLength(1)
     })))
 
 // A query binds a criterion's value and a cursor as parameters, which no index holds, and each dialect compares a
@@ -1351,7 +1385,7 @@ test('a criterion or a cursor that is no scalar a query compares is its caller�
 test('a criterion or a cursor whose string is past the bound of a text that keys a row is compared, on both dialects', () =>
   database((sql) =>
     Effect.gen(function*() {
-      const store = storage(ranked, sql)
+      const store = storage(worded, sql)
       yield* store.write('a', created({ shown: { projection: '1', indexes: { rank: 'b' } } }), 0)
       const long = 'c'.repeat(keyedBytes)
       expect(yield* store.query({ limit: all, where: [{ index: 'rank', is: '<', value: long }] })).toHaveLength(1)
@@ -1361,6 +1395,34 @@ test('a criterion or a cursor whose string is past the bound of a text that keys
       expect((yield* store.query({ limit: all, order, after })).map(({ id }) => id)).toEqual(['a'])
     })))
 
+// A row holds each value under its index's name and its type. So the rows a version wrote under another type are
+// none a cast dies on, and none a database orders among the values of the new type in its own way.
+test('a row holds no value of an index its version declared with another type, until reindex, on both dialects', () =>
+  database((sql) =>
+    Effect.gen(function*() {
+      const before = storage<Sorted>(ranked, sql)
+      const after = storage<Sorted>({ ...worded, name: ranked.name }, sql)
+      yield* before.indexed
+      yield* before.write('a', created({ entity: { state: { last: '"x"' }, creation }, shown: { projection: '1', indexes: { rank: 1 } } }), 0)
+      // The index of the new type is made beside the one before, over the row that holds a number.
+      yield* after.indexed
+      const made = dialectOf(sql) === 'sqlite'
+        ? yield* sql<{ name: string }>`SELECT name FROM sqlite_master WHERE name LIKE 'effecttea_projections Ranked rank %'`
+        : yield* sql<{ name: string }>`SELECT relname AS name FROM pg_class WHERE relname LIKE 'effecttea_projections Ranked rank %'`
+      expect(made.map(({ name }) => name).sort()).toEqual([
+        'effecttea_projections Ranked rank number by id',
+        'effecttea_projections Ranked rank string by id',
+      ])
+      yield* after.write('b', created({ shown: { projection: '"1"', indexes: { rank: '1' } } }), 0)
+      const ranks = (store: typeof before) =>
+        Effect.map(store.query({ limit: all, order: { index: 'rank' } }), (rows) => rows.map(({ id, indexes }) => [id, indexes.rank]))
+      expect(yield* ranks(after)).toEqual([['a', null], ['b', '1']])
+      expect(yield* ranks(before)).toEqual([['b', null], ['a', 1]])
+      expect(yield* after.query({ limit: all, where: [{ index: 'rank', is: '<>', value: null }] })).toHaveLength(1)
+      expect(yield* after.reindex).toMatchObject({ written: 1 })
+      expect(yield* ranks(after)).toEqual([['b', '1'], ['a', 'x']])
+    }).pipe(Effect.orDie)))
+
 // `JSON.stringify` writes an integer beyond 2^53 with the fewest digits that read back as it, which SQLite reads as
 // another integer: without the exact digits, the page gives the row for ever, and a criterion misses it.
 test('a query pages past, and finds by its value, a row whose index is an integer beyond 2^53', () =>
@@ -1368,16 +1430,16 @@ test('a query pages past, and finds by its value, a row whose index is an intege
     Effect.gen(function*() {
       const store = storage(ranked, sql)
       const nanos = 1762300123456789012
-      const ranks: Readonly<Record<string, Scalar>> = { a: nanos, b: 2 ** 60, c: 2 ** 60, d: 5 }
+      const ranks: Readonly<Record<string, number>> = { a: nanos, b: 2 ** 60, c: 2 ** 60, d: 5 }
       for (const [id, rank] of Object.entries(ranks)) {
         yield* store.write(id, created({ shown: { projection: JSON.stringify(rank), indexes: { rank } } }), 0)
       }
       const stored = yield* sql<{ id: string; indexes: string }>`SELECT id, indexes FROM effecttea_projections ORDER BY id`
       expect(stored.map(({ indexes }) => indexes)).toEqual([
-        '{"rank":1762300123456788992}',
-        '{"rank":1152921504606846976}',
-        '{"rank":1152921504606846976}',
-        '{"rank":5}',
+        '{"rank":{"number":1762300123456788992}}',
+        '{"rank":{"number":1152921504606846976}}',
+        '{"rank":{"number":1152921504606846976}}',
+        '{"rank":{"number":5}}',
       ])
       const ids: Array<string> = []
       let after: Found<Ranked> | undefined
@@ -1419,7 +1481,7 @@ test('reindex writes an index that is an integer beyond 2^53 with its exact digi
       yield* store.write('a', created({ entity: { state, creation }, shown: { projection: '0', indexes: { rank: 0 } } }), 0)
       expect(yield* store.reindex).toEqual({ written: 1, failed: [] })
       const stored = yield* sql<{ indexes: string }>`SELECT indexes FROM effecttea_projections`
-      expect(stored).toEqual([{ indexes: '{"rank":1152921504606846976}' }])
+      expect(stored).toEqual([{ indexes: '{"rank":{"number":1152921504606846976}}' }])
     }).pipe(Effect.orDie)))
 
 // An index is computed as `project` is, inside the guard of the program's code, so one that dies on a state leaves
@@ -1468,7 +1530,7 @@ const onEachDialect = async <A>(body: (sql: SqlClient.SqlClient) => Effect.Effec
 test('every text that keys a row, at its bound, is written alike on both dialects', async () => {
   const outcomes = await onEachDialect((sql) =>
     Effect.gen(function*() {
-      const store = storage(ranked, sql)
+      const store = storage(worded, sql)
       yield* store.indexed
       // A text is measured by its JSON, quotes and all.
       const at = (seed: number) => lettersOf(keyedBytes - 2, seed)
@@ -1506,10 +1568,10 @@ test('every text that keys a row, at its bound, is written alike on both dialect
 test('reindex passes over an entity whose new index PostgreSQL cannot hold, alike on both dialects', async () => {
   const reindexed = await onEachDialect((sql) =>
     Effect.gen(function*() {
-      const store = storage(ranked, sql)
+      const store = storage(worded, sql)
       yield* store.indexed
       for (const [id, last] of [['a', '"a"'], ['b', JSON.stringify(longText)], ['c', '"c"']] as const) {
-        yield* store.write(id, created({ entity: { state: { last }, creation }, shown: { projection: '0', indexes: { rank: 0 } } }), 0)
+        yield* store.write(id, created({ entity: { state: { last }, creation }, shown: { projection: '0', indexes: { rank: '0' } } }), 0)
       }
       const { written, failed } = yield* store.reindex
       return { written, failed: failed.map(({ id }) => id) }
@@ -1645,20 +1707,24 @@ describe('readings over generated rows', () => {
   const text = fc.string({ unit: fc.constantFrom('a', 'b', 'B', 'é', 'ß', '😀', '0', ' '), maxLength: 3 })
   const id = fc.string({ unit: fc.constantFrom('a', 'b', 'B', 'é', '😀', '0'), minLength: 1, maxLength: 3 })
   const number = fc.oneof(fc.integer({ min: -2, max: 2 }), fc.double({ noNaN: true, noDefaultInfinity: true }))
-  const rank: fc.Arbitrary<Scalar | undefined> = fc.oneof(
-    fc.constant(null),
-    fc.constant(undefined),
-    fc.boolean(),
-    number,
-    text,
-  )
-  const rows = fc.uniqueArray(fc.tuple(id, rank), { selector: ([id]) => id, maxLength: 12 })
+  /** A program for each type of index, with the values an index of that type holds. */
+  const types: ReadonlyArray<readonly [Program<Sorted>, fc.Arbitrary<Exclude<Scalar, null>>]> = [
+    [ranked, number],
+    [worded, text],
+    [flagged, fc.boolean()],
+  ]
+  type Rank = fc.Arbitrary<Scalar | undefined>
+  /** What `drawn` draws of the ranks of one type, a row that lacks the index among them, with that type's program. */
+  const ofOneType = <A>(drawn: (rank: Rank) => fc.Arbitrary<A>) =>
+    fc.constantFrom(...types).chain(([program, value]) =>
+      fc.tuple(fc.constant(program), drawn(fc.oneof(fc.constant(null), fc.constant(undefined), value)))
+    )
+  const rowsOf = (rank: Rank) => fc.uniqueArray(fc.tuple(id, rank), { selector: ([id]) => id, maxLength: 12 })
   const comparison = fc.constantFrom<Comparison>('=', '<>', '<', '<=', '>', '>=')
-  const criterion = fc.record({ is: comparison, value: rank })
-    .map(({ is, value }) => ({ index: 'rank' as const, is, value: value ?? null }))
-  const where = fc.array(criterion, { maxLength: 2 })
+  const criterionOf = (rank: Rank) =>
+    fc.record({ is: comparison, value: rank }).map(({ is, value }) => ({ index: 'rank' as const, is, value: value ?? null }))
 
-  type Store = ReturnType<typeof storage<Ranked>>
+  type Store = ReturnType<typeof storage<Sorted>>
 
   const write = (store: Store, entries: ReadonlyArray<readonly [string, Scalar | undefined]>) =>
     Effect.forEach(entries, ([id, rank]) =>
@@ -1668,27 +1734,34 @@ describe('readings over generated rows', () => {
         0,
       ))
 
-  /** Runs `body` on values `arbitrary` draws, after the `examples` given, which every run runs. */
+  /** Runs `body` on values `arbitrary` draws with their program, after the `examples` given, which every run runs. */
   const property = <A>(
-    arbitrary: fc.Arbitrary<A>,
+    arbitrary: fc.Arbitrary<readonly [Program<Sorted>, A]>,
     body: (store: Store, value: A) => Effect.Effect<void>,
-    examples: ReadonlyArray<A> = [],
+    examples: ReadonlyArray<readonly [Program<Sorted>, A]> = [],
   ) =>
     fc.assert(
-      fc.asyncProperty(arbitrary, (value) => database((sql) => body(storage(ranked, sql), value))),
+      fc.asyncProperty(arbitrary, ([program, value]) => database((sql) => body(storage(program, sql), value))),
       { numRuns: Bun.env['SCHEDULES'] === 'all' ? 200 : 8, examples: examples.map((example) => [example]) },
     )
 
   test('the pages of a query, read one after the other, give the query read at once, in either order', () =>
     property(
-      fc.tuple(rows, where, fc.option(fc.boolean(), { nil: undefined }), fc.integer({ min: 1, max: 4 })),
+      ofOneType((rank) =>
+        fc.tuple(
+          rowsOf(rank),
+          fc.array(criterionOf(rank), { maxLength: 2 }),
+          fc.option(fc.boolean(), { nil: undefined }),
+          fc.integer({ min: 1, max: 4 }),
+        )
+      ),
       (store, [entries, where, descending, limit]) =>
         Effect.gen(function*() {
           yield* write(store, entries)
           const order = descending === undefined ? {} : { order: { index: 'rank' as const, descending } }
           const whole = yield* store.query({ where, ...order, limit: all })
-          const pages: Array<Found<Ranked>> = []
-          let after: Found<Ranked> | undefined
+          const pages: Array<Found<Sorted>> = []
+          let after: Found<Sorted> | undefined
           do {
             const page = yield* store.query({ where, ...order, limit, after })
             expect(page.length).toBeLessThanOrEqual(limit)
@@ -1704,10 +1777,10 @@ describe('readings over generated rows', () => {
     ), 120_000)
 
   test('a criterion that orders finds a prefix or a suffix of the rows that hold a value, in the order of a query', () =>
-    property(fc.tuple(rows, criterion), (store, [entries, { is, value }]) =>
+    property(ofOneType((rank) => fc.tuple(rowsOf(rank), criterionOf(rank))), (store, [entries, { is, value }]) =>
       Effect.gen(function*() {
         yield* write(store, entries)
-        const ids = (where: ReadonlyArray<Criterion<Ranked>>) =>
+        const ids = (where: ReadonlyArray<Criterion<Sorted>>) =>
           Effect.map(store.query({ where, order: { index: 'rank' }, limit: all }), (rows) => rows.map(({ id }) => id))
         const every = yield* ids([])
         const held = yield* ids([{ index: 'rank', is: '<>', value: null }])
@@ -1733,30 +1806,29 @@ describe('readings over generated rows', () => {
 
   test('two criteria find the rows that each finds, in the order of a query', () =>
     property(
-      fc.tuple(rows, criterion, criterion),
+      ofOneType((rank) => fc.tuple(rowsOf(rank), criterionOf(rank), criterionOf(rank))),
       (store, [entries, left, right]) =>
         Effect.gen(function*() {
           yield* write(store, entries)
-          const ids = (where: ReadonlyArray<Criterion<Ranked>>) =>
+          const ids = (where: ReadonlyArray<Criterion<Sorted>>) =>
             Effect.map(store.query({ where, order: { index: 'rank' }, limit: all }), (rows) => rows.map(({ id }) => id))
           const either = yield* ids([right])
           expect(yield* ids([left, right])).toEqual((yield* ids([left])).filter((id) => either.includes(id)))
         }),
-      [[[['a', 1], ['b', 2], ['c', 3]], { index: 'rank', is: '>', value: 1 }, { index: 'rank', is: '<', value: 3 }]],
+      [[ranked, [[['a', 1], ['b', 2], ['c', 3]], { index: 'rank', is: '>', value: 1 }, { index: 'rank', is: '<', value: 3 }]]],
     ), 120_000)
 
-  test('numbers are ordered as numbers and text by its bytes of UTF-8, the id breaking ties', () =>
+  test('numbers are ordered as numbers, text by its bytes of UTF-8 and false before true, the id breaking ties', () =>
     property(
-      fc.oneof(
-        fc.uniqueArray(fc.tuple(id, number), { selector: ([id]) => id, maxLength: 10 }),
-        fc.uniqueArray(fc.tuple(id, text), { selector: ([id]) => id, maxLength: 10 }),
+      fc.constantFrom(...types).chain(([program, value]) =>
+        fc.tuple(fc.constant(program), fc.uniqueArray(fc.tuple(id, value), { selector: ([id]) => id, maxLength: 10 }))
       ),
       (store, entries) =>
         Effect.gen(function*() {
           yield* write(store, entries)
           const bytes = (left: string, right: string) => Buffer.compare(Buffer.from(left), Buffer.from(right))
           const compare = (left: Scalar, right: Scalar) =>
-            typeof left === 'number' && typeof right === 'number' ? left - right : bytes(String(left), String(right))
+            typeof left === 'string' ? bytes(left, String(right)) : Number(left) - Number(right)
           const expected = [...entries]
             .sort(([a, left], [b, right]) => compare(left, right) || bytes(a, b))
             .map(([id]) => id)

@@ -115,7 +115,8 @@ roadmap that waits for it.
     and a test that reads after an answer while the commit is held;
   - a test of `src/storage.test.ts` whose projection's schema refuses to encode a state.
 - **An index a program no longer declares.** `indexed` of `src/storage/projections.ts` makes an index of
-  `effecttea_projections` for each index a program declares, and an index the program drops is left. The comment of
+  `effecttea_projections` for each index a program declares, and an index the program drops, or declares again with
+  another type, is left. The comment of
   `indexed` in `src/storage.ts` says that the index left costs nothing. Each index is over every row of the table,
   with no `WHERE`, so every write of a projection, of any program, still keeps it. It costs writes and room, and
   changes no answer.

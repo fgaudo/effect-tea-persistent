@@ -24,6 +24,7 @@ import {
   defect,
   type Entities,
   type IdempotencyKey,
+  index,
   InvariantDefect,
   type Json,
   isTimer,
@@ -206,7 +207,7 @@ describe('a program that cannot run as written', () => {
     const refused: ReadonlyArray<readonly [typeof order, string]> = [
       [{ ...order, name: '' as typeof order.name }, "the program '' has an empty name"],
       [
-        { ...order, indexes: { ...order.indexes, 'not a word': () => null } as typeof order.indexes },
+        { ...order, indexes: { ...order.indexes, 'not a word': index.string(() => null) } as typeof order.indexes },
         "the program 'Order' has an index 'not a word' whose name is not a word",
       ],
     ]
@@ -221,7 +222,7 @@ describe('a program that cannot run as written', () => {
       order,
       start,
       Effect.fnUntraced(function*(rehearsal) {
-        yield* rehearsal.deploy({ ...order, indexes: { ...order.indexes, 'not a word': () => null } as typeof order.indexes })
+        yield* rehearsal.deploy({ ...order, indexes: { ...order.indexes, 'not a word': index.string(() => null) } as typeof order.indexes })
       }),
     ))
     expect(reasonOf(exit)).toBe("the program 'Order' has an index 'not a word' whose name is not a word")
@@ -321,7 +322,7 @@ describe('a rehearsal', () => {
       rejection: never
       sender: Readonly<{ _tag: 'Tester' }>
       projection: number
-      index: never
+      index: {}
       services: never
     }
     const clock: Program<Clocked> = {
@@ -1360,7 +1361,7 @@ describe('time that passes', () => {
     rejection: never
     sender: Readonly<{ _tag: 'Tester' }>
     projection: number
-    index: never
+    index: {}
     services: never
   }
   const seenAs = (what: string, at: DateTime.Utc) => `${what}@${DateTime.formatIso(at)}`
@@ -1786,7 +1787,7 @@ describe('a repeating timer that catches up', () => {
     rejection: never
     sender: Readonly<{ _tag: 'Tester' }>
     projection: number
-    index: never
+    index: {}
     services: never
   }
   // Bills three periods of an hour from `placedAt`, each renewal armed at the end of the periods paid.
@@ -1840,7 +1841,7 @@ describe('a repeating timer that catches up', () => {
     rejection: never
     sender: Readonly<{ _tag: 'Tester' }>
     projection: number
-    index: never
+    index: {}
     services: never
   }
   const hours = (count: number) => DateTime.add(placedAt, { hours: count })

@@ -672,12 +672,13 @@ projection, with no request in between. [`examples/seat`](../../examples/seat) f
 ## A list across entities
 
 A page of the staff lists the parcels that are late, the longest late first. `read` gives one entity by its id. A list
-is a **query**, which filters and orders by an **index** the program declares. An index is a function of the
-projection, and gives null, a string, a boolean or a number:
+is a **query**, which filters and orders by an **index** the program declares. An index is a function of the projection,
+declared with the type of its values by `index.string`, `index.number` or `index.boolean`. It gives a value of that
+type, or null:
 
 ```ts
 // parcel.ts
-indexes: { lateSince: ({ lateSince }) => lateSince },
+indexes: { lateSince: index.number(({ lateSince }) => lateSince) },
 ```
 
 The boundary of [`examples/parcel`](../../examples/parcel/boundary.ts) asks for a page at a time:
@@ -696,10 +697,14 @@ boundary gives its client those two values, and the client sends them back for t
 `after`. Every criterion of `where` holds of each row found.
 
 **A row whose index is null holds no value.** `<> null` finds the rows that hold a value, and `= null` those that hold
-none. A comparison with any other value, `<> 7` included, leaves out the rows that hold none.
+none. A comparison with any other value, `<> 7` included, leaves out the rows that hold none. Ordered by the index,
+those rows come first, and last where the order is `descending`.
 
-An index added to a program with entities stored finds them once an operator has run
-[`reindex`](schemas.md#how-a-stored-row-is-read).
+**A query compares an index with a value of the index's type**, and one of another type does not compile. Numbers are
+ordered as numbers, strings by their bytes of UTF-8, and `false` before `true`, on SQLite as on PostgreSQL.
+
+An index added to a program with entities stored, or declared again with another type, finds them once an operator
+has run [`reindex`](schemas.md#how-a-stored-row-is-read).
 
 ## Rehearsing, then running
 

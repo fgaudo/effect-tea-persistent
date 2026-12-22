@@ -19,7 +19,7 @@ pieces are written in.
 | `work`       | `(state) => ({ key: piece of work })`, or `noWork`          | the **operations** and **timers** each state holds, by **key**                 |
 | `operations` | `{ Tag: operation(run) }`                                   | the **runner** of each kind of operation, with its **delivery**                |
 | `project`    | `(state) => projection`                                     | the **projection** callers read, as JSON                                       |
-| `indexes`    | `{ name: (projection) => scalar }`                          | what a query across entities filters and orders by                             |
+| `indexes`    | `{ name: index.number((projection) => value) }`             | what a query across entities filters and orders by                             |
 | `migrations` | a list, each a record of pure functions on JSON, by kind     | how this version reads what the versions before it stored                      |
 | `children`   | `{ Name: child(part, { at }) }` or `each(part, { id, at })` | the **parts** the state holds, with `onEvent` for what they raise              |
 

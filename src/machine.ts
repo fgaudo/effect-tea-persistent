@@ -18,6 +18,7 @@ import {
   readBack,
   type IdempotencyKey,
   idempotencyKey,
+  declaredIndexes,
   indexesOf,
   InvariantDefect,
   isPlainRecord,
@@ -260,8 +261,8 @@ const shown = new WeakMap<object, WeakMap<object, ShownRow>>()
 
 /**
  * What callers read of `state`, computed once for each program: a step compares its text with the one the step
- * before computed. A projection that does not encode, an index that is no scalar, an index that is a number JSON
- * does not hold, or an index that is a string a database does not hold, is a defect.
+ * before computed. A projection that does not encode, an index that is neither of its type nor null, an index that
+ * is a number JSON does not hold, or an index that is a string a database does not hold, is a defect.
  */
 export const shownOf = <T extends Types>(
   program: Program<T>,
@@ -276,11 +277,14 @@ export const shownOf = <T extends Types>(
   if (cached !== undefined) return cached
   const projection = byProgram(() => program.project(state))
   const indexes = byProgram(() => indexesOf(program, projection))
+  const declared = declaredIndexes(program)
   for (const [name, value] of Object.entries(indexes)) {
-    // The types say an index is a scalar, and an index that reads past an array's end is `undefined` all the same,
-    // which the storage would write as no JSON.
-    if (value !== null && typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
-      broken(`the index '${name}' is no scalar: null, a string, a boolean or a number`)
+    const { type } = declared[name]!
+    // The types say an index holds its type, and an index that reads past an array's end is `undefined` all the
+    // same, which the storage would write as no JSON. A value of another type would be stored under the index's
+    // type, where the cast of PostgreSQL dies on it and SQLite orders it in its own way.
+    if (value !== null && typeof value !== type) {
+      broken(`the index '${name}' is neither a ${type} nor null`)
     }
     if (typeof value === 'number' && !Number.isFinite(value)) {
       broken(`the index '${name}' is a number JSON does not hold`)

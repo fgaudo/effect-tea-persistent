@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { check } from './check.ts'
-import { defect, operation, type Program } from './program.ts'
+import { defect, index, operation, type Program } from './program.ts'
 import { storage } from './storage.ts'
 import * as Schema from 'effect/Schema'
 import { acts, all, database, hands, onBoth, process, program, ran, State, type T, tester } from './check.test_toy.ts'
@@ -166,7 +166,7 @@ describe('the check of a program', () => {
   test('gives as Activation an index that dies on the stored state', () =>
     database(Effect.gen(function*() {
       yield* settled
-      const indexing: Program<T> = { ...program, indexes: { wanted: () => defect('index dies') } }
+      const indexing: Program<T> = { ...program, indexes: { wanted: index.number(() => defect('index dies')) } }
       const { active } = yield* check(indexing, { limit: all })
       expect(active.failing).toBe(3)
       expect(active.failed[0]).toEqual({ id: 't-1', on: 'Activation', cause: expect.stringContaining('index dies') })

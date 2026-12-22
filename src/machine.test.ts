@@ -15,6 +15,8 @@ import {
   defect,
   type IdempotencyKey,
   idempotencyKey,
+  type Index,
+  index,
   InvariantDefect,
   isText,
   isTimer,
@@ -68,7 +70,7 @@ type T = {
   rejection: 'Refused'
   sender: 'ann' | 'bob'
   projection: number
-  index: never
+  index: {}
   services: never
 }
 
@@ -992,7 +994,7 @@ type Tiny = {
   rejection: never
   sender: null
   projection: string
-  index: 'shown'
+  index: { shown: string | null }
   services: never
 }
 
@@ -1014,7 +1016,7 @@ const tiny = (
   work: (state: string) => TinyWork,
   project: (state: string) => string = (state) => state,
   name = 'Tiny',
-  index: (projection: string) => string = (projection) => projection,
+  shown: Index<string, 'string'> = index.string((projection) => projection),
 ): Program<Tiny> => ({
   name,
   // Every key these tests hold work under: the machine checks what `work` returns against them.
@@ -1047,7 +1049,7 @@ const tiny = (
     ])),
   operations: { Work: operation(() => Effect.succeed('done')) },
   project: ({ last }) => project(last),
-  indexes: { shown: index },
+  indexes: { shown },
 })
 
 /**
@@ -1273,10 +1275,10 @@ describe('the checks of a step', () => {
           return state
         }),
         // An index is read where `project` is, and one that dies suspends the entity the same way.
-        checked((message) => message, () => ({}), undefined, undefined, (projection) => {
+        checked((message) => message, () => ({}), undefined, undefined, index.string((projection) => {
           if (projection === 'go') throw broken
           return projection
-        }),
+        })),
       ]
     ) {
       const transition = handled(machine, inbound)
@@ -1292,9 +1294,9 @@ describe('the checks of a step', () => {
         tiny((message) => message, () => ({}), () => {
           throw broken
         }),
-        tiny((message) => message, () => ({}), undefined, undefined, () => {
+        tiny((message) => message, () => ({}), undefined, undefined, index.string(() => {
           throw broken
-        }),
+        })),
       ]
     ) {
       const transition = stepped(machine, { _tag: 'Restart' }, deploy)
@@ -1456,9 +1458,15 @@ describe('what a runtime writes', () => {
   test('a state whose projection or work does not encode to JSON is a defect, and is not stored', () => {
     for (
       const [machine, reason] of [
-        // A projection the schema refuses.
+        // A projection the schema refuses, under an index that reads none of it.
         [
-          checked((message) => message, () => ({}), (state) => (state === 'go' ? 1 as never : state)),
+          checked(
+            (message) => message,
+            () => ({}),
+            (state) => (state === 'go' ? 1 as never : state),
+            undefined,
+            index.string(() => 'any'),
+          ),
           'the projection does not encode',
         ],
         // An operation the schema takes, holding a number JSON writes as `null`.
@@ -1468,34 +1476,40 @@ describe('what a runtime writes', () => {
         ],
         // An index that is a number JSON writes as `null`, which no schema encodes.
         [
-          checked((message) => message, () => ({}), undefined, undefined, (projection) =>
-            projection === 'go' ? Number.POSITIVE_INFINITY as never : projection),
+          checked(
+            (message) => message,
+            () => ({}),
+            undefined,
+            undefined,
+            index.number((projection) => (projection === 'go' ? Number.POSITIVE_INFINITY : 0)) as never,
+          ),
           "the index 'shown' is a number JSON does not hold",
         ],
-        // An index that reads past an array's end is `undefined`, which no store writes as JSON.
-        ...[undefined, {}, [], 1n].map((value) =>
+        // An index that reads past an array's end is `undefined`, which no store writes as JSON. A scalar of another
+        // type would be ordered among the strings as each database orders it.
+        ...[undefined, {}, [], 1n, 1, true].map((value) =>
           [
-            checked((message) => message, () => ({}), undefined, undefined, (projection) =>
-              projection === 'go' ? value as never : projection),
-            "the index 'shown' is no scalar: null, a string, a boolean or a number",
+            checked((message) => message, () => ({}), undefined, undefined, index.string((projection) =>
+              projection === 'go' ? value as never : projection)),
+            "the index 'shown' is neither a string nor null",
           ] as const
         ),
         // An index that is a string holding U+0000, which PostgreSQL holds in no text.
         [
-          checked((message) => message, () => ({}), undefined, undefined, (projection) =>
-            projection === 'go' ? 'a\u0000b' : projection),
+          checked((message) => message, () => ({}), undefined, undefined, index.string((projection) =>
+            projection === 'go' ? 'a\u0000b' : projection)),
           "the index 'shown' is a string a database does not hold",
         ],
         // An index that is a string holding a lone surrogate, which no database gives back as written.
         [
-          checked((message) => message, () => ({}), undefined, undefined, (projection) =>
-            projection === 'go' ? '\ud800' : projection),
+          checked((message) => message, () => ({}), undefined, undefined, index.string((projection) =>
+            projection === 'go' ? '\ud800' : projection)),
           "the index 'shown' is a string a database does not hold",
         ],
         // An index past 256 bytes of UTF-8, which an entry of an index of PostgreSQL may not hold.
         [
-          checked((message) => message, () => ({}), undefined, undefined, (projection) =>
-            projection === 'go' ? 'é'.repeat(129) : projection),
+          checked((message) => message, () => ({}), undefined, undefined, index.string((projection) =>
+            projection === 'go' ? 'é'.repeat(129) : projection)),
           "the index 'shown' is a string a database does not hold",
         ],
       ] as const

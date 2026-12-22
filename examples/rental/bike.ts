@@ -6,6 +6,7 @@
 import * as Match from 'effect/Match'
 import * as Schema from 'effect/Schema'
 import {
+  index,
   type Json,
   type Origin,
   program,
@@ -112,7 +113,7 @@ export const bike = program({
   }),
 
   // "The bikes in a dock", which the operator's page lists: a query takes one status at a time.
-  indexes: { status: ({ status }) => status },
+  indexes: { status: index.string(({ status }) => status) },
 
   // Version 2 counts the rides. The projection's migration gives what `project` gives of the migrated state, so a
   // row of the read model that version 1 wrote shows what version 2 would show. `bike.test.ts` records each case.

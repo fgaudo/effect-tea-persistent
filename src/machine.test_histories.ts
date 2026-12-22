@@ -57,7 +57,7 @@ export type T = {
   rejection: 'Refused'
   sender: null
   projection: State
-  index: never
+  index: {}
   services: never
 }
 

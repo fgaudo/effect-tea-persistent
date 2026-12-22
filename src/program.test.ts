@@ -22,6 +22,7 @@ import {
   RequestId,
   encode,
   Entities,
+  index,
   InvariantDefect,
   isProgram,
   type Json,
@@ -366,6 +367,24 @@ test('a program whose name or key is no text a database holds is refused, naming
   expect(() => checkProgram(charges)).not.toThrow()
 })
 
+// A store writes an index's type into a statement, as it writes its name, and reads the value by the type. The types
+// say an index is declared by `index`, and a cast or a call from JavaScript does not.
+test('a program whose index is not declared with one of the three types is refused, naming it', () => {
+  const tally = program({ state: Schema.Struct({}), flags: Schema.Null, inbound: Schema.Never, projection: Schema.Null })({
+    name: 'Tally',
+    init: () => ({}),
+    project: () => null,
+    indexes: { count: index.number(() => 1) },
+  })
+  const undeclared = [() => 1, null, { type: 'date', read: () => 1 }, { type: 'number' }, { type: 'toString', read: () => 1 }]
+  for (const count of undeclared) {
+    expect(() => checkProgram({ ...tally, indexes: { count } as unknown as typeof tally.indexes })).toThrow(
+      "the program 'Tally' has an index 'count' that is not declared by index.string, index.number or index.boolean",
+    )
+  }
+  expect(() => checkProgram(tally)).not.toThrow()
+})
+
 test('a program without work leaves out what it does not have, and each piece left out is empty', () => {
   const bare = {
     state: Schema.Struct({ open: Schema.Boolean }),
@@ -381,7 +400,7 @@ test('a program without work leaves out what it does not have, and each piece le
   }
   const doors = program(bare)(pieces)
   type Of = TypesOf<typeof doors>
-  const left: [Of['internal'], Of['operation'], Of['rejection'], Of['key'], Of['index']] extends
+  const left: [Of['internal'], Of['operation'], Of['rejection'], Of['key'], keyof Of['index']] extends
     [never, never, never, never, never] ? true : false = true
   const sender: [Of['sender']] extends [null] ? [null] extends [Of['sender']] ? true : false : false = true
   // @ts-expect-error a program that leaves `indexes` out has none for a query to order by
@@ -658,7 +677,7 @@ test('a rehearsal and a query name only the keys and the indexes the program dec
     operations: { Charge: operation(() => Effect.succeed('Charged' as const)) },
     project: () => null,
   } as const
-  const charges = program(schemas)({ ...pieces, indexes: { charging: () => true } })
+  const charges = program(schemas)({ ...pieces, indexes: { charging: index.boolean(() => true) } })
   type Of = TypesOf<typeof charges>
   const pending = (rehearsal: Rehearsal<Of>) => [
     rehearsal.pending('charge'),
@@ -672,12 +691,19 @@ test('a rehearsal and a query name only the keys and the indexes the program dec
   }
   // @ts-expect-error `charged` is no index the program declares
   const misnamed: Query<Of> = { order: { index: 'charged' }, limit: 10 }
+  // @ts-expect-error a query compares an index with a value of the index's type
+  const mistyped: Query<Of> = { where: [{ index: 'charging', is: '=', value: 1 }], limit: 10 }
   const unstored = program(schemas)({
     ...pieces,
-    // @ts-expect-error an index is a scalar, which a column holds
-    indexes: { charging: () => ({ charging: true }) },
+    // @ts-expect-error an index of booleans reads a boolean or null
+    indexes: { charging: index.boolean(() => 'true') },
   })
-  expect([pending, found, misnamed, unstored]).toHaveLength(4)
+  const undeclared = program(schemas)({
+    ...pieces,
+    // @ts-expect-error an index is declared with its type
+    indexes: { charging: () => true },
+  })
+  expect([pending, found, misnamed, mistyped, unstored, undeclared]).toHaveLength(6)
 })
 
 // A key with a parameter: `work` returns a list of pairs under it and one piece under a key without, the
@@ -910,7 +936,7 @@ test('a part takes no name, indexes or migrations, which are its parent\'s', () 
   // @ts-expect-error a part has no name: it is stored under its parent's
   const named = part(schemas)({ ...pieces, name: 'Charges' })
   // @ts-expect-error a part has no index: a query reads the parent's projection
-  const indexed = part(schemas)({ ...pieces, indexes: { charging: () => true } })
+  const indexed = part(schemas)({ ...pieces, indexes: { charging: index.boolean(() => true) } })
   // @ts-expect-error a part has no migration: its versions are its parent's
   const migrated = part(schemas)({ ...pieces, migrations: [] })
   expect([whole, named, indexed, migrated]).toHaveLength(4)

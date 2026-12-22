@@ -3,6 +3,7 @@ import * as Match from 'effect/Match'
 import * as Schema from 'effect/Schema'
 import {
   defect,
+  index,
   noWork,
   type Origin,
   program,
@@ -204,7 +205,7 @@ export const parcel = program({
     canCancel: state._tag === 'Late',
   }),
 
-  indexes: { lateSince: ({ lateSince }) => lateSince },
+  indexes: { lateSince: index.number(({ lateSince }) => lateSince) },
 
   migrations: [fromFirstVersion],
 })

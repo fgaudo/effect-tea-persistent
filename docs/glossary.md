@@ -52,8 +52,9 @@ so.
 - **Incarnation.** The number of a run of a key's work, drawn from one counter of the entity each time work starts
   anew under any key, so it never goes back. An internal message carries the incarnation of the work that sent it,
   and is dropped once the key's has moved on.
-- **Index.** A pure function from the projection to a scalar, named by the program, which a query filters and
-  orders by. Its values are stored with the projection's row.
+- **Index.** A pure function from the projection to a string, a number or a boolean, or null, named by the program
+  and declared with its type, as `index.number(…)`. A query filters and orders by it. Its values are stored with the
+  projection's row.
 - **Key.** A name the program declares, under which `work` returns one piece of work, or one piece for each
   *parameter* of a key declared with a schema for it. Two parameters are one when they encode alike. The names are
   finite, and one the program does not declare is a defect. A key is stored as its name and its parameter's JSON,
