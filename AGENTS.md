@@ -72,8 +72,8 @@ its third agent or fails its third review, or when every open step waits for the
   sentence in the same commit. Why a rule holds is a sentence beside the rule. There are no notes beside it.
 - **A promise is chosen, never read off the code.** A sentence of the contract, which is `docs/design.md` before How
   the runtime keeps it, the README and the guide, promises what the owner chose, what follows from a choice or a
-  value, or what a page names a use for, with its reason beside it. The rest gets no sentence, no test of its own and
-  no bug. A form no page shows is refused where it enters or left to the user, until a user reports it.
+  value, or what serves a use that makes sense for a user, with its reason beside it. A feature that makes sense is
+  taught where no page names it, never removed for that. A corner no user builds on gets no sentence and no bug.
 - **A rule the code keeps has a test that fails without it.** A fact about a dependency that a rule rests on has a
   spike. Each check of `src/machine.ts`, and each region, lock and fork of `src/runtime.ts` that a rule rests on, has
   a mutation in `scripts/mutations.ts` with the tests that fail under it. A commit that changes either file passes
@@ -81,7 +81,7 @@ its third agent or fails its third review, or when every open step waits for the
 - **Removing comes first.** A change asks what it can take out before it asks what to add. An edge case is refused
   where it enters, before it is given a mechanism. One job has one mechanism.
 - **Budgets.** The runtime and the storage, without tests, stay under 3,100 lines together. `AGENTS.md` stays under
-  180 lines and `docs/roadmap.md` under 210. `docs/design.md` stays under 720 lines. A change that would cross a
+  180 lines and `docs/roadmap.md` under 200. `docs/design.md` stays under 720 lines. A change that would cross a
   budget first takes something out. Where nothing can go, its commit raises the number, and says in a line what the
   lines buy.
 - **No feature while more than ten bugs are open.**

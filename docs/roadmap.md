@@ -13,36 +13,21 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-36. **Droppable operations go.** (Opus 5.5 · high) It depends on nothing. Step 32 found that an agent added
-    `operation.droppable` on 2026-11-04, that no one chose it, and that no page and no example uses it. It costs a
-    delivery, the stop of a run after a commit, a refusal by the types and two open questions. Work that may be cut is
-    a timer, and an operation runs to its end while the state holds its key. The step takes out the export with its
-    tests and mutations, its sentences of `design.md` and the glossary, the clause of step 27 on a droppable run, and
-    the questions A droppable operation dropped and An `Entities` a runner keeps from another run. It is done when
-    no export, sentence or test names a droppable operation, and the runtime's budget is lowered by what left.
-37. **`suspended` lists no operation that waits.** (Opus 5.5 · medium) It depends on nothing. Step 32 found that the
-    guide shows no use of `waiting`: an operator resumes the suspended entity, the senders go on by their retry, and
-    `inspect` of a sender shows its operation. The list costs the table `effecttea_waiting`, a write at a first answer
-    `Suspended`, the type `Waiting` and the widest key of the storage. The step takes them out, the table from the
-    first migration, with their sentences of `design.md` and of `docs/guide/operator.md`, and the question A wait
-    whose operation, run again, sends elsewhere. It says under Texts which key is then the widest. It is done when no
-    statement names `effecttea_waiting`, and a test holds what `suspended` still lists.
-38. **A launch makes the tables, and the launcher keeps the database.** (Opus 5.5 · medium) It depends on nothing.
-    Step 32 found three pieces of `src/storage/tables.ts` for forms no page shows. `createTables` is exported for a
-    role that only reads and writes rows. `onFirstSchema` refuses one misuse of a `search_path` and leaves two open.
-    The keys' table refuses a time written by hand. The step takes out the export, with its spike and its sentences,
-    the guard and the check. It writes in What is left to you that every connection resolves the library's names in
-    one schema, and that the client changes no name. It closes the questions on `transformQueryNames`, on a
-    `search_path`, twice, on a check under a role of rows, and on a spike's comment. It is done when `src/index.ts`
-    exports no `createTables` and no statement reads `pg_namespace`.
-39. **`launch` takes `drain` alone, and a handle is called outside a transaction.** (Opus 5.5 · medium) It depends
-    on nothing. Step 32 found that no example gives `launch` an option, and that the guide names a use for `drain`
-    alone. `retry`, `sweep` and `probe` serve the library's tests, and `look` leaves with step 33. The step moves the
-    three to an entry that `src/index.ts` does not export, with their sentences. It first measures a test that moves
-    thirty days under `TestClock` with the sweep at its default: where it is slow, `sweep` stays, with that use in the
-    guide. A reading within a transaction of the runtime's client runs at the caller's level, which no page uses. The
-    step refuses `read`, `query`, `inspect`, `suspended` and `check` there, as `create` and `send`. It is done when
-    `Options` holds `drain`, or `sweep` too with its use, and a test holds each refusal.
+36. **The guide teaches what the design holds and no page names.** (Opus 5.5 · medium) It depends on nothing. Step 32
+    found features that no page and no example shows. The owner said on 2026-12-22 that a feature that makes sense
+    stays, whether or not an example uses it, so each is taught with the use that keeps it. A droppable operation is
+    a read or a computation that a step cuts, or starts anew when its input changes, where any other operation holds
+    its key to its end. `waiting` of `suspended` shows what a suspension holds up. `createTables` serves a role that
+    only reads and writes rows. `sweep` and `retry` of `launch` are an operator's. The step writes each into its
+    page, with code of an example, which it extends where none holds the form. It mends the sentences that are false
+    of a droppable operation, under Work of `docs/guide/README.md` and in `schemas.md`, `operator.md` and
+    `children.md`. A reader of `guide-reader` then checks the pages changed. It is done when each of the five has its
+    use on a page, and the reader built a droppable operation from the guide alone.
+39. **`probe` leaves the options of `launch`.** (Opus 5.5 · medium) It depends on nothing. `probe` runs at each point
+    of an event's transaction, for the library's tests of a crash and of a crossing. It is no feature of a user's: a
+    test of a program crashes by a rehearsal's `restart`, and `Options` names a type, `Point`, that no entry exports.
+    The step gives the library's tests an entry that `src/index.ts` does not export. `retry`, `sweep` and `drain`
+    stay as they are. It is done when `Options` names no `probe`, and the tests of `src/` that used it pass.
 40. **A rehearsal on PGlite is measured, for one dialect.** (Opus 5.5 · medium) It depends on nothing. The two
     dialects multiply each statement, each test and each promise, and several machines are planned on PostgreSQL
     alone. The library's tests already run PostgreSQL on PGlite, so a rehearsal could run there, and SQLite could go.
@@ -69,13 +54,16 @@ come first, since no feature is built while more than ten bugs are open.
     their types. It keeps the rule that a step is one transaction, applied once, where a commit's answer is lost. It
     is done when a test drops a connection during a `send`, the caller is given the error, and a retry under the
     same request id is applied once.
-44. **An application of the owner's runs on the library.** (Opus 5.5 · high) It waits for the owner's answer under For
-    the owner of `open-questions.md`, which names the application. The review of 2026-11 says the library's measure
-    is such an application, right after the base. Every use that step 32 weighed comes from pages that agents wrote.
-    The step builds one slice of the application from the README and `docs/` alone, as a reader of `guide-reader`
-    does: an entity that lives in time, its boundary and its tests, on this checkout, since nothing is published. It
-    changes no code of the library. What it meets becomes a bug, a question or a step of this file, and a use it
-    finds is named in the guide. It is done when the slice's tests pass, and each thing it met is written.
+44. **An application is written as an example, from the documentation alone.** (Opus 5.5 · high) It depends on steps
+    36, 41 and 42. The owner has no application to give, and chose on 2026-12-22 an example done well. The review of
+    2026-11 says the library's measure is an application that runs on it, and agents wrote every page that names a
+    use. The example is a parcel from its quote to its delivery. It holds a quote that starts anew when the address
+    changes, a label bought once, a courier booked at most once, a deadline for the pickup, a depot that parcels
+    share, a screen that follows the parcel, a report from the outbox, a query of the late parcels, a deploy with a
+    migration, and an operator's script. A subagent that has not seen `src/` writes it from the README and `docs/`,
+    as `guide-reader` has it, and reports each gap. The session adds it as `examples/parcel`, with its tests and its
+    page. What the writer met becomes a sentence of the guide mended, a bug, a question or a step. It is done when
+    the example's tests pass, and each gap is written.
 34. **A runtime that has stopped steps nothing, and one that closes deploys nothing.** (Opus 5.5 · high) It depends
     on nothing. Step 29 found that a closed runtime still steps a call, and that a deploy is taken during a drain
     and once the scope has closed. It wrote both into `design.md` under Deployments, and so made a promise of what
@@ -130,9 +118,9 @@ come first, since no feature is built while more than ten bugs are open.
     the owner's answer to it. The read model costs paging by ranges of an index, an index of three expressions on
     PostgreSQL, and the promise that both dialects find and order the same rows. The examples use `=`, `<>`, `<` and
     `<=`, an order and pages, so those stay, and `>` and `>=` with them, for symmetry. With one dialect that promise
-    goes, with what held it. The step lists what then serves no example and no rule of `design.md`, and takes it
-    out. It is done when each piece of `src/storage/projections.ts` serves a use that an example shows, or a rule
-    with its reason.
+    goes, with what held it. The step lists what then serves no use that makes sense for a user and no rule of
+    `design.md`, and takes it out. It is done when each piece of `src/storage/projections.ts` serves such a use, or
+    a rule with its reason.
 
 ## Later
 

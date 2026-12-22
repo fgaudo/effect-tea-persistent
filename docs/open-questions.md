@@ -9,13 +9,7 @@ sentence of [`design.md`](design.md) or a step of the roadmap decides it.
 
 What only the owner decides, as [`AGENTS.md`](../AGENTS.md) lists under Deciding. A question gives the agent's choice
 first, what each answer changes for a user of the library, and whether it can be undone. It names the step of the
-roadmap that waits for it.
-
-- **Which application of the owner's runs on the library first.** Step 44 of the [roadmap](roadmap.md) waits for it.
-  The agent's choice is the smallest application the owner already has that holds one entity living in time: a
-  timer, an act on the outside world, and a screen that follows the entity. A larger one finds more, and later. The
-  answer changes nothing for a user of the library by itself, and what the slice meets does. It can be undone, since
-  the slice lives outside this repository.
+roadmap that waits for it. No question waits today.
 
 ## Storage and reading
 

@@ -49,11 +49,12 @@ as well as one that was chosen. A sentence has one of three origins:
 - It follows from such a choice or from a value of `AGENTS.md`, and its reason stands beside it in `docs/design.md`.
 - It says what the code does.
 
-A sentence of the third origin stays only for a use that the README, the guide or an example shows, and that use is
-written beside it. Any other goes one of three ways. A detail of how the runtime works leaves the contract, and its
-code stays. A form that no page shows is refused where it enters, or becomes a rule of What is left to you. A feature
-with no use is removed by a step of `docs/roadmap.md`. The first reading by origin was step 32 of the roadmap, which
-read `2217766`, and its commit lists what it cut.
+A sentence of the third origin stays where it serves a use that makes sense for a user. The owner said on 2026-12-22
+that a feature is not removed because no example uses it: where no page names the use, the page is mended. A
+sentence that serves no such use goes one of three ways. A detail of how the runtime works leaves the contract, and
+its code stays. A corner that no user builds on is refused where it enters, or becomes a rule of What is left to
+you. A feature that makes no sense for a user is removed by a step of `docs/roadmap.md`. The first reading by origin
+was step 32 of the roadmap, which read `2217766`.
 
 ## Before it starts
 
