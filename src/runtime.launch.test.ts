@@ -4,6 +4,8 @@
  * the dialects it speaks. And what it holds: the database, which a newer launch takes from it. Each test runs under
  * the test's clock, so that only a move of the clock lets the runtime's fibers wake.
  */
+import { PgliteClient } from '@effect/sql-pglite'
+import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
 import * as DateTime from 'effect/DateTime'
@@ -11,11 +13,14 @@ import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
+import * as Layer from 'effect/Layer'
 import * as Logger from 'effect/Logger'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
+import * as Str from 'effect/String'
 import { SqlClient, SqlError, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
+import { check } from './check.ts'
 import { first as firstToy, type Runner, type T, toy } from './machine.test_histories.ts'
 import { InvariantDefect, program, reject, timer } from './program.ts'
 import {
@@ -27,11 +32,13 @@ import {
   type Point,
   type Probed,
   Replaced,
+  type Runtime,
   Unavailable,
 } from './runtime.ts'
 import { first } from './runtime.test_note.ts'
 import { clientOf, dialects, quiet, quietBeside, quietly } from './runtime.test_shared.ts'
-import { client, onEach } from './storage.test_databases.ts'
+import type { Dialect } from './storage.ts'
+import { client, database, onEach, pool, server } from './storage.test_databases.ts'
 
 
 /** The warnings logged while a test runs, each its message and the cause it was logged with. */
@@ -475,6 +482,8 @@ test('a newer launch holds the database: the older process is refused at its nex
       before.send('e', start, { requestId: 'd' }),
       before.resume('e'),
       before.readAfter('e', 0),
+      before.reindex,
+      before.expire,
     ]
     for (const call of calls) expect(yield* replacedIn(call)).toBe('Unavailable')
     const deploy = older.deploy({ ...toy(firstToy, () => Effect.never), name: 'Second' }, { keep: 'forever' })
@@ -486,6 +495,32 @@ test('a newer launch holds the database: the older process is refused at its nex
     expect((yield* after.read('e'))?.projection.applied).toEqual(['t', 'd'])
     expect(errors).toEqual([new Replaced().message])
   })))
+
+/** What an older process writes first after a newer launch, but for a step, with what the caller of each is given. */
+const firstWrites: Record<string, (process: Effect.Success<ReturnType<typeof replacing>>) => Effect.Effect<unknown>> = {
+  'a reindex': ({ before }) => replacedIn(before.reindex),
+  'an expire': ({ before }) => replacedIn(before.expire),
+  'a sweep': () => Effect.as(TestClock.adjust(100), 'Unavailable'),
+  'a deploy': ({ older }) =>
+    Effect.map(
+      replacedIn(older.deploy({ ...toy(firstToy, () => Effect.never), name: 'Second' }, { keep: 'forever' })),
+      (failed) => failed instanceof Replaced ? 'Unavailable' : failed,
+    ),
+}
+
+// Every transaction that writes reads the launch, so whichever comes first in the older process stops it.
+for (const [name, writes] of Object.entries(firstWrites)) {
+  test(`${name} of an older process is refused as a step is, and stops the process`, () =>
+    run(Effect.gen(function*() {
+      const process = yield* replacing({ sweep: { millis: 100 } })
+      const waiting = yield* Effect.forkChild(replacedIn(process.before.readAfter('e', 1_000)))
+      yield* quiet
+      expect(yield* writes(process)).toBe('Unavailable')
+      yield* quiet
+      expect([process.interrupted.count, yield* Fiber.join(waiting)]).toEqual([1, 'Unavailable'])
+      expect([errors, warnings]).toEqual([[new Replaced().message], []])
+    })))
+}
 
 // The commit of `a` comes before the newer launch, and another step of the older process is refused before the process
 // acts on it. The run that commit stored is the newer launch's.
@@ -589,8 +624,8 @@ test('the end of a run of the older process after a newer launch is refused, and
     expect((yield* after.read('e'))?.projection.want).toEqual(['d'])
   })))
 
-// A process that launched and has not deployed yet deploys after a newer launch: its restart of the entity is its
-// first step, and the deploy dies of the refusal.
+// The newer launch comes once the older process has made the indexes of its deploy and before it reads what to restart,
+// so its restart of the entity is what finds the launch, and the deploy dies of the refusal.
 test('a deploy of an older process that must restart an entity dies, since a newer launch holds the database', () =>
   run(Effect.gen(function*() {
     const creator = yield* Scope.make()
@@ -598,9 +633,15 @@ test('a deploy of an older process that must restart an entity dies, since a new
     yield* (yield* created.deploy(toy(firstToy, () => Effect.never), { keep: 'forever' })).create('e', { requestId: 'creation' })
     yield* Scope.close(creator, Exit.void)
     const older = yield* launch()
-    const newer = yield* launch()
-    expect(yield* replacedIn(older.deploy(toy(firstToy, () => Effect.never), { keep: 'forever' }))).toBeInstanceOf(Replaced)
-    const after = yield* newer.deploy(toy(firstToy, () => Effect.never), { keep: 'forever' })
+    const launching = Effect.provideContext(launch(), yield* Effect.context<SqlClient.SqlClient | Scope.Scope>())
+    let newer: Runtime | undefined
+    const replacingIt: Statement.Transformer = (statement) =>
+      newer === undefined && statement.compile()[0].includes('due IS NULL')
+        ? Effect.map(Effect.provideService(launching, Statement.CurrentTransformer, undefined), (launched) => (newer = launched, statement))
+        : Effect.succeed(statement)
+    const deploy = older.deploy(toy(firstToy, () => Effect.never), { keep: 'forever' })
+    expect(yield* replacedIn(Effect.provideService(deploy, Statement.CurrentTransformer, replacingIt))).toBeInstanceOf(Replaced)
+    const after = yield* newer!.deploy(toy(firstToy, () => Effect.never), { keep: 'forever' })
     yield* quiet
     expect([yield* seenBy(after, 'e'), errors]).toEqual([['Unknown'], [new Replaced().message]])
   })))
@@ -771,6 +812,8 @@ const speakingMysql = (sql: SqlClient.SqlClient): SqlClient.SqlClient =>
     get: (target, property, receiver) =>
       property === 'onDialect'
         ? (cases: Readonly<{ mysql: () => unknown }>) => cases.mysql()
+        : property === 'withoutTransforms'
+        ? () => receiver
         : Reflect.get(target, property, receiver),
   })
 
@@ -791,3 +834,26 @@ test('a launch on a client of a dialect the storage does not speak is the launch
       }))
       expect(tables).toEqual([])
     })).pipe(Effect.provide(clientOf(dialect))))))
+
+/** What a client given renames: the columns of its results, and the identifiers of its statements. */
+const renames = { transformResultNames: Str.snakeToCamel, transformQueryNames: (name: string) => `${name}_renamed` }
+const renaming: Readonly<Record<Dialect, Layer.Layer<SqlClient.SqlClient>>> = {
+  sqlite: Layer.orDie(SqliteClient.layer({ filename: ':memory:', ...renames })),
+  pg: server === undefined
+    ? Layer.orDie(PgliteClient.layer(renames))
+    : Layer.unwrap(Effect.map(database(server), (url) => pool(url, renames))),
+}
+
+test('a client that renames its columns and its tables serves an entity on the tables the storage names', () =>
+  onEach(dialects, (dialect) =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const notes = yield* (yield* launch()).deploy(first, { keep: 'forever', outbox: true })
+      yield* notes.create('n', { requestId: 'create' })
+      expect(yield* notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'set' })).toEqual({ _tag: 'Accepted' })
+      expect(yield* notes.reindex).toEqual({ written: 1, failed: [] })
+      expect(yield* notes.expire).toBe(0)
+      expect((yield* notes.query({ limit: 10 })).map(({ projection }) => projection)).toEqual(['b'])
+      // `check` reads the migrations of the tables by their name in the text of a statement.
+      expect(yield* check(first, { limit: 1 })).toMatchObject({ active: { checked: 1, failing: 0 } })
+      yield* launch()
+    })).pipe(Effect.provide(renaming[dialect]), quietly))))

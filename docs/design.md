@@ -406,13 +406,11 @@ while the projection stands, and misses no change. A cut-off caller asks again a
 projection that stands, and the outbox holds each one. [A screen](guide/screen.md) follows an entity so, over HTTP.
 
 The wait has no time limit. The caller's interruption ends it, and the closing of the runtime's scope ends every wait. A
-`step` that is no non-negative integer is the caller's defect. So is a `readAfter` within a transaction of the runtime's
-client, even one that needs no wait. A wait there would hold the connection, and on SQLite the writer the awaited step
-needs. A step of the runtime ends the wait as it commits, and one whose commit was given as failed ends it once the
-waker has taken the step it owes the entity. In a process a newer launch replaced, a wait goes on until that process
-next steps, which fails the reading with `Unavailable`, or closes. No wait reads the database at an interval, since a
-process that steps nothing stores nothing. A wait holds no connection, transaction or lock, only a fiber and an entry in
-memory, so readings wait in any number beside a small pool. How many wait, and how long, is the boundary's to bound.
+`step` that is no non-negative integer is the caller's defect. A step of the runtime ends the wait as it commits, and
+one whose commit was given as failed ends it once the waker has taken the step it owes the entity. No wait reads the
+database at an interval, since a process that steps nothing stores nothing. A wait holds no connection, transaction or
+lock, only a fiber and an entry in memory, so readings wait in any number beside a small pool. How many wait, and how
+long, is the boundary's to bound.
 
 **A query** reads the rows of many entities by the program's `indexes`, pure functions of the projection, so nothing is
 queried that a caller cannot read. **An index declares the type of its values**, as `index.number(…)`, since a database
@@ -429,10 +427,9 @@ so a row no step changes is given once, and a moved row where it stands. Strings
 and `false` before `true`. Rows with no value come first, and a descending order reverses it all.
 
 A question added is an index, a deploy and a `reindex`. Any other question, as a count or a search, is a **report**,
-built from the outbox in a store made for it. **`reindex`** writes each row from its stored state, and only if that
-state is still the one stored, in one statement that locks the entity's row first, as a step does, so no cycle of locks
-comes of it. An entity whose row cannot be computed keeps its row, and `reindex` names it with its cause. What the
-runtime throws fails the call.
+built from the outbox in a store made for it. **`reindex`** writes each row from its stored state. It reads and writes a
+page of entities in one transaction that locks their rows first, as a step does, so no step lands between the two and no
+cycle of locks comes of it. An entity whose row cannot be computed keeps its row, and `reindex` names it with its cause.
 
 ## Publishing what happened
 
@@ -503,35 +500,38 @@ On one database, of SQLite or PostgreSQL, which holds the mailbox, the states an
 transaction. `launch` gives a runtime, and `deploy(program, { keep })` a handle: `create`, `send`, `read`, `readAfter`,
 `query`, `reindex` and `expire`, and `suspended`, `inspect` and `resume` for an operator. The operations run with the
 services of the deploy ([`src/runtime.ts`](../src/runtime.ts)). `runtime.settled` ends once no operation runs in the
-process, no stored timer is due, save one the waker passed over, and no step is owed, or once a newer launch has
-stopped the process. So a test waits for it.
+process, no stored timer is due, save one the waker passed over, and no step is owed, or once a newer launch has stopped
+the process. So a test waits for it.
 
 **A database has one runtime: the newest launch holds it.** Two runtimes would start each other's operations, and an
 older version would suspend an entity whose operation a newer one started. So a launch raises a number the database
-keeps, and a process whose number is behind is refused at its next step. A call that steps or waits there fails with
-`Unavailable`, since the same request succeeds at the newer process, and a deploy dies. The process then stops as a
-closing with no drain stops it, since its work is the newer launch's. It learns of the launch at that step alone: until
-then it stores and starts nothing, it still reads, and its readings that wait go on waiting. Its operations run on until
-then, beside those the newer process ran again, which the idempotency key is for. So a launcher that wants no `unknown`,
-and no operation run twice at once, stops the old process first, by a [planned stop](#deployments).
+keeps, and a process whose number is behind is refused at its next write: a step, a deploy, a `reindex`, or an `expire`,
+as its sweep runs. A call that writes or waits there fails with `Unavailable`, since the same request succeeds at the
+newer process, and a deploy dies. The process then stops as a closing with no drain stops it, since its work is the
+newer launch's. Until that write it stores and starts nothing, it still reads, its readings that wait go on waiting, and
+its operations run on, beside those the newer process ran again, which the idempotency key is for. So a launcher that
+wants no `unknown`, and no operation run twice at once, stops the old process first, by a [planned stop](#deployments).
 
 A launch runs the tables' migrations not yet recorded in `effecttea_migrations`, with Effect's `Migrator`, in one
 transaction, so two launches run each once. A deploy makes the indexes of its program that are missing.
-`createTables(programs)` makes both and runs no program, for an owner whose server's role only reads and writes
-rows. An index missing under such a role is the deploy's defect, since a query by it would be slow in silence.
+`createTables(programs)` makes both, for an owner whose server's role only reads and writes rows. An index missing under
+such a role is the deploy's defect, since a query by it would be slow in silence.
 
 ### Databases
 
-The two dialects hold the same tables and columns. Any other dialect is the launcher's defect. A query finds and
-orders the same rows on both, so a test on SQLite says what PostgreSQL will answer. The owner chose on 2026-12-22 to
-keep both: SQLite needs no server, and gives a rehearsal its own database in milliseconds.
+The two dialects hold the same tables and columns. Any other dialect is the launcher's defect. A query finds and orders
+the same rows on both, so a test on SQLite says what PostgreSQL will answer. The owner chose on 2026-12-22 to keep both:
+SQLite needs no server, and gives a rehearsal its own database in milliseconds. The storage runs without the
+`transformQueryNames` and the `transformResultNames` of its client, which would rename its own tables.
 
 - **Levels.** On PostgreSQL every transaction of the runtime states its level. A write begins at `READ COMMITTED`,
   so each statement after the lock reads what the lock's last holder committed. A page of a query, `inspect`,
   `suspended` and each entity of `check` begin at `REPEATABLE READ`, so each reads one snapshot. Within a caller's
   open transaction they run at its level, so a caller that needs one snapshot begins at `REPEATABLE READ`. The
-  migrations run at the role's level, since `Migrator` locks before it reads. `createTables` dies within a
-  transaction of its client, where its own would be a savepoint after the caller's snapshot.
+  migrations run at the role's level, since `Migrator` locks before it reads.
+- **A call that writes or waits is a defect within a transaction of the runtime's client**, a runner's `send`,
+  `createTables` and `readAfter` included. What it stores would commit with the caller's transaction, or not at all,
+  after the process acted on it, and its wait would hold the connection that a step needs.
 - **Failures.** A transaction that fails in the database, as a deadlock, is tried again after the launch's `retry`, by
   whoever owns it: a sender, an operation's fiber at its end, or the waker. Each is logged as a warning. A commit given
   as failed may have committed, and its event tried again is ignored. The process acts on nothing of such a commit, so
@@ -600,28 +600,30 @@ A program, its boundary and its tests rely on none of this section.
 
 ### What the storage writes
 
-**The machine decides, and the storage writes.** A transition gives the rows it writes, already encoded: the state,
-the keys that changed, the mailbox, the replies, the work that ended, the read model's row and the outbox's. Each
-value is encoded once. The machine holds no reply: the runtime reads the one stored under a message's request just
-before the step. A reply's row is keyed by its request's text alone, which no version writes, so a reply is found
-across a deploy, and its `version` says how the reason is read.
+**The machine decides, and the storage writes.** A transition gives the rows it writes, already encoded: the state, the
+keys that changed, the mailbox, the replies, the work that ended, the read model's row and the outbox's. Each value is
+encoded once. The machine holds no reply: the runtime reads the one stored under a message's request just before the
+step. A reply's row is keyed by its request's text alone, which no version writes, so a reply is found across a deploy,
+and its `version` says how the reason is read.
+
+**Every transaction that writes passes one gate**, `gate` of [`src/storage/tables.ts`](../src/storage/tables.ts), but
+the migrations and a launch, which make and move what it reads. It refuses a transaction of the client, takes the
+entity's lock where it has one, and reads the launch. It alone gives what writes, so no entrance leaves a guard out.
 
 **What another entity was given** is deleted in the transaction that ends the work that asked, or in the one that stores
 it if that work has ended, since only the storage sees another entity's keys. An answer no entity stores lies in
 `effecttea_answers`, keyed by the receiver, the request and whether it was a creation, and is kept before the operation
 is given it. A wait for a resumption lies in `effecttea_waiting`, one row per run and name, written once.
 
-**A statement that writes on a condition reads it from a row it has locked**, `FOR UPDATE` on PostgreSQL by
-`lockingTheCondition` of [`src/storage/held.ts`](../src/storage/held.ts). On a pool it then reads the condition on the
-row committed, not on a snapshot a concurrent commit has moved past. SQLite has one writer, so it needs nothing.
-
-On a pool the receiver's step that stores a reply and the asker's step that ends the work may both leave the row.
-`expire` deletes in batches the rows whose asker's key, in the row's incarnation, is not stored. That condition is an
-absence and needs no lock, since an incarnation is never drawn again. A batch locks its rows by `FOR UPDATE SKIP
-LOCKED`, so a reply a retry is writing again with a new time is left to a later batch.
+**A statement that writes on a condition reads it from a row it has locked**, `FOR UPDATE` on PostgreSQL. On a pool it
+then reads the row committed, and not a snapshot that a commit has moved past. On a pool the receiver's step that stores
+a reply and the asker's step that ends the work may both leave the row. `expire` deletes in batches the rows whose
+asker's key, in the row's incarnation, is not stored. That condition is an absence and needs no lock, since an
+incarnation is never drawn again. A batch locks its rows by `FOR UPDATE SKIP LOCKED`, so a reply a retry is writing
+again with a new time is left to a later batch.
 
 **A cause is stored as text**, by the machine's `render`, with each U+0000 and lone surrogate escaped as JSON escapes
-it, so every database holds it and every place shows it alike. No code compares a cause.
+it, so every database holds it.
 
 **Indexes.** A row holds each value under its index's name and type, and the database's index is one expression over
 that path, named with the type. So a row holds no value of an index its version typed otherwise, and no cast dies on
@@ -638,12 +640,11 @@ bug. The wait for the owner is the caller's to give up. From the owner on, the s
 divides, so a caller that gives up after the commit leaves its operations to run.
 
 **The database's lock holds off another process**: `pg_advisory_xact_lock` of the name and the id on PostgreSQL, so two
-creations of one id wait for each other, and `BEGIN IMMEDIATE` on SQLite. On PostgreSQL a step then shares an advisory
+creations of one id wait for each other, and `BEGIN IMMEDIATE` on SQLite. On PostgreSQL the gate then shares an advisory
 lock keyed by the table `effecttea_launch`, which a launch takes alone to raise its number, as SQLite's one writer
-orders them. So a step has committed before a launch, or reads its number. Otherwise it could store an operation after
-the newer deploy read what to restart, which no process would run. A process replaced ends its readings, forgets its
-runs and interrupts its fibers, waiting for none, since the step may be a fiber's own. It acts on no commit from then
-on.
+orders them. So a write has committed before a launch, or reads its number, and stores no operation after the newer
+deploy read what to restart. A process replaced ends its readings, forgets its runs and interrupts its fibers, waiting
+for none, since the step may be a fiber's own. It acts on no commit from then on.
 
 **A process holds facts, and the machine decides from them.** The facts are the runs the process started, each with the
 event it ended with, and the entities it activated. A transaction gives them to the machine's `meet` with what it read,
@@ -652,14 +653,14 @@ process, or may never have started. A run's fiber records its end, which the ent
 Every other fact changes after a commit alone, in one synchronous act, as in effect-tea, since Effect may make a fiber
 yield between any two of its steps. A transaction that failed changes none.
 
-**A step performs nothing itself.** Its act changes the facts, tells the signals, and leaves each run to start, and
-each fiber of a droppable run dropped to stop, as a job to the host of the process. The runtime has one fiber for the
-jobs, in the order of the commits. It forks each run that the process still holds, on its own stack and never on that
-of the step, so a chain of runs that end at once nests no stack, and a run dropped before its start is never started.
-A fiber is forked by a set of fibers with the context of its deploy, which holds no transaction since a deploy refuses
-one. It starts interruptible, so its finalizers stand before any interruption. The wakers and the sweeps live in one
-scope of the runtime's own, and the operations in a second. One finalizer closes the first, drains and closes the
-second, whatever order the launcher's scope runs in.
+**A step performs nothing itself.** Its act changes the facts, tells the signals, and leaves each run to start, and each
+fiber of a droppable run dropped to stop, as a job to the host of the process. The runtime has one fiber for the jobs,
+in the order of the commits. It forks each run that the process still holds, on its own stack and never on that of the
+step, so a chain of runs that end at once nests no stack, and a run dropped before its start is never started. A fiber
+is forked by a set of fibers with the context of its deploy, which holds no transaction since a deploy refuses one. It
+starts interruptible, so its finalizers stand before any interruption. The wakers and the sweeps live in one scope of
+the runtime's own, and the operations in a second. One finalizer closes the first, drains and closes the second,
+whatever order the launcher's scope runs in.
 
 **A commit given as failed owes its entity a step.** It may have committed a run to start or to stop, and its caller may
 never step the entity again. The step owed reads what is stored, under the owner, and the machine starts what the
@@ -728,12 +729,11 @@ once. A crossing orders two fibers on one connection, and `runtime.pool.test.ts`
 The machine's properties ([`src/machine.test.ts`](../src/machine.test.ts)) check that what an event writes takes the
 rows before it to the rows after it, and the storage's tests that it writes them. The histories of
 [`src/machine.test_histories.ts`](../src/machine.test_histories.ts) are played on the machine, a rehearsal and the
-runtime. The worlds of [`src/runtime.test_worlds.ts`](../src/runtime.test_worlds.ts) hold three entities of two
-programs that send to each other. The runtime over SQLite, the runtime over PostgreSQL and a rehearsal must show a
-caller and a runner the same after each act, until acts forked at once whose order may change what they do, or a
-commit given as failed. The promises are checked after every act. `bun run test:orders` plays worlds in orders of the
-fibers that a seed decides, and checks the promises alone. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts)
-kills a process at each line of [what survives a crash](#what-survives-a-crash), by a `probe`, and
+runtime. The worlds of [`src/runtime.test_worlds.ts`](../src/runtime.test_worlds.ts) hold three entities of two programs
+that send to each other. The runtime over SQLite, the runtime over PostgreSQL and a rehearsal must show a caller and a
+runner the same after each act, until acts forked at once whose order may change what they do, or a commit given as
+failed. The promises are checked after every act. `bun run test:orders` plays worlds in orders of the fibers that a seed
+decides, and checks the promises alone. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts) kills a process at
+each line of [what survives a crash](#what-survives-a-crash), by a `probe`, and
 [one](../src/runtime.interruption.test.ts) interrupts a `send`, a `create` and a `deploy` at each of their yields in
-turn, and runs each actor of [Who may act, and when](#who-may-act-and-when) at each yield of a step. A test waits for
-`settled`.
+turn, and runs each actor of [Who may act, and when](#who-may-act-and-when) at each yield of a step.

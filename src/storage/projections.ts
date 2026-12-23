@@ -7,7 +7,7 @@ import * as Hash from 'effect/Hash'
 import type { Statement } from 'effect/sql'
 import * as Machine from '../machine.ts'
 import { declaredIndexes, defect, isHeld, type Json, type Scalar, type Types } from '../program.ts'
-import type { Storage } from '../storage.ts'
+import type { Storage, Writer } from '../storage.ts'
 import type { Held } from './held.ts'
 import { batch, Rows } from './rows.ts'
 
@@ -81,6 +81,9 @@ export type Reindexed = Readonly<{
   failed: ReadonlyArray<Readonly<{ id: string; cause: string }>>
 }>
 
+/** What one transaction of a `reindex` did, and the id the next begins past, or null where it ended the entities. */
+export type Page = Reindexed & Readonly<{ next: string | null }>
+
 /** An identifier a database reads as written: a program's name is the author's, and is quoted, not escaped away. */
 const quoted = (identifier: string) => `"${identifier.replaceAll('"', '""')}"`
 
@@ -135,12 +138,13 @@ export const rowOf = <T extends Types>(held: Held<T>) => (id: string, shown: Mac
 }
 
 /** The part of the storage of one program that reads and writes its read model. */
-export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
-  Storage<T>,
-  'indexed' | 'query' | 'projected' | 'reindex'
-> => {
-  const { program, sql, name, version, dialect, rows, up, snapshot, lockingTheCondition } = held
+export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
+  reads: Pick<Storage<T>, 'query' | 'projected'>
+  writes: Pick<Writer<T>, 'indexed' | 'reindex'>
+}> => {
+  const { program, sql, name, dialect, rows, up, snapshot, lockingTheCondition } = held
   const { state, projection } = held.codecs
+  const row = rowOf(held)
 
   const declared = declaredIndexes(program)
 
@@ -372,22 +376,21 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
         : { step: held.step, projection: projection.read(held.projection, up('projection', held.version)) }
     }).pipe(Effect.orDie)
 
-  const reindex = Effect.gen(function*() {
-    let cursor = ''
-    let written = 0
-    const failed: Array<Readonly<{ id: string; cause: string }>> = []
-    while (true) {
+  // The page is read with its rows locked, so no step moves an entity between the state read and the row computed from
+  // it: a step under way has committed, or waits. A row written again keeps its `step`, since no step of the entity
+  // changed what callers read: the program deployed did.
+  const reindex = (after: string) =>
+    Effect.gen(function*() {
       const page = yield* rows('effecttea_entities', Rows.state)(sql`
         SELECT id, state, version FROM effecttea_entities
-        WHERE name = ${name} AND id > ${cursor} ORDER BY id LIMIT ${batch}
+        WHERE name = ${name} AND id > ${after} ORDER BY id LIMIT ${batch} ${lockingTheCondition}
       `)
-      if (page.length === 0) return { written, failed } satisfies Reindexed
+      const failed: Array<Readonly<{ id: string; cause: string }>> = []
       for (const held of page) {
-        cursor = held.id
         // What the program computes of the row is caught for each entity, and leaves that entity's row: a state no
         // version reads, a migration or the state's schema that dies on it, or the program's defect in `shownOf`.
-        // The others are written. What the runtime throws still fails the whole call: a statement, a text that is no JSON, which only a corrupted row holds, and anything `shownOf`
-        // throws that is not the program's.
+        // The others are written. What the runtime throws still fails the whole call: a statement, a text that is no
+        // JSON, which only a corrupted row holds, and anything `shownOf` throws that is not the program's.
         const text = JSON.parse(held.state) as Json
         let read: T['state']
         try {
@@ -403,25 +406,11 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Pick<
           failed.push({ id: held.id, cause: Machine.programCause(thrown) })
           continue
         }
-        // The row is written only if the state it was computed from is still the one stored, in one statement. A step that committed since wrote its own row, which this would replace with a
-        // projection the entity has moved past. The entity's row is locked, so that on a pool the guard is read
-        // again on the state a step committed while the statement waited. A row written again keeps
-        // its `step`, since no step of the entity changed what callers read: the program deployed did.
-        const rewritten = yield* rows('effecttea_projections', Rows.id)(sql`
-          INSERT INTO effecttea_projections (name, id, projection, indexes, version, step)
-          SELECT name, id, CAST(${JSON.stringify(shown.projection)} AS TEXT), CAST(${
-          indexesText(program, shown.indexes)
-        } AS TEXT), CAST(${version} AS INTEGER), steps
-          FROM effecttea_entities WHERE name = ${name} AND id = ${held.id} AND state = ${held.state}
-            AND version = ${held.version} ${lockingTheCondition}
-          ON CONFLICT (name, id)
-          DO UPDATE SET projection = excluded.projection, indexes = excluded.indexes, version = excluded.version
-          RETURNING id
-        `)
-        written += rewritten.length
+        yield* row(held.id, shown, false)
       }
-    }
-  }).pipe(Effect.orDie)
+      const next = page.length < batch ? null : page[page.length - 1]!.id
+      return { written: page.length - failed.length, failed, next }
+    }).pipe(Effect.orDie)
 
-  return { indexed, query, projected, reindex }
+  return { reads: { query, projected }, writes: { indexed, reindex } }
 }

@@ -233,11 +233,12 @@ test('a step owed that dies, whose entity is passed over, ends the wait of a rea
     expect(plan).toEqual([])
   })))
 
-// Nothing tells the older process of the newer launch before its next step, which here is a caller's.
+// Nothing tells the older process of the newer launch before it next writes, which here is a caller's step. Its sweep
+// would write too.
 // Who may act: a newer launch, in a wait.
 test('a step of a newer launch ends no wait of the older process, whose own next step fails the reading', () =>
   run(Effect.gen(function*() {
-    const notes = yield* (yield* launch()).deploy(first, { keep: 'forever' })
+    const notes = yield* (yield* launch({ sweep: 'none' })).deploy(first, { keep: 'forever' })
     yield* notes.create('n', { requestId: 'c' })
     const others = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))

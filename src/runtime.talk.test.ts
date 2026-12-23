@@ -5,6 +5,7 @@
  * on PostgreSQL.
  */
 import { expect, test } from 'bun:test'
+import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -14,8 +15,9 @@ import { SqlClient, SqlError } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { booking } from './fixtures/booking.ts'
 import { inventory } from './fixtures/inventory.ts'
-import { create, defect, operation, type Program, rejectWith, send, type Types } from './program.ts'
+import { create, defect, type Entities, operation, type Program, rejectWith, send, type Types } from './program.ts'
 import { storage } from './storage.ts'
+import { counted, counter } from './runtime.test_counter.ts'
 import { launchProbed, type Options, type Probed } from './runtime.ts'
 import { onEach } from './storage.test_databases.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
@@ -502,3 +504,37 @@ test('a hold run again after a crash is given the NotFound of its first run, tho
 test('a hold run again after a crash is given the rejection of its first creation, though another made it since', async () => {
   expect(await afterCrash(true, false)).toEqual(dialects.map(() => ({ status: 'Cancelled', available: 10 })))
 })
+
+// The step would commit with the runner's transaction, and the receiver's operation would run though it rolled back. A
+// send to a program not deployed would wait with the transaction open, and hold the connection its deploy needs.
+test('an operation that sends within a transaction of the client is refused, whether its receiver is deployed or not', () =>
+  run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    let ran = 0
+    const refused: Array<unknown> = []
+    const receiver = counter(() => Effect.sync(() => (ran++, counted)), 1, 'Receiver')
+    const absent = counter(() => Effect.never, 1, 'Absent')
+    const within = (to: typeof receiver) =>
+      Effect.exit(sql.withTransaction(Effect.andThen(send(to, 'r', { _tag: 'Go' }, 'go'), Effect.fail('rolled back'))))
+    const sender = counter<Entities>(() =>
+      Effect.gen(function*() {
+        for (const to of [receiver, absent]) {
+          const exit = yield* within(to)
+          refused.push(Exit.isFailure(exit) ? (Cause.squash(exit.cause) as { reason?: unknown }).reason : 'sent')
+        }
+        return counted
+      })
+    )
+    const { deploy, die } = yield* launched()
+    const receivers = yield* deploy(receiver)
+    const senders = yield* deploy(sender)
+    yield* receivers.create('r', { requestId: 'create' })
+    yield* senders.create('s', { requestId: 'create' })
+    yield* senders.send('s', { _tag: 'Go' }, { requestId: 'go' })
+    yield* quiet
+    const reason = 'the call runs within a transaction of the client of the runtime'
+    expect(refused).toEqual([reason, reason])
+    expect({ ran, count: (yield* receivers.read('r'))?.projection }).toEqual({ ran: 0, count: 0 })
+    expect((yield* senders.read('s'))?.projection).toBe(1)
+    yield* die
+  })))

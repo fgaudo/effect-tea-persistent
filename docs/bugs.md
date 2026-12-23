@@ -23,16 +23,11 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 A hunt of 2026-12-22 found every bug below, at `7a3e5e5`, with a reviewer for each area. Each was run again by the
 session that wrote it here. PostgreSQL was PGlite throughout, so no bug was seen on a server. The number of a bug
-stands above its test, in `src/runtime.bugs.test.ts` for 137 to 144, and `src/storage.bugs.test.ts` for 152 to 157.
+stands above its test, in `src/runtime.bugs.test.ts` for 142 to 144, and `src/storage.bugs.test.ts` for 153 to 157.
 Drawn worlds found 142 to 144 and 157 again.
 
 ### High
 
-- **137. An operation may send within a transaction of the runtime's client.** `checked` of `src/process.ts` refuses
-  such a call of a handle, and `requested` of `entitiesOf` does not. If the transaction rolls back, the receiver
-  stored nothing and its operation has run. If the receiver is suspended, the run waits with the transaction open,
-  and on one connection no other entity steps. The fix refuses the call as the operation's defect. The test is `an
-  operation that sends within a transaction of the client starts no work of a step the transaction rolls back`.
 - **142. A timer past the last date of a `DateTime` is stored and never read back.** `checkWork` of `src/machine.ts`
   asks that the time be whole, not that it be a date. A caller's message that arms a timer 100,000,000 days ahead is
   answered `Accepted`. Every later call on the entity then dies, `resume` and `inspect` too, `suspended` does not
@@ -48,20 +43,11 @@ Drawn worlds found 142 to 144 and 157 again.
 
 ### Medium
 
-- **152. `reindex` of a process whose launch is behind undoes the newer version's.** `reindex` of
-  `src/storage/projections.ts` reads no launch, where a step does. So the older process writes its rows, without the
-  new index, and answers that it wrote them. The fix reads the launch in the transaction of each write. The test is
-  `reindex of a process whose launch is behind writes no row over the ones of the newer version`.
 - **155. Each reading of the due timers walks every entity of the program.** `onHold` of `src/storage/entities.ts`
   lists the suspended entities, and no index covers `suspended_on`. On SQLite the reading also walks every timer
   stored. With 100,000 entities at rest a reading took 53 ms on SQLite, which holds the process, and 15 ms on PGlite.
   A partial index of the suspended entities took the first cost out, and `NOT EXISTS` with an index on `(name, due)`
   took out both. The test is `the reading of the due timers walks neither the entities of the program nor its timers`.
-- **156. A client that renames its columns stores an entity that no call can step.** With `transformResultNames`,
-  `launch`, `deploy` and `create` succeed, and each later step dies on a missing `suspended_on`. The fix has the
-  storage run on `sql.withoutTransforms()`, which a probe ran on both dialects. The open question on
-  `transformQueryNames` may go with it. The test is `a client that renames the columns of its results serves an
-  entity, or is refused at the launch`.
 
 ### Low
 

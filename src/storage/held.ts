@@ -23,8 +23,10 @@ import { dialectOf, transaction } from './tables.ts'
 /** What the storage of one program holds, as `heldOf` makes it. */
 export type Held<T extends Types> = ReturnType<typeof heldOf<T>>
 
-/** What the storage of `program` holds on the client `sql`, with its schemas read once. */
-export const heldOf = <T extends Types>(program: Program<T>, sql: SqlClient.SqlClient) => {
+/** What the storage of `program` holds on the client `given`, with its schemas read once. */
+export const heldOf = <T extends Types>(program: Program<T>, given: SqlClient.SqlClient) => {
+  // A client that renames names would rename the storage's own columns.
+  const sql = given.withoutTransforms()
   const state = json(program.schemas.state)
   const internal = json(program.schemas.internal)
   const request = json(Machine.RequestCodec)

@@ -21,28 +21,6 @@ const keep = 'forever' as const
 const run = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(body).pipe(Effect.provide(client('sqlite'))))
 
-// Bug 137.
-test.failing('an operation that sends within a transaction of the client starts no work of a step the transaction rolls back', () =>
-  run(Effect.gen(function*() {
-    const sql = yield* SqlClient.SqlClient
-    let ran = 0
-    const receiver = counter(() => Effect.sync(() => (ran++, counted)), 1, 'Receiver')
-    const sender = counter<Entities>(() =>
-      sql.withTransaction(Effect.andThen(send(receiver, 'r', { _tag: 'Go' }, 'go'), Effect.fail('rolled back'))).pipe(
-        Effect.exit,
-        Effect.as(counted),
-      )
-    )
-    const runtime = yield* launch()
-    const receivers = yield* runtime.deploy(receiver, { keep })
-    const senders = yield* runtime.deploy(sender, { keep })
-    yield* receivers.create('r', { requestId: 'create' })
-    yield* senders.create('s', { requestId: 'create' })
-    yield* senders.send('s', { _tag: 'Go' }, { requestId: 'go' })
-    yield* runtime.settled
-    expect({ ran, count: (yield* receivers.read('r'))?.projection }).toEqual({ ran: 0, count: 0 })
-  })))
-
 /** A loan of so many days, which holds its end as a timer or as a date of its state. */
 const loan = (end: 'timer' | 'state') =>
   program({

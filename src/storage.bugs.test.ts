@@ -42,18 +42,6 @@ const item = <const Declared extends Readonly<Record<string, Index<number, 'numb
 
 const value = index.number((shown: number) => shown)
 
-// Bug 152.
-test.failing('reindex of a process whose launch is behind writes no row over the ones of the newer version', () =>
-  run(Effect.gen(function*() {
-    const older = yield* (yield* launch()).deploy(item({}), { keep })
-    yield* older.create('i', { requestId: 'create', flags: 2 })
-    const newer = yield* (yield* launch()).deploy(item({ value }), { keep })
-    yield* newer.reindex
-    yield* Effect.exit(older.reindex)
-    const found = yield* newer.query({ where: [{ index: 'value', is: '>=', value: 2 }], limit: 10 })
-    expect(found.map(({ id }) => id)).toEqual(['i'])
-  })))
-
 // Bug 153.
 test.failing('two names of an index that differ by case make two indexes on SQLite', () =>
   run(Effect.gen(function*() {
@@ -97,24 +85,6 @@ test.failing('the reading of the due timers walks neither the entities of the pr
     // A search by the name alone reads every row of the program.
     expect(plans.filter((detail) => detail.endsWith('(name=?)'))).toEqual([])
   })))
-
-// Bug 156.
-test.failing('a client that renames the columns of its results serves an entity, or is refused at the launch', () =>
-  Effect.runPromise(
-    Effect.scoped(Effect.gen(function*() {
-      const deployed = yield* Effect.exit(Effect.flatMap(launch(), (runtime) => runtime.deploy(first, { keep })))
-      if (Exit.isFailure(deployed)) return
-      yield* deployed.value.create('n', { requestId: 'create' })
-      const sent = yield* Effect.exit(deployed.value.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'set' }))
-      expect(Exit.isSuccess(sent)).toBe(true)
-    })).pipe(
-      Effect.provide(SqliteClient.layer({
-        filename: ':memory:',
-        transformResultNames: Str.snakeToCamel,
-        transformQueryNames: Str.camelToSnake,
-      })),
-    ),
-  ))
 
 /** Rejects each message with no reason, as a schema that encodes that to null has it. */
 const refusing = program({

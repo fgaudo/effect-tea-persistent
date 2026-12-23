@@ -39,6 +39,8 @@ so.
   process dying, an operator resuming.
 - **Flags.** What an entity is created with, which `init` reads and nothing else keeps. `init` may reject them, and
   the entity is then not created.
+- **Gate.** The one function of the storage that every transaction that writes passes. It refuses a transaction of the
+  client and a process whose launch is behind, and alone gives what writes.
 - **Handle.** What `deploy` gives: `create`, `send`, `read`, `readAfter` and `query` for callers, `reindex` and
   `expire`, and `suspended`, `inspect` and `resume` for an operator.
 - **Host.** What runs a process: the runtime, or a rehearsal. A host decides only when a run of an operation lives,
@@ -57,8 +59,8 @@ so.
   finite, and one the program does not declare is a defect. A key is stored as its name and its parameter's JSON,
   which no migration reads.
 - **Launch, newest launch.** `launch(options)` starts a runtime on a database, and holds the database from then on:
-  it raises a number the database keeps, which every step reads under its entity's lock. The process of an older
-  launch is *replaced*: it is refused at its next step, its call fails with `Unavailable`, and it stops as a closing
+  it raises a number the database keeps, which every transaction that writes reads. The process of an older
+  launch is *replaced*: it is refused at its next write, its call fails with `Unavailable`, and it stops as a closing
   with no drain stops it. For an entity a newer launch is a crash of the older process.
 - **Lock.** What a step's transaction takes of its entity first: an advisory lock of the transaction on PostgreSQL,
   and the one writer on SQLite. The process holds no lock of an entity of its own.

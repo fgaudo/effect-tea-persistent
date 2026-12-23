@@ -3,9 +3,10 @@
  * speaks, the transaction of the runtime, and the migrations that make every table.
  */
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { Migrator, SqlClient, SqlError } from 'effect/sql'
-import { defect } from '../program.ts'
+import { type Address, defect } from '../program.ts'
 import { Count, Rows } from './rows.ts'
 
 /** The dialects the storage speaks. */
@@ -23,6 +24,18 @@ export const dialectOf = (sql: SqlClient.SqlClient): Dialect => {
   if (dialect === 'sqlite' || dialect === 'pg') return dialect
   return defect(`the storage speaks SQLite and PostgreSQL, and the client speaks ${dialect}`)
 }
+
+/** The client of the runtime, which renames nothing: `transformQueryNames` would rename the storage's own tables. */
+const client = Effect.map(SqlClient.SqlClient, (sql) => sql.withoutTransforms())
+
+/**
+ * Runs `effect` outside any transaction of `sql`, and within one is its caller's defect. What `effect` stores would
+ * commit with the caller's transaction, or not at all, after the process acted on it. And a wait would hold the
+ * connection, and on SQLite the one writer, that the step waited for may need. So what waits asks before it waits.
+ */
+export const outside = <A, E, R>(sql: SqlClient.SqlClient, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  Effect.flatMap(Effect.serviceOption(sql.transactionService), (open) =>
+    Option.isSome(open) ? defect('the call runs within a transaction of the client of the runtime') : effect)
 
 /**
  * Runs `effect` in a transaction of the runtime's. On PostgreSQL the transaction begins at `level` whatever level the
@@ -44,18 +57,52 @@ export const transaction = <A, E, R>(
 
 /**
  * The key of the advisory lock of PostgreSQL that holds the database: the id of the table of the launch, one key of
- * eight bytes, held apart from the two keys of four bytes that hold an entity. Every step shares it, and a launch
- * takes it alone.
+ * eight bytes, held apart from the two keys of four bytes that hold an entity. The gate shares it, and a launch takes
+ * it alone.
  */
-export const launchLock = `'effecttea_launch'::regclass::oid::bigint`
+const launchLock = `'effecttea_launch'::regclass::oid::bigint`
+
+/** What the gate refuses a process with: a newer launch holds the database, and its process does the work. */
+export class Replaced extends Error {
+  override readonly message = 'a newer launch holds the database, and this runtime has stopped'
+}
+
+/**
+ * The gate: every transaction that writes a row or an index of a program is one of these. It runs outside any
+ * transaction of its caller, and fails with `Replaced`, with nothing written, where a launch newer than `launch` holds
+ * the database. Only `Migrator`, which makes the table the gate reads, and `raise`, which moves its number, write
+ * past it.
+ *
+ * Where `entity` is given, the transaction first takes its lock until it ends, whether the entity is stored or not. On
+ * PostgreSQL that is an advisory lock, so that two creations of one id wait for each other. The transaction shares the
+ * lock of the database after it, and then reads the number, so a launch that raised it meanwhile has committed. On
+ * SQLite the transaction's `BEGIN IMMEDIATE` already holds the one writer.
+ */
+export const gate = <A, R>(
+  sql: SqlClient.SqlClient,
+  launch: number,
+  entity: Address | null,
+  effect: Effect.Effect<A, never, R>,
+): Effect.Effect<A, Replaced, R> =>
+  outside(sql, transaction(sql, Effect.gen(function*() {
+    if (dialectOf(sql) === 'pg') {
+      const own = entity === null
+        ? sql``
+        : sql`pg_advisory_xact_lock(hashtext(${entity.name}), hashtext(${entity.id})), `
+      yield* sql`SELECT ${own}pg_advisory_xact_lock_shared(${sql.literal(launchLock)})`
+    }
+    const [{ newest }] = yield* Effect.flatMap(sql`SELECT newest FROM effecttea_launch`, Rows.launch)
+    if (newest > launch) return yield* Effect.fail(new Replaced())
+    return yield* effect
+  }))).pipe(Effect.catch((error) => error instanceof Replaced ? Effect.fail(error) : Effect.die(error)))
 
 /**
  * Raises the number of the newest launch, and gives it: what a launch holds the database by. On PostgreSQL it waits
- * for the steps under way, which share the lock it takes alone, as the one writer of SQLite makes it wait. So a step
+ * for the writes under way, which share the lock it takes alone, as the one writer of SQLite makes it wait. So a write
  * of an older launch has committed before the number moves, or reads the number moved.
  */
 export const raise: Effect.Effect<number, never, SqlClient.SqlClient> = Effect.gen(function*() {
-  const sql = yield* SqlClient.SqlClient
+  const sql = yield* client
   const raised = sql`UPDATE effecttea_launch SET newest = newest + 1 RETURNING newest`
   const alone = sql`SELECT pg_advisory_xact_lock(${sql.literal(launchLock)})`
   const held = transaction(sql, dialectOf(sql) === 'pg' ? Effect.andThen(alone, raised) : raised)
@@ -88,18 +135,19 @@ export const passes = (thrown: unknown): boolean =>
  * transaction takes the file's write lock as it begins, which the driver does by default and this asks for by name,
  * since a transaction begun without it dies while another runs; on PostgreSQL `Migrator` locks its table.
  *
- * `createTables` runs it outside a transaction, and only tests within one, where `SET LOCAL` gives a `search_path`.
+ * `createTables` runs it outside a transaction, and only a test within one, which holds each connection of a pool.
  */
 export const migrate: Effect.Effect<void, never, SqlClient.SqlClient> = Effect.gen(function*() {
-  const sql = yield* SqlClient.SqlClient
+  const sql = yield* client
   const dialect = dialectOf(sql)
   // `Migrator` looks for its table in every schema of the `search_path`. The guard dies where a schema further on
   // holds it, so the table found unnamed is the first schema's. A name with the schema would be split at its dots.
   if (dialect === 'pg') yield* onFirstSchema(sql)
   const migrated = Migrator.make({})({ loader: Migrator.fromRecord(migrations), table: 'effecttea_migrations' })
-  yield* dialect === 'sqlite'
+  const begun = dialect === 'sqlite'
     ? Effect.provideService(migrated, SqlClient.BeginTransaction, 'BEGIN IMMEDIATE')
     : migrated
+  yield* Effect.provideService(begun, SqlClient.SqlClient, sql)
 }).pipe(Effect.orDie)
 
 /**
@@ -128,7 +176,7 @@ const onFirstSchema = (sql: SqlClient.SqlClient) =>
  * tables a launch of this release would read, and makes none.
  */
 export const tablesMade: Effect.Effect<void, never, SqlClient.SqlClient> = Effect.gen(function*() {
-  const sql = yield* SqlClient.SqlClient
+  const sql = yield* client
   if (dialectOf(sql) === 'pg') yield* onFirstSchema(sql)
   const recorded = yield* Effect.flatMap(
     sql`SELECT migration_id, name FROM effecttea_migrations ORDER BY migration_id`,
@@ -306,7 +354,7 @@ const tables = Effect.gen(function*() {
       PRIMARY KEY (name, id, sender_name, sender_id, sender_key, sender_parameter, sender_incarnation, request)
     )
   `
-  // The number of the newest launch, in one row. A launch raises it, and a step reads it under its entity's lock.
+  // The number of the newest launch, in one row. A launch raises it, and the gate reads it.
   yield* sql`CREATE TABLE effecttea_launch (newest ${integer} NOT NULL)`
   yield* sql`INSERT INTO effecttea_launch (newest) VALUES (0)`
 })

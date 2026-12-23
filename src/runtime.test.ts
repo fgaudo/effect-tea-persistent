@@ -39,6 +39,7 @@ import {
 import { type Handle, type Keep, launch, launchProbed, type Point } from './runtime.ts'
 import { batch, dialectOf } from './storage.ts'
 import { onEach } from './storage.test_databases.ts'
+import { counter } from './runtime.test_counter.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
 
 /**
@@ -654,8 +655,9 @@ test('an id or a request id that is no such value is the caller’s defect', () 
     expect(yield* defect(Effect.orDie(sql.withTransaction(handle.resume('e'))))).toBe(within)
     const relaunched = Effect.scoped(Effect.flatMap(launch(), (runtime) =>
       Effect.orDie(sql.withTransaction(runtime.deploy(toy(first), { keep: 'forever' })))))
-    expect(yield* defect(relaunched))
-      .toBe('the deploy runs within a transaction of the client of the runtime')
+    expect(yield* defect(relaunched)).toBe(within)
+    expect(yield* defect(Effect.orDie(sql.withTransaction(handle.reindex)))).toBe(within)
+    expect(yield* defect(Effect.orDie(sql.withTransaction(handle.expire)))).toBe(within)
     expect(yield* Effect.orDie(sql.withTransaction(handle.read('e')))).toBeNull()
     yield* die
   })))
@@ -835,6 +837,23 @@ test('a caller’s reply past its time is deleted by expire, and by the sweep at
     }),
     TestClock.layer(),
   )))
+
+// A page of `reindex` and a batch of `expire` are a transaction each.
+test('reindex and expire go past one page, and count every entity and every reply', () =>
+  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const runtime = yield* launch({ sweep: 'none' })
+    const handle = yield* runtime.deploy(counter(() => Effect.never), { keep: { millis: 10 } })
+    const many = 2 * batch + 1
+    for (let at = 0; at < many; at++) {
+      // A creation stores no reply, and a message one.
+      yield* handle.create(`c${at}`, { requestId: 'create' })
+      yield* handle.send(`c${at}`, { _tag: 'Touch' }, { requestId: 'touch' })
+    }
+    expect(yield* handle.reindex).toEqual({ written: many, failed: [] })
+    yield* TestClock.adjust(20)
+    expect(yield* handle.expire).toBe(many)
+    expect(yield* handle.expire).toBe(0)
+  })).pipe(Effect.provide([clientOf('sqlite'), TestClock.layer()]))), 30_000)
 
 test('a reply kept for no time is not stored, and its request sent again is applied again', () =>
   run(Effect.gen(function*() {
@@ -1410,7 +1429,7 @@ test('a step is at the time its transaction holds the lock of its entity, after 
       const armed = { now: false }
       const waiting: Statement.Transformer = (statement) =>
         Effect.suspend(() => {
-          if (!armed.now || !statement.compile()[0].includes('pg_advisory_xact_lock')) return Effect.succeed(statement)
+          if (!armed.now || !statement.compile()[0].includes('hashtext')) return Effect.succeed(statement)
           armed.now = false
           return Effect.as(TestClock.adjust(10), statement)
         })

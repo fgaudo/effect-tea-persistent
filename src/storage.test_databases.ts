@@ -83,6 +83,11 @@ export const client = (dialect: Dialect): Layer.Layer<SqlClient.SqlClient> =>
       Layer.unwrap(Effect.map(Effect.promise(copied), (loadDataDir) => PgliteClient.layer({ loadDataDir }))),
     )
 
+/** `client('pg')` on one connection, so that a setting made with `SET` holds for every statement after it. */
+export const session: Layer.Layer<SqlClient.SqlClient> = server === undefined
+  ? client('pg')
+  : Layer.unwrap(Effect.map(database(server), (url) => pool(url, { maxConnections: 1 })))
+
 /** Runs `run` on each of `dialects`, one after the other. A failure names the dialect it failed on. */
 export const onEach = async (dialects: ReadonlyArray<Dialect>, run: (dialect: Dialect) => Promise<unknown>) => {
   for (const dialect of dialects) {

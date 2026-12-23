@@ -291,3 +291,15 @@ test('a query by an index a deploy adds misses the rows the version before wrote
     expect(yield* indexed.reindex).toEqual({ written: 2, failed: [] })
     expect(yield* unrung).toEqual(['a', 'b'])
   })))
+
+// The version before knows no index, so rows its `reindex` wrote would be missed by a query of the version after.
+test('reindex of a process whose launch is behind writes no row over the ones of the newer version', () =>
+  run(Effect.gen(function*() {
+    const older = yield* (yield* launch()).deploy(bell([]), { keep })
+    yield* older.create('a', { requestId: 'c', flags: { at: never } })
+    const newer = yield* (yield* launch()).deploy(bell([], true), { keep })
+    yield* newer.reindex
+    expect(yield* defect(older.reindex)).toBe('the call failed for a reason that passes')
+    const found = yield* newer.query({ where: [{ index: 'rang', is: '=', value: false }], limit: 10 })
+    expect(found.map(({ id }) => id)).toEqual(['a'])
+  })))

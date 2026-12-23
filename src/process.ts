@@ -49,15 +49,19 @@ import {
 import {
   batch,
   type Found,
+  outside,
   passes,
   type Query,
   type Reading,
   type Reindexed,
+  Replaced,
   type Storage,
   storage,
   type Suspended,
-  transaction,
+  type Writer,
 } from './storage.ts'
+
+export { Replaced } from './storage.ts'
 
 /**
  * An entity, as `Handle.inspect` gives it: what is stored of it, read through the migrations as a step reads it,
@@ -124,21 +128,16 @@ export class Unavailable extends Data.TaggedError('Unavailable')<Readonly<{ caus
 }
 
 /**
- * The defect of a step, a wait or a deploy in a process whose database a newer launch holds. A call of a handle gives
- * it as the cause of `Unavailable`, since the same call succeeds at the process of the newer launch.
- */
-export class Replaced extends Error {
-  override readonly message = 'a newer launch holds the database, and this runtime has stopped'
-}
-
-/**
  * What a caller does with one program's entities. An id that is empty or no text a database holds is the caller's
- * defect, and so is a request id that is no such text. Nothing is read or stored for a call refused. `create`, `send`,
- * `readAfter` and `resume` are refused within a transaction of the runtime's client: a step commits on a connection of
- * its own, and a wait would hold the connection that step may need. Once the scope the runtime was launched in has
- * closed, `create`, `send` and `resume` are the caller's defect, since an operation they stored would run nowhere.
- * Each call fails with `Unavailable` where the database failed it for a reason that passes. So does a `create`, a
- * `send`, a `readAfter` or a `resume` where a newer launch holds the database, and any other call is served there.
+ * defect, and so is a request id that is no such text. Nothing is read or stored for a call refused. A call that writes,
+ * which is `create`, `send`, `resume`, `reindex` or `expire`, is refused within a transaction of the runtime's client,
+ * since it commits on a connection of its own. So is `readAfter`, whose wait would hold the connection that the step it
+ * waits for may need. Once the scope the runtime was launched in has closed, `create`, `send` and `resume` are the
+ * caller's defect, since an operation they stored would run nowhere.
+ *
+ * Each call fails with `Unavailable` where the database failed it for a reason that passes. Where a newer launch holds
+ * the database, a call that writes fails with `Unavailable` and stops the process, and `readAfter` fails so from then
+ * on. The older process still serves the calls that only read what is stored.
  *
  * A request is its request id alone, among the requests to one entity. The boundary makes a request id unique among
  * the callers of an entity, as a UUID is, or as an id a caller chose is once the boundary puts the caller's identity
@@ -184,8 +183,8 @@ export interface Handle<T extends Types> {
    */
   readonly query: (query: Query<T>) => Effect.Effect<ReadonlyArray<Found<T>>, Unavailable>
   /**
-   * Writes the read model of every entity of the program again from its stored state. A row is written only where the
-   * state it was computed from is still the one stored, by a statement that locks the entity's row first.
+   * Writes the read model of every entity of the program again from its stored state, a page of entities in each
+   * transaction. A step of an entity of the page waits for the transaction, or `reindex` for the step.
    */
   readonly reindex: Effect.Effect<Reindexed, Unavailable>
   /**
@@ -388,6 +387,8 @@ export interface Transaction<T extends Types> {
   machine: Machine.Machine<T> | null
   /** The time of the transaction, read once. */
   readonly now: DateTime.Utc
+  /** What writes in the transaction. */
+  readonly to: Writer<T>
   /** What the machine gave for the events stepped so far. */
   readonly outputs: Array<Machine.Output<T>>
   /**
@@ -402,7 +403,8 @@ export interface Transaction<T extends Types> {
 /**
  * One step of the entity `id`: its owner, one transaction, and then what the process does for what the transaction
  * stored. The wait for the owner is the caller's to give up. From the owner on, the step is one region no interruption
- * divides, so that a caller that gives up after the commit still leaves the stored operations to run.
+ * divides, so that a caller that gives up after the commit still leaves the stored operations to run. A call within a
+ * transaction of the client is refused before the wait, since the step that owns the entity may need its connection.
  */
 export const step = <T extends Types, A>(
   p: Process,
@@ -410,7 +412,7 @@ export const step = <T extends Types, A>(
   id: string,
   body: (tx: Transaction<T>) => Effect.Effect<A>,
 ): Effect.Effect<A> =>
-  held(p, d, id, (entity) => entity.owner.withPermit(Effect.uninterruptible(owned(p, d, id, entity, body))))
+  outside(p.sql, held(p, d, id, (entity) => entity.owner.withPermit(Effect.uninterruptible(owned(p, d, id, entity, body)))))
 
 /**
  * Runs `use` with what the process holds of the entity `id`, which it holds until `use` ends, however it ends.
@@ -435,6 +437,14 @@ const held = <T extends Types, A>(
     (entity) => Effect.sync(() => void (--entity.holders === 0 && p.entities.delete(address))),
   )
 }
+
+/** A transaction of the process that writes, through the gate of the storage. A process the gate refuses stops. */
+const writing = <T extends Types, A>(
+  p: Process,
+  d: Deployment<T>,
+  id: string | null,
+  body: (to: Writer<T>) => Effect.Effect<A>,
+): Effect.Effect<A> => Effect.catch(d.storage.writing(p.launch, id, body), () => replaced(p))
 
 /**
  * The step of the entity `id` under its owner. The transaction takes the entity's lock in the database as it begins,
@@ -468,15 +478,14 @@ const owned = <T extends Types, A>(
     let published = false
     let reached = false // A failure once the transaction reached its commit is a commit given as failed.
     let stored: Machine.Stored<T> | null = null
-    const stepped = Effect.gen(function*() {
-      if ((yield* d.storage.lock(id)) > p.launch) return yield* replaced(p)
+    const stepped = (to: Writer<T>) => Effect.gen(function*() {
       const now = yield* DateTime.now
       const millis = DateTime.toEpochMillis(now)
       const write = (moved: Machine.Transition<T>) =>
         Effect.gen(function*() {
           tx.machine = moved.machine
           outputs.push(...moved.outputs)
-          if (moved.written !== null) yield* d.storage.write(id, moved.written, millis)
+          if (moved.written !== null) yield* to.write(id, moved.written, millis)
           if (moved.written?.woken === true) woken = true
           if (moved.written !== null && moved.written.published !== null) published = true
           return moved.machine
@@ -495,6 +504,7 @@ const owned = <T extends Types, A>(
       const tx: Transaction<T> = {
         machine: null,
         now,
+        to,
         outputs,
         apply: (event) =>
           Effect.suspend(() =>
@@ -567,8 +577,8 @@ const owned = <T extends Types, A>(
       if (d.owed.delete(id) || published) told.push(mine.published)
       return Effect.forEach(told, tell, { discard: true })
     }
-    const committed = Effect.tap(transaction(p.sql, stepped), p.probe('AfterCommit', entity))
-    return Effect.flatMap(committed.pipe(Effect.onError(() => lost), Effect.orDie), (result) => Effect.as(acted(), result))
+    const committed = Effect.tap(writing(p, d, id, stepped), p.probe('AfterCommit', entity))
+    return Effect.flatMap(Effect.onError(committed, () => lost), (result) => Effect.as(acted(), result))
   })
 
 /**
@@ -689,19 +699,21 @@ export const halt = (p: Process, phase: 'Closed' | 'Replaced' = 'Closed'): Effec
   })
 
 /**
- * Stops the process whose step read the number of a newer launch, and gives the step's refusal. The process stops as
- * a closing with no drain stops it, since its work is the newer launch's: its readings end, it forgets its runs, and
- * it steps nothing more. It says so in the log before it interrupts its fibers, since the step may be one of theirs.
+ * Stops the process the gate refused, and gives the refusal of what it was to write. The process stops as a closing
+ * with no drain stops it, since its work is the newer launch's: its readings end, it forgets its runs, and it writes
+ * nothing more. It says so in the log before it interrupts its fibers. The one that writes may be one of theirs, so no
+ * interruption divides this. A process that has closed has nothing to stop.
  */
 const replaced = (p: Process): Effect.Effect<never> =>
-  Effect.suspend(() => {
+  Effect.uninterruptible(Effect.suspend(() => {
+    if (p.phase === 'Closed') return Effect.die(new Replaced())
     const told = p.phase === 'Replaced' ? Effect.void : Effect.logError(new Replaced().message)
     p.operations.clear()
     return halt(p, 'Replaced').pipe(
       Effect.andThen(told),
       Effect.andThen(Effect.suspend(() => (p.stop(), Effect.die(new Replaced())))),
     )
-  })
+  }))
 
 /** The last output of a transaction that `pick` reads an answer from. */
 const answerOf = <T extends Types, A>(tx: Transaction<T>, pick: (output: Machine.Output<T>) => A | undefined): A => {
@@ -738,7 +750,7 @@ export const send = <T extends Types>(
       Effect.gen(function*() {
         if (tx.machine === null) {
           const none = { _tag: 'NotFound' } as const
-          if (request._tag === 'Operation') yield* d.storage.keepAnswer(id, 'Message', request, none)
+          if (request._tag === 'Operation') yield* tx.to.keepAnswer(id, 'Message', request, none)
           return none
         }
         const reply = yield* d.storage.reply(id, request, DateTime.toEpochMillis(tx.now))
@@ -780,7 +792,7 @@ export const create = <T extends Types>(
           // A defect at creation stores nothing, and its creator is given the defect.
           if (started._tag === 'Defect') return yield* Effect.die(started.cause)
           if (started._tag === 'Rejected') {
-            if (request._tag === 'Operation') yield* d.storage.keepAnswer(id, 'Create', request, started.reply)
+            if (request._tag === 'Operation') yield* tx.to.keepAnswer(id, 'Create', request, started.reply)
             return started.reply
           }
           yield* tx.created(started)
@@ -838,7 +850,7 @@ export const entitiesOf = (
     attempt: (d: Deployment<any>) => Effect.Effect<A | null>,
   ): Effect.Effect<A> =>
     // The mark is taken before the attempt, so that a resumption between the answer and the wait ends the wait.
-    Effect.flatMap(mark(p.resumed), (taken) => {
+    outside(p.sql, Effect.flatMap(mark(p.resumed), (taken) => {
       const d = p.deployments.get(program.name)
       // A commit that failed may have committed, and the attempt sent again is then given the reply it stored.
       const attempted = d === undefined
@@ -848,7 +860,7 @@ export const entitiesOf = (
         answer !== null
           ? Effect.succeed(answer)
           : Effect.flatMap(wait(program.name, taken), () => answered(program, attempt)))
-    })
+    }))
   return Entities.of({
     send: <T extends Types>(program: Receiver<T>, id: string, message: T['inbound'], name: string) =>
       Effect.flatMap(requested('sent', program.name, id, name), (request) =>
@@ -1014,8 +1026,36 @@ export const restarted = <T extends Types>(p: Process, d: Deployment<T>): Effect
     }),
   )
 
-export const expiring = <T extends Types>(d: Deployment<T>) =>
-  Effect.flatMap(DateTime.now, (now) => d.storage.expire(DateTime.toEpochMillis(now)))
+/**
+ * `Handle.expire`. Each batch is a transaction, so that a sweep holds SQLite's one writer for a batch at a time. A
+ * batch skips the rows a step holds, so the sweep ends at one that deletes nothing, and not at one that is not full.
+ */
+export const expiring = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<number> =>
+  Effect.gen(function*() {
+    const now = DateTime.toEpochMillis(yield* DateTime.now)
+    let count = 0
+    while (true) {
+      const deleted = yield* writing(p, d, null, (to) => to.expire(now))
+      if (deleted === 0) return count
+      count += deleted
+    }
+  })
+
+/** `Handle.reindex`. Each page is a transaction, so a crash leaves the rest to the next run. */
+const reindexing = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<Reindexed> =>
+  Effect.gen(function*() {
+    let after: string | null = ''
+    let written = 0
+    const failed: Array<Reindexed['failed'][number]> = []
+    while (after !== null) {
+      const from: string = after
+      const page = yield* writing(p, d, null, (to) => to.reindex(from))
+      written += page.written
+      failed.push(...page.failed)
+      after = page.next
+    }
+    return { written, failed }
+  })
 
 /** What `inspect` gives of what the storage read: the work under way ordered by incarnation, the oldest first. */
 const inspected = <T extends Types>(
@@ -1047,24 +1087,13 @@ const asked = <T extends Types, A>(query: Query<T>, read: (query: Query<T>) => E
 
 /**
  * Runs `effect` once the id and the request id a caller gave, where it gave one, are text a database holds, and the
- * id is not empty. Where `sql` is given, `effect` steps the entity, and a call within a transaction of the client is
- * refused too: the step would commit with the caller's transaction, after the process started the operations the
- * step stored. Anything refused is the caller's defect, and nothing is read or stored for it.
+ * id is not empty. Anything refused is the caller's defect, and nothing is read or stored for it.
  */
-const checked = <A>(
-  id: string,
-  requestId: string | null,
-  effect: Effect.Effect<A>,
-  sql?: SqlClient.SqlClient,
-): Effect.Effect<A> =>
-  Effect.flatMap(
-    sql === undefined ? Effect.succeedNone : Effect.serviceOption(sql.transactionService),
-    (open) => {
-      const reason = idFault(id) ?? (requestId === null ? undefined : requestIdFault(requestId)) ??
-        (Option.isSome(open) ? 'the call runs within a transaction of the client of the runtime' : undefined)
-      return reason === undefined ? effect : defect(reason)
-    },
-  )
+const checked = <A>(id: string, requestId: string | null, effect: Effect.Effect<A>): Effect.Effect<A> =>
+  Effect.suspend(() => {
+    const reason = idFault(id) ?? (requestId === null ? undefined : requestIdFault(requestId))
+    return reason === undefined ? effect : defect(reason)
+  })
 
 /** The milliseconds, at least `least`, of the option `what`, or `otherwise` where it is left out, else a defect. */
 export const given = (what: string, option: unknown, least: 0 | 1, otherwise?: number): number => {
@@ -1086,10 +1115,6 @@ export const deployed = <T extends Types>(
 ): Effect.Effect<Deployment<T>> =>
   Effect.gen(function*() {
     yield* Effect.sync(() => checkProgram(program))
-    // A deploy steps the entities a crash interrupted, so it is refused within a transaction, as a call is.
-    if (Option.isSome(yield* Effect.serviceOption(p.sql.transactionService))) {
-      return defect('the deploy runs within a transaction of the client of the runtime')
-    }
     const d: Deployment<T> = {
       program,
       storage: storage(program, p.sql, outbox),
@@ -1101,11 +1126,10 @@ export const deployed = <T extends Types>(
       owed: new Map(),
       restarts: null,
     }
-    yield* d.storage.indexed
+    yield* writing(p, d, null, (to) => to.indexed)
     // The checks, the deployment and its fibers are one synchronous step, so that two deploys of one name take it
     // once, a deploy refused as deployed already finds a whole deployment, and no waker is forked once they stop.
     return yield* Effect.suspend(() => {
-      if (p.phase === 'Replaced') return Effect.die(new Replaced())
       if (p.phase !== 'Running') return defect(`the runtime closes, and does not deploy '${program.name}'`)
       if (p.deployments.has(program.name)) return defect(`the program '${program.name}' is deployed already`)
       p.deployments.set(program.name, d)
@@ -1120,13 +1144,13 @@ export const handleOf = <T extends Types>(p: Process, d: Deployment<T>, keep: nu
   return {
     create: (id, request) => {
       const flags = (request as { flags?: unknown }).flags ?? null
-      return answering(checked(id, request.requestId, create(p, d, id, flags, caller(request)), p.sql))
+      return answering(checked(id, request.requestId, create(p, d, id, flags, caller(request))))
     },
     send: (id, message, request) => {
       const asked = caller(request)
       // A sender left out is `null`, the sender of a program that takes none.
       const from = originOf<T['sender']>(asked, request.sender === undefined ? null : request.sender)
-      return answering(checked(id, request.requestId, send(p, d, id, message, asked, from, keep), p.sql))
+      return answering(checked(id, request.requestId, send(p, d, id, message, asked, from, keep)))
     },
     read: (id) => answering(checked(id, null, d.storage.projected(id))),
     readAfter: (id, step) =>
@@ -1134,14 +1158,13 @@ export const handleOf = <T extends Types>(p: Process, d: Deployment<T>, keep: nu
         id,
         null,
         Effect.suspend(() => {
-          if (Number.isSafeInteger(step) && step >= 0) return awaited(p, d, id, step)
+          if (Number.isSafeInteger(step) && step >= 0) return outside(p.sql, awaited(p, d, id, step))
           return defect(`the reading is after ${String(step)}, which is no non-negative integer`)
         }),
-        p.sql,
       )),
     query: (query) => answering(asked(query, d.storage.query)),
-    reindex: answering(d.storage.reindex),
-    expire: answering(expiring(d)),
+    reindex: answering(reindexing(p, d)),
+    expire: answering(expiring(p, d)),
     suspended: answering(d.storage.suspended),
     inspect: (id) =>
       answering(checked(
@@ -1150,6 +1173,6 @@ export const handleOf = <T extends Types>(p: Process, d: Deployment<T>, keep: nu
         Effect.map(d.storage.inspect(id), (found) =>
           found === null ? null : inspected(id, found.stored, found.suspension)),
       )),
-    resume: (id) => answering(checked(id, null, resume(p, d, id), p.sql)),
+    resume: (id) => answering(checked(id, null, resume(p, d, id))),
   }
 }

@@ -8,11 +8,10 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import * as Machine from '../machine.ts'
 import type { Address, Key, Request, Types } from '../program.ts'
-import type { Storage } from '../storage.ts'
+import type { Storage, Writer } from '../storage.ts'
 import type { Held } from './held.ts'
 import { rowOf } from './projections.ts'
 import { batch, type Guard, keyOfRow, keyRow, reasonOf, Rows, unguarded } from './rows.ts'
-import { launchLock, transaction } from './tables.ts'
 
 /**
  * A suspended entity, as an operator sees it: what it died on, the cause as it was rendered when the entity
@@ -64,24 +63,15 @@ export type Due = Readonly<{
  * The part of the storage of one program that reads and writes its entities. `outbox` says whether a step writes
  * its row of the outbox.
  */
-export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pick<
-  Storage<T>,
-  | 'lock'
-  | 'load'
-  | 'reply'
-  | 'answer'
-  | 'keepAnswer'
-  | 'write'
-  | 'interrupted'
-  | 'due'
-  | 'expire'
-  | 'suspended'
-  | 'inspect'
-  | 'examine'
-  | 'entities'
-> => {
+export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Readonly<{
+  reads: Pick<
+    Storage<T>,
+    'load' | 'reply' | 'answer' | 'interrupted' | 'due' | 'suspended' | 'inspect' | 'examine' | 'entities'
+  >
+  writes: Pick<Writer<T>, 'keepAnswer' | 'write' | 'expire'>
+}> => {
   const { program, sql, name, version, upsert, rows, up, upReason, readWork, snapshot } = held
-  const { lockingTheConditionSkipping, dialect } = held
+  const { lockingTheConditionSkipping } = held
   const { state, internal, request, reason, suspended } = held.codecs
   const row = rowOf(held)
   const encodeReason = Schema.encodeSync(reasonOf(program.schemas.rejection))
@@ -149,19 +139,6 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
         held: row.suspended_on === null ? null : { cause: row.suspended_cause, at: row.suspended_at },
       }
     })
-
-  // An advisory lock holds an entity that has no row yet, so that two creations wait for each other. The step shares
-  // the lock of the database after it, and then reads the number: a launch that raised it meanwhile has committed.
-  // The transaction is at `READ COMMITTED`, so each statement after the locks reads what their holders committed.
-  const lock = (id: string) =>
-    Effect.gen(function*() {
-      if (dialect === 'pg') {
-        const shared = sql.literal(`pg_advisory_xact_lock_shared(${launchLock})`)
-        yield* sql`SELECT pg_advisory_xact_lock(hashtext(${name}), hashtext(${id})), ${shared}`
-      }
-      const [launch] = yield* rows('effecttea_launch', Rows.launch)(sql`SELECT newest FROM effecttea_launch`)
-      return launch.newest
-    }).pipe(Effect.orDie)
 
   const load = (id: string) => entity(id).pipe(Effect.map((found) => found?.stored ?? null), Effect.orDie)
 
@@ -239,7 +216,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
         : { _tag: 'Rejected', reason: reasonIn(held) } as const
     }).pipe(Effect.orDie)
 
-  // Written in the caller's transaction. The answer of work that already ended goes as it is written, as a reply
+  // The answer of work that already ended goes as it is written, as a reply
   // to such work does, since no step of the work's entity is left to delete it.
   const keepAnswer = (
     id: string,
@@ -429,36 +406,21 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
       }
     }).pipe(Effect.orDie)
 
-  // Each batch is a transaction of its own, so that a sweep holds SQLite's one writer for a batch at a time. A batch whose rows a step holds may delete fewer than `batch` with rows left, so the sweep ends
-  // at a batch that deletes nothing.
-  const untilEmpty = <E>(deleting: Effect.Effect<number, E>) =>
-    Effect.gen(function*() {
-      let count = 0
-      while (true) {
-        const deleted = yield* transaction(sql, deleting)
-        count += deleted
-        if (deleted === 0) return count
-      }
-    })
-
-  // A batch is read in the order of the times, by the index of each table by program and time. A batch locks the
-  // rows it selects and skips those a step holds, so that a reply a step wrote again with a new time is read again on
-  // the row committed.
+  // A batch is read in the order of the times, by the index of each table by program and time. It locks the rows it
+  // selects and skips those a step holds, so that a reply a step wrote again with a new time is read again on the row
+  // committed.
   const expire = (at: number) =>
     Effect.gen(function*() {
-      const replies = yield* untilEmpty(Effect.map(
-        rows('effecttea_replies', Rows.id)(sql`
-          DELETE FROM effecttea_replies
-          WHERE name = ${name} AND (id, request) IN (
-            SELECT id, request FROM effecttea_replies
-            WHERE name = ${name} AND until IS NOT NULL AND until <= ${at}
-            ORDER BY until LIMIT ${batch} ${lockingTheConditionSkipping}
-          )
-          RETURNING id
-        `),
-        (gone) => gone.length,
-      ))
-      return replies + (yield* ended('effecttea_replies', ['id', 'request'], Rows.replyKey)) +
+      const replies = yield* rows('effecttea_replies', Rows.id)(sql`
+        DELETE FROM effecttea_replies
+        WHERE name = ${name} AND (id, request) IN (
+          SELECT id, request FROM effecttea_replies
+          WHERE name = ${name} AND until IS NOT NULL AND until <= ${at}
+          ORDER BY until LIMIT ${batch} ${lockingTheConditionSkipping}
+        )
+        RETURNING id
+      `)
+      return replies.length + (yield* ended('effecttea_replies', ['id', 'request'], Rows.replyKey)) +
         (yield* ended('effecttea_answers', ['id', 'request', 'kind'], Rows.answerKey))
     }).pipe(Effect.orDie)
 
@@ -481,7 +443,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
     keys: ReadonlyArray<string>,
     decode: (held: unknown) => Effect.Effect<ReadonlyArray<K>, Schema.SchemaError>,
   ) =>
-    untilEmpty(Effect.gen(function*() {
+    Effect.gen(function*() {
       const locked = yield* rows(table, decode)(sql`
         SELECT ${sql.literal(keys.join(', '))} FROM ${sql(table)} AS kept
         WHERE name = ${name} AND sender_name IS NOT NULL AND ${keptEnded}
@@ -495,7 +457,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
         DELETE FROM ${sql(table)} AS kept WHERE name = ${name} AND (${these}) AND ${keptEnded} RETURNING 1 AS gone
       `
       return removed.length
-    }))
+    })
 
   /** The entities of the program an operator has to resume: nothing of theirs is handled, and no timer of theirs fires. */
   const onHold = sql`(SELECT id FROM effecttea_entities WHERE name = ${name} AND suspended_on IS NOT NULL)`
@@ -573,18 +535,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Pic
   })).pipe(Effect.orDie)
 
   return {
-    lock,
-    load,
-    reply,
-    answer,
-    keepAnswer,
-    write,
-    interrupted,
-    due,
-    expire,
-    suspended: suspensions,
-    inspect,
-    examine,
-    entities,
+    reads: { load, reply, answer, interrupted, due, suspended: suspensions, inspect, examine, entities },
+    writes: { keepAnswer, write, expire },
   }
 }

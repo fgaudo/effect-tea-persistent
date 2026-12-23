@@ -15,14 +15,6 @@ No question waits for the owner.
 
 ## Storage and reading
 
-- **A state written back to the text `reindex` read, at the version it read.** `reindex` of
-  `src/storage/projections.ts` writes a row only where the stored state and version are those it computed from. A
-  step that changes a state and a step that changes it back both land between the reading and the writing. `reindex`
-  then writes its row, which is the projection of that same text by the program deployed. This holds while a
-  projection is a function of the state alone. The tests of `src/storage.test.ts` skip an entity whose state moved or
-  whose version changed, and no test runs the two steps that come back.
-  - A test that runs two such steps between the reading of `reindex` and its write, and reads the row after, would
-    decide it.
 - **The order of the fields of a projection.** `canonical` of `src/machine.ts` sorts the fields of every object, and a
   step compares the canonical text of its projection with the one before to decide whether it writes a row of the
   outbox. The columns are `TEXT` on both dialects, so PostgreSQL does not reorder what it holds. The test
@@ -35,12 +27,6 @@ No question waits for the owner.
   given a row twice or not at all.
   - Whether the guide says that a query paged across such a deploy may repeat or skip a row, or a test that pages
     across `reindex` and counts the rows given, would decide it.
-- **A `PgClient` given `transformQueryNames`.** The function would change the name `effecttea_migrations` where
-  `Migrator` names it as an identifier, and so the name of the table made. It would not change the name in the SQL
-  text of `tablesMade` and of `onFirstSchema`, in `src/storage/tables.ts`, which write the name as text. So
-  `tablesMade` would read a table other than the one made, and `onFirstSchema` would look for that other table too.
-  - Whether a launch refuses a client given `transformQueryNames`, or a test of `src/storage.test.ts` on PGlite with
-    such a client, would decide it.
 - **A set of tables the `search_path` no longer names.** `onFirstSchema` of `src/storage/tables.ts` dies where a schema
   further on the `search_path` holds the tables. A launch whose `search_path` no longer names the schema that holds
   them, as `runtime` alone where the tables are in `public`, finds no history and makes an empty set of tables, with
@@ -96,8 +82,8 @@ No question waits for the owner.
   - A test of `src/postgres.test.ts` that holds a step between two of its statements while `inspect` reads the
     entity, and finds the step read whole or not at all, would decide it.
 - **Orders of the storage no test holds.** Three premises of the read model rest on an order of the code that no test
-  fails without. A step writes its entity's row before its projection, and `reindex` locks the entity's row with
-  `FOR UPDATE` before it writes the projection, so the two close no cycle of locks. Every event writes its row of the
+  fails without. A step writes its entity's row before its projection, and `reindex` locks the rows of a page of entities
+  with `FOR UPDATE` before it writes their projections, so the two close no cycle of locks. Every event writes its row of the
   read model in the same transaction, and a caller is answered only once its step has committed, so a read after the
   answer finds the row. And `reindex` passes over an entity whose projection's encoding dies, as it passes over one
   whose state or index dies, which `src/storage.test.ts` tests. It would be decided by:
@@ -156,14 +142,6 @@ No question waits for the owner.
   It would be decided by:
   - whether the step the waker owes after such a commit tells the senders, so that a run waits for the signal alone;
   - a spike of `spikes/runtime-cost.test.ts` with a thousand runs that wait for one suspended receiver.
-- **A statement whose condition PostgreSQL reads from its snapshot.** At `READ COMMITTED`, PostgreSQL reads a row a
-  concurrent transaction updated again against the outer `WHERE` of an `UPDATE` or a `DELETE`, and a subquery's rows
-  stay those of the statement's snapshot. The storage locks the rows a statement reads its condition from, by
-  `lockingTheCondition` and `lockingTheConditionSkipping` of `src/storage/held.ts`. The pool's tests hold `expire`
-  against a step, in `src/postgres.test.ts` and `src/runtime.pool.test.ts`, and none holds `reindex` against a step.
-  It would be decided by:
-  - a reading of every statement of `src/storage/` whose guard stands in a subquery or in an `INSERT … SELECT`;
-  - a test of `reindex` against a step on the CI's server.
 - **A droppable operation dropped, whose finalizer still acts.** A step that drops or changes a droppable operation
   leaves its interruption to the hand of `src/runtime.ts`, and waits for none of its finalizers. A droppable
   operation acts on nothing and sends nothing, so nothing the library keeps is touched, and its late completion is

@@ -192,7 +192,7 @@ export const entitiesDeleted = (text: string): ReadonlyArray<string> =>
  * process's functions for these, as effect-tea's lint keeps its testing tools from its core's transitions.
  */
 export const stepsOwn = (text: string): ReadonlyArray<string> =>
-  [...codeOf(text).matchAll(/\bMachine\.(?:step|start)\b|\bstorage\.(?:lock|write|keepAnswer|indexed|reindex|expire)\b/gu)]
+  [...codeOf(text).matchAll(/\bMachine\.(?:step|start)\b|\bstorage\.writing\b/gu)]
     .map((match) => `${lineOf(text, match.index)}: ${match[0]}`)
 
 /** The raises and lowerings of a count in `text` that no `Effect.acquireUseRelease` pairs and none says why. */
@@ -905,12 +905,12 @@ describe('the check of the form', () => {
   test('a step of the machine and a write of a storage are found, and a read or a comment passes', () => {
     const text = [
       'const moved = Machine.step(program, machine, event)',
-      '// Machine.start is the runtime\'s, and d.storage.write too.',
-      'yield* d().storage.write(id, written, at)',
+      '// Machine.start is the runtime\'s, and d.storage.writing too.',
+      'yield* d().storage.writing(1, id, (to) => to.write(id, written, at))',
       'yield* d.storage.due(now)',
       "const said = 'Machine.start'",
     ].join('\n')
-    expect(stepsOwn(text)).toEqual(['1: Machine.step', '3: storage.write'])
+    expect(stepsOwn(text)).toEqual(['1: Machine.step', '3: storage.writing'])
   })
 
   test('a count paired by one acquireUseRelease, one that says why, and a name only raised pass', () => {

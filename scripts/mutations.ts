@@ -18,6 +18,15 @@ export type Mutation = Readonly<{
 const machine = 'src/machine.ts'
 const process = 'src/process.ts'
 const runtime = 'src/runtime.ts'
+const tables = 'src/storage/tables.ts'
+
+/** What a deploy does from the making of its indexes to its look at the name. */
+const deployChecked = `    yield* writing(p, d, null, (to) => to.indexed)
+    // The checks, the deployment and its fibers are one synchronous step, so that two deploys of one name take it
+    // once, a deploy refused as deployed already finds a whole deployment, and no waker is forked once they stop.
+    return yield* Effect.suspend(() => {
+      if (p.phase !== 'Running') return defect(\`the runtime closes, and does not deploy '\${program.name}'\`)
+      if (p.deployments.has(program.name)) return`
 
 export const mutations: ReadonlyArray<Mutation> = [
   // The checks of a key.
@@ -671,21 +680,43 @@ export const mutations: ReadonlyArray<Mutation> = [
 
   // The transaction of an event.
   {
-    name: 'a transaction takes no lock',
+    name: 'a step takes no lock of its entity',
     file: process,
-    from: '      if ((yield* d.storage.lock(id)) > p.launch) return yield* replaced(p)\n',
-    to: '',
+    from: 'Effect.tap(writing(p, d, id, stepped)',
+    to: 'Effect.tap(writing(p, d, null, stepped)',
     killedBy: [
       ['src/runtime.test.ts', 'a step is at the time its transaction holds the lock of its entity, after the wait for it'],
     ],
   },
+  // The guards of the gate.
   {
-    name: 'the time is read before the lock',
-    file: process,
-    from: '      if ((yield* d.storage.lock(id)) > p.launch) return yield* replaced(p)\n      const now = yield* DateTime.now\n',
-    to: '      const now = yield* DateTime.now\n      if ((yield* d.storage.lock(id)) > p.launch) return yield* replaced(p)\n',
+    name: 'a call that writes or waits is taken within a transaction of the client',
+    file: tables,
+    from: 'Option.isSome(open) ? defect(',
+    to: 'false ? defect(',
     killedBy: [
-      ['src/runtime.test.ts', 'a step is at the time its transaction holds the lock of its entity, after the wait for it'],
+      ['src/runtime.test.ts', 'an id or a request id that is no such value is the caller’s defect'],
+      ['src/runtime.read.test.ts', 'a step to read after that is no non-negative integer, or a reading that waits within a transaction, is the caller’s defect'],
+      ['src/runtime.talk.test.ts', 'an operation that sends within a transaction of the client is refused, whether its receiver is deployed or not'],
+      ['src/storage.test.ts', 'createTables dies within a transaction of its client and makes nothing, and runs outside one'],
+    ],
+  },
+  {
+    name: 'a write within a transaction of the client passes the gate',
+    file: tables,
+    from: '  outside(sql, transaction(sql, Effect.gen(',
+    to: '  Effect.suspend(() => transaction(sql, Effect.gen(',
+    killedBy: [
+      ['src/runtime.test.ts', 'an id or a request id that is no such value is the caller’s defect'],
+    ],
+  },
+  {
+    name: 'a step within a transaction of the client waits for the owner of its entity',
+    file: process,
+    from: '  outside(p.sql, held(p, d, id, (entity) => entity.owner',
+    to: '  Effect.suspend(() => held(p, d, id, (entity) => entity.owner',
+    killedBy: [
+      ['src/runtime.fibers.test.ts', 'a call within a transaction of the client is refused while another step owns its entity and waits for the connection'],
     ],
   },
   // The launch that holds the database.
@@ -700,11 +731,13 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'a step reads no number of a newer launch',
-    file: process,
-    from: '      if ((yield* d.storage.lock(id)) > p.launch) return yield* replaced(p)\n',
-    to: '      yield* d.storage.lock(id)\n',
+    name: 'the gate reads no number of a newer launch',
+    file: tables,
+    from: '    if (newest > launch) return yield* Effect.fail(new Replaced())\n',
+    to: '',
     killedBy: [
+      ['src/runtime.versions.test.ts', 'reindex of a process whose launch is behind writes no row over the ones of the newer version'],
+      ['src/runtime.launch.test.ts', 'a sweep of an older process is refused as a step is, and stops the process'],
       ['src/runtime.launch.test.ts', 'a newer launch holds the database: the older process is refused at its next step and stops, and the newer is served'],
       ['src/runtime.launch.test.ts', 'a timer that comes due after a newer launch fires once, in the newer process, and the fire of the older stops it'],
       ['src/runtime.interruption.test.ts', 'a newer launch at each yield of a step: alone'],
@@ -750,15 +783,6 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'a deploy in a process replaced is refused as in one that closes',
-    file: process,
-    from: "      if (p.phase === 'Replaced') return Effect.die(new Replaced())\n      if (p.phase !== 'Running')",
-    to: "      if (p.phase !== 'Running')",
-    killedBy: [
-      ['src/runtime.launch.test.ts', 'a newer launch holds the database: the older process is refused at its next step and stops, and the newer is served'],
-    ],
-  },
-  {
     name: 'the refusal of a process replaced is a defect of the call',
     file: process,
     from: 'const again = passes(thrown) || thrown instanceof Replaced',
@@ -779,8 +803,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a suspension is stamped with a time read again',
     file: process,
-    from: 'yield* d.storage.write(id, moved.written, millis)',
-    to: 'yield* d.storage.write(id, moved.written, DateTime.toEpochMillis(yield* DateTime.now))',
+    from: 'yield* to.write(id, moved.written, millis)',
+    to: 'yield* to.write(id, moved.written, DateTime.toEpochMillis(yield* DateTime.now))',
     killedBy: [
       ['src/runtime.test.ts', 'a transaction that suspends its entity stores the time the transaction read as the time of the suspension'],
     ],
@@ -962,7 +986,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: "an operation's NotFound is not kept",
     file: process,
-    from: "          if (request._tag === 'Operation') yield* d.storage.keepAnswer(id, 'Message', request, none)\n",
+    from: "          if (request._tag === 'Operation') yield* tx.to.keepAnswer(id, 'Message', request, none)\n",
     to: '',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a hold run again after a crash is given the NotFound of its first run, though the inventory exists since'],
@@ -991,7 +1015,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: "an operation's rejected creation is not kept",
     file: process,
-    from: "            if (request._tag === 'Operation') yield* d.storage.keepAnswer(id, 'Create', request, started.reply)\n",
+    from: "            if (request._tag === 'Operation') yield* tx.to.keepAnswer(id, 'Create', request, started.reply)\n",
     to: '',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a hold run again after a crash is given the rejection of its first creation, though another made it since'],
@@ -1068,7 +1092,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   },
   {
     name: 'a session the server ended is no failure that passes',
-    file: 'src/storage/tables.ts',
+    file: tables,
     from: 'passing.has((thrown.reason.cause as { code?: unknown } | null | undefined)?.code)',
     to: 'false',
     killedBy: [
@@ -1313,21 +1337,11 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a request id a database does not hold is stepped',
     file: process,
-    from: '(requestId === null ? undefined : requestIdFault(requestId)) ??',
-    to: '(undefined) ??',
+    from: '?? (requestId === null ? undefined : requestIdFault(requestId))',
+    to: '',
     killedBy: [
       ['src/runtime.test.ts', 'a call refused runs no statement, so it reads and stores nothing'],
       ['src/runtime.test.ts', 'Id and RequestId take what the handle takes, case for case, and a request id may be empty'],
-    ],
-  },
-  {
-    name: 'a call within a transaction of the client steps the entity',
-    file: process,
-    from: "(Option.isSome(open) ? 'the call runs within a transaction of the client of the runtime' : undefined)",
-    to: '(undefined)',
-    killedBy: [
-      ['src/runtime.test.ts', 'an id or a request id that is no such value is the caller’s defect'],
-      ['src/runtime.read.test.ts', 'a step to read after that is no non-negative integer, or a reading that waits within a transaction, is the caller’s defect'],
     ],
   },
   {
@@ -1342,8 +1356,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a reading after no non-negative integer waits',
     file: process,
-    from: 'if (Number.isSafeInteger(step) && step >= 0) return awaited(p, d, id, step)',
-    to: 'return awaited(p, d, id, step)',
+    from: 'if (Number.isSafeInteger(step) && step >= 0) return outside(p.sql, awaited(p, d, id, step))',
+    to: 'return outside(p.sql, awaited(p, d, id, step))',
     killedBy: [
       ['src/runtime.read.test.ts', 'a step to read after that is no non-negative integer, or a reading that waits within a transaction, is the caller’s defect'],
     ],
@@ -1359,15 +1373,6 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'a deploy within a transaction of the client is taken',
-    file: process,
-    from: '    if (Option.isSome(yield* Effect.serviceOption(p.sql.transactionService))) {',
-    to: '    if (false) {',
-    killedBy: [
-      ['src/runtime.test.ts', 'an id or a request id that is no such value is the caller’s defect'],
-    ],
-  },
-  {
     name: 'a program is deployed twice',
     file: process,
     from: '      if (p.deployments.has(program.name)) return',
@@ -1377,10 +1382,10 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'a deploy checks the name a yield before it registers the deployment',
+    name: 'a deploy checks the name before it makes the indexes',
     file: process,
-    from: "    return yield* Effect.suspend(() => {\n      if (p.phase === 'Replaced') return Effect.die(new Replaced())\n      if (p.phase !== 'Running') return defect(`the runtime closes, and does not deploy '${program.name}'`)\n      if (p.deployments.has(program.name)) return",
-    to: "    const taken = p.deployments.has(program.name)\n    yield* Effect.yieldNow\n    return yield* Effect.suspend(() => {\n      if (p.phase !== 'Running') return defect(`the runtime closes, and does not deploy '${program.name}'`)\n      if (taken) return",
+    from: deployChecked,
+    to: `    const taken = p.deployments.has(program.name)\n${deployChecked.replace('p.deployments.has(program.name)', 'taken')}`,
     killedBy: [
       ['src/runtime.interruption.test.ts', 'two deploys of one name at once deploy the program once, and the other is refused'],
     ],

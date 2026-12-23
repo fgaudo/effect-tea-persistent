@@ -18,8 +18,9 @@ import { Migrator, SqlClient, SqlError, Statement } from 'effect/sql'
 import * as Machine from './machine.ts'
 import { index, InvariantDefect, noWork, operation, type Program } from './program.ts'
 import { launch } from './runtime.ts'
-import { createTables, migrate, storage, transaction } from './storage.ts'
+import { createTables, migrate, storage, type Writer } from './storage.ts'
 import { database, pool, server } from './storage.test_databases.ts'
+import { writable } from './storage.test_writes.ts'
 
 type T = {
   state: Readonly<{ last: string }>
@@ -184,33 +185,35 @@ describe('the level of a step’s transaction', () => {
       const serializable = yield* connect(url)
       const [level] = yield* serializable<{ level: string }>`SELECT current_setting('transaction_isolation') AS level`
       expect(level?.level).toBe('serializable')
-      const store = storage(ranked, serializable)
-      for (const id of ['a', 'b']) yield* transaction(serializable, store.write(id, created(), 0))
-      const race = (begin: <A, E>(effect: Effect.Effect<A, E>) => Effect.Effect<A, E | SqlError.SqlError>, id: string) =>
+      const store = writable(ranked, serializable)
+      for (const id of ['a', 'b']) yield* store.write(id, created(), 0)
+      /** Runs `waiting` while a step of `id` holds its lock, and ends that step once `waiting` waits. */
+      const race = <E>(id: string, waiting: Effect.Effect<unknown, E>) =>
         Effect.gen(function*() {
           const locked = yield* Deferred.make<void>()
           const release = yield* Deferred.make<void>()
-          const first = yield* Effect.forkChild(begin(Effect.gen(function*() {
-            yield* store.lock(id)
-            yield* store.write(id, handled('one'), 0)
-            yield* Deferred.succeed(locked, undefined)
-            yield* Deferred.await(release)
-          })))
+          const first = yield* Effect.forkChild(store.writing(Infinity, id, (to) =>
+            Effect.gen(function*() {
+              yield* to.write(id, handled('one'), 0)
+              yield* Deferred.succeed(locked, undefined)
+              yield* Deferred.await(release)
+            })))
           yield* Deferred.await(locked)
-          const second = yield* Effect.forkChild(
-            Effect.exit(begin(Effect.andThen(store.lock(id), store.write(id, handled('two'), 0)))),
-          )
+          const second = yield* Effect.forkChild(Effect.exit(waiting))
           yield* waitingOnLocks(serializable, 1)
           yield* Deferred.succeed(release, undefined)
           yield* Fiber.join(first)
           return yield* Fiber.join(second)
         })
       // A transaction begun at the role's default fails as it writes the row the first step committed.
-      const failed = yield* race((effect) => serializable.withTransaction(effect), 'a')
+      const failed = yield* race('a', serializable.withTransaction(Effect.andThen(
+        serializable`SELECT pg_advisory_xact_lock(hashtext('Ranked'), hashtext('a'))`,
+        serializable`UPDATE effecttea_entities SET steps = steps + 1 WHERE name = 'Ranked' AND id = 'a'`,
+      )))
       expect(sqlReasonOf(failed)).toBe('SerializationError')
       expect((yield* store.load('a'))?.state).toEqual({ last: 'one' })
       // The runtime's begins at `READ COMMITTED`, where each statement after the lock reads what the first committed.
-      const committed = yield* race((effect) => transaction(serializable, effect), 'b')
+      const committed = yield* race('b', store.writing(Infinity, 'b', (to) => to.write('b', handled('two'), 0)))
       expect(Exit.isSuccess(committed)).toBe(true)
       expect((yield* store.load('b'))?.state).toEqual({ last: 'two' })
     }))
@@ -224,10 +227,10 @@ describe('a step that meets a deadlock', () => {
   onServer('a step whose transaction is ended by a deadlock dies with DeadlockError, and writes nothing', (url, sql) =>
     Effect.gen(function*() {
       yield* on(sql)(createTables([]))
-      const store = storage(ranked, sql, true)
-      yield* transaction(sql, store.write('a', created(), 0))
-      yield* transaction(sql, store.write('b', created(), 0))
-      yield* transaction(sql, store.write('a', handled('zero'), 0))
+      const store = writable(ranked, sql, true)
+      yield* store.write('a', created(), 0)
+      yield* store.write('b', created(), 0)
+      yield* store.write('a', handled('zero'), 0)
       const other = yield* connect(url)
       const gate = yield* Deferred.make<void>()
       const gated = yield* Deferred.make<void>()
@@ -237,10 +240,8 @@ describe('a step that meets a deadlock', () => {
         yield* Deferred.await(gate)
       })))
       yield* Deferred.await(gated)
-      const step = yield* Effect.forkChild(Effect.exit(transaction(
-        sql,
-        Effect.andThen(sql`SET LOCAL deadlock_timeout = '100ms'`, store.write('b', handled('one'), 0)),
-      )))
+      const step = yield* Effect.forkChild(Effect.exit(store.writing(Infinity, 'b', (to) =>
+        Effect.andThen(Effect.orDie(sql`SET LOCAL deadlock_timeout = '100ms'`), to.write('b', handled('one'), 0)))))
       yield* waitingOnLocks(sql, 1)
       const keyHeld = yield* Deferred.make<void>()
       const blocker = yield* Effect.forkChild(Effect.exit(other.withTransaction(Effect.gen(function*() {
@@ -279,10 +280,10 @@ describe('a page of the read model', () => {
     begin: <A, E>(effect: Effect.Effect<A, E>) => Effect.Effect<A, E | SqlError.SqlError>,
   ) =>
     Effect.gen(function*() {
-      const store = storage(ranked, sql)
+      const store = writable(ranked, sql)
       yield* store.indexed
-      yield* transaction(sql, store.write('a', created(1), 0))
-      yield* transaction(sql, store.write('b', created(1), 0))
+      yield* store.write('a', created(1), 0)
+      yield* store.write('b', created(1), 0)
       const other = yield* connect(url)
       let selects = 0
       const moving: Statement.Transformer = (statement) =>
@@ -312,7 +313,7 @@ describe('a page of the read model', () => {
   onServer('a page read in a caller’s transaction gives a row twice at READ COMMITTED, and once at REPEATABLE READ', (url, sql) =>
     Effect.gen(function*() {
       yield* on(sql)(createTables([]))
-      expect(yield* pageWhileMoved(url, sql, (effect) => transaction(sql, effect))).toEqual(['b', 'b'])
+      expect(yield* pageWhileMoved(url, sql, (effect) => sql.withTransaction(effect))).toEqual(['b', 'b'])
     }))
 
   onServer('a page read in a caller’s transaction at REPEATABLE READ gives a row once', (url, sql) =>
@@ -525,16 +526,18 @@ describe('a reply to work that ends while its receiver stores it', () => {
       Effect.gen(function*() {
         yield* on(sql)(createTables([]))
         const other = yield* connect(url)
-        const asking = storage(asker, sql)
-        yield* transaction(sql, asking.write('a', {
+        yield* writable(asker, sql).write('a', {
           ...created(),
           keys: [{ key: { name: 'ask' }, incarnation: 1, work, delivery: 'Idempotent', due: null }],
-        }, 0))
-        yield* transaction(sql, storage(receiver, sql).write('r', created(), 0))
-        const receiving = (client: SqlClient.SqlClient) => {
-          const store = storage(receiver, client)
-          return kept === 'a reply'
-            ? store.write('r', written({
+        }, 0)
+        yield* writable(receiver, sql).write('r', created(), 0)
+        /** A step of `program` on `client`, whose transaction stays open after its write until `last` ends. */
+        const stepOf = (program: Program<T>, id: string, write: (to: Writer<T>) => Effect.Effect<void>) =>
+        (client: SqlClient.SqlClient, last: Effect.Effect<unknown> = Effect.void) =>
+          storage(program, client).writing(Infinity, id, (to) => Effect.andThen(write(to), last))
+        const receiving = stepOf(receiver, 'r', (to) =>
+          kept === 'a reply'
+            ? to.write('r', written({
               replies: [{
                 request: Machine.requestKey(asked),
                 tag: 'Accepted',
@@ -543,28 +546,20 @@ describe('a reply to work that ends while its receiver stores it', () => {
                 until: null,
               }],
             }), 0)
-            : store.keepAnswer('r', 'Message', asked, { _tag: 'NotFound' })
-        }
-        const ending = (client: SqlClient.SqlClient) =>
-          storage(asker, client).write('a', written({
-            gone: [{ name: 'ask' }],
-            ended: [{ key: { name: 'ask' }, incarnation: 1 }],
-          }), 0)
-        const [opened, then] = first === 'the receiver first'
-          ? [receiving(sql), ending(other)]
-          : [ending(sql), receiving(other)]
+            : to.keepAnswer('r', 'Message', asked, { _tag: 'NotFound' }))
+        const ending = stepOf(asker, 'a', (to) =>
+          to.write('a', written({ gone: [{ name: 'ask' }], ended: [{ key: { name: 'ask' }, incarnation: 1 }] }), 0))
+        const [opened, then] = first === 'the receiver first' ? [receiving, ending] : [ending, receiving]
         const stepped = yield* Deferred.make<void>()
         const release = yield* Deferred.make<void>()
-        const opening = yield* Effect.forkChild(transaction(sql, Effect.gen(function*() {
-          yield* opened
-          yield* Deferred.succeed(stepped, undefined)
-          yield* Deferred.await(release)
-        })))
+        const opening = yield* Effect.forkChild(
+          opened(sql, Effect.andThen(Deferred.succeed(stepped, undefined), Deferred.await(release))),
+        )
         yield* Deferred.await(stepped)
         // The second step runs while the first is open: it commits, or waits for a lock the first holds.
-        const second = yield* Effect.forkChild(transaction(other, then))
+        const second = yield* Effect.forkChild(then(other))
         yield* Effect.raceFirst(Fiber.await(second), waitingOnLocks(sql, 1))
-        const sweeping = storage(receiver, yield* connect(url))
+        const sweeping = writable(receiver, yield* connect(url))
         expect(yield* sweeping.expire(0).pipe(Effect.timeout('5 seconds'))).toBe(0)
         yield* Deferred.succeed(release, undefined)
         yield* Fiber.join(opening)

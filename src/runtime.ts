@@ -62,7 +62,7 @@ export interface Runtime {
    * program's timers fire from the start of the restarts, and a restart that fails in the database is tried again
    * after the launch's retry, so a deploy that ends leaves no entity it did not restart. A deploy is the deployer's
    * defect once the scope the runtime was launched in has begun to close, since no timer of the program would fire.
-   * It dies where its restart of an entity finds that a newer launch holds the database, and in a process stopped so.
+   * It dies where a newer launch holds the database.
    *
    * `keep` is the time the callers' protocol retries for, counted to the last retry's step: the reply to each `send`
    * of the handle is kept for `keep.millis` from the step that answers. A `keep.millis` of 0 says the protocol sends
@@ -116,10 +116,10 @@ const waking = <T extends Types>(p: Process.Process, d: Process.Deployment<T>): 
  * Runs `expire` on a program's entities every `millis`, for ever. A sweep that fails is logged with its cause, and
  * the deployment goes on.
  */
-const sweeping = <T extends Types>(d: Process.Deployment<T>, millis: number): Effect.Effect<never> =>
+const sweeping = <T extends Types>(p: Process.Process, d: Process.Deployment<T>, millis: number): Effect.Effect<never> =>
   Effect.forever(Effect.andThen(
     Effect.sleep(`${millis} millis`),
-    Effect.catchCause(Process.expiring(d), (cause) =>
+    Effect.catchCause(Process.expiring(p, d), (cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.failCause(cause)
         : Effect.logWarning('a sweep failed; the next one runs at the next interval', cause).pipe(
@@ -211,7 +211,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
         const d = yield* Process.deployed(p, program, options.outbox === true, (d) => {
           forks.set(d, fork)
           clock(waking(p, d))
-          if (sweep !== 'none') clock(sweeping(d, sweep))
+          if (sweep !== 'none') clock(sweeping(p, d, sweep))
         })
         yield* Process.restarted(p, d)
         return Process.handleOf(p, d, keep)

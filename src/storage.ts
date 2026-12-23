@@ -1,24 +1,23 @@
 /**
  * What a runtime writes: a `Stored<T>` in one database of SQLite or PostgreSQL, through `SqlClient`. The machine
- * decides what is stored and encodes it. The storage says in which tables, and a caller writes it in one transaction.
+ * decides what is stored and encodes it. The storage says in which tables, and writes through one gate.
  * Every row carries the version of the program that wrote it, and is read by migrating its JSON to the program's.
  *
  * This module declares the storage of one program and makes it of its parts, each in the folder `storage/` and
  * divided by what it stores: the entities, their keys, the mailbox, the replies and the outbox in
  * [`entities.ts`](storage/entities.ts), and the read model in [`projections.ts`](storage/projections.ts). The tables,
- * the dialects and the transaction are in [`tables.ts`](storage/tables.ts), the rows as the runtime writes them in
+ * the dialects and the gate are in [`tables.ts`](storage/tables.ts), the rows as the runtime writes them in
  * [`rows.ts`](storage/rows.ts), and what the parts share in [`held.ts`](storage/held.ts). A module outside the
  * storage imports this one alone.
  */
 import * as Effect from 'effect/Effect'
-import * as Option from 'effect/Option'
 import { SqlClient } from 'effect/sql'
 import type * as Machine from './machine.ts'
-import { checkProgram, defect, type Program, type Request, type Types } from './program.ts'
+import { checkProgram, type Program, type Request, type Types } from './program.ts'
 import { type Due, entitiesOf, type Examined, type Inspection, type Suspended } from './storage/entities.ts'
 import { heldOf } from './storage/held.ts'
-import { type Found, projectionsOf, type Query, type Reading, type Reindexed } from './storage/projections.ts'
-import { migrate } from './storage/tables.ts'
+import { type Found, type Page, projectionsOf, type Query, type Reading } from './storage/projections.ts'
+import { gate, migrate, outside, type Replaced } from './storage/tables.ts'
 
 export { type Suspended, type Suspension, type Waiting } from './storage/entities.ts'
 export { batch } from './storage/rows.ts'
@@ -31,15 +30,19 @@ export {
   type Reading,
   type Reindexed,
 } from './storage/projections.ts'
-export { type Dialect, dialectOf, migrate, passes, raise, tablesMade, transaction } from './storage/tables.ts'
+export { type Dialect, dialectOf, migrate, outside, passes, raise, Replaced, tablesMade } from './storage/tables.ts'
 
 export interface Storage<T extends Types> {
   /**
-   * Takes the lock of the entity `id` until the transaction it runs in ends, whether the entity is stored or not,
-   * and gives the number of the newest launch, read under it. A step of the runtime runs it first. On SQLite the
-   * transaction's `BEGIN IMMEDIATE` already holds the one writer, and it only reads the number.
+   * Runs `body` in one transaction, through the gate of [`tables.ts`](storage/tables.ts), which alone gives a `Writer`:
+   * so no entrance writes with a guard left out. It fails where a launch newer than `launch` holds the database. It
+   * holds the lock of the entity `id` until it ends, or of none for null.
    */
-  readonly lock: (id: string) => Effect.Effect<number>
+  readonly writing: <A, R>(
+    launch: number,
+    id: string | null,
+    body: (to: Writer<T>) => Effect.Effect<A, never, R>,
+  ) => Effect.Effect<A, Replaced, R>
   /** What is stored for the entity `id`, its replies left out, or null when there is none. */
   readonly load: (id: string) => Effect.Effect<Machine.Stored<T> | null>
   /**
@@ -61,22 +64,6 @@ export interface Storage<T extends Types> {
     request: Machine.OperationRequest,
   ) => Effect.Effect<Machine.Unstored<T['rejection']> | null>
   /**
-   * Keeps `answer` for the operation's request, as `answer` reads it, until the work that asked ends. The caller
-   * wraps it in a transaction. An answer to work that has already ended is not kept.
-   */
-  readonly keepAnswer: (
-    id: string,
-    kind: Machine.Answered,
-    request: Machine.OperationRequest,
-    answer: Machine.Unstored<T['rejection']>,
-  ) => Effect.Effect<void>
-  /**
-   * Writes what an event wrote, as the machine encoded it. The caller wraps it in the transaction of the event. `at` is
-   * the time of the event, in milliseconds: the time the entity suspended, where the event suspends it. It writes the
-   * step's row of the outbox where the storage was made with the outbox.
-   */
-  readonly write: (id: string, written: Machine.Written, at: number) => Effect.Effect<void>
-  /**
    * The entities whose state holds an operation: what a process activates when it starts, without waiting for a
    * caller. So an operation a crash interrupted runs again. A timer needs no activation of its own, since its time is
    * stored and `due` gives it. A suspended entity handles nothing until an operator resumes it, and is left out. No
@@ -88,23 +75,10 @@ export interface Storage<T extends Types> {
    * last page the earliest time past `now`, or null. A suspended entity is left out, since no timer of its fires.
    */
   readonly due: (now: number, after?: string) => Effect.Effect<Due>
-  /**
-   * Creates the expression index of each index the program declares, where it is missing, so that a query over it is
-   * a lookup. One that is missing and that the client's role may not make is a defect. `createTables` and a deploy
-   * run it, and leave behind an index the program no longer declares.
-   */
-  readonly indexed: Effect.Effect<void>
   /** The entities of the program whose indexes match, with what callers read of them. */
   readonly query: (query: Query<T>) => Effect.Effect<ReadonlyArray<Found<T>>>
   /** `Handle.read`: the projection of the entity's row with its step, or null for none. */
   readonly projected: (id: string) => Effect.Effect<Reading<T> | null>
-  /**
-   * `Handle.reindex`. Each row is a write of its own, so a crash leaves the rest to the next run, and an entity whose
-   * row the program cannot compute keeps its row.
-   */
-  readonly reindex: Effect.Effect<Reindexed>
-  /** `Handle.expire` at the time `at`, in milliseconds, in batches. It deletes no row of the outbox. */
-  readonly expire: (at: number) => Effect.Effect<number>
   /**
    * `Handle.suspended`: each entity with its waits, from one snapshot outside a transaction the caller left open, and
    * at the caller's level within one.
@@ -125,6 +99,36 @@ export interface Storage<T extends Types> {
   readonly entities: (after: string) => Effect.Effect<ReadonlyArray<Readonly<{ id: string; suspended: boolean }>>>
 }
 
+/** What writes for one program, within the transaction of the gate that gave it. */
+export interface Writer<T extends Types> {
+  /**
+   * Keeps `answer` for the operation's request, as `answer` reads it, until the work that asked ends. An answer to work
+   * that has already ended is not kept.
+   */
+  readonly keepAnswer: (
+    id: string,
+    kind: Machine.Answered,
+    request: Machine.OperationRequest,
+    answer: Machine.Unstored<T['rejection']>,
+  ) => Effect.Effect<void>
+  /**
+   * Writes what an event wrote, as the machine encoded it. `at` is the time of the event, in milliseconds: the time the
+   * entity suspended, where the event suspends it. It writes the step's row of the outbox where the storage was made
+   * with the outbox.
+   */
+  readonly write: (id: string, written: Machine.Written, at: number) => Effect.Effect<void>
+  /**
+   * Creates the expression index of each index the program declares, where it is missing, so that a query over it is
+   * a lookup. One that is missing and that the client's role may not make is a defect. `createTables` and a deploy
+   * run it, and leave behind an index the program no longer declares.
+   */
+  readonly indexed: Effect.Effect<void>
+  /** A page of `Handle.reindex`: the entities past the id `after`, read and written in this transaction. */
+  readonly reindex: (after: string) => Effect.Effect<Page>
+  /** A batch of `Handle.expire` at the time `at`, in milliseconds. It gives how many rows it deleted. */
+  readonly expire: (at: number) => Effect.Effect<number>
+}
+
 /**
  * The storage of one program's entities, on one client, with its schemas read once. Where `outbox` is true, each
  * creation and each step whose projection changed writes its row of the outbox.
@@ -135,7 +139,15 @@ export const storage = <T extends Types>(
   outbox: boolean = false,
 ): Storage<T> => {
   const held = heldOf(program, sql)
-  return { ...entitiesOf(held, outbox), ...projectionsOf(held) }
+  const entities = entitiesOf(held, outbox)
+  const projections = projectionsOf(held)
+  const writer: Writer<T> = { ...entities.writes, ...projections.writes }
+  return {
+    ...entities.reads,
+    ...projections.reads,
+    writing: (launch, id, body) =>
+      gate(held.sql, launch, id === null ? null : { name: program.name, id }, Effect.suspend(() => body(writer))),
+  }
 }
 
 /**
@@ -145,14 +157,11 @@ export const storage = <T extends Types>(
  * does, before it makes anything, and dies within a transaction of its client.
  */
 export const createTables = (programs: ReadonlyArray<Program<any>>): Effect.Effect<void, never, SqlClient.SqlClient> =>
-  Effect.gen(function*() {
-    const sql = yield* SqlClient.SqlClient
-    // Within a transaction, that of the migrations would be a savepoint, which begins after the caller's snapshot and
-    // does not take SQLite's write lock.
-    if (Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
-      defect('createTables runs within a transaction of its client: run it on the client outside any transaction')
-    }
+  // Within a transaction, that of the migrations would be a savepoint, which begins after the caller's snapshot and
+  // does not take SQLite's write lock.
+  Effect.flatMap(SqlClient.SqlClient, (sql) => outside(sql, Effect.gen(function*() {
     for (const program of programs) checkProgram(program)
     yield* migrate
-    for (const program of programs) yield* storage(program, sql).indexed
-  })
+    // The owner is no process, so no launch replaces it.
+    for (const program of programs) yield* Effect.orDie(storage(program, sql).writing(Infinity, null, (to) => to.indexed))
+  })))

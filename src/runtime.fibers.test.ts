@@ -11,6 +11,7 @@ import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError, Statement } from 'effect/sql'
@@ -242,4 +243,22 @@ test('a deploy given up while its restarts wait on the database runs again every
     database.down = false
     yield* Effect.sleep(500)
     expect(ran).toBe(3)
+  })))
+
+// The transaction holds the one connection, which the step that owns the entity waits for.
+test('a call within a transaction of the client is refused while another step owns its entity and waits for the connection', () =>
+  run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const counters = yield* (yield* launch()).deploy(counter(() => Effect.never), { keep })
+    yield* counters.create('c', { requestId: 'create' })
+    const touch = (requestId: string) => counters.send('c', { _tag: 'Touch' }, { requestId })
+    const opened = yield* Deferred.make<void>()
+    const step = yield* Effect.forkChild(Effect.andThen(Deferred.await(opened), touch('owner')))
+    const exit = yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
+      yield* Deferred.succeed(opened, undefined)
+      yield* Effect.sleep(20)
+      return yield* touch('within')
+    }))).pipe(Effect.timeoutOption('2 seconds'))
+    expect(Option.isSome(exit) && Exit.isFailure(exit.value)).toBe(true)
+    expect(yield* Fiber.join(step)).toEqual({ _tag: 'Accepted' })
   })))

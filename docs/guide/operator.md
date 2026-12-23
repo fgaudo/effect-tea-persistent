@@ -273,11 +273,11 @@ built over the runtime's. A process stopped by a signal drains too, since `runMa
 and closes its scopes. Give `millis` less than the time the platform waits before it kills the process.
 
 **The new process launches once the old one has stopped.** A launch holds the database from then on, and a process
-launched beside the old one stops it as a crash does. The old process's next call that steps an entity fails with
-`Unavailable`, which its caller sends again and the new process serves. Its operations stop there, and so does a
-`readAfter` that waits, which nothing tells of the new process sooner. The new process has given `unknown` to each that
-acts at most once. A platform that starts the new process first loses no request so, and leaves those operations not
-known.
+launched beside the old one stops it as a crash does. The old process learns of it at its next write, its sweep
+included. A call that writes fails there with `Unavailable`, which its caller sends again and the new process serves.
+The old process's operations stop there, and so does a `readAfter` that waits. The new process has given `unknown` to
+each operation that acts at most once. A platform that starts the new process first loses no request so, and leaves
+those operations not known.
 
 ## The calls that keep the database small
 
