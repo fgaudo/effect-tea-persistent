@@ -23,24 +23,4 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 ## The list
 
-The third hunt, of 2026-12-23, found bugs 177 to 187 at `7823bd3`, by a reviewer for each of three areas. The session
-that wrote them here ran each again, and found 188 beside 185. The number of a bug stands above its test, in
-`src/runtime.bugs.test.ts` and `src/testing.bugs.test.ts`. The step of the [roadmap](roadmap.md) that fixes them says
-what the bugs share.
-
-### Medium
-
-- **181. `projectionViolations` passes an action whose step dies.** It takes a message that `update` does not reject for
-  one that is accepted. The step also dies where the next state drops an operation under way, or where `work`, `project`
-  or a schema dies on it. Step 70 fixes it. The test is `projectionViolations names an action the projection allows and
-  the step dies on`.
-
-### Low
-
-- **185. A projection nested too deep wedges its entity.** `shownOf`, `encodeWork` and `keyBy` of `src/machine.ts` order
-  the fields of a value outside `byProgram`. From about 13,500 objects one in another the stack overflows there, and not
-  in the schema before. The throw is then no defect of the program, and suspends nothing. Step 70 fixes it. The test is
-  `a projection too deep to compare suspends its entity, as one too deep to encode does`.
-- **186. `migrationViolations` throws where a migration throws a value no text shows.** `refusalOf` of `src/program.ts`
-  calls `String`, as `textOf` of `src/machine.ts` did before bug 144. Step 70 fixes it. The test is `a migration that
-  throws a value no text shows is a violation, as any migration that throws`.
+No bug is open.

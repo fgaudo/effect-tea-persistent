@@ -11,7 +11,7 @@ import * as Fiber from 'effect/Fiber'
 import * as Schema from 'effect/Schema'
 import { TestClock } from 'effect/testing'
 import { order, type Sender as OrderSender, type State as OrderState } from './fixtures/order.ts'
-import { type Json, type Migration, noWork, operation, type Program } from './program.ts'
+import { defect, type Json, type Migration, noWork, operation, type Program } from './program.ts'
 import { program as declareProgram, reject as rejectStep, rejectWith } from './program.ts'
 import { rehearse } from './rehearse.ts'
 import { type MigrationCase, migrationViolations, projectionViolations } from './testing.ts'
@@ -98,6 +98,21 @@ describe('migrationViolations', () => {
       { _tag: 'Failed', example: cases[0]!, reason },
       { _tag: 'Failed', example: cases[1]!, reason },
     ])
+  })
+
+  // `String` throws on an object with no prototype, and `message` may be a getter that throws.
+  test('a migration that throws a value no text shows is a violation, as any migration that throws', () => {
+    const silent = Object.defineProperty(new Error(), 'message', { get: () => defect('no message') })
+    for (const thrown of ['ab'.match(/(?<first>a)/)!.groups, silent]) {
+      const dying = [{
+        state: () => {
+          throw thrown
+        },
+      }, {}]
+      expect(migrationViolations(counter(dying), [cases[0]!])).toEqual([
+        { _tag: 'Failed', example: cases[0]!, reason: 'a value that no text shows' },
+      ])
+    }
   })
 
   test('a migration of a kind no case records is unrecorded, and a case from no migration is unknown', () => {
@@ -190,6 +205,93 @@ describe('projectionViolations', () => {
   })
 })
 
+describe('projectionViolations steps a message as the runtime does', () => {
+  const at = DateTime.makeUnsafe(0)
+
+  /** An order that shows it may be cancelled while its charge is under way, which the cancellation drops. */
+  const charging = (delivery: 'Idempotent' | 'Droppable') =>
+    declareProgram({
+      state: Schema.Struct({ status: Schema.Literals(['Charging', 'Paid', 'Cancelled']) }),
+      flags: Schema.Null,
+      inbound: Schema.TaggedStruct('Cancel', {}),
+      internal: Schema.TaggedStruct('Charged', {}),
+      operation: Schema.TaggedStruct('Charge', {}),
+      projection: Schema.Struct({ canCancel: Schema.Boolean }),
+    })({
+      name: 'Order',
+      keys: ['charge'],
+      init: () => ({ status: 'Charging' as const }),
+      update: (message) => ({ status }) =>
+        message._tag === 'Charged'
+          ? { status: 'Paid' as const }
+          : status === 'Cancelled'
+          ? rejectStep
+          : { status: 'Cancelled' as const },
+      work: ({ status }) => (status === 'Charging' ? { charge: { _tag: 'Charge' } as const } : noWork),
+      operations: {
+        Charge: (delivery === 'Droppable' ? operation.droppable : operation)(() =>
+          Effect.succeed({ _tag: 'Charged' } as const)
+        ),
+      },
+      project: ({ status }) => ({ canCancel: status !== 'Cancelled' }),
+    })
+  const cancel = { message: { _tag: 'Cancel' }, sender: null } as const
+
+  test('names an action the projection allows and the step dies on', async () => {
+    const order = charging('Idempotent')
+    await Effect.runPromise(rehearse(order, { at }, (rehearsal) =>
+      Effect.gen(function*() {
+        expect((yield* rehearsal.projection).canCancel).toBe(true)
+        expect(Exit.isFailure(yield* Effect.exit(rehearsal.send({ _tag: 'Cancel' })))).toBe(true)
+      })))
+    const check = projectionViolations(order, { Cancel: ({ canCancel }) => canCancel })
+    const reason = "the step dropped the operation under 'charge' before its completion"
+    expect(check({ status: 'Charging' }, [cancel], at)).toEqual([{ _tag: 'Failed', reason, ...cancel }])
+    expect(check({ status: 'Paid' }, [cancel], at)).toEqual([])
+  })
+
+  // A droppable operation acts on nothing, so the runtime takes the step that drops it.
+  test('passes an action whose step drops a droppable operation', () => {
+    const check = projectionViolations(charging('Droppable'), { Cancel: ({ canCancel }) => canCancel })
+    expect(check({ status: 'Charging' }, [cancel], at)).toEqual([])
+  })
+
+  const faults = ['update', 'state', 'work', 'project'] as const
+  const Fault = Schema.Literals(faults)
+
+  /** A program where the step of each fault dies in the function or the schema the fault names. */
+  const faulty = declareProgram({
+    state: Schema.Struct({ size: Schema.Number, fault: Schema.NullOr(Fault) }),
+    flags: Schema.Null,
+    inbound: Schema.TaggedStruct('Break', { fault: Fault }),
+    projection: Schema.Boolean,
+  })({
+    name: 'Faulty',
+    init: () => ({ size: 0, fault: null }),
+    update: ({ fault }) => () =>
+      fault === 'update' ? defect('update dies') : { size: fault === 'state' ? Number.NaN : 0, fault },
+    work: ({ fault }) => (fault === 'work' ? defect('work dies') : noWork),
+    project: ({ fault }) => (fault === 'project' ? defect('project dies') : true),
+  })
+
+  // A message the projection does not allow may still be sent, and its sender is then given a defect, not a rejection.
+  test('names a message whose step dies, wherever it dies, and whether the projection allows it or not', () => {
+    const candidates = faults.map((fault) => ({ message: { _tag: 'Break', fault } as const, sender: null }))
+    const reasons = ['update dies', 'the state encodes to what JSON does not hold', 'work dies', 'project dies']
+    for (const allowed of [true, false]) {
+      expect(projectionViolations(faulty, { Break: () => allowed })({ size: 0, fault: null }, candidates, at)).toEqual(
+        candidates.map((candidate, index) => ({ _tag: 'Failed', reason: reasons[index]!, ...candidate })),
+      )
+    }
+  })
+
+  test('throws on a state that no entity could hold', () => {
+    const check = projectionViolations(faulty, { Break: () => true })
+    expect(() => check({ size: Number.NaN, fault: null }, [], at)).toThrow('the state encodes to what JSON does not hold')
+    expect(() => check({ size: 0, fault: 'work' }, [], at)).toThrow('work dies')
+  })
+})
+
 describe('projectionViolations reads the projection as a caller does', () => {
   const at = DateTime.makeUnsafe('2026-10-30T10:00:00Z')
   const signed = (project: (state: { readonly x: number }) => { readonly x: number }) =>
@@ -205,7 +307,7 @@ describe('projectionViolations reads the projection as a caller does', () => {
       name: 'Signed',
       keys: [],
       init: () => ({ x: -0 }),
-      update: () => (state) => (Object.is(state.x, -0) ? state : rejectStep),
+      update: () => (state) => (Object.is(state.x, 0) ? state : rejectStep),
       work: () => noWork,
       operations: {},
       project,
@@ -214,9 +316,9 @@ describe('projectionViolations reads the projection as a caller does', () => {
 
   // A caller reads the projection from its JSON, where `-0` is `0`. Given the value `project`
   // returns, `allows` would allow the message, and the check would pass where a caller is not allowed to act.
-  test('gives allows the projection decoded from its JSON, where -0 is 0', () => {
-    const check = projectionViolations(signed((state) => state), { Act: (projection) => Object.is(projection.x, -0) })
-    // A caller reads `{ x: 0 }`, is not allowed to act, and `update` accepts the message: a `Missing`.
+  test('gives allows the projection, and update the state, decoded from their JSON, where -0 is 0', () => {
+    const check = projectionViolations(signed(() => ({ x: -0 })), { Act: (projection) => Object.is(projection.x, -0) })
+    // A caller reads `{ x: 0 }` and is not allowed to act. `update` is given `{ x: 0 }`, and accepts: a `Missing`.
     expect(check({ x: -0 }, [{ message: { _tag: 'Act' }, sender: null }], at)).toEqual([
       { _tag: 'Missing', message: { _tag: 'Act' }, sender: null },
     ])

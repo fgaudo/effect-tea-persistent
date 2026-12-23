@@ -241,8 +241,8 @@ The runtime writes JSON through the program's schemas in its own tables, each ro
   and is a defect. Inbound messages and flags are used as given, and are their caller's defect where they do not encode.
 - **What is stored comes back the same.** A step decodes what it encoded of the state, new work, its own work's message,
   a reason and the projection, and goes on with that value, as after a crash: `-0` is `0`, and a field its schema lacks
-  is gone. A value its schema does not decode back, as a date past the last one, or that comes back with another JSON,
-  is a defect.
+  is gone. A value its schema does not decode back, as a date past the last one, that comes back with another JSON, or
+  that is nested deeper than the stack holds, is a defect.
 - **U+0000 is held**, since a column of JSON is text on both dialects, and an operation may complete with a text its
   program does not control. An application that reads the tables as `jsonb` refuses U+0000 in its own schemas.
 
@@ -455,6 +455,10 @@ A reader deletes the rows it handled in its own transaction, or deduplicates by 
 Most of a program is pure, so most tests need no runtime: `update`'s rules, one test per message; the projection's
 agreement with `update`, which `projectionViolations` checks as effect-tea's `dispatchViolations` checks a view; the
 migrations, which `migrationViolations` checks against their recorded cases; and the defects.
+
+`projectionViolations` asks the machine what each message does, in a step that stores nothing. An `update` that accepts
+a message is not enough for its caller, since the step may still die, as where the next state drops an operation under
+way. Such a message is a violation too, whether the projection allows it or not, since any caller may send it.
 
 **`rehearse`** runs a scenario on the runtime's own process, over SQLite in memory through `@effect/sql-sqlite-node`, an
 optional peer that only `./testing` imports. It chooses only when each job of the process runs, so it is no second

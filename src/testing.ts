@@ -2,8 +2,8 @@ import type * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Equal from 'effect/Equal'
 import * as Schema from 'effect/Schema'
+import * as Machine from './machine.ts'
 import {
-  isRejected,
   type Json,
   type Migrated,
   migrated,
@@ -38,9 +38,13 @@ export type Candidate<T extends Types> = Readonly<{ message: T['inbound']; sende
 /**
  * How a projection breaks its agreement with `update` in a state:
  * - `Rejected`: it allows a message that `update` rejects, so a caller who acts on what it reads is refused;
- * - `Missing`: `update` accepts a message that it does not allow, so no caller learns that it may.
+ * - `Missing`: `update` accepts a message that it does not allow, so no caller learns that it may;
+ * - `Failed`: the step of a message dies, allowed or not, so a caller that sends it is given a defect. `update` throws on
+ *   it, say, or the next state drops an operation under way.
  */
-export type ProjectionViolation<T extends Types> = Readonly<{ _tag: 'Rejected' | 'Missing' } & Candidate<T>>
+export type ProjectionViolation<T extends Types> =
+  | Readonly<{ _tag: 'Rejected' | 'Missing' } & Candidate<T>>
+  | Readonly<{ _tag: 'Failed'; reason: string } & Candidate<T>>
 
 /**
  * Checks `program.project(state)` against `update` in `state`, both ways, as effect-tea's `dispatchViolations`
@@ -49,8 +53,10 @@ export type ProjectionViolation<T extends Types> = Readonly<{ _tag: 'Rejected' |
  * the projection allows to its sender must be accepted, and one it does not allow must be rejected. Candidates of a
  * kind `allows` leaves out are skipped. A retry is answered from the stored reply, so nothing here checks that a message acts once.
  * `allows` is given the projection as a caller reads it, decoded from its JSON, where `-0` is `0`. A projection that
- * does not encode throws the defect the runtime fails the step on, since no caller could read it. `update` is given
- * `state` and each candidate as the test gives them.
+ * does not encode throws the defect the runtime fails the step on, since no caller could read it. A `state` that no
+ * entity could hold throws too, as one its schema refuses or `work` dies on, so generated states leave those out.
+ * Each candidate is stepped as the runtime steps it, and nothing is stored: `update` is given `state` as the storage
+ * gives it back, and the candidate as the test gives it.
  * Returns every violation, so that a test can assert there are none, for generated states.
  */
 export const projectionViolations = <T extends Types>(program: Program<T>, allows: NoInfer<Allows<T>>) =>
@@ -59,7 +65,8 @@ export const projectionViolations = <T extends Types>(program: Program<T>, allow
   candidates: Iterable<Candidate<T>>,
   at: DateTime.Utc,
 ): ReadonlyArray<ProjectionViolation<T>> => {
-  const projection = readBack(program.schemas.projection, program.project(state), 'projection').value
+  const entity = Machine.candidate(program, state, at)
+  const projection = readBack(program.schemas.projection, program.project(entity.state), 'projection').value
   const violations: Array<ProjectionViolation<T>> = []
   for (const { message, sender } of candidates) {
     // `Allows` has a predicate for some tags of `T['inbound']`, which TypeScript cannot index by a tag it holds.
@@ -70,9 +77,10 @@ export const projectionViolations = <T extends Types>(program: Program<T>, allow
     if (!Object.hasOwn(held, tag)) continue
     const allowed = held[tag] as Allowed
     const shown = allowed(projection, message, sender)
-    const accepted = !isRejected(program.update(message, { at, from: { _tag: 'Caller', sender } })(state))
-    if (shown && !accepted) violations.push({ _tag: 'Rejected', message, sender })
-    if (!shown && accepted) violations.push({ _tag: 'Missing', message, sender })
+    const answer = entity.answer(message, sender)
+    if (answer._tag === 'Failed') violations.push({ _tag: 'Failed', reason: refusalOf(answer.cause), message, sender })
+    if (shown && answer._tag === 'Rejected') violations.push({ _tag: 'Rejected', message, sender })
+    if (!shown && answer._tag === 'Accepted') violations.push({ _tag: 'Missing', message, sender })
   }
   return violations
 }

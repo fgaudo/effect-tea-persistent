@@ -114,9 +114,24 @@ const madeOnce = <F>(held: WeakMap<object, F>, codec: object, make: () => F): F 
   return made
 }
 
-/** Why a schema refused a value, as a reason holds it: the first line of what it threw. */
-export const refusalOf = (cause: unknown): string =>
-  (cause instanceof Error ? cause.message.split('\n')[0] : undefined) ?? String(cause)
+/**
+ * What was thrown, as text: `ofError` of an error, and `String` of any other value. `String` throws on an object with
+ * no prototype, as the `groups` of a match, and either throws on a value whose own text throws. `format` of
+ * `effect/Formatter` shows any value, but it walks the whole of it, and a cause may hold a client or a response.
+ */
+const thrownText = (cause: unknown, ofError: (error: Error) => string): string => {
+  try {
+    return cause instanceof Error ? ofError(cause) : String(cause)
+  } catch {
+    return 'a value that no text shows'
+  }
+}
+
+/** What was thrown, as text: an error's name and its whole message. */
+export const textOf = (cause: unknown): string => thrownText(cause, (error) => `${error.name}: ${error.message}`)
+
+/** Why a schema or a migration refused a value, as a reason holds it: the first line of what it threw. */
+export const refusalOf = (cause: unknown): string => thrownText(cause, (error) => error.message.split('\n')[0]!)
 
 /**
  * A value encoded by its schema, as a runtime writes it: one the schema refuses, or that encodes to what JSON

@@ -14,11 +14,10 @@ come first, since no feature is built while more than ten bugs are open.
 ## Next
 
 The third hunt, of 2026-12-23, read `src/machine.ts`, `src/process.ts` with `src/runtime.ts`, and `src/rehearse.ts`.
-The hunts of 2026-12-22 and 2026-12-23 before it found 24 and 16 bugs, all fixed. This one found 12, 177 to 188 of
-[`bugs.md`](bugs.md), of which one is High and four are Medium. The machine and the process hold five of them, one
-above Low. The rehearsal and the checks of a program hold the others. Steps 67 to 69 are done, and bugs 181, 185 and
-186 are open. The owner asked for a plan that closes their classes, by construction where it can be, and that joins the
-parts that do one job apart. The owner approved steps 67 to 72 on 2026-12-23.
+The hunts of 2026-12-22 and 2026-12-23 before it found 24 and 16 bugs. This one found 12, 177 to 188, of which one was
+High and four were Medium. All are fixed, by steps 67 to 70, and no bug is open. The owner asked for a plan that closes
+their classes, by construction where it can be, and that joins the parts that do one job apart. The owner approved steps
+67 to 72 on 2026-12-23. The table says what closed each class, which step 72 measures.
 
 | Class | Bugs | What closes it | How |
 | ----- | ---- | -------------- | --- |
@@ -31,35 +30,23 @@ parts that do one job apart. The owner approved steps 67 to 72 on 2026-12-23.
 A sixth cause was behind all: the drawn worlds played none of the forms that the reviewers wrote by hand. They play them
 now, so drawn worlds find 178 and 180.
 
-A prototype of step 70 lies in `spikes/step-70.patch`, for `git apply`, which applies on what step 69 committed. It
-turns the tests of every open bug. The tests of `src/` and of the examples pass on it, save those the step names and
-the mutations whose text moved. The step begins from the patch, removes it, and writes what the patch lacks: its
-mutations, its documents, and the bugs' tests in their files. Another model reviewed the plan and the first prototype.
-It found a check that step 70 made weaker, whose test step 70 writes. A test moved from the bugs' files may pass with
-the fix taken out, as that of bug 183 did, so the step takes out each fix in a copy and sees its test fail.
+A test moved from the bugs' files may pass with the fix taken out, as that of bug 183 did, and may hold one place of
+several, as that of bug 185 did. So a step takes out each fix in a copy and sees its test fail, and looks for the other
+places where the cause of the bug lies.
 
 A step that fixes bugs is done when their tests are each a `test` in the file of the tests of what they fix, their
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. The runtime and the storage have about as many lines as their budget allows, so a step
 looks first for what it can take out. The next number is 73.
 
-- **Step 70. A program's value has one way through the machine.** (Opus 5.6 · high) It depends on no step. Bugs 181, 185
-  and 186.
-  - `candidate` of `src/machine.ts` is an entity in a state, and what a caller's message does to it.
-    `projectionViolations` asks it. A message whose step dies is a new violation, `Failed` with its reason, whether the
-    projection allows the message or not. An `update` that throws was told by a throw of the check, and stays told.
-  - The state is read back as the storage gives it, so the test on `-0` changes. A state on which `work` dies throws,
-    where it passed, and the comment says so, since generated states meet it. A message accepted costs a step: 200 of
-    them on a state of 2,000 items took 0.2 s.
-  - `compared` of the machine orders a value, inside `byProgram`. `requestKey` alone orders one outside, which is the
-    runtime's and is bounded. One `textOf`, in `src/program.ts`, shows what was thrown.
-- **Step 71. The parts that agree today are joined.** (Opus 5.6 · high) It depends on step 70. No test shows a
+- **Step 71. The parts that agree today are joined.** (Opus 5.6 · high) It depends on no step. No test shows a
   difference in them. It is done when the commit says of each part below that it is joined, or why it stays, and the
   histories, the worlds and `bun run mutations` pass. A part is joined where the code gets shorter.
   - `check` steps the event `Restart`, and the runtime calls `meet`, which a property holds equal. `check` calls `meet`
     too, and `Restart` leaves the machine if its tests get no longer.
   - The JSON of a piece of work is written by hand in `encodeWork` and read by `workOf` of `src/storage/rows.ts`. One
-    codec serves both. `checkWork` then loses its check of the last date, where bug 142 was.
+    codec serves both. `checkWork` then loses its check of the last date, where bug 142 was. `workAdmitted` encodes new
+    work inside the guard that makes defects, since `writes` reads it outside, and the codec is called there too.
   - The name of a run, the address of an entity, the reading of a migrated value and the exact digits of a number past
     2^53 are each written two or three times. Each gets one function.
   - What of the stored work should run and does not is found by `heldBy`, `activate` and `meet`, each by itself. It is
@@ -67,7 +54,7 @@ looks first for what it can take out. The next number is 73.
   - These stay apart, each for a reason. The four forms of a retry differ in who lives on through a drain. A deploy and
     the waker ask for other facts than `settled`. What SQL finds by an index the machine decides again under the lock.
     `send` and `create` tell a defect at different moments.
-- **Step 72. A fourth hunt, as the measure.** (Opus 5.6 · high) It depends on steps 70 and 71. A reviewer for each of the
+- **Step 72. A fourth hunt, as the measure.** (Opus 5.6 · high) It depends on step 71. A reviewer for each of the
   three areas of the third hunt, and one for `src/storage/`, which that hunt left out. A worktree made for a subagent
   starts from `origin/main`, so each reviewer first checks out the commit of the local `main`. A reviewer begins from
   each rule of `docs/design.md`, and looks for a second place that should keep it. The step is done when the hunt finds

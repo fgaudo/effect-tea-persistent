@@ -27,6 +27,7 @@ import {
   index,
   InvariantDefect,
   isTimer,
+  type Json,
   noWork,
   operation,
   program,
@@ -860,6 +861,41 @@ test('an operation that dies of a value no text shows suspends its entity', () =
     yield* quiet
     expect(yield* counters.suspended).toMatchObject([{ id: 'c', cause: 'a value that no text shows' }])
   }))))
+
+// The stack may hold a depth as the schema walks the value, and not as the machine compares it. A step that threw there
+// would suspend nothing, and each later step of the entity would throw again.
+test('an operation that ends with a value nested too deep suspends its entity, at every depth', () =>
+  run(Effect.scoped(Effect.gen(function*() {
+    const nested = (depth: number): Json => {
+      let json: Json = 1
+      for (let at = 0; at < depth; at++) json = { a: json }
+      return json
+    }
+    const fetched = program({
+      state: Schema.Struct({ depth: Schema.Number, answer: Schema.Json }),
+      flags: Schema.Number,
+      inbound: Schema.TaggedStruct('Ping', {}),
+      internal: Schema.TaggedStruct('Fetched', { answer: Schema.Json }),
+      operation: Schema.TaggedStruct('Fetch', { depth: Schema.Number }),
+      projection: Schema.Json,
+    })({
+      name: 'Fetched',
+      keys: ['fetch'],
+      init: (depth) => ({ depth, answer: null }),
+      update: (message) => (state) => message._tag === 'Ping' ? state : { ...state, answer: message.answer },
+      work: ({ depth, answer }) => (answer === null ? { fetch: { _tag: 'Fetch', depth } as const } : noWork),
+      operations: { Fetch: operation(({ depth }) => Effect.succeed({ _tag: 'Fetched', answer: nested(depth) } as const)) },
+      project: ({ answer }) => answer,
+    })
+    const handle = yield* (yield* launch()).deploy(fetched, { keep: 'forever' })
+    const told: Array<string> = []
+    for (const depth of [10, 14_000, 18_000, 22_000, 40_000]) {
+      yield* handle.create(`${depth}`, { requestId: 'creation', flags: depth })
+      yield* quiet
+      told.push((yield* handle.send(`${depth}`, { _tag: 'Ping' }, { requestId: 'ping' }))._tag)
+    }
+    expect([told[0], told.at(-1)]).toEqual(['Accepted', 'Suspended'])
+  }))), 60_000)
 
 const Replies = Schema.Array(Schema.Struct({ kept: Schema.Number }))
 

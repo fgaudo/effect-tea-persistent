@@ -1417,6 +1417,54 @@ describe('what the program throws', () => {
     }
   })
 
+  // The stack ends at another depth for each function that walks a value, and moves as the engine compiles them. So the
+  // test tries depths on both sides of each end. A throw that is no defect would suspend nothing, and leave the step.
+  // Between the last two depths a schema takes seconds to write its refusal, which this test is not about.
+  test('a value nested deeper than the stack holds is a defect wherever a step stores it, at every depth', () => {
+    const nested = (depth: number): Json => {
+      let json: Json = 1
+      for (let at = 0; at < depth; at++) json = { a: json }
+      return json
+    }
+    const places = ['projection', 'operation', 'timer', 'parameter'] as const
+    const holding = (place: (typeof places)[number], json: Json) =>
+      declare({
+        state: Schema.Struct({ deep: Schema.Boolean }),
+        flags: Schema.Boolean,
+        inbound: Schema.TaggedStruct('Deepen', {}),
+        internal: Schema.TaggedStruct('Done', { json: Schema.Json }),
+        operation: Schema.TaggedStruct('Work', { json: Schema.Json }),
+        projection: Schema.Json,
+      })({
+        name: 'Deep',
+        keys: ['alarm', 'work', keyWithParameter('line', Schema.Json)],
+        init: (deep) => ({ deep }),
+        update: () => () => ({ deep: true }),
+        work: ({ deep }) => ({
+          ...(deep && place === 'operation' ? { work: { _tag: 'Work', json } as const } : {}),
+          ...(deep && place === 'timer' ? { alarm: timer(epoch, { _tag: 'Done', json } as const) } : {}),
+          ...(deep && place === 'parameter' ? { line: [[json, { _tag: 'Work', json: 1 } as const] as const] } : {}),
+        }),
+        operations: { Work: operation(() => Effect.never) },
+        project: ({ deep }) => (deep && place === 'projection' ? json : 1),
+      })
+    const from = { _tag: 'Caller', sender: null } as const
+    const message = { _tag: 'Deepen' } as const
+    for (const place of places) {
+      const outcomes = [1, 8_000, 10_000, 12_000, 14_000, 16_000, 18_000, 20_000, 22_000, 40_000].map((depth) => {
+        const program = holding(place, nested(depth))
+        const begun = Machine.start(program, 'd', true, epoch, by('creation'))._tag
+        const created = Machine.start(program, 'd', false, epoch, by('creation'))
+        if (created._tag !== 'Created') throw new Error(created._tag)
+        const { outputs } = Machine.step(program, created.machine, {
+          _tag: 'Receive', request: by('r'), from, message, reply: null, at: epoch,
+        })
+        return [begun, outputs[0]!._tag]
+      })
+      expect([place, outcomes[0], outcomes.at(-1)]).toEqual([place, ['Created', 'Replied'], ['Defect', 'Failed']])
+    }
+  })
+
   test('what init throws is its defect, and the creation stores nothing', () => {
     const broken = new TypeError('a bug of the program')
     const program: Program<Tiny> = {

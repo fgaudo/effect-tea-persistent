@@ -34,7 +34,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a parameter of a key past keyedBytes is admitted',
     file: machine,
-    from: 'if (!fits(JSON.stringify(encoded), keyedBytes)) {',
+    from: 'if (!fits(text, keyedBytes)) {',
     to: 'if (false) {',
     killedBy: [
       ['src/machine.test.ts', 'keys with a parameter > a parameter its schema refuses, two that encode alike, or no list under such a key is a defect'],
@@ -157,11 +157,30 @@ export const mutations: ReadonlyArray<Mutation> = [
   // What a step checks before it is stored.
   {
     name: 'two values that encode alike in another order give other texts',
-    file: program,
-    from: 'JSON.stringify(ordered(json))',
-    to: 'JSON.stringify(json)',
+    file: machine,
+    from: 'const held = ordered(json)',
+    to: 'const held = json',
     killedBy: [
       ['src/machine.test.ts', 'what a check of the machine refuses or keeps > two pieces of work whose JSON holds the same fields in another order are the same work'],
+    ],
+  },
+  {
+    name: 'a value too deep to compare is the runtime\'s fault and not a defect',
+    file: machine,
+    from: 'const compared = (json: Json): Encoded =>\n  byProgram(() => {',
+    to: 'const compared = (json: Json): Encoded =>\n  (<A>(call: () => A): A => call())(() => {',
+    killedBy: [
+      ['src/machine.test.ts', 'what the program throws > a value nested deeper than the stack holds is a defect wherever a step stores it, at every depth'],
+      ['src/runtime.test.ts', 'an operation that ends with a value nested too deep suspends its entity, at every depth'],
+    ],
+  },
+  {
+    name: 'a step does not encode its new work',
+    file: machine,
+    from: '  encodeWork(program, under, back)\n',
+    to: '',
+    killedBy: [
+      ['src/machine.test.ts', 'what the program throws > a value nested deeper than the stack holds is a defect wherever a step stores it, at every depth'],
     ],
   },
   {
@@ -216,8 +235,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a creation stores its state as init gave it',
     file: machine,
-    from: "admitted(program.schemas.state, first, 'state').value",
-    to: 'first',
+    from: "admitted(program.schemas.state, given, 'state').value",
+    to: 'given',
     killedBy: [
       ['src/machine.test.ts', 'what a runtime writes > a first state that does not encode, or does not come back, stores nothing'],
     ],
@@ -612,11 +631,12 @@ export const mutations: ReadonlyArray<Mutation> = [
   },
   {
     name: 'a cause that no text shows leaves the step',
-    file: machine,
+    file: program,
     from: "  } catch {\n    return 'a value that no text shows'\n",
     to: '  } catch (thrown) {\n    throw thrown\n',
     killedBy: [
       ['src/machine.test.ts', 'what the program throws > a cause that no text shows is given a text of its own'],
+      ['src/testing.test.ts', 'migrationViolations > a migration that throws a value no text shows is a violation, as any migration that throws'],
     ],
   },
   // What a step writes.

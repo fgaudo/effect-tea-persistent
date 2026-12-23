@@ -507,6 +507,9 @@ projection allows it to its sender, as `{ EndRequested: (projection) => projecti
 the projection, the message and the sender, `(projection, message, sender) => boolean`. The function
 `projectionViolations` returns takes a state, the candidates as `{ message, sender }`, and a time, and gives every
 violation: `Rejected` for a message the projection allows and `update` rejects, `Missing` for the other way round.
+A message whose step is a defect is `Failed`, with the reason, whether the projection allows it or not. So the check
+also finds an action that would drop an operation before its completion. It throws on a state no entity could hold, as
+one its schema refuses.
 A projection that shows the actions of several senders says in `allows` whose each action is. In
 [`subscription.test.ts`](../../examples/subscription/subscription.test.ts), support's action is
 `CreditGranted: (projection, _, sender) => sender._tag === 'Support' && projection.canGrantCredit`. The test then
