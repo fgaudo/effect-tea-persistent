@@ -53,6 +53,18 @@ index e7efb72..d3936e4 100644
      killedBy: [
        ['src/runtime.settled.test.ts', 'settled waits for the run that a fire has stored, where the process has not heard of the commit'],
        ['src/runtime.settled.test.ts', 'settled called once a reading shows what a fire left waits for the run the fire stored'],
+diff --git a/src/form.test.ts b/src/form.test.ts
+index c019a44..ae825b9 100644
+--- a/src/form.test.ts
++++ b/src/form.test.ts
+@@ -377,6 +377,7 @@ describe('the form of src', () => {
+       'halt',
+       'handleOf',
+       'make',
++      'moved',
+       'owing',
+       'ran',
+       'resume',
 diff --git a/src/machine.test.ts b/src/machine.test.ts
 index ceba9d1..2679a88 100644
 --- a/src/machine.test.ts
@@ -260,6 +272,19 @@ index 31835b3..134985e 100644
      for (const [text, { key, work }] of Object.entries(previous)) {
        if (isSame(program, key, work, after[text]?.work)) continue
        // An operation leaves only through its completion, and does not change while it runs; a timer has done nothing yet, and a droppable operation acts on nothing.
+diff --git a/src/postgres.test.ts b/src/postgres.test.ts
+index 72deb6d..1571199 100644
+--- a/src/postgres.test.ts
++++ b/src/postgres.test.ts
+@@ -54,7 +54,7 @@ const ranked: Program<T> = {
+     sender: Schema.Null,
+     projection: Schema.String,
+   },
+-  init: () => ({ last: 'start' }),
++  init: () => ({ last: 'null' }),
+   update: (message) => () => ({ last: message }),
+   work: () => noWork,
+   operations: { Ask: operation(() => Effect.succeed('asked')) },
 diff --git a/src/process.ts b/src/process.ts
 index 9ce6cbc..0c621bb 100644
 --- a/src/process.ts
@@ -503,8 +528,68 @@ index 7ab5703..32a0ad8 100644
    }>,
  ) =>
  <
+diff --git a/src/rehearse.test.ts b/src/rehearse.test.ts
+index 2a0e14e..294bd90 100644
+--- a/src/rehearse.test.ts
++++ b/src/rehearse.test.ts
+@@ -1563,7 +1563,7 @@ describe('time that passes', () => {
+     ))
+     expect(failure(looping)).toBe(
+       "the timer under 'a' of Meter 'rehearsal' fires again at 2026-10-30T11:00:00.000Z, due at " +
+-        "2026-10-30T11:00:00.000Z, no later than its last firing's 2026-10-30T11:00:00.000Z, and time would never pass",
++        "2026-10-30T11:00:00.000Z, after 1000 firings due no later, and time would never pass",
+     )
+   })
+ 
+@@ -1579,7 +1579,7 @@ describe('time that passes', () => {
+     ))
+     expect(failure(looping)).toBe(
+       "the timer under 'a' of Meter 'rehearsal' fires again at 2026-10-30T11:00:00.000Z, due at " +
+-        "2026-10-30T11:00:00.000Z, no later than its last firing's 2026-10-30T11:00:00.000Z, and time would never pass",
++        "2026-10-30T11:00:00.000Z, after 1000 firings due no later, and time would never pass",
+     )
+   })
+ 
+@@ -1909,26 +1909,17 @@ describe('a repeating timer that catches up', () => {
+         ]),
+     )))
+ 
+-  // Two keys that arm each other at two times already passed would alternate for ever, though neither fires twice
+-  // in a row, and neither due time is the time reached.
+-  test('fails on two keys that arm each other at two times already passed, turn after turn', async () => {
+-    const exit = await Effect.runPromiseExit(
+-      plan([[{ key: 'k', hours: 5 }], [{ key: 'l', hours: 3 }], [{ key: 'k', hours: 5 }], [{ key: 'l', hours: 3 }]]),
+-    )
+-    expect(failure(exit)).toBe(
+-      "the timer under 'k' of Planned 'rehearsal' fires again at 2026-10-30T20:00:00.000Z, due at " +
+-        "2026-10-30T15:00:00.000Z, no later than its last firing's 2026-10-30T15:00:00.000Z, and time would never pass",
+-    )
+-  })
+-
+-  // The decision refuses a program that ends: one key's second deadline, from another start, is earlier than its
+-  // first, and both have passed. A rule that caught every loop of a finite set of keys refuses some such program.
+-  test('fails on a key whose second deadline is earlier than its first, both passed', async () => {
+-    const exit = await Effect.runPromiseExit(plan([[{ key: 'k', hours: 7 }], [{ key: 'k', hours: 5 }]]))
+-    expect(failure(exit)).toBe(
+-      "the timer under 'k' of Planned 'rehearsal' fires again at 2026-10-30T20:00:00.000Z, due at " +
+-        "2026-10-30T15:00:00.000Z, no later than its last firing's 2026-10-30T17:00:00.000Z, and time would never pass",
+-    )
++  // Neither plan loops, though each arms a key again at a due time no later than its last, both passed.
++  test('a key armed again at a due time already passed fires, where its state is another', async () => {
++    const at = DateTime.formatIso(hours(10))
++    const fired = async (stages: Planned['inbound']['stages']) => {
++      let all: ReadonlyArray<string> = []
++      await Effect.runPromise(plan(stages, (seen) => void (all = seen)))
++      return all
++    }
++    expect(await fired([[{ key: 'k', hours: 7 }], [{ key: 'k', hours: 5 }]])).toEqual([`k@${at}`, `k@${at}`])
++    const turns = [[{ key: 'k', hours: 5 }], [{ key: 'l', hours: 3 }]] as const
++    expect(await fired([...turns, ...turns])).toEqual([`k@${at}`, `l@${at}`, `k@${at}`, `l@${at}`])
+   })
+ })
+ 
 diff --git a/src/rehearse.ts b/src/rehearse.ts
-index 47e1c5d..6559c47 100644
+index 47e1c5d..d75ff0e 100644
 --- a/src/rehearse.ts
 +++ b/src/rehearse.ts
 @@ -14,7 +14,9 @@ import * as Deferred from 'effect/Deferred'
@@ -517,7 +602,31 @@ index 47e1c5d..6559c47 100644
  import * as Scope from 'effect/Scope'
  import * as Semaphore from 'effect/Semaphore'
  import { SqlClient } from 'effect/sql'
-@@ -288,43 +290,86 @@ const outcome = (pending: Pending, outputs: ReadonlyArray<Machine.Output<Types>>
+@@ -178,9 +180,10 @@ export interface Rehearsal<T extends Types> extends Acts<T> {
+   /**
+    * Time passes by `duration`. Each timer due within it fires at its time, in the order of the times, and its
+    * message is handled before the next one fires. Of two timers of one entity due at one time, the one whose key
+-   * comes first by the JSON of its name and its parameter fires first, as in the runtime. At one time, a key fires again only with a due time later than
+-   * the one it last fired with, or the test fails. A defect suspends its entity alone, and fails the act once time
+-   * has passed.
++   * comes first by the JSON of its name and its parameter fires first, as in the runtime.
++   * The test fails where a timer fires twice in one state, with no message accepted between, or where an entity's
++   * timers fire 1,000 times with no later due time: the runtime would go on for ever. A defect suspends its entity
++   * alone, and fails the act once time has passed.
+    */
+   readonly advance: (duration: Duration.Input) => Effect.Effect<void>
+ }
+@@ -271,6 +274,9 @@ const invariant = (reason: string) => Effect.die(new InvariantDefect({ reason })
+ 
+ const millisOf = DateTime.toEpochMillis
+ 
++/** How many timers of an entity fire, each due no later than one before, until the rehearsal says that they never end. */
++const mostFirings = 1_000
++
+ /** A rehearsal starts at a whole millisecond, as `advance` moves by whole milliseconds. */
+ const startsAt = (at: DateTime.Utc): Effect.Effect<void> =>
+   Effect.suspend(() =>
+@@ -288,43 +294,83 @@ const outcome = (pending: Pending, outputs: ReadonlyArray<Machine.Output<Types>>
   * entity shares. Nothing happens by itself. Each act of the test is one at a time, under a lock, so that a scenario
   * that acts from two fibers steps as the runtime would, one transaction after another.
   */
@@ -533,9 +642,8 @@ index 47e1c5d..6559c47 100644
    let fallen: Array<Readonly<{ entity: Address; cause: Cause.Cause<never> }>> = []
 +  // Whether a step since the last act said that the time would never pass.
 +  let loops = false
-+  // The due time each key last fired with at the time that stands.
-+  type Fired = { at: DateTime.Utc; states: Set<string>; alone: boolean }
-+  const fired = new Map<string, Map<string, Fired>>()
++  // By entity, the latest due time that a timer of it fired with, and the states in which its timers fired from then on.
++  const firings = new Map<string, Readonly<{ due: number; since: Set<string> }>>()
 +  const unknown = new Set<string>()
    // The request ids the test named, which a drawn one never is.
    const named = new Set<string>()
@@ -546,41 +654,39 @@ index 47e1c5d..6559c47 100644
 -  // A process of a rehearsal takes no number. Its world holds a database of its own, and kills the process before it
 -  // makes the next. It queues no job: a test is told of each run a step started, and runs it. The process is given the
 -  // test's time, so a scenario keeps its own `Clock`.
-+  /** The time moves to `time`, and never back. What fired before may fire again. */
-+  const moveTo = (time: number) => {
-+    if (time <= now) return
-+    now = time
-+    fired.clear()
-+  }
-+
-+  /** Why the runtime would go round `outputs` without end, or undefined: the work of a key comes back as it was. */
++  /**
++   * Why the runtime would go round `outputs` without end, or undefined. A program is pure, and its state alone says when
++   * a timer is due. So a timer that fires twice in one state, with no message accepted between, goes on firing for as
++   * long as its operations answer alike, whatever the time. States that never come back end at `mostFirings`.
++   */
 +  const looped = (entity: Address, program: Program<any>, outputs: ReadonlyArray<Machine.Output<any>>): string | undefined => {
 +    const which = addressText(entity)
 +    for (const output of outputs) {
 +      if (output._tag === 'Recorded' && output.unknown === true) unknown.add(which + Machine.runText(output))
-+      if (output._tag === 'Replied') {
-+        fired.delete(which)
-+      }
++      if (output._tag === 'Replied' && output.reply._tag === 'Accepted') firings.delete(which)
 +      if (output._tag !== 'Delivered') continue
-+      const { key, work, next } = output
-+      const text = Machine.keyText(key)
++      const { key, work, before, next } = output
 +      if (!isTimer(work)) {
-+        for (const last of fired.get(which)?.values() ?? []) last.alone = false
 +        // An `unknown` is no end of a run.
 +        if (unknown.delete(which + Machine.runText(output)) || !Machine.isSame(program, key, work, next)) continue
 +        return `the operation under '${Machine.shownKey(key)}' came back the same on its completion, and runs again at once`
 +      }
-+      const timers = fired.get(which) ?? new Map<string, Fired>()
-+      const last = timers.get(text)
-+      const state = JSON.stringify(Schema.encodeUnknownSync(program.schemas.state as Schema.Codec<unknown, unknown>)(output.before))
-+      const met = last?.states.has(state) === true
-+      fired.set(which, timers.set(text, { at: work.at, states: (last?.states ?? new Set<string>()).add(state), alone: true }))
-+      if (last === undefined || DateTime.isGreaterThan(work.at, last.at) || !(last.alone || met)) continue
++      const due = millisOf(work.at)
++      let last = firings.get(which)
++      // A due time later than every one before is no loop, as of a timer that catches up.
++      if (last === undefined || due > last.due) firings.set(which, last = { due, since: new Set() })
++      const state = JSON.stringify(Schema.encodeUnknownSync(program.schemas.state)(before))
++      const met = last.since.has(state)
++      if (!met && last.since.size < mostFirings) {
++        last.since.add(state)
++        continue
++      }
++      const why = met
++        ? 'in a state it fired in before, and time would never pass: if it is due at the time of a step, move the time ' +
++          'between the two'
++        : `after ${mostFirings} firings due no later, and time would never pass`
 +      return `the timer under '${Machine.shownKey(key)}' of ${entity.name} '${entity.id}' fires again at ` +
-+        `${DateTime.formatIso(DateTime.makeUnsafe(now))}, due at ${DateTime.formatIso(work.at)}, no ` +
-+        `later than its last firing's ${DateTime.formatIso(last.at)}, and time would never pass${
-+          last.alone ? '' : ': an operation takes no time here, so move the time before it ends if it takes some'
-+        }`
++        `${DateTime.formatIso(DateTime.makeUnsafe(now))}, due at ${DateTime.formatIso(work.at)}, ${why}`
 +    }
 +    return undefined
 +  }
@@ -624,7 +730,7 @@ index 47e1c5d..6559c47 100644
  
    /** The deployment of `program`, which the act that names it deploys where the world does not run it yet. */
    const deployedAs = <T extends Types>(program: Program<T>): Effect.Effect<Deployment<T>> =>
-@@ -341,6 +386,7 @@ const makeWorld = (
+@@ -341,6 +387,7 @@ const makeWorld = (
    const act = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
      lock.withPermit(Effect.flatMap(Effect.exit(effect), (exit) => {
        const fell = fallen.splice(0)
@@ -632,7 +738,7 @@ index 47e1c5d..6559c47 100644
        if (fell.length === 0) return exit
        const own = Exit.isFailure(exit) ? exit.cause : Cause.empty
        const thrown = Cause.squash(own)
-@@ -365,13 +411,14 @@ const makeWorld = (
+@@ -365,13 +412,14 @@ const makeWorld = (
    // program is deployed in it, since a reading that waits holds no act's lock and may be asked for meanwhile.
    const restart = (deployed?: Program<any>): Effect.Effect<void> =>
      Effect.uninterruptible(Effect.gen(function*() {
@@ -647,11 +753,11 @@ index 47e1c5d..6559c47 100644
 -      const older = process
        process = next
 -      yield* Process.halt(older)
-+      fired.clear()
++      firings.clear()
        // The new process steps the entities that hold an operation, as a launch's deploy does. Any other entity is
        // activated at its next transaction, by a test's act or a timer's time.
        for (const d of process.deployments.values()) yield* Process.owing(process, d)
-@@ -380,13 +427,11 @@ const makeWorld = (
+@@ -380,13 +428,11 @@ const makeWorld = (
    /**
     * Fires the timers of the world due by `until`, in the order of their times, and moves the time to `until`. The
     * timers due by the time reached fire at it, by rounds of the process, as the waker takes them: one timer of each
@@ -667,7 +773,7 @@ index 47e1c5d..6559c47 100644
        // A round that read an entity as due and fired nothing of it is taken once more: its step may have armed the
        // timer anew, later, as a new version does.
        let idle = false
-@@ -394,23 +439,12 @@ const makeWorld = (
+@@ -394,23 +440,12 @@ const makeWorld = (
          let any = false
          let ready = false
          let next: number | null = null
@@ -694,7 +800,7 @@ index 47e1c5d..6559c47 100644
            if (done === null) continue
            if (done.fired > 0 || done.more) any = true
            if (done.ready > 0) ready = true
-@@ -421,12 +455,8 @@ const makeWorld = (
+@@ -421,12 +456,8 @@ const makeWorld = (
            continue
          }
          idle = false
@@ -704,12 +810,12 @@ index 47e1c5d..6559c47 100644
 -        }
 -        now = next
 -        fired.clear()
-+        moveTo(next === null || next > until ? until : next)
++        now = Math.max(now, next === null || next > until ? until : next)
 +        if (next === null || next > until) return
        }
      })
  
-@@ -499,7 +529,6 @@ const makeWorld = (
+@@ -499,7 +530,6 @@ const makeWorld = (
      const complete = (pending: Pending, event: Machine.Event<T>) =>
        Effect.gen(function*() {
          const { key, incarnation } = pending
@@ -717,7 +823,7 @@ index 47e1c5d..6559c47 100644
          const run = Process.runOf(process, address, key, incarnation)
          // A run the process does not hold has ended, or never began: the entity is stepped, and the end is dropped.
          const outputs = (yield* Process.finish(process, d(), id, run, event)) ?? []
-@@ -514,19 +543,6 @@ const makeWorld = (
+@@ -514,19 +544,6 @@ const makeWorld = (
              return yield* Effect.die(new EntitySuspended(address, found.suspension.cause))
            }
          }
@@ -737,17 +843,25 @@ index 47e1c5d..6559c47 100644
          return delivered
        })
  
-@@ -572,18 +588,23 @@ const makeWorld = (
+@@ -570,20 +587,29 @@ const makeWorld = (
+         // `Unanswered`, where the runtime would send again: no step records it, and its runner is told of nothing.
+         const unanswered = Deferred.makeUnsafe<never>()
          const life: Process.Life = { over: false }
-         const wait: Process.Wait = (receiver) =>
+-        const wait: Process.Wait = (receiver) =>
++        const wait: Process.Wait = (receiver, taken) =>
            Effect.suspend(() => {
 -            life.over = true
              const reason = process.deployments.has(receiver)
                ? `a receiver of ${receiver} has no reply yet`
                : `the world runs no program '${receiver}', which 'world.deploy' deploys`
 -            // The run awaits the end of its runner, whose send may stand in a region no interruption reaches.
-+            // The send may stand in a region no interruption reaches, and the end of the run waits for its runner.
-             return Effect.andThen(Deferred.die(unanswered, new Unanswered(reason)), Effect.interruptible(Effect.never))
+-            return Effect.andThen(Deferred.die(unanswered, new Unanswered(reason)), Effect.interruptible(Effect.never))
++            // The send may stand in a region no interruption reaches, and the end of the run waits for its runner. The
++            // send of a fiber that a runner left ends no run, so it sends again as in the runtime, with no retry.
++            return Effect.andThen(
++              Deferred.die(unanswered, new Unanswered(reason)),
++              Effect.interruptible(Process.moved(taken)),
++            )
            })
          // The death of the process interrupts the run, as it interrupts a fiber of the runtime.
          const killed = Process.until(began, [], Effect.succeedNone, () => Effect.interrupt)
@@ -764,7 +878,7 @@ index 47e1c5d..6559c47 100644
          // The end is an act too, so that a suspension a send of the run made fails this run, and no later act.
          return yield* act(Effect.flatMap(exit, (event): Effect.Effect<'Delivered' | 'Dropped' | void> =>
            began !== process
-@@ -691,8 +712,9 @@ const makeWorld = (
+@@ -691,8 +717,9 @@ const makeWorld = (
      }
    }
  
@@ -775,7 +889,7 @@ index 47e1c5d..6559c47 100644
      handle: (program, options) =>
        act(Effect.flatMap(Effect.sync(() => keptFor(options.keep)), (keep) =>
          Effect.as(ownDeployment(program), handleOf(program, keep)))),
-@@ -724,6 +746,13 @@ const makeWorld = (
+@@ -724,6 +751,13 @@ const makeWorld = (
          return restart(program)
        })),
    }
@@ -789,7 +903,7 @@ index 47e1c5d..6559c47 100644
  }
  
  /** A database of SQLite in memory for one rehearsal, which ends with it. */
-@@ -736,7 +765,7 @@ const memory = Layer.orDie(SqliteClient.layer({ filename: ':memory:' }))
+@@ -736,7 +770,7 @@ const memory = Layer.orDie(SqliteClient.layer({ filename: ':memory:' }))
  const inWorld = <A, E, R>(
    at: DateTime.Utc,
    watch: Watch,
@@ -798,7 +912,7 @@ index 47e1c5d..6559c47 100644
  ) =>
    Effect.andThen(
      startsAt(at),
-@@ -747,7 +776,7 @@ const inWorld = <A, E, R>(
+@@ -747,7 +781,7 @@ const inWorld = <A, E, R>(
            const sql = Context.get(context, SqlClient.SqlClient)
            return Effect.andThen(
              Effect.provideService(createTables([]), SqlClient.SqlClient, sql),
@@ -866,6 +980,180 @@ index dd93996..8ff7c53 100644
        stop: () => {},
      })
      const deployment = yield* Process.deployed(process, counter(() => Effect.never), false)
+diff --git a/src/runtime.pool.test.ts b/src/runtime.pool.test.ts
+index ecb588a..bb2eaae 100644
+--- a/src/runtime.pool.test.ts
++++ b/src/runtime.pool.test.ts
+@@ -20,7 +20,7 @@ import { first, type T, toy } from './machine.test_histories.ts'
+ import { type Address, operation, type Program, send, type Types } from './program.ts'
+ import { server } from './storage.test_databases.ts'
+ import { type Handle, launchProbed, type Point, type Probed, Replaced, Unavailable } from './runtime.ts'
+-import { clientOf, fixed, quiet, quietly } from './runtime.test_shared.ts'
++import { clientOf, fixed, quiet, quietBeside, quietly } from './runtime.test_shared.ts'
+ 
+ const onServer = test.skipIf(server === undefined)
+ 
+@@ -133,7 +133,6 @@ onServer('a launch waits for a step under way of the older process, and a step b
+ 
+ onServer('a step of an entity waits for another step of the entity, and reads what that step wrote', () =>
+   run(Effect.gen(function*() {
+-    const sql = yield* SqlClient.SqlClient
+     const { held, release, state, probe } = gate('e')
+     const { handle, die } = yield* toyOn({ probe })
+     yield* handle.create('e', { requestId: 'creation' })
+@@ -143,7 +142,7 @@ onServer('a step of an entity waits for another step of the entity, and reads wh
+     const one = yield* Effect.forkChild(stop('n1'))
+     yield* Deferred.await(held)
+     const two = yield* Effect.forkChild(stop('n2'))
+-    yield* someoneWaits(sql)
++    yield* quietBeside(1)
+     expect(two.pollUnsafe()).toBeUndefined()
+     yield* Deferred.succeed(release, undefined)
+     expect(yield* Fiber.join(one)).toEqual({ _tag: 'Accepted' })
+@@ -178,14 +177,13 @@ onServer('a send whose session the server ends is given Unavailable, and its ret
+ 
+ onServer('a creation waits for another creation of the entity, and finds the entity it made', () =>
+   run(Effect.gen(function*() {
+-    const sql = yield* SqlClient.SqlClient
+     const { held, release, state, probe } = gate('e')
+     const { handle, die } = yield* toyOn({ probe })
+     state.armed = true
+     const one = yield* Effect.forkChild(handle.create('e', { requestId: 'c1' }))
+     yield* Deferred.await(held)
+     const two = yield* Effect.forkChild(handle.create('e', { requestId: 'c2' }))
+-    yield* someoneWaits(sql)
++    yield* quietBeside(1)
+     expect(two.pollUnsafe()).toBeUndefined()
+     yield* Deferred.succeed(release, undefined)
+     expect(yield* Fiber.join(one)).toEqual({ _tag: 'Created' })
+@@ -257,29 +255,25 @@ onServer('a hold whose transaction of the inventory a deadlock ends sends again
+ 
+ type Hold = Readonly<{ event: string; seats: number }>
+ 
+-type Unsold = 'SoldOut' | 'SalesClosed' | 'NoSuchEvent'
+-
+ /**
+- * The booking with a hold that acts at most once, and sends once `go` is done. A process that finds the hold with no
+- * fiber records it `unknown`, which ends its work, as a second runtime on the database finds the first's hold.
++ * The booking whose hold ends at once, and leaves a fiber that sends once `go` is done. So the step of the receiver and
++ * the step that ends the hold are in no order. No other run of one process asks once its work may have ended.
+  */
+-const unsure = (go: Deferred.Deferred<void>): typeof booking => ({
++const leaving = (go: Deferred.Deferred<void>): typeof booking => ({
+   ...booking,
+   operations: {
+     ...booking.operations,
+-    Hold: operation.atMostOnce(
+-      (op: Hold) =>
+-        Effect.gen(function*() {
+-          yield* Deferred.await(go)
+-          const reply = yield* send(inventory, op.event, { _tag: 'HoldRequested', seats: op.seats }, 'hold')
+-          return reply._tag === 'Accepted'
+-            ? { _tag: 'SeatsHeld' } as const
+-            : { _tag: 'SeatsUnavailable', reason: 'NoSuchEvent' as Unsold } as const
+-        }),
+-      () => ({ _tag: 'SeatsUnavailable', reason: 'SalesClosed' as Unsold }) as const,
++    Hold: operation((op: Hold) =>
++      Effect.as(
++        Effect.forkDetach(Effect.andThen(
++          Deferred.await(go),
++          send(inventory, op.event, { _tag: 'HoldRequested', seats: op.seats }, 'hold'),
++        ), { startImmediately: true }),
++        { _tag: 'SeatsUnavailable', reason: 'SalesClosed' } as const,
++      )
+     ),
+   },
+-})
++}) as unknown as typeof booking
+ 
+ const Left = Schema.Array(Schema.Struct({ remaining: Schema.Number }))
+ 
+@@ -291,7 +285,7 @@ const leftBy = (sql: SqlClient.SqlClient, table: 'effecttea_replies' | 'effectte
+   )).pipe(Effect.map((rows) => rows[0]?.remaining ?? 0))
+ 
+ /**
+- * The hold of the first process sends to the inventory `event`, while the second process ends the hold's work. The
++ * A fiber that the hold of `b1` left sends to the inventory `event`, while the step that ends the hold runs. The
+  * receiver stores the reply, or for an inventory not stored the answer `NotFound`, and reads whether the asker's work
+  * holds. The asker's step deletes the rows of the work it ends. Where `first` is the receiver, its step is held at
+  * its commit while the asker's step runs, and the asker's step is held otherwise. Neither step waits for the other,
+@@ -301,45 +295,44 @@ const overlapping = (event: 'gig' | 'none', first: 'receiver' | 'asker') =>
+   run(Effect.gen(function*() {
+     const sql = yield* SqlClient.SqlClient
+     const go = Deferred.makeUnsafe<void>()
+-    const program = unsure(go)
+     const receiving = gate(event)
+     const asking = gate('b1')
+-    const processOf = (options: Probed) =>
+-      Effect.gen(function*() {
+-        const scope = yield* Scope.make()
+-        const runtime = yield* Effect.provideService(launchProbed(options), Scope.Scope, scope)
+-        const deploy = <P extends Types>(deployed: Program<P>) =>
+-          Effect.provideService(runtime.deploy(deployed, { keep: 'forever' }), Scope.Scope, scope)
+-        return { deploy, die: Scope.close(scope, Exit.void) }
++    const ending = Deferred.makeUnsafe<void>()
++    let steps = 0
++    // The second step of `b1` ends its hold. It begins once the receiver's step is held, where that one is first.
++    const probe: NonNullable<Probed['probe']> = (point, entity) =>
++      Effect.suspend(() => {
++        if (entity.id !== 'b1') return receiving.probe(point, entity)
++        if (point === 'BeforeCommit' && ++steps === 1) asking.state.armed = first === 'asker'
++        else if (point === 'Recorded' && first === 'receiver') return Deferred.await(ending)
++        else return asking.probe(point, entity)
++        return Effect.void
+       })
+-    const one = yield* processOf({ probe: receiving.probe })
+-    const inventories = yield* one.deploy(inventory)
+-    const bookings = yield* one.deploy(program)
++    const scope = yield* Scope.make()
++    const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
++    const deploy = <P extends Types>(deployed: Program<P>) =>
++      Effect.provideService(runtime.deploy(deployed, { keep: 'forever' }), Scope.Scope, scope)
++    const inventories = yield* deploy(inventory)
++    const bookings = yield* deploy(leaving(go))
+     yield* inventories.create('gig', { flags: { capacity: 10 }, requestId: 'c-gig', sender: organizer })
++    yield* quiet
++    receiving.state.armed = first === 'receiver'
+     yield* bookings.create('b1', {
+       flags: { customer: 'ann', event, seats: 3 },
+       requestId: 'c-b1',
+       sender: { _tag: 'Customer', id: 'ann' },
+     })
+-    yield* quiet
+-    // The second process restarts the hold of `b1` as it deploys the booking, which records it `unknown`.
+-    const two = yield* processOf({ probe: asking.probe })
+-    yield* two.deploy(inventory)
+     if (first === 'receiver') {
+-      receiving.state.armed = true
+       yield* Deferred.succeed(go, undefined)
+       yield* Deferred.await(receiving.held)
+-      yield* two.deploy(program)
++      yield* Deferred.succeed(ending, undefined)
++      yield* quietBeside(1)
+       yield* Deferred.succeed(receiving.release, undefined)
+     } else {
+-      asking.state.armed = true
+-      const deployed = yield* Effect.forkChild(two.deploy(program))
+       yield* Deferred.await(asking.held)
+       yield* Deferred.succeed(go, undefined)
+-      // The first process's step of `b1` that records the reply waits for the second's, once the receiver committed.
+-      yield* someoneWaits(sql)
++      yield* quietBeside(1)
+       yield* Deferred.succeed(asking.release, undefined)
+-      yield* Fiber.join(deployed)
+     }
+     yield* quiet
+     const table = event === 'gig' ? 'effecttea_replies' : 'effecttea_answers'
+@@ -349,8 +342,7 @@ const overlapping = (event: 'gig' | 'none', first: 'receiver' | 'asker') =>
+     // program deployed does.
+     yield* inventories.expire
+     const found = { status, left, after: yield* leftBy(sql, table) }
+-    yield* two.die
+-    yield* one.die
++    yield* Scope.close(scope, Exit.void)
+     return found
+   }))
+ 
 diff --git a/src/runtime.read.test.ts b/src/runtime.read.test.ts
 index f172d96..e622830 100644
 --- a/src/runtime.read.test.ts
@@ -921,13 +1209,13 @@ index 0000000..1749e5b
 +})
 diff --git a/src/runtime.regressions.chosen.test.ts b/src/runtime.regressions.chosen.test.ts
 new file mode 100644
-index 0000000..129cd6b
+index 0000000..7352135
 --- /dev/null
 +++ b/src/runtime.regressions.chosen.test.ts
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,106 @@
 +/**
 + * What the strict rules of a rehearsal choose, for step 73 of the roadmap. The first program is correct and refused, and
-+ * the last two loop and pass. The design must say so.
++ * the second loops and passes. The design must say so.
 + */
 +import { expect, test } from 'bun:test'
 +import * as Cause from 'effect/Cause'
@@ -973,7 +1261,7 @@ index 0000000..129cd6b
 +            yield* one.answer('take', { _tag })
 +          }
 +        })))
-+    expect(failure(yield* emptied(false))).toContain('move the time before it ends')
++    expect(failure(yield* emptied(false))).toContain('move the time between the two')
 +    expect(failure(yield* emptied(true))).toBe('passed')
 +  })))
 +
@@ -1004,28 +1292,33 @@ index 0000000..129cd6b
 +      for (let turn = 0; turn < 20; turn++) yield* one.answer('op', { _tag: 'Done' })
 +    }))))
 +
-+/** Each firing arms the next attempt under a parameter of its own, at the same time. It ends at 300, by itself. */
-+const attempts = program({
-+  state: Schema.Struct({ attempt: Schema.Int, at: Schema.DateTimeUtcFromMillis }),
-+  flags: Schema.Null,
-+  inbound: Schema.Never,
-+  internal: Schema.TaggedStruct('Due', {}),
-+  projection: Schema.Int,
-+})({
-+  name: 'Attempts',
-+  keys: [key('try', Schema.Int)],
-+  init: (_, at) => ({ attempt: 0, at }),
-+  update: () => (state) => ({ ...state, attempt: state.attempt + 1 }),
-+  work: ({ attempt, at }) => attempt === 300 ? noWork : { try: [[attempt, timer(at, { _tag: 'Due' } as const)]] },
-+  project: ({ attempt }) => attempt,
-+})
++/** Each firing arms the next attempt under a parameter of its own, at the same time, until attempt `last`. */
++const attempts = (last: number) =>
++  program({
++    state: Schema.Struct({ attempt: Schema.Int, at: Schema.DateTimeUtcFromMillis }),
++    flags: Schema.Null,
++    inbound: Schema.Never,
++    internal: Schema.TaggedStruct('Due', {}),
++    projection: Schema.Int,
++  })({
++    name: 'Attempts',
++    keys: [key('try', Schema.Int)],
++    init: (_, at) => ({ attempt: 0, at }),
++    update: () => (state) => ({ ...state, attempt: state.attempt + 1 }),
++    work: ({ attempt, at }) => attempt === last ? noWork : { try: [[attempt, timer(at, { _tag: 'Due' } as const)]] },
++    project: ({ attempt }) => attempt,
++  })
 +
-+test('a chain of new parameters at one time is missed, and an endless one never returns', () =>
-+  Effect.runPromise(rehearse(attempts, { at }, (one) =>
-+    Effect.gen(function*() {
-+      yield* one.advance(1)
-+      expect(yield* one.projection).toBe(300)
-+    }))))
++test('a chain of new parameters at one time ends by itself, or fails the test past 1,000 firings', () =>
++  Effect.runPromise(Effect.gen(function*() {
++    yield* rehearse(attempts(1000), { at }, (one) =>
++      Effect.gen(function*() {
++        yield* one.advance(1)
++        expect(yield* one.projection).toBe(1000)
++      }))
++    const endless = yield* Effect.exit(rehearse(attempts(Infinity), { at }, (one) => one.advance(1)))
++    expect(failure(endless)).toContain('after 1000 firings due no later, and time would never pass')
++  })), 20_000)
 diff --git a/src/runtime.regressions.close.test.ts b/src/runtime.regressions.close.test.ts
 new file mode 100644
 index 0000000..d69dc3d
@@ -1119,6 +1412,216 @@ index 0000000..4d25d32
 +    const end = yield* Effect.timeoutOption(Deferred.await(ended), '1 second')
 +    expect(end._tag === 'Some' && Exit.isFailure(end.value) && Cause.hasInterruptsOnly(end.value.cause)).toBe(true)
 +  })))
+diff --git a/src/runtime.regressions.launches.test.ts b/src/runtime.regressions.launches.test.ts
+new file mode 100644
+index 0000000..8c94ab4
+--- /dev/null
++++ b/src/runtime.regressions.launches.test.ts
+@@ -0,0 +1,87 @@
++/**
++ * Launches at once on a server of PostgreSQL, each with a pool of its own, for step 75 of the roadmap. PGlite has one
++ * session, and hides what two launches do to each other.
++ */
++import { expect, test } from 'bun:test'
++import * as Cause from 'effect/Cause'
++import * as Effect from 'effect/Effect'
++import * as Exit from 'effect/Exit'
++import * as Logger from 'effect/Logger'
++import { SqlClient } from 'effect/sql'
++import { launch } from './runtime.ts'
++import { createTables } from './storage.ts'
++import { database, pool, server } from './storage.test_databases.ts'
++
++const said = (exit: Exit.Exit<unknown, unknown>) => (Exit.isFailure(exit) ? String(Cause.squash(exit.cause)) : 'launched')
++
++/** Runs `effect` on a pool to `url`, whose sessions begin with `search_path` where it is given. */
++const on = (url: string, path?: string, maxConnections = 4) => {
++  const to = new URL(url)
++  if (path !== undefined) to.searchParams.set('options', `-c search_path=${path}`)
++  return <A>(effect: Effect.Effect<A, unknown, SqlClient.SqlClient>) =>
++    effect.pipe(Effect.provide([pool(to.toString(), { maxConnections }), Logger.layer([])]), Effect.orDie)
++}
++
++const administered = (...statements: ReadonlyArray<string>) =>
++  Effect.flatMap(SqlClient.SqlClient, (sql) => Effect.forEach(statements, (one) => sql.unsafe(one), { discard: true }))
++
++/** What each launch says, all begun at once. */
++const launches = (places: ReadonlyArray<ReturnType<typeof on>>) =>
++  Effect.forEach(places, (place) => place(Effect.map(Effect.exit(Effect.scoped(launch())), said)), {
++    concurrency: 'unbounded',
++  })
++
++const onServer = (name: string, body: (url: string) => Effect.Effect<void>) =>
++  test.skipIf(server === undefined)(name, () =>
++    Effect.runPromise(Effect.scoped(Effect.flatMap(database(server ?? ''), body))), 60_000)
++
++for (const connections of [1, 4]) {
++  onServer(`ten launches at once make the tables once, on pools of ${connections}`, (url) =>
++    Effect.gen(function*() {
++      const all = yield* launches(Array.from({ length: 10 }, () => on(url, undefined, connections)))
++      expect(all).toEqual(all.map(() => 'launched'))
++    }))
++}
++
++onServer('ten launches at once make the tables where the database begins at SERIALIZABLE', (url) =>
++  Effect.gen(function*() {
++    const name = new URL(url).pathname.slice(1)
++    yield* on(url)(administered(`ALTER DATABASE ${name} SET default_transaction_isolation TO serializable`))
++    const all = yield* launches(Array.from({ length: 10 }, () => on(url)))
++    expect(all).toEqual(all.map(() => 'launched'))
++  }))
++
++onServer('launches at once in two schemas make the tables of each', (url) =>
++  Effect.gen(function*() {
++    yield* on(url)(administered('CREATE SCHEMA one', 'CREATE SCHEMA two'))
++    const all = yield* launches(['one', 'two', 'one', 'two'].map((path) => on(url, path)))
++    expect(all).toEqual(all.map(() => 'launched'))
++  }))
++
++onServer('a launch that dies on a name of the application holds back none in a schema put before', (url) =>
++  Effect.gen(function*() {
++    yield* on(url)(administered('CREATE SCHEMA other', 'CREATE TABLE public.effecttea_answers (x TEXT)'))
++    const [first] = yield* launches([on(url)])
++    expect(first).toContain('failed')
++    expect(yield* launches([on(url, 'other,public'), on(url, 'other,public')])).toEqual(['launched', 'launched'])
++  }))
++
++for (const made of [false, true]) {
++  onServer(`launches at once by a role that only reads and writes rows, where the tables are ${made ? 'made' : 'missing'}`, (url) =>
++    Effect.gen(function*() {
++      const role = `rows_${new URL(url).pathname.slice(1)}`
++      if (made) yield* on(url)(createTables([]))
++      yield* on(url)(administered(
++        `CREATE ROLE ${role} LOGIN PASSWORD '${role}'`,
++        'REVOKE CREATE ON SCHEMA public FROM PUBLIC',
++        `GRANT USAGE ON SCHEMA public TO ${role}`,
++        `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${role}`,
++      ))
++      const to = new URL(url)
++      to.username = role
++      to.password = role
++      const all = yield* launches(Array.from({ length: 5 }, () => on(to.toString())))
++      yield* on(url)(administered(`DROP OWNED BY ${role}`, `DROP ROLE ${role}`))
++      for (const one of all) expect(one).toContain(made ? 'launched' : 'the owner of the schema makes them with createTables')
++    }))
++}
+diff --git a/src/runtime.regressions.left.test.ts b/src/runtime.regressions.left.test.ts
+new file mode 100644
+index 0000000..15e0b1f
+--- /dev/null
++++ b/src/runtime.regressions.left.test.ts
+@@ -0,0 +1,111 @@
++/**
++ * A fiber that a runner left sends to a program that nothing runs yet. Its wait ends as in the runtime: with the reply,
++ * once the program is deployed, or interrupted, once the process stops. For step 80 of the roadmap.
++ */
++import { expect, test } from 'bun:test'
++import * as DateTime from 'effect/DateTime'
++import * as Effect from 'effect/Effect'
++import * as Exit from 'effect/Exit'
++import * as Fiber from 'effect/Fiber'
++import * as Logger from 'effect/Logger'
++import * as Option from 'effect/Option'
++import * as Schema from 'effect/Schema'
++import { noWork, operation, program, send } from './program.ts'
++import { rehearse, type World } from './rehearse.ts'
++import { launch } from './runtime.ts'
++import { client } from './storage.test_databases.ts'
++
++const at = DateTime.makeUnsafe(0)
++
++const bell = program({
++  state: Schema.Struct({ rings: Schema.Int }),
++  flags: Schema.Null,
++  inbound: Schema.TaggedStruct('Ring', {}),
++  projection: Schema.Int,
++})({
++  name: 'Bell',
++  init: () => ({ rings: 0 }),
++  update: () => ({ rings }) => ({ rings: rings + 1 }),
++  project: ({ rings }) => rings,
++})
++
++type Left = { fiber: Fiber.Fiber<unknown, unknown> | null }
++
++/** Its runner ends at once, and leaves in `left` a fiber that rings a bell. */
++const leaver = (left: Left) =>
++  program({
++    state: Schema.Struct({ told: Schema.Boolean }),
++    flags: Schema.Null,
++    inbound: Schema.Never,
++    internal: Schema.TaggedStruct('Told', {}),
++    operation: Schema.TaggedStruct('Ask', {}),
++    projection: Schema.Boolean,
++  })({
++    name: 'Leaver',
++    keys: ['ask'],
++    init: () => ({ told: false }),
++    update: () => () => ({ told: true }),
++    work: ({ told }) => (told ? noWork : { ask: { _tag: 'Ask' } as const }),
++    operations: {
++      Ask: operation(() =>
++        Effect.gen(function*() {
++          left.fiber = yield* Effect.forkDetach(send(bell, 'b', { _tag: 'Ring' }, 'ring'), { startImmediately: true })
++          return { _tag: 'Told' } as const
++        })
++      ),
++    },
++    project: ({ told }) => told,
++  })
++
++const ended = (left: Left) =>
++  Effect.map(Effect.timeoutOption(Fiber.await(left.fiber!), '2 seconds'), (end) =>
++    Option.isNone(end) ? 'waits' : Exit.isSuccess(end.value) ? 'answered' : 'interrupted')
++
++/** Runs `then` in a world whose entity ran, and whose left fiber waits. */
++const inWorld = (left: Left, then: (world: World) => Effect.Effect<unknown>) =>
++  rehearse.together(at, (world) =>
++    Effect.gen(function*() {
++      const one = yield* world.create(leaver(left), 'one')
++      expect(yield* one.run('ask')).toBe('Delivered')
++      expect(left.fiber!.pollUnsafe()).toBeUndefined()
++      yield* then(world)
++    }))
++
++test('the end of a rehearsal ends the wait of a fiber that a runner left', () =>
++  Effect.runPromise(Effect.gen(function*() {
++    const left: Left = { fiber: null }
++    yield* inWorld(left, () => Effect.void)
++    expect(yield* ended(left)).toBe('interrupted')
++  })))
++
++test('a restart ends the wait of a fiber that a runner left', () =>
++  Effect.runPromise(Effect.gen(function*() {
++    const left: Left = { fiber: null }
++    yield* inWorld(left, (world) =>
++      Effect.gen(function*() {
++        yield* world.restart
++        expect(yield* ended(left)).toBe('interrupted')
++      }))
++  })))
++
++test('a fiber that a runner left is answered once its receiver is deployed', () =>
++  Effect.runPromise(Effect.gen(function*() {
++    const left: Left = { fiber: null }
++    yield* inWorld(left, (world) =>
++      Effect.gen(function*() {
++        yield* world.create(bell, 'b')
++        expect(yield* ended(left)).toBe('answered')
++      }))
++  })))
++
++test('and so it is in the runtime', () =>
++  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
++    const left: Left = { fiber: null }
++    const runtime = yield* launch()
++    const leavers = yield* runtime.deploy(leaver(left), { keep: 'forever' })
++    yield* leavers.create('one', { requestId: 'c' })
++    yield* runtime.settled
++    const bells = yield* runtime.deploy(bell, { keep: 'forever' })
++    yield* bells.create('b', { requestId: 'c' })
++    expect(yield* ended(left)).toBe('answered')
++  })).pipe(Effect.provide([client('sqlite'), Logger.layer([])]))))
 diff --git a/src/runtime.regressions.merged.test.ts b/src/runtime.regressions.merged.test.ts
 new file mode 100644
 index 0000000..c92c79d
@@ -1183,11 +1686,14 @@ index 0000000..c92c79d
 +}, 30_000)
 diff --git a/src/runtime.regressions.migrate.test.ts b/src/runtime.regressions.migrate.test.ts
 new file mode 100644
-index 0000000..df136d8
+index 0000000..7fcfbc0
 --- /dev/null
 +++ b/src/runtime.regressions.migrate.test.ts
-@@ -0,0 +1,32 @@
-+/** What a launch says to a role that may make no table on PostgreSQL. For step 75 of the roadmap. */
+@@ -0,0 +1,35 @@
++/**
++ * What a launch says to a role that may make no table on PostgreSQL. For step 75 of the roadmap. A role is the whole
++ * server's, so `runtime.regressions.launches.test.ts` holds the same on one.
++ */
 +import { expect, test } from 'bun:test'
 +import * as Cause from 'effect/Cause'
 +import * as Effect from 'effect/Effect'
@@ -1196,7 +1702,7 @@ index 0000000..df136d8
 +import { SqlClient } from 'effect/sql'
 +import { launch } from './runtime.ts'
 +import { createTables } from './storage.ts'
-+import { session } from './storage.test_databases.ts'
++import { server, session } from './storage.test_databases.ts'
 +
 +/** What a launch gives to a role that reads and writes rows, once `before` has run as the owner. */
 +const launched = (before: Effect.Effect<void, never, SqlClient.SqlClient>) =>
@@ -1212,11 +1718,11 @@ index 0000000..df136d8
 +    return Exit.isSuccess(exit) ? 'launched' : String(Cause.squash(exit.cause))
 +  }).pipe(Effect.provide([session, Logger.layer([])]), Effect.orDie))
 +
-+test('a launch by a role that may make no table names createTables, where the tables are not made', async () => {
++test.skipIf(server !== undefined)('a launch by a role that may make no table names createTables, where the tables are not made', async () => {
 +  expect(await launched(Effect.void)).toContain('the owner of the schema makes them with createTables')
 +}, 30_000)
 +
-+test('a launch by a role that may make no table is served, where its owner made them', async () => {
++test.skipIf(server !== undefined)('a launch by a role that may make no table is served, where its owner made them', async () => {
 +  expect(await launched(createTables([]))).toBe('launched')
 +}, 30_000)
 diff --git a/src/runtime.regressions.orders.test.ts b/src/runtime.regressions.orders.test.ts
@@ -1330,10 +1836,10 @@ index 0000000..d0ddae5
 +program({ ...base, projection: Priced })
 diff --git a/src/runtime.regressions.rehearse.test.ts b/src/runtime.regressions.rehearse.test.ts
 new file mode 100644
-index 0000000..4ed320c
+index 0000000..b448cbb
 --- /dev/null
 +++ b/src/runtime.regressions.rehearse.test.ts
-@@ -0,0 +1,289 @@
+@@ -0,0 +1,332 @@
 +import { expect, test } from 'bun:test'
 +import * as Logger from 'effect/Logger'
 +import type { SqlClient } from 'effect/sql'
@@ -1623,6 +2129,49 @@ index 0000000..4ed320c
 +      yield* world.advance(0)
 +      expect(yield* one.projection).toBe(2)
 +    })))
++
++/** Checks at its time whether a payment went through, at most once, and checks again where it cannot tell. */
++const checked = program({
++  state: Schema.Struct({ checking: Schema.Boolean, at: Schema.DateTimeUtcFromMillis }),
++  flags: Schema.Null,
++  inbound: Schema.Never,
++  internal: Schema.TaggedUnion({ Due: {}, Unsure: {} }),
++  operation: Schema.TaggedStruct('Check', {}),
++  projection: Schema.Boolean,
++})({
++  name: 'Checked',
++  keys: ['due', 'check'],
++  init: (_, at) => ({ checking: false, at }),
++  update: (message) => (state) => ({ ...state, checking: message._tag === 'Due' }),
++  work: ({ checking, at }) =>
++    checking ? { check: { _tag: 'Check' } as const } : { due: timer(at, { _tag: 'Due' } as const) },
++  operations: {
++    Check: operation.atMostOnce(
++      () => Effect.never as Effect.Effect<{ readonly _tag: 'Unsure' }>,
++      () => ({ _tag: 'Unsure' } as const),
++    ),
++  },
++  project: ({ checking }) => checking,
++})
++
++test('G. a timer that a crash sends back to the state it fired in fires again', () =>
++  together((world) =>
++    Effect.gen(function*() {
++      const one = yield* world.create(checked, 'one')
++      for (let crash = 0; crash < 3; crash++) {
++        yield* world.advance(0)
++        expect(yield* one.projection).toBe(true)
++        yield* world.restart
++      }
++    })))
++
++test('H. a timer fires more than 1,000 times, each due later than the one before', () =>
++  together((world) =>
++    Effect.gen(function*() {
++      const one = yield* world.create(checks(1), 'one')
++      yield* world.advance(1_200)
++      expect(yield* one.projection).toBe(1_200)
++    })), 20_000)
 diff --git a/src/runtime.regressions.restart.test.ts b/src/runtime.regressions.restart.test.ts
 new file mode 100644
 index 0000000..3638dd4
@@ -2006,6 +2555,152 @@ index 0000000..819e698
 +      expect([yield* doors.expire, yield* doors.expire]).toEqual([1, 0])
 +      expect((yield* doors.suspended).length).toBe(1)
 +    }))))
+diff --git a/src/runtime.regressions.timers.test.ts b/src/runtime.regressions.timers.test.ts
+new file mode 100644
+index 0000000..16b57f4
+--- /dev/null
++++ b/src/runtime.regressions.timers.test.ts
+@@ -0,0 +1,140 @@
++/**
++ * A timer that fires twice in one state, with no message accepted between, fires for ever. The fourth review found the
++ * first three tests and the last one failing on an earlier rule, which read the due times. For step 73 of the roadmap.
++ */
++import { expect, test } from 'bun:test'
++import * as Cause from 'effect/Cause'
++import * as DateTime from 'effect/DateTime'
++import * as Effect from 'effect/Effect'
++import * as Exit from 'effect/Exit'
++import * as Logger from 'effect/Logger'
++import * as Schema from 'effect/Schema'
++import { operation, program, type Program, reject, timer } from './program.ts'
++import { type Rehearsal, rehearse } from './rehearse.ts'
++import { launch } from './runtime.ts'
++import { client } from './storage.test_databases.ts'
++
++const at = DateTime.makeUnsafe(0)
++const plus = (milliseconds: number) => DateTime.add(at, { milliseconds })
++const said = (exit: Exit.Exit<unknown, unknown>) => (Exit.isFailure(exit) ? String(Cause.squash(exit.cause)) : 'passed')
++
++/** The program of bug 189: a payment that fails leaves the time of its next try as it was. */
++const payment = program({
++  state: Schema.Struct({ paying: Schema.Boolean, retryAt: Schema.DateTimeUtcFromMillis }),
++  flags: Schema.Null,
++  inbound: Schema.TaggedStruct('Cancel', {}),
++  internal: Schema.TaggedUnion({ RetryDue: {}, Failed: {} }),
++  operation: Schema.TaggedStruct('Pay', {}),
++  projection: Schema.Boolean,
++})({
++  name: 'Payment',
++  keys: ['pay', 'retry'],
++  init: (_, at) => ({ paying: false, retryAt: DateTime.add(at, { milliseconds: 20 }) }),
++  update: (message) => ({ retryAt }) =>
++    message._tag === 'Cancel' ? reject : { paying: message._tag === 'RetryDue', retryAt },
++  work: ({ paying, retryAt }) =>
++    paying ? { pay: { _tag: 'Pay' } as const } : { retry: timer(retryAt, { _tag: 'RetryDue' } as const) },
++  operations: { Pay: operation(() => Effect.succeed({ _tag: 'Failed' } as const)) },
++  project: ({ paying }) => paying,
++})
++type Payment = typeof payment extends Program<infer T> ? T : never
++
++/** What a rehearsal says of three payments that fail, with `between` before each ends. */
++const paid = (between: (one: Rehearsal<Payment>) => Effect.Effect<unknown>) =>
++  Effect.runPromise(Effect.map(
++    Effect.exit(rehearse(payment, { at }, (one) =>
++      Effect.gen(function*() {
++        for (let turn = 0; turn < 3; turn++) {
++          yield* one.fire('retry')
++          yield* between(one)
++          yield* one.answer('pay', { _tag: 'Failed' })
++        }
++      }))),
++    said,
++  ))
++
++test('a payment tried again at the time that stands fails the test', async () => {
++  expect(await paid(() => Effect.void)).toContain('in a state it fired in before, and time would never pass')
++})
++
++test('the same payment fails the test where the time moves before it ends', async () => {
++  expect(await paid((one) => one.advance(1))).toContain('in a state it fired in before, and time would never pass')
++})
++
++test('the same payment fails the test beside a message that its entity rejects', async () => {
++  expect(await paid((one) => one.send({ _tag: 'Cancel' }))).toContain('in a state it fired in before')
++})
++
++/** Two timers that arm each other for ever, each at a time already passed. */
++const alternating = program({
++  state: Schema.Struct({ first: Schema.Boolean }),
++  flags: Schema.Null,
++  inbound: Schema.Never,
++  internal: Schema.TaggedStruct('Due', {}),
++  projection: Schema.Boolean,
++})({
++  name: 'Alternating',
++  keys: ['one', 'two'],
++  init: () => ({ first: true }),
++  update: () => ({ first }) => ({ first: !first }),
++  work: ({ first }) =>
++    first ? { one: timer(plus(5), { _tag: 'Due' } as const) } : { two: timer(plus(3), { _tag: 'Due' } as const) },
++  project: ({ first }) => first,
++})
++
++test('two timers that arm each other for ever at two times already passed fail the test', async () => {
++  const exit = await Effect.runPromise(Effect.exit(rehearse(alternating, { at }, (one) => one.advance(10))))
++  expect(said(exit)).toContain('in a state it fired in before, and time would never pass')
++})
++
++/** Sends a batch at its time. A line that `tick` adds at that time, once the batch is sent, arms it again there. */
++const digest = program({
++  state: Schema.Struct({
++    lines: Schema.Int,
++    flushAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
++    tickAt: Schema.DateTimeUtcFromMillis,
++    sent: Schema.Int,
++  }),
++  flags: Schema.Null,
++  inbound: Schema.Never,
++  internal: Schema.TaggedUnion({ Flush: {}, Tick: {} }),
++  projection: Schema.Int,
++})({
++  name: 'Digest',
++  keys: ['flush', 'tick'],
++  init: (_, at) => {
++    const first = DateTime.add(at, { milliseconds: 100 })
++    return { lines: 1, flushAt: first, tickAt: first, sent: 0 }
++  },
++  update: (message) => (state) =>
++    message._tag === 'Flush'
++      ? { ...state, lines: 0, flushAt: null, sent: state.sent + state.lines }
++      : {
++        ...state,
++        lines: state.lines + 1,
++        flushAt: state.flushAt ?? state.tickAt,
++        tickAt: DateTime.add(state.tickAt, { hours: 1 }),
++      },
++  work: ({ flushAt, tickAt }) => ({
++    ...(flushAt === null ? {} : { flush: timer(flushAt, { _tag: 'Flush' } as const) }),
++    tick: timer(tickAt, { _tag: 'Tick' } as const),
++  }),
++  project: ({ sent }) => sent,
++})
++
++test('a timer that another arms again at its own time fires once more, in a rehearsal and in the runtime', async () => {
++  await Effect.runPromise(rehearse(digest, { at }, (one) =>
++    Effect.gen(function*() {
++      yield* one.advance(100)
++      expect(yield* one.projection).toBe(2)
++    })))
++  await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
++    const runtime = yield* launch()
++    const digests = yield* runtime.deploy(digest, { keep: 'forever' })
++    yield* digests.create('a', { requestId: 'c' })
++    const created = yield* digests.read('a')
++    expect((yield* digests.readAfter('a', created!.step)).projection).toBe(1)
++    yield* runtime.settled
++    expect((yield* digests.read('a'))?.projection).toBe(2)
++  })).pipe(Effect.provide([client('sqlite'), Logger.layer([])])))
++})
 diff --git a/src/runtime.settled.test.ts b/src/runtime.settled.test.ts
 index 9ef2234..931a514 100644
 --- a/src/runtime.settled.test.ts
@@ -2031,6 +2726,28 @@ index 9ef2234..931a514 100644
        stop: () => {},
      })
      const deployment = yield* Process.deployed(process, counter(() => Effect.never), false)
+diff --git a/src/runtime.test.ts b/src/runtime.test.ts
+index efa90e0..9a3a32b 100644
+--- a/src/runtime.test.ts
++++ b/src/runtime.test.ts
+@@ -42,7 +42,7 @@ import { type Handle, type Keep, launch, launchProbed, type Point } from './runt
+ import { batch, dialectOf } from './storage.ts'
+ import { onEach } from './storage.test_databases.ts'
+ import { counter } from './runtime.test_counter.ts'
+-import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
++import { clientOf, dialects, quiet, quietBeside, quietly } from './runtime.test_shared.ts'
+ 
+ /**
+  * A process on the client: its runtime with the toy deployed under `keep`, the runs its runner was given, and how it
+@@ -371,7 +371,7 @@ test('a send given up while it waits for the step before it ends at once, and it
+     yield* handle.create('e', { requestId: 'creation' })
+     held.next = true
+     const one = yield* Effect.forkChild(handle.send('e', { _tag: 'Refuse', nonce: 'one' }, { requestId: 'one' }))
+-    while (held.next) yield* Effect.yieldNow
++    while (held.next) yield* quietBeside(1)
+     const two = yield* Effect.forkChild(handle.send('e', { _tag: 'Start', key: 'd', nonce: 'two' }, { requestId: 'two' }))
+     yield* Effect.yieldNow
+     const given = yield* Effect.forkChild(Fiber.interrupt(two))
 diff --git a/src/runtime.ts b/src/runtime.ts
 index ea6e60b..97cb484 100644
 --- a/src/runtime.ts
