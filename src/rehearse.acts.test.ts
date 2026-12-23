@@ -13,6 +13,7 @@ import * as Option from 'effect/Option'
 import * as Scheduler from 'effect/Scheduler'
 import * as Schema from 'effect/Schema'
 import {
+  create,
   defect,
   type Entities,
   type Migration,
@@ -24,7 +25,7 @@ import {
   timer,
   type TypesOf,
 } from './program.ts'
-import { accepted, EntitySuspended, type Member, rehearse, type World } from './rehearse.ts'
+import { accepted, EntitySuspended, type Member, rehearse, Unanswered, type World } from './rehearse.ts'
 
 const start = DateTime.makeUnsafe(0)
 const minute = 60_000
@@ -32,24 +33,31 @@ const minute = 60_000
 const together = <A, E>(scenario: (world: World) => Effect.Effect<A, E>) =>
   Effect.runPromise(rehearse.together(start, (world) => Effect.asVoid(scenario(world))))
 
+/** `together`, whose fibers yield after `ops` operations. */
+const yielding = <A, E>(ops: number, scenario: (world: World) => Effect.Effect<A, E>) =>
+  Effect.runPromise(Effect.provideService(
+    rehearse.together(start, (world) => Effect.asVoid(scenario(world))),
+    Scheduler.MaxOpsBeforeYield,
+    ops,
+  ))
+
 /** What an act failed with, or null for one that did not fail. */
 const failure = (exit: Exit.Exit<unknown, unknown>) => (Exit.isFailure(exit) ? Cause.squash(exit.cause) : null)
 
-/** Rings once, five minutes after the start, and keeps the minute it rang at. */
-const belled = (name = 'Bell', migrations: ReadonlyArray<Migration> = []) =>
+/** Rings once, `due` minutes after the start, unless it is hushed, and keeps the minute it rang at. */
+const belled = (name = 'Bell', migrations: ReadonlyArray<Migration> = [], due = 5) =>
   declare({
     state: Schema.Struct({ rang: Schema.NullOr(Schema.Number) }),
     flags: Schema.Null,
-    inbound: Schema.TaggedStruct('Touch', {}),
+    inbound: Schema.TaggedStruct('Hush', {}),
     internal: Schema.TaggedStruct('Rang', {}),
     projection: Schema.NullOr(Schema.Number),
   })({
     name,
     keys: ['bell'],
     init: () => ({ rang: null }),
-    update: (message, { at }) => (state) =>
-      message._tag === 'Touch' ? state : { rang: DateTime.toEpochMillis(at) / minute },
-    work: ({ rang }) => (rang === null ? { bell: timer(DateTime.makeUnsafe(5 * minute), { _tag: 'Rang' } as const) } : {}),
+    update: (message, { at }) => () => ({ rang: message._tag === 'Hush' ? 0 : DateTime.toEpochMillis(at) / minute }),
+    work: ({ rang }) => (rang === null ? { bell: timer(DateTime.makeUnsafe(due * minute), { _tag: 'Rang' } as const) } : {}),
     project: ({ rang }) => rang,
     migrations,
   })
@@ -78,8 +86,8 @@ const box = boxed()
 const Box = reference<typeof box>('Box')
 const put = { _tag: 'Put' } as const
 
-/** Asks by `runner`, whose text it keeps. One that asks `once` acts at most once, and keeps `unknown` after a crash. */
-const asker = (runner: () => Effect.Effect<string, never, Entities>, once = false) => {
+/** Asks by `runner`, whose text it keeps. One that asks `once` acts at most once, and keeps `unknown()` after a crash. */
+const asker = (runner: () => Effect.Effect<string, never, Entities>, once = false, unknown = () => 'unknown') => {
   const asked = () => Effect.map(runner(), (what) => ({ _tag: 'Told', what }) as const)
   return declare({
     state: Schema.Struct({ told: Schema.NullOr(Schema.String) }),
@@ -95,13 +103,35 @@ const asker = (runner: () => Effect.Effect<string, never, Entities>, once = fals
     update: (message) => (state) => (message._tag === 'Touch' ? state : { told: message.what }),
     work: ({ told }) => (told === null ? { ask: { _tag: 'Ask' } as const } : {}),
     operations: {
-      Ask: once ? operation.atMostOnce(asked, () => ({ _tag: 'Told', what: 'unknown' }) as const) : operation(asked),
+      Ask: once ? operation.atMostOnce(asked, () => ({ _tag: 'Told', what: unknown() }) as const) : operation(asked),
     },
     project: ({ told }) => told,
   })
 }
 
 const putting = Effect.map(send(Box, 'b', put, 'put'), ({ _tag }): string => _tag)
+
+/** Holds the number it is created with. */
+const jar = declare({
+  state: Schema.Struct({ holds: Schema.Int }),
+  flags: Schema.Int,
+  inbound: Schema.TaggedStruct('Touch', {}),
+  projection: Schema.Int,
+})({ name: 'Jar', keys: [], init: (holds) => ({ holds }), update: () => (state) => state, project: ({ holds }) => holds })
+
+/** Lists the holds and the releases it is sent. */
+const lock = declare({
+  state: Schema.Struct({ log: Schema.Array(Schema.String) }),
+  flags: Schema.Null,
+  inbound: Schema.TaggedUnion({ Hold: {}, Free: {} }),
+  projection: Schema.Array(Schema.String),
+})({
+  name: 'Lock',
+  keys: [],
+  init: () => ({ log: [] }),
+  update: (message) => ({ log }) => ({ log: [...log, message._tag] }),
+  project: ({ log }) => log,
+})
 
 describe('a run', () => {
   // The run waits for its runner to be interrupted, and the runner waits for ever in a region no interruption
@@ -186,6 +216,78 @@ describe('a run', () => {
         expect(yield* asking.projection).toBe('again')
       })
     ))
+
+  // The runtime waits for the reply inside the region, so its finalizer does not run before the reply comes.
+  test('with no reply sends nothing from its finalizers', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const held = yield* world.create(lock, 'l')
+        const asking = yield* world.create(
+          asker(() =>
+            Effect.acquireUseRelease(
+              send(lock, 'l', { _tag: 'Hold' }, 'hold'),
+              () => putting,
+              () => send(lock, 'l', { _tag: 'Free' }, 'free'),
+            )
+          ),
+          'a',
+        )
+        expect(failure(yield* Effect.exit(asking.run('ask')))).toBeInstanceOf(Unanswered)
+        expect(yield* held.projection).toEqual(['Hold'])
+      })
+    ))
+
+  // The restart may come between the act that finds the operation under way and the call of its runner. The run begins
+  // after each number of operations up to the one a fiber yields at, so that the yield falls at each point of the run.
+  test('of an at-most-once operation does not call its runner once unknown was told, wherever a fiber yields', async () => {
+    const wrong: Array<number> = []
+    let calls = 0
+    for (let after = 0; after < 800; after++) {
+      let told = false
+      const runner = () => Effect.sync(() => (calls++, told && wrong.push(after), 'ran'))
+      await yielding(800, (world) =>
+        Effect.gen(function*() {
+          const asking = yield* world.create(asker(runner, true, () => (told = true, 'unknown')), 'a')
+          const running = yield* Effect.forkChild(Effect.andThen(
+            Effect.replicateEffect(Effect.void, after, { discard: true }),
+            Effect.exit(asking.run('ask')),
+          ))
+          const restarting = yield* Effect.forkChild(world.restart)
+          yield* Fiber.join(running)
+          yield* Fiber.join(restarting)
+        }))
+    }
+    expect(calls).toBeGreaterThan(0)
+    expect(wrong).toEqual([])
+  }, 60_000)
+})
+
+describe('a creation', () => {
+  // A run steps its receivers outside the lock of the acts, so its creation may come at any moment of the test's.
+  test('fails where a run created the entity first, wherever a fiber yields', async () => {
+    const wrong: Array<string> = []
+    for (let yields = 0; yields < 30; yields++) {
+      await yielding(4, (world) =>
+        Effect.gen(function*() {
+          yield* world.deploy(jar)
+          const go = yield* Deferred.make<void>()
+          const creating = asker(() =>
+            Effect.andThen(
+              Deferred.succeed(go, undefined),
+              Effect.map(create(jar, 'j', 'c', 7), ({ _tag }): string => _tag),
+            )
+          )
+          const asking = yield* world.create(creating, 'a')
+          const running = yield* Effect.forkChild(asking.run('ask'))
+          yield* Deferred.await(go)
+          yield* Effect.replicateEffect(Effect.yieldNow, yields, { discard: true })
+          const mine = yield* Effect.exit(world.create(jar, 'j', 1))
+          yield* Fiber.join(running)
+          if (Exit.isSuccess(mine) && (yield* mine.value.projection) !== 1) wrong.push(`after ${yields} yields`)
+        }))
+    }
+    expect(wrong).toEqual([])
+  }, 60_000)
 })
 
 describe('a restart', () => {
@@ -227,16 +329,54 @@ describe('fire', () => {
       })
     ))
 
-  test('ends as its timer fires, and leaves one due at the same time to the next act that moves the time', () =>
+  test('fires each timer due by the time of its own, and is told whether its own fired', () =>
     together((world) =>
       Effect.gen(function*() {
         const bell = belled()
         const first = yield* world.create(bell, 'a')
         const second = yield* world.create(bell, 'b')
-        yield* first.fire('bell')
-        expect([yield* first.projection, yield* second.projection]).toEqual([5, null])
-        yield* world.advance(0)
-        expect(yield* second.projection).toBe(5)
+        const [one, other] = [yield* first.pending('bell'), yield* second.pending('bell')]
+        expect(yield* first.fire(one)).toBe('Delivered')
+        expect([yield* first.projection, yield* second.projection]).toEqual([5, 5])
+        expect(yield* second.fire(other)).toBe('Dropped')
+      })
+    ))
+
+  test('of a timer no longer under way is dropped, and moves no time', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const early = yield* world.create(belled('Early', [], 2), 'e')
+        const bell = yield* early.pending('bell')
+        const later = yield* world.create(belled(), 'b')
+        yield* early.send({ _tag: 'Hush' })
+        expect(yield* early.fire(bell)).toBe('Dropped')
+        yield* world.advance({ minutes: 4 })
+        expect(yield* later.projection).toBeNull()
+        yield* world.advance({ minutes: 1 })
+        expect(yield* later.projection).toBe(5)
+      })
+    ))
+
+  // The mistake: the reminder's step leaves the time as it was.
+  test('fails on a timer whose step arms it again at the same time, as advance does', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const reminding = declare({
+          state: Schema.Struct({ at: Schema.DateTimeUtcFromMillis, reminded: Schema.Int }),
+          flags: Schema.Null,
+          inbound: Schema.TaggedStruct('Touch', {}),
+          internal: Schema.TaggedStruct('Due', {}),
+          projection: Schema.Int,
+        })({
+          name: 'Reminder',
+          keys: ['reminder'],
+          init: (_, at) => ({ at: DateTime.add(at, { milliseconds: 20 }), reminded: 0 }),
+          update: (message) => (state) => (message._tag === 'Touch' ? state : { ...state, reminded: state.reminded + 1 }),
+          work: ({ at }) => ({ reminder: timer(at, { _tag: 'Due' } as const) }),
+          project: ({ reminded }) => reminded,
+        })
+        const one = yield* world.create(reminding, 'r')
+        expect(failure(yield* Effect.exit(one.fire('reminder')))).toContain('time would never pass')
       })
     ))
 })
@@ -259,6 +399,24 @@ describe('time that passes', () => {
 })
 
 describe('a suspended entity', () => {
+  // The activation succeeds, so the resumption is no `StillSuspended`, and the message then suspends the entity again.
+  test('fails its resumption where the message it died on suspends it again, by the member and by the handle', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const broken = (reason: string) => ({ ...box, update: () => () => defect(reason) }) as typeof box
+        const one = yield* world.create(box, 'b')
+        const boxes = yield* world.handle(box, { keep: 'forever' })
+        yield* one.send({ _tag: 'Start' })
+        yield* world.deploy(broken('the first bug'))
+        yield* Effect.exit(one.run('do'))
+        for (const [reason, resume] of [['the fix has a bug', one.resume], ['so has the next', boxes.resume('b')]] as const) {
+          yield* world.deploy(broken(reason))
+          expect(failure(yield* Effect.exit(resume))).toBeInstanceOf(EntitySuspended)
+          expect((yield* one.suspension)?.cause).toContain(reason)
+        }
+      })
+    ))
+
   test('fails a send of another entity with the cause, and applies one once it is resumed', () =>
     together((world) =>
       Effect.gen(function*() {

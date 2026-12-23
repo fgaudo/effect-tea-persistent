@@ -359,6 +359,7 @@ test('a thousand sends given up while they wait for the owner of their entity le
     const process = Process.make({
       sql: yield* SqlClient.SqlClient,
       launch: Infinity,
+      now: DateTime.now,
       retry: 1,
       probe: () => holding ? Effect.andThen(Deferred.succeed(held, undefined), Deferred.await(go)) : Effect.void,
       perform: () => {},

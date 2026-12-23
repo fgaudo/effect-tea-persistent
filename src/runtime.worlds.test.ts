@@ -158,7 +158,7 @@ kept('a world where a timer starts an operation, and another timer is due at the
 
 // Bug 178, once by the member of the entity and once by the handle.
 for (const own of [true, false]) {
-  open(`a world where the message an entity died on suspends it again, resumed by the ${own ? 'member' : 'handle'}`, [
+  kept(`a world where the message an entity died on suspends it again, resumed by the ${own ? 'member' : 'handle'}`, [
     { act: 'Send', to: 0, say: errand('often', 0, []) },
     release('Break'),
     { act: 'Resume', on: 0, own },
@@ -173,7 +173,7 @@ kept('a world where settled is called while a timer fires, whose commit is heard
 ])
 
 // Bug 180.
-open('a world where a run that holds an entity sends to a suspended one', [
+kept('a world where a run that holds an entity sends to a suspended one', [
   { act: 'Send', to: 2, say: errand('often', 0, []) },
   release('Die'),
   { act: 'Send', to: 0, say: { ...errand('often', 2, ['Hear']), holds: 1 } },

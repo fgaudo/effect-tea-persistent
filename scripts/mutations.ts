@@ -858,10 +858,38 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a process replaced keeps its runs',
     file: process,
-    from: "    if (phase === 'Replaced') open(p).operations.clear()\n",
-    to: '',
+    from: "    if (phase !== 'Closing') open(p).operations.clear()\n",
+    to: "    if (phase === 'Closed') open(p).operations.clear()\n",
     killedBy: [
       ['src/runtime.launch.test.ts', 'a newer launch during a drain gives unknown to the run the drain waits for, whose end is then refused'],
+    ],
+  },
+  {
+    name: 'a process closed keeps its runs',
+    file: process,
+    from: "    if (phase !== 'Closing') open(p).operations.clear()\n",
+    to: "    if (phase === 'Replaced') open(p).operations.clear()\n",
+    killedBy: [
+      ['src/rehearse.acts.test.ts', 'a run > of an at-most-once operation does not call its runner once unknown was told, wherever a fiber yields'],
+    ],
+  },
+  {
+    name: 'a run that the process no longer holds calls its runner',
+    file: process,
+    from: "    !holds(p, entity, held)\n      ? Effect.interrupt\n      : runner.delivery",
+    to: '    runner.delivery',
+    killedBy: [
+      ['src/runtime.interruption.test.ts', 'a step that drops a droppable run at any turn after the step that starts it leaves no run of it'],
+      ['src/rehearse.acts.test.ts', 'a run > of an at-most-once operation does not call its runner once unknown was told, wherever a fiber yields'],
+    ],
+  },
+  {
+    name: 'a run whose host ended its life sends on',
+    file: process,
+    from: '        if (life.over) return Effect.interrupt\n',
+    to: '',
+    killedBy: [
+      ['src/rehearse.acts.test.ts', 'a run > with no reply sends nothing from its finalizers'],
     ],
   },
   {
@@ -912,15 +940,6 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'a run a step dropped before its fiber started is started',
-    file: runtime,
-    from: "      if (!Process.holds(p, entity, job.run)) return\n",
-    to: '',
-    killedBy: [
-      ['src/runtime.interruption.test.ts', 'a step that drops a droppable run at any turn after the step that starts it leaves no run of it'],
-    ],
-  },
-  {
     name: 'an interruption divides the commit from the start of its work',
     file: process,
     from: 'entity.owner.withPermit(Effect.uninterruptible(owned(p, d, id, entity, body)))',
@@ -930,10 +949,10 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'the fiber of a run is recorded a yield after the check that the run is held',
+    name: 'the fiber of a run is recorded a yield after the run begins',
     file: runtime,
     from: "      job.run.fiber = forks.get(job.d)?.(life) ?? null\n",
-    to: "      const fork = forks.get(job.d)!\n      fork(Effect.andThen(Effect.yieldNow, Effect.sync(() => void (job.run.fiber = fork(life)))))\n",
+    to: "      const fork = forks.get(job.d)!\n      const begun = fork(life)\n      fork(Effect.andThen(Effect.yieldNow, Effect.sync(() => void (job.run.fiber = begun))))\n",
     killedBy: [
       ['src/runtime.interruption.test.ts', 'a step that drops a droppable run at any turn after the step that starts it leaves no run of it'],
     ],
@@ -2003,8 +2022,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a runner that throws ends the hand',
     file: process,
-    from: "  const run = Effect.suspend(() =>\n    runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'\n      ? runner.run(operation, started.idempotencyKey)\n      : runner.run(operation)\n  )\n",
-    to: "  const run = runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'\n    ? runner.run(operation, started.idempotencyKey)\n    : runner.run(operation)\n",
+    from: "  const run = Effect.suspend(() =>\n    !holds(p, entity, held)\n      ? Effect.interrupt\n      : runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'\n      ? runner.run(operation, started.idempotencyKey)\n      : runner.run(operation)\n  )\n",
+    to: "  const run =\n    !holds(p, entity, held)\n      ? Effect.interrupt\n      : runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'\n      ? runner.run(operation, started.idempotencyKey)\n      : runner.run(operation)\n",
     killedBy: [
       ['src/runtime.fibers.test.ts', 'a runner that throws, and gives no effect, suspends its entity, and the operations of others run on'],
     ],

@@ -25,26 +25,11 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 The third hunt, of 2026-12-23, found bugs 177 to 187 at `7823bd3`, by a reviewer for each of three areas. The session
 that wrote them here ran each again, and found 188 beside 185. The number of a bug stands above its test, in
-`src/runtime.bugs.test.ts`, `src/rehearse.bugs.test.ts` and `src/testing.bugs.test.ts`. The steps of the
-[roadmap](roadmap.md) that fix them say what the bugs share.
-
-### High
-
-- **177. `fire` passes on a timer that the runtime fires for ever.** `fireBy` of `src/rehearse.ts` ends as the timer it
-  was given fires, before that timer is due again. So a step that forgets to move the time, and arms the timer again at
-  the same time, passes a test by `fire`. `advance` fails on it. The runtime fired it 389 times in 280 ms. Step 69 fixes
-  it. The test is `fire fails on a timer whose step arms it again at the same time, as advance does`.
+`src/runtime.bugs.test.ts` and `src/testing.bugs.test.ts`. The step of the [roadmap](roadmap.md) that fixes them says
+what the bugs share.
 
 ### Medium
 
-- **178. `resume` of a rehearsal hides the suspension it causes.** The activation succeeds, so the answer is `Resumed`,
-  and the message the entity died on then suspends it again. `forgive` of `src/rehearse.ts` drops every suspension of
-  the entity, though only the answer `StillSuspended` tells one. So a fix that does not work passes its test. Step 69
-  fixes it. The test is `resume fails where the message the entity died on suspends it again`. Drawn worlds find it.
-- **180. A run of a rehearsal with no reply sends from its finalizers.** `Unanswered` interrupts the runner while its
-  process goes on, so the release of what the runner acquired sends. The runtime goes on waiting, and a closing
-  interrupts that send. So the world shows a message the runtime never sent. Step 69 fixes it. The test is `a run with
-  no reply sends nothing from its finalizers, as on the runtime`. Drawn worlds find it.
 - **181. `projectionViolations` passes an action whose step dies.** It takes a message that `update` does not reject for
   one that is accepted. The step also dies where the next state drops an operation under way, or where `work`, `project`
   or a schema dies on it. Step 70 fixes it. The test is `projectionViolations names an action the projection allows and
@@ -52,13 +37,6 @@ that wrote them here ran each again, and found 188 beside 185. The number of a b
 
 ### Low
 
-- **182. `world.create` may give an entity that a run created with other flags.** It reads that no entity is stored,
-  then creates one, and does not look at the answer `AlreadyExists`. A run steps outside the lock of the acts, so its
-  creation may come between. Step 69 fixes it. The test is `a creation of the test fails where a run created the entity
-  first, wherever a fiber yields`.
-- **183. A rehearsal may call an at-most-once runner once its `unknown` was told.** `run` of `src/rehearse.ts` finds the
-  operation in an act, and reads the process after that act. A restart may come between the two. Step 69 fixes it. The
-  test is `an at-most-once runner is not called once unknown was told, wherever a fiber yields`.
 - **185. A projection nested too deep wedges its entity.** `shownOf`, `encodeWork` and `keyBy` of `src/machine.ts` order
   the fields of a value outside `byProgram`. From about 13,500 objects one in another the stack overflows there, and not
   in the schema before. The throw is then no defect of the program, and suspends nothing. Step 70 fixes it. The test is

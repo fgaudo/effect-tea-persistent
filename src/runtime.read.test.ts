@@ -7,6 +7,7 @@ import { expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import type * as Duration from 'effect/Duration'
+import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
@@ -303,6 +304,7 @@ test('a reading interrupted as it waits leaves nothing in the process, and anoth
     const process = Process.make({
       sql: yield* SqlClient.SqlClient,
       launch: Infinity,
+      now: DateTime.now,
       retry: 1,
       probe: () => Effect.void,
       perform: () => {},

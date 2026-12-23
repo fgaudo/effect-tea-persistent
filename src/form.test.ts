@@ -363,6 +363,31 @@ describe('the form of src', () => {
     expect(stepsOwn(readFileSync(join(import.meta.dir, 'rehearse.ts'), 'utf8'))).toEqual([])
   })
 
+  // A rehearsal that took a part of a job, as `Process.step`, would join the rest by hand, and lack a rule of the process.
+  test('src/rehearse.ts takes from the process whole jobs alone, and no other than these', () => {
+    const text = readFileSync(join(import.meta.dir, 'rehearse.ts'), 'utf8')
+    const named = [...text.matchAll(/^import (.*) from '\.\/process\.ts'$/gm)].map((match) => match[1])
+    expect(named).toEqual(['* as Process', '{ type Deployment, type Handle, type Keep, keptFor, type Operated }'])
+    expect([...new Set([...codeOf(text).matchAll(/\bProcess\.(\w+)/g)].map((match) => match[1]!))].sort()).toEqual([
+      'Life',
+      'Wait',
+      'create',
+      'deployed',
+      'finish',
+      'halt',
+      'handleOf',
+      'make',
+      'owing',
+      'ran',
+      'resume',
+      'round',
+      'runOf',
+      'runsOf',
+      'send',
+      'until',
+    ])
+  })
+
   // The runtime and a rehearsal are two hosts of one process, and neither is built on the other.
   test('src/process.ts and src/rehearse.ts import nothing of src/runtime.ts', () => {
     for (const file of ['process.ts', 'rehearse.ts']) {

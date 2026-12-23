@@ -102,7 +102,7 @@ const waking = <T extends Types>(p: Process.Process, d: Process.Deployment<T>): 
     if (done !== null && (done.more || done.fired > 0)) return
     // A reading that failed in the database, and a timer that is due and did not fire, are read again after `retry`,
     // and so is a step owed. The time is read again after the round, which waits on the network on a server.
-    const now = DateTime.toEpochMillis(yield* DateTime.now)
+    const now = DateTime.toEpochMillis(yield* p.now)
     const soon = done === null || d.restarts === null || done.ready > 0 || d.owed.size > 0
     const timed = done === null || done.next === null ? null : Math.max(0, done.next - now)
     const wait = soon ? Math.min(timed ?? p.retry, p.retry) : timed
@@ -144,6 +144,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
       sql,
       launch,
       retry,
+      now: DateTime.now,
       probe: options.probe ?? (() => Effect.void),
       perform: (job) => void Queue.offerUnsafe(jobs, job),
       fell: () => {},
@@ -176,11 +177,10 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
         return FiberSet.runtime(set)()
       })
 
-    /** Starts the run of `job`, or stops the fiber of one. A run that a later step dropped is not started. */
+    /** Starts the run of `job`, or stops the fiber of one. A run that a later step dropped calls no runner, by `ran`. */
     const performed = (job: Process.Job): void => {
       if (job._tag === 'Stop') return void job.fiber.interruptUnsafe()
       const entity: Address = { name: job.d.program.name, id: job.id }
-      if (!Process.holds(p, entity, job.run)) return
       // The fiber is forked with the context of the deploy, which holds the program's services.
       const life = Process.life(p, job.d, job.id, job.started, job.run, wait) as Effect.Effect<void>
       job.run.fiber = forks.get(job.d)?.(life) ?? null

@@ -361,10 +361,12 @@ export interface Process {
   /** The number the launch raised the database's to. A step that reads a higher one is a newer launch's to do. */
   readonly launch: number
   readonly retry: number
+  /** The time, as the host counts it. */
+  readonly now: Effect.Effect<DateTime.Utc>
   readonly probe: (point: Point, entity: Address) => Effect.Effect<void>
   /**
    * Takes a job from a committed step, in the step's own synchronous act: it queues the job, and performs nothing. The
-   * act may drop a run after its job to start, so a host starts a run that the process still holds.
+   * act may drop a run after its job to start, and `ran` then calls no runner.
    */
   readonly perform: (job: Job) => void
   /** Hears that an entity fell, in the act that makes it a fact of the process. */
@@ -402,7 +404,7 @@ export interface Process {
 
 /** A process with no deployment. */
 export const make = (
-  given: Pick<Process, 'sql' | 'launch' | 'retry' | 'probe' | 'perform' | 'fell' | 'stop'>,
+  given: Pick<Process, 'sql' | 'launch' | 'retry' | 'now' | 'probe' | 'perform' | 'fell' | 'stop'>,
 ): Process => ({
   ...given,
   deployments: new Map(),
@@ -550,7 +552,7 @@ const owned = <T extends Types, A>(
     let reached = false // A failure once the transaction reached its commit is a commit given as failed.
     let stored: Machine.Stored<T> | null = null
     const stepped = (to: Writer<T>) => Effect.gen(function*() {
-      const now = yield* DateTime.now
+      const now = yield* p.now
       const millis = DateTime.toEpochMillis(now)
       const write = (moved: Machine.Transition<T>) =>
         Effect.gen(function*() {
@@ -656,27 +658,39 @@ const owned = <T extends Types, A>(
     return Effect.flatMap(Effect.onError(committed, () => lost), (result) => Effect.as(acted, result))
   })
 
+/** One life of a run, which its host may end before its runner does. A run whose life is over sends nothing more. */
+export type Life = { over: boolean }
+
 /**
  * The event one run of the operation `started` ends with: `Complete` with its message, or `Die` with its cause. The
- * runner is given the idempotency key its delivery asks for, and `entities` of its delivery to send with. A run that
- * ends interrupted by itself dies, since it neither completed nor died, and a run that ended with no event would be
- * held as running for ever.
+ * runner is given the idempotency key its delivery asks for, and what it sends with, for as long as `life` lasts. A run
+ * that ends interrupted by itself dies, since it neither completed nor died, and a run that ended with no event would be
+ * held as running for ever. A runner is called only where the process still holds the run, with no yield between, and the
+ * event of a run it no longer holds is recorded nowhere.
  */
 export const ran = <T extends Types>(
-  program: Program<T>,
+  p: Process,
+  d: Deployment<T>,
+  id: string,
   started: Omit<Started<T>, '_tag'>,
-  entities: (droppable: boolean) => Entities['Service'],
+  held: Held,
+  wait: Wait,
+  life: Life = { over: false },
 ): Effect.Effect<Machine.Event<T>, never, Exclude<T['services'], Entities>> => {
   const { key, incarnation, operation } = started
-  const runner = runnerOf(program, operation)
+  const entity: Address = { name: d.program.name, id }
+  const runner = runnerOf(d.program, operation)
   if (runner === undefined) return Effect.die(new Error(`no runner for the operation under '${Machine.shownKey(key)}'`))
   // Called as the run begins, so that a runner that throws, and gives no effect, ends its own run alone.
   const run = Effect.suspend(() =>
-    runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'
+    !holds(p, entity, held)
+      ? Effect.interrupt
+      : runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'
       ? runner.run(operation, started.idempotencyKey)
       : runner.run(operation)
   )
-  const sent = Effect.provideService(run, Entities, entities(runner.delivery === 'Droppable'))
+  const entities = entitiesOf(p, entity, key, incarnation, runner.delivery === 'Droppable', wait, life)
+  const sent = Effect.provideService(run, Entities, entities)
   return Effect.map(Effect.exit(sent), (exit): Machine.Event<T> => {
     if (Exit.isSuccess(exit)) return { _tag: 'Complete', key, incarnation, message: exit.value }
     // An interruption from outside ends this fiber before it gets here, since Effect skips the handler of
@@ -697,12 +711,12 @@ export const finish = <T extends Types>(
   p: Process,
   d: Deployment<T>,
   id: string,
-  run: Held,
+  run: Held | undefined,
   event: Machine.Event<T>,
 ): Effect.Effect<ReadonlyArray<Machine.Output<T>> | null> =>
   Effect.suspend(() => {
-    run.end = event
-    return Effect.map(step(p, d, id, () => Effect.void), () => run.outputs)
+    if (run !== undefined) run.end = event
+    return Effect.map(step(p, d, id, () => Effect.void), () => run?.outputs ?? null)
   })
 
 /**
@@ -724,12 +738,10 @@ export const life = <T extends Types>(
   run: Held,
   wait: Wait,
 ): Effect.Effect<void, never, Exclude<T['services'], Entities>> => {
-  const entity: Address = { name: d.program.name, id }
-  const sending = (droppable: boolean) => entitiesOf(p, entity, started.key, started.incarnation, droppable, wait)
   const ended = (event: Machine.Event<T>): Effect.Effect<void> =>
     Effect.catchCauseIf(Effect.asVoid(finish(p, d, id, run, event)), failedInDatabase, (cause) =>
       Effect.andThen(retried(cause), Effect.sleep(`${p.retry} millis`)).pipe(Effect.andThen(() => ended(event))))
-  return Effect.flatMap(ran(d.program, started, sending), (event) =>
+  return Effect.flatMap(ran(p, d, id, started, run, wait), (event) =>
     alone(p, d, id, 'the end of an operation', ended(event), () =>
       change(p, (open) => {
         open(p)
@@ -772,8 +784,8 @@ const awaited = <T extends Types>(p: Process, d: Deployment<T>, id: string, afte
  */
 export const halt = (p: Process, phase: 'Closing' | 'Closed' | 'Replaced' = 'Closed'): Effect.Effect<void> =>
   change(p, (open) => {
-    // A process replaced forgets its runs, which are the newer launch's.
-    if (phase === 'Replaced') open(p).operations.clear()
+    // A process that stopped holds no run: a closing leaves them to the next process, and a newer launch has its own.
+    if (phase !== 'Closing') open(p).operations.clear()
     open(p).phase = phase
   })
 
@@ -899,13 +911,14 @@ export const resume = <T extends Types>(p: Process, d: Deployment<T>, id: string
  * waits as `wait` says, and sends again. A receiver whose program dies on the message, or at the creation, gives its
  * defect to the run. The run dies of it unless its runner handles it, and its entity then suspends.
  */
-export const entitiesOf = (
+const entitiesOf = (
   p: Process,
   entity: Address,
   key: Key,
   incarnation: number,
   droppable: boolean,
   wait: Wait,
+  life: Life,
 ) => {
   const used = new Set<string>()
   const requested = (kind: 'sent' | 'created', program: string, id: string, name: string) =>
@@ -931,6 +944,7 @@ export const entitiesOf = (
       p,
       [p.resumed],
       Effect.suspend((): Effect.Effect<Option.Option<A>> => {
+        if (life.over) return Effect.interrupt
         const d = p.deployments.get(program.name)
         if (d === undefined) return Effect.succeedNone
         // A commit that failed may have committed, and the attempt sent again is then given the reply it stored.
@@ -1018,7 +1032,7 @@ const guarded = <T extends Types, A>(
   effect: Effect.Effect<A | undefined>,
 ): Effect.Effect<A | undefined> => {
   const stepped = Effect.catchCauseIf(effect, failedInDatabase, (cause) =>
-    Effect.flatMap(Effect.andThen(retried(cause), DateTime.now), (now) =>
+    Effect.flatMap(Effect.andThen(retried(cause), p.now), (now) =>
       Effect.as(change(p, (open) => owe(open(d), id, DateTime.toEpochMillis(now) + p.retry)), undefined)))
   return alone(p, d, id, what, stepped, (cause) => {
     const entity: Address = { name: d.program.name, id }
@@ -1054,7 +1068,7 @@ export const owing = <T extends Types>(p: Process, d: Deployment<T>, most = Infi
         open(d).restarts = new Set(found)
       })
     }
-    const now = DateTime.toEpochMillis(yield* DateTime.now)
+    const now = DateTime.toEpochMillis(yield* p.now)
     const taken = new Set<string>()
     for (const id of d.owed.keys()) {
       // A step that fails is owed again behind the others, where this loop meets it again.
@@ -1096,7 +1110,7 @@ export const round = <T extends Types>(
     d.next = null
     // The timers fire between two shares of the restarts, and while the reading of what to restart fails.
     const left = yield* owing(p, d, share)
-    const now = DateTime.toEpochMillis(yield* DateTime.now)
+    const now = DateTime.toEpochMillis(yield* p.now)
     const due = yield* Effect.catchCauseIf(
       dueOf(d, now, d.cursor),
       failedInDatabase,
@@ -1170,7 +1184,7 @@ export const settled = (p: Process): Effect.Effect<void> =>
     [p.changed],
     still(p, Effect.gen(function*() {
       if (isRunning(p)) return false
-      const now = DateTime.toEpochMillis(yield* DateTime.now)
+      const now = DateTime.toEpochMillis(yield* p.now)
       for (const d of p.deployments.values()) {
         if (d.restarts === null || d.owed.size > 0 || (yield* dueOf(d, now)).ready.length > 0) return false
       }
@@ -1185,7 +1199,7 @@ export const settled = (p: Process): Effect.Effect<void> =>
  */
 export const expiring = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<number> =>
   Effect.gen(function*() {
-    const now = DateTime.toEpochMillis(yield* DateTime.now)
+    const now = DateTime.toEpochMillis(yield* p.now)
     let count = 0
     while (true) {
       const deleted = yield* writing(p, d, null, (to) => to.expire(now))

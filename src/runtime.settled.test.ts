@@ -319,6 +319,7 @@ test('settled waits for a run that a step started beside its look, before the st
     const process = Process.make({
       sql: yield* SqlClient.SqlClient,
       launch: Infinity,
+      now: DateTime.now,
       retry: 1,
       probe: () => Effect.void,
       perform: () => {

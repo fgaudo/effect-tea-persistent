@@ -374,7 +374,7 @@ are disarmed, and nothing is handled until an operator resumes the entity.
 - **Operations under way run to their end**, and their completions wait behind the message, so a charge under way is
   neither run again nor left `unknown`, by the resumption either. One that dies meanwhile is then treated as by a crash.
 - **An operation that ends interrupted by itself dies**, since a run that ended with no event would be held as
-  running for ever. A run the runtime interrupts records nothing. A rehearsal interrupts no run.
+  running for ever. A run its host interrupts records nothing, and sends nothing more.
 - **Resuming** activates the entity as after a crash, by the program deployed, after the fix's deploy. No call drops
   the message, since the state before it still holds its work: a dropped completion would run the operation again
   under another idempotency key. Only a program that handles the message gets past it.
@@ -457,18 +457,18 @@ agreement with `update`, which `projectionViolations` checks as effect-tea's `di
 migrations, which `migrationViolations` checks against their recorded cases; and the defects.
 
 **`rehearse`** runs a scenario on the runtime's own process, over SQLite in memory through `@effect/sql-sqlite-node`, an
-optional peer that only `./testing` imports. It runs an operation, fires a timer and restarts the entities by the
-functions the runtime uses, and chooses only when. It steps no machine and writes no storage itself, so it is no second
+optional peer that only `./testing` imports. It chooses only when each job of the process runs, so it is no second
 runtime. Nothing happens by itself: the test sends, answers an operation, fires a timer, advances time, restarts and
 deploys. Each act holds the world's lock, so acts from two fibers step one after the other.
 
-- **Time** stands until a timer fires or `advance` moves it, by whole milliseconds, and timers fire in the runtime's
-  order. A runner waits on the test's own `Clock`. A key armed again at no later time, and an `answer` whose step
-  returns the same operation, fail the test, since the runtime would loop on either.
+- **Time** stands until `advance` moves it by whole milliseconds, or `fire` to a timer's time. Both fire every timer due
+  by then, in the runtime's order, so no act comes between two timers due at one time, as one may in the runtime. A
+  runner waits on the test's own `Clock`. A key armed again at no later time, and an `answer` whose step returns the
+  same operation, fail the test, since the runtime would loop on either.
 - **A request** with a request id keeps its reply for ever, so a retry gets it across restarts.
 - **A suspension** fails the act that caused it with `EntitySuspended`, and so does a send to a suspended entity. An
-  `answer` or a `run` whose end the suspension keeps for the resumption fails alike, since nothing dropped that end.
-  An act that fails by itself too gives both causes.
+  `answer` or a `run` whose end the suspension keeps for the resumption fails alike, and so does a `resume` whose
+  message suspends the entity again. `StillSuspended` is an answer. An act that fails by itself too gives both causes.
 - **The programs** a world runs are those its test names, by `create`, `handle` or `deploy`, since the runtime deploys
   nothing by itself. A run that sends to any other program has no reply, as one that sends to a suspended entity. The
   run then fails, its runner is told nothing, and its operation stays under way, where the runtime would send again.
@@ -693,10 +693,10 @@ in order, so neither waits for a step that begins later. What a commit stored is
 commit tells by hand of a projection, of an earlier timer and of a resumption.
 
 **The process has two hosts, the runtime of [`src/runtime.ts`](../src/runtime.ts) and a rehearsal, and a host decides
-only when.** Both take from the process a round of the waker, the run of an operation and the step of its end. The
-runtime takes a round at each time its clock gives, and forks a life for each job. A rehearsal takes a round where the
-test moves the time, and a life where the test runs an operation. A send with no reply waits for `retry` or a resumption
-in the runtime, and ends the run in a rehearsal.
+only when.** It gives the process the time, and takes whole jobs from it: a round, the run of an operation and the step
+of its end. The runtime takes a round at each time its clock gives, and a rehearsal where the test moves the time. A
+send with no reply waits for `retry` or a resumption in the runtime, and ends the run in a rehearsal. A runner is
+called only while the process holds its run, and a process that stopped holds none, so none is called after `unknown`.
 
 **A round** takes a share of the steps owed, reads a page of the entities with a timer due, and fires one timer of each.
 So the restarts of a deploy hold back no timer, an entity whose timers catch up holds back no other, and the next round

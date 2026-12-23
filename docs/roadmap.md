@@ -13,12 +13,12 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-The third hunt, of 2026-12-23, read `src/machine.ts`, `src/process.ts` with `src/runtime.ts`, and `src/rehearse.ts`. The
-hunts of 2026-12-22 and 2026-12-23 before it found 24 and 16 bugs, all fixed. This one found 12, 177 to 188 of
-[`bugs.md`](bugs.md), of which one is High and four are Medium. The machine and the process hold five of them, one above
-Low. The rehearsal and the checks of a program hold the others. The owner asked for a plan that closes their classes, by
-construction where it can be, and that joins the parts that do one job apart. The owner approved steps 67 to 72 on
-2026-12-23.
+The third hunt, of 2026-12-23, read `src/machine.ts`, `src/process.ts` with `src/runtime.ts`, and `src/rehearse.ts`.
+The hunts of 2026-12-22 and 2026-12-23 before it found 24 and 16 bugs, all fixed. This one found 12, 177 to 188 of
+[`bugs.md`](bugs.md), of which one is High and four are Medium. The machine and the process hold five of them, one
+above Low. The rehearsal and the checks of a program hold the others. Steps 67 to 69 are done, and bugs 181, 185 and
+186 are open. The owner asked for a plan that closes their classes, by construction where it can be, and that joins the
+parts that do one job apart. The owner approved steps 67 to 72 on 2026-12-23.
 
 | Class | Bugs | What closes it | How |
 | ----- | ---- | -------------- | --- |
@@ -31,32 +31,18 @@ construction where it can be, and that joins the parts that do one job apart. Th
 A sixth cause was behind all: the drawn worlds played none of the forms that the reviewers wrote by hand. They play them
 now, so drawn worlds find 178 and 180.
 
-A prototype of steps 69 and 70 lies in `spikes/step-69.patch` and `spikes/step-70.patch`, for `git apply` in that order.
-It turns the tests of every open bug. Step 68 changed the prototype it began from, and made these two again on what it
-committed. The tests of `src/` and of the examples pass on them, save those a step names and the mutations whose text
-moved. A step begins from its patch, removes it, and writes what the patch lacks: its mutations, its documents, and the
-bugs' tests in their files. Another model reviewed the plan and the first prototype. It found a check that step 70 made
-weaker, whose test step 70 writes.
+A prototype of step 70 lies in `spikes/step-70.patch`, for `git apply`, which applies on what step 69 committed. It
+turns the tests of every open bug. The tests of `src/` and of the examples pass on it, save those the step names and
+the mutations whose text moved. The step begins from the patch, removes it, and writes what the patch lacks: its
+mutations, its documents, and the bugs' tests in their files. Another model reviewed the plan and the first prototype.
+It found a check that step 70 made weaker, whose test step 70 writes. A test moved from the bugs' files may pass with
+the fix taken out, as that of bug 183 did, so the step takes out each fix in a copy and sees its test fail.
 
 A step that fixes bugs is done when their tests are each a `test` in the file of the tests of what they fix, their
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. The runtime and the storage have about as many lines as their budget allows, so a step
 looks first for what it can take out. The next number is 73.
 
-- **Step 69. A rehearsal's acts are the process's.** (Opus 5.6 · high) It depends on no step. Bugs 177, 178, 180, 182
-  and 183.
-  - `ran` of `src/process.ts` is the life of a runner on both hosts. It calls the runner only where the process still
-    holds the run, with no yield between, and makes its `Entities`. A run whose host ended its life sends nothing more.
-    A process that stopped holds no run. The process, the runtime and the storage have the budget of 3,400 lines for it.
-  - The host gives the process its time, so the clock and the second `Entities` of a rehearsal go.
-  - `fire` moves the time as `advance` does, and fires every timer due by then. It reopens a decision of `38dd007`, that
-    `fire` ends as its timer fires. The new fact is bug 177, which that end hides. The test `ends as its timer fires,
-    and leaves one due at the same time to the next act that moves the time` goes. A test can then do nothing between
-    two timers due at one time, which the runtime may, and the design and the comment of `fire` say so.
-  - A resumption forgives a suspension only where it answers `StillSuspended`, by one function for the member and the
-    handle.
-  - `fire` of a timer no longer under way is `Dropped` with no step. So `src/rehearse.ts` takes no `Process.step`, and a
-    test of `src/form.test.ts` lists what it takes. The open question on such a `fire` is read again.
 - **Step 70. A program's value has one way through the machine.** (Opus 5.6 · high) It depends on no step. Bugs 181, 185
   and 186.
   - `candidate` of `src/machine.ts` is an entity in a state, and what a caller's message does to it.
@@ -67,7 +53,7 @@ looks first for what it can take out. The next number is 73.
     them on a state of 2,000 items took 0.2 s.
   - `compared` of the machine orders a value, inside `byProgram`. `requestKey` alone orders one outside, which is the
     runtime's and is bounded. One `textOf`, in `src/program.ts`, shows what was thrown.
-- **Step 71. The parts that agree today are joined.** (Opus 5.6 · high) It depends on steps 69 and 70. No test shows a
+- **Step 71. The parts that agree today are joined.** (Opus 5.6 · high) It depends on step 70. No test shows a
   difference in them. It is done when the commit says of each part below that it is joined, or why it stays, and the
   histories, the worlds and `bun run mutations` pass. A part is joined where the code gets shorter.
   - `check` steps the event `Restart`, and the runtime calls `meet`, which a property holds equal. `check` calls `meet`
@@ -81,7 +67,7 @@ looks first for what it can take out. The next number is 73.
   - These stay apart, each for a reason. The four forms of a retry differ in who lives on through a drain. A deploy and
     the waker ask for other facts than `settled`. What SQL finds by an index the machine decides again under the lock.
     `send` and `create` tell a defect at different moments.
-- **Step 72. A fourth hunt, as the measure.** (Opus 5.6 · high) It depends on steps 69 to 71. A reviewer for each of the
+- **Step 72. A fourth hunt, as the measure.** (Opus 5.6 · high) It depends on steps 70 and 71. A reviewer for each of the
   three areas of the third hunt, and one for `src/storage/`, which that hunt left out. A worktree made for a subagent
   starts from `origin/main`, so each reviewer first checks out the commit of the local `main`. A reviewer begins from
   each rule of `docs/design.md`, and looks for a second place that should keep it. The step is done when the hunt finds

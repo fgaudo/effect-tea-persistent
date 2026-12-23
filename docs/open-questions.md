@@ -219,10 +219,6 @@ No question waits for the owner.
   caller's identity before the id. The two together may pass 256 bytes, which is then the caller's defect and no bad
   request. [`examples/parcel`](../examples/parcel) bounds the caller's part by itself. It would be decided by:
   - whether the comment says so, or a schema takes the prefix.
-- **`fire` of a timer no longer under way.** Its doc comment says that time moves to the timer's time and that the
-  others due by then fire. For a timer that left the state before the call, `fire` of `src/rehearse.ts` is `Dropped`
-  and moves no time. It would be decided by:
-  - whether a scenario needs that time to pass, or the comment says that it does not.
 - **New work for the entities nothing touches.** An entity that holds no operation meets a new version at its next
   transaction, as [`design.md`](design.md#what-a-deploy-may-change) says. So work that a new version adds to a stored
   state never starts on an entity that holds no timer and that no one sends to. No call of a handle activates every

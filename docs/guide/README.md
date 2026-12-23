@@ -739,7 +739,8 @@ test('a cancellation is free for two minutes, and refused once the timer has fir
 ```
 
 `answer('unlock', …)` completes the operation under the key `unlock`, and gives `'Delivered'`, or `'Dropped'` when
-the operation's incarnation has moved on. `advance` moves the rehearsal's time, and fires each timer due.
+the operation's incarnation has moved on. `advance` moves the rehearsal's time, and fires each timer due. `fire` does so
+up to the time of the timer under a key.
 `pending('email')` gives the work under way under a key, with its `idempotencyKey`, and fails the test when there
 is none; `underWay('email')` gives null instead. `state` and `projection` are effects that read the entity, and
 `restart` is an effect that stands for the process dying: the email under way then delivers its
