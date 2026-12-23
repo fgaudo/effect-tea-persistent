@@ -36,13 +36,19 @@ the proposal alone.
    table names Fable 5.2 at `high` for the review of a hard design, as the third was.
 4. **Run each of its tests again**, on both copies, before believing it. A test that fails on both is the reviewer's own
    mistake, as one was in the first round. A finding that was only read is read again in the code.
-5. **Mend the plan and the prototype.** A fault that a test shows leaves that test in the patch, as
-   `src/runtime.regressions.<subject>.test.ts`. A design that falls is written in its section here, with its reason.
+5. **Mend the plan and the prototype.** Before a mend, read [What was tried and dropped](#what-was-tried-and-dropped). A
+   design of that list comes back only with a new fact, and its line then names the fact. A fault that a test shows leaves
+   that test in the patch, as `src/runtime.regressions.<subject>.test.ts`.
 6. **Check the prototype whole**: the suite in groups at once, the examples, `bun run test:worlds`,
    `bun run test:orders` and `bun run mutations`, which takes 8 minutes. What fails is the list of `How to use the
    prototype`, and nothing else. Then take out each new line in a copy, one at a time. A line that no test misses goes,
    or gets a test. The third round found two dead tests by the mutations, and a lock that did nothing by the lines.
-7. **Write the round** in the table below, and the patch anew:
+7. **Write what the round tried**, even where it changed nothing, so that no round tries it again:
+   - a line in the table of the rounds, which says how many of the faults lay in a mend of a round before;
+   - a line in What was tried and dropped for each design it tried and did not keep, a mend it replaced too;
+   - a line in the three lists after it, for what it chose, what it left untried, and what it attacked in vain.
+
+   Then write the patch anew:
 
    ```bash
    (cd "$SCRATCH/proto" && git add -N src && git diff -- src scripts) > spikes/fourth-hunt.patch
@@ -50,6 +56,10 @@ the proposal alone.
 
 8. **Commit** the three parts, with `bun run links` and `bun test src/form.test.ts` passing. Tell the owner what the
    review found, and whether it was more than details.
+
+**The rounds go in circles** where most faults of a round lie in the mends of those before. A part that fell twice gets no
+third patch of its design. Its next mend takes out, or replaces, what the faults come from, as `docs/bugs.md` asks for a
+third bug of one cause.
 
 **The proposal is settled** when a review finds nothing that changes the plan or the prototype. A remark of taste changes
 nothing. A round that mended anything is followed by another, since each round so far found faults in what was mended.
@@ -68,7 +78,8 @@ The words in angle brackets are filled in.
 > `src/process.ts`, `src/rehearse.ts`, `src/machine.ts`, `src/runtime.ts`, `src/testing.ts`, `src/program.ts`,
 > `src/storage.ts` and `src/storage/`. The prototype is `spikes/fourth-hunt.patch`, applied in `<proto>`. `<main>` is the
 > code of today. **Do not open `spikes/fourth-hunt.md` before your findings are written.** Then read it, and take out
-> what it answers.
+> what it answers. Where the change you propose is in its list What was tried and dropped, name the new fact that brings
+> it back, or propose another.
 >
 > Copy `<proto>` and `<main>` to folders of your own, and work there. Their `node_modules` is a link to the project's, so
 > never write through it. Change no file of the project, commit nothing, and post nothing.
@@ -93,7 +104,7 @@ The words in angle brackets are filled in.
 | ----- | -------- | ------------- | ----------------- |
 | 1, 2026-12-23 | Opus 5.6 · xhigh | `settled` ends while a chain of work goes on. The rule on timers fails correct programs, and the one on operations fires on an `unknown` and past the next `Delivered`. A restart gives `Unavailable` to a reading. A closing within a transaction stops halfway. The type does not close bug 198. A fiber left behind sends no more. The test on private errors cannot hold for `shownOf`. The hook stands before the act. Loops that a rehearsal misses | All mended, or said in the plan. The deletion of the waits went to the sweep alone, for a deadlock that was only read |
 | 2, 2026-12-23 | Opus 5.6 · high | The rule on timers fails four more programs: a bigint, a `Map`, an `unknown` kept by a suspension, and two products that touch one index. A queue is refused without a word. Step 75 hid a change of the design. Two tests that must change were not named. 191 was in the wrong class. Step 73 held two pieces of work | All mended. The queue is refused by choice. The replies and answers left to the sweep are an open question. Step 80 was cut out of 73 |
-| 3, 2026-12-23 | Fable 5.2 · high | The rule on operations fails a program whose end and next message one transaction steps. `expire` dies on the wait of a `sendFrom`. A class compiles as a projection. A role that may make no table is told of an aborted transaction. The drain of a stopped process does not end at once. The end of a rehearsal stops no process. 202 was in the wrong class. Two lists of the kept rows, and two hooks where the plan said one | All mended, or said in the plan. The address of a `sendFrom` stays unchecked by choice |
+| 3, 2026-12-23 | Fable 5.2 · high | The rule on operations fails a program whose end and next message one transaction steps. `expire` dies on the wait of a `sendFrom`. A class compiles as a projection. A role that may make no table is told of an aborted transaction. The drain of a stopped process does not end at once. The end of a rehearsal stops no process. 202 was in the wrong class. Two lists of the kept rows, and two hooks where the plan said one. **Of the six faults of the prototype in this line and the next, five lay in mends of the rounds before**, and the class in the first sketch | All mended, or said in the plan. The address of a `sendFrom` stays unchecked by choice |
 | 3, by the session | Opus 5.6 · xhigh | Two mutations outlive the prototype, by the phase that `drained` read. The lock of `readAfter` did nothing, and made a test wait for ever on Effect 4.2.2. No test held how a write of SQLite begins, nor what `keyOf` throws | Both the phase and the lock are gone. Two tests are new |
 
 ### Where to look next
@@ -108,13 +119,67 @@ The words in angle brackets are filled in.
 - **What has no prototype**: the joins of step 79, the sentences of `docs/design.md`, the spikes that steps name, and the
   mutations of the new rules.
 
+### What was tried and dropped
+
+A design of this list is not tried again without a new fact. A step reads the lines of its number before it builds. The
+last column names the round by whose end the design was dropped. Where it says `1 or 2`, git does not tell them apart.
+
+| Step | What was tried | Why it fell | How it is known | Round |
+| ---- | -------------- | ----------- | --------------- | ----- |
+| 73 | The state read from the storage before and after a resumption | It is a third copy of one check, and each way in would need another | Read | 1 or 2 |
+| 73 | A search of a step's outputs for the operation started again, up to the next `Delivered` | An inbound message has no `Delivered`. An end and then a message, stepped by one transaction, looked like a loop | `src/runtime.regressions.merged.test.ts` | 3 |
+| 73 | The same search, up to the first output of any other event | It held in 4,000 orders. The machine knows the answer, and needs no search | Run | 3 |
+| 73 | A flag of the machine that says whether the work came back the same | It encodes two works at each message of the entity's own, in the runtime too, for a test alone | Read | 3 |
+| 74 | One form for `settled` and the drain: two looks, and no count of the facts | `settled` ended while a chain of work went on | `src/runtime.regressions.settled.test.ts` | 1 |
+| 74 | A drain that waits by `until` | `until` refuses a transaction of the client. A scope closed within one died before `halt`, and the operations ran on for ever | `src/runtime.regressions.close.test.ts` | 1 |
+| 74 | A drain that waits for each owner in turn | It counts the steps that began later. Ten callers held it for over 2 s | `src/runtime.busy.test.ts` | 1 or 2 |
+| 74 | A drain that reads the phase, to end by it in a process that stopped | `halt` forgets the runs already. A process replaced could then keep its runs, or act on a commit, with no test failing | `bun run mutations` | 3 |
+| 74 | The test of bug 199 cut down to the time of the closing | The test of `main` passes whole | Run | 3 |
+| 75 | A `DROP TABLE` after a launch that died, for 202 | A launch beside it may have recorded its migrations and not committed them. The drop waits for that commit, and takes the table | Read | 1 or 2 |
+| 75 | The table of `Migrator` named with its schema, for 202 | `Migrator` splits a name at its dots, and a schema may hold one | Read | 1 or 2 |
+| 75 | `Migrator` in our transaction, with no look at the role first | It looks for its table again once the server refused to make it, in a transaction that has failed, and the refusal is lost | `src/runtime.regressions.migrate.test.ts` | 3 |
+| 75 | A deletion of the waits by the step that ends the run, for 201 | It needs an index by the sender, costs each operation a statement, and may lock two rows in the order opposite to a resumption's | Read | 1 |
+| 75 | The waits as rows of `effecttea_answers`, for 201 | It takes out a table, but the listing then needs an index of its own and the name of the request apart from its JSON | Read | 1 or 2 |
+| 75 | A sweep that reads a wait by the schema of the listing | That schema refuses the incarnation of a `sendFrom`, which is below 1 | `src/runtime.regressions.sweep.test.ts` | 3 |
+| 76 | The check of a message inside the machine's step, for 195 | A message that does not encode was answered `NotFound` or `Suspended`, by what the entity held | The test `flags that do not encode are the caller's defect, at an entity that exists too` | 1 or 2 |
+| 76 | `shownOf` that gives out the program's defect, as the other three, for 196 | `reindex` and `check` tell a program's death by the private error. Seven of their tests fail | Run | 1 or 2 |
+| 76 | `Projection extends Shown` alone, for 198 | A `Schema.Class` compiled, which `main` refuses. `read` gave an instance with its getters, and the outbox its JSON | `src/runtime.regressions.projection.test.ts` | 3 |
+| 78 | The words `already ended` read in the message of an error, for 200 | SQLite gives the same words after a full disk, which does not pass | `spikes/sqlite-full-volume.test.ts` | 1 or 2 |
+| 80 | A restart that makes the next process before it halts the older one | A late send met the gate, and a reading that waits was given `Unavailable`, in 519 of 3,000 orders | `src/runtime.regressions.orders.test.ts` | 1 |
+| 80 | A `readAfter` that takes the lock of the acts to choose its process | A reading asked during a restart is interrupted without it, as one asked just before. With it, one order in 3,000 waited for ever on Effect 4.2.2 | The same test, on 4.2.2 | 3 |
+| 80 | A test of the orders whose reading waits before the restart is asked | It passed on both versions, and hid that the lock did nothing | Run | 3 |
+| 80 | A fiber raced beside the runner only to hear of the interruption | It rests on the order in which `raceFirst` interrupts its fibers | Read | 1 or 2 |
+| 80 | A runner forked with no `startImmediately` | A restart always came first, and `of an at-most-once operation does not call its runner once unknown was told` held nothing | Run | 1 or 2 |
+
+### Chosen so, and no fault
+
+- A queue that a timer empties is refused in a rehearsal, for step 73. The section of the step says why.
+- The address of a `sendFrom` is checked by nothing. A program sees it in `meta.from`, and no behaviour is left undefined.
+- The drain of a stopped process waits for the steps under way. The option `drain` bounds the wait.
+- An `answer` given up may still be delivered. Its end is a fact of the process once it is recorded, and the next step of
+  the entity steps it, on `main` too, as in the runtime.
+
+### Leads that nobody tried
+
+- **For the queue of step 73.** The functions of a program are pure, so a world could step an operation's end again at a
+  later time, and see whether the timer's due time moves. That would tell the queue from bug 189.
+- **For the endless chain of step 73.** A bound on the firings of one entity at one time would end it.
+- **For step 73.** `stepped` could be given the outputs event by event, as `owned` cuts them already.
+- **For step 74.** A drain could end before the steps under way have acted, where the process has stopped.
+
 ### Attacked, and held so far
 
-`migrate` by three clients of one SQLite file at once, and by a role that only reads and writes rows. The sweep of 600
-waits on both dialects, and beside 100 senders. A run on its own fiber within an uninterruptible region, with a restart,
-with no reply, and with a child that never ends. The types of a projection with brands, optional keys, defaults, records,
-recursive and generic schemas. A query by `NaN` or `Infinity`. The joins that step 79 lists, by reading. The wait for
-every owner at once, beside 100,000 readings that wait. A chain of at-most-once runs across entities, by reading.
+- **Rounds 1 and 2.** `migrate` by three clients of one SQLite file at once, and by a role that only reads and writes rows.
+  The sweep of 600 waits on both dialects, and beside 100 senders. A run on its own fiber within an uninterruptible region,
+  with a restart, with no reply, and with a child that never ends. The types of a projection with brands, optional keys,
+  defaults, records, recursive and generic schemas. A query by `NaN` or `Infinity`. The joins that step 79 lists, by
+  reading.
+- **Round 3, run.** The wait for every owner at once, beside 100,000 readings that wait. A launch by a role that only reads
+  and writes rows. The forms of a projection again, under the bound `Shown & Json`. Each of 20 new lines taken out. The 208
+  mutations. The suite on Effect 4.2.2.
+- **Round 3, read.** A chain of at-most-once runs across entities always has one held. No path of `halt` needs a phase that
+  it refuses. The order of a restart beside a late step, a send of a run and a restart from a runner. The half of the
+  rule on timers: no correct program was found that it refuses and `main` passes.
 
 ## How to use the prototype
 
@@ -164,8 +229,6 @@ once the scope has closed is told in no log` fails now and then, on `main` too. 
   and reservations that wait.
 - The set `passing` of `src/storage/tables.ts` stays. 4.2.2 classifies `57P01`, `57P02`, `57P03`, `57P05`, `25P03`,
   `25P04`, `53200` and `53300` as before, as an `UnknownError`.
-- Dropped: reading the words `already ended` in the message, as the first sketch did. SQLite gives the same words after a
-  full disk, which does not pass.
 
 ## Step 74: the drain and the phases
 
@@ -178,11 +241,6 @@ once the scope has closed is told in no log` fails now and then, on `main` too. 
 - **Why the owners are waited for at once.** With ten entities, ten operations that never pause and ten callers, a drain
   on PGlite took 2.3, 3.5 and 4.6 s in turn, and 0.22, 0.20 and 0.32 s at once. Twenty callers did not end three drains
   in 28 s in turn, and took under 0.5 s for each at once. `main` takes the whole `drain`, which is bug 192 itself.
-- **Why the drain does not use `until`.** `until` refuses a transaction of the client. A scope closed within one died
-  before `halt` and before the scope of the operations closed, and the operations ran on for ever. The closing is no call.
-- **Dropped: a drain that ends by the phase of a stopped process.** `halt` forgets the runs of such a process, so the
-  look at the runs says the same. By the phase, a process replaced could keep its runs, or act on a commit, and the two
-  tests of `src/runtime.launch.test.ts` that hold those rules passed all the same.
 - **The drain of a stopped process waits for the steps under way**, whose commits it acts on nothing of. Beside a commit
   held for 420 ms it lasted 429 ms. To end sooner it would read the phase again, and `drain` bounds it. So the test of
   bug 199 passes as `main` has it. The second round had changed it for nothing.
@@ -192,18 +250,11 @@ once the scope has closed is told in no log` fails now and then, on `main` too. 
 - **The order in `restart`.** The older process is halted, then the next is made, which raises the number, then the
   programs are deployed. The other order let a late send of a run meet the gate. The older process became `Replaced`, and
   519 of 3,000 orders gave a waiting reading `Unavailable` in place of an interruption.
-- **Dropped: a `readAfter` that takes the lock of the acts to choose its process.** Without it, a reading asked during a
-  restart meets the older process, and is interrupted as one asked just before. With it, such a reading waits in the new
-  process. On Effect 4.2.2 the fibers of one order in 3,000 came to it so, and the test of the orders waited for ever.
 - **The end of a rehearsal halts its process**, before its database closes. A detached fiber that a runner left waited for
   ever at its send, where a restart or the closing of a runtime interrupts it.
 - **One place cuts a run.** It sets `life.over` and then interrupts the runner's fiber, whether the run has no reply, its
   process died, or the test gave up. It does neither where the runner has ended, since a fiber that a runner left behind
   still sends in the runtime.
-- The runner is forked with `startImmediately`. Without it a restart always came first in the test `of an at-most-once
-  operation does not call its runner once unknown was told`, which then held nothing.
-- Dropped: a fiber raced beside the runner only to hear of the interruption, as in the first sketch. It rested on the
-  order in which `raceFirst` interrupts its fibers.
 
 ## Step 73: the rule on what comes back the same
 
@@ -227,13 +278,6 @@ Each part of the rule stands for a correct program that failed without it:
   like bug 189, whose due time never moves. The test moves the time between two takes, and the defect says so.
 - **Missed, as the design must say.** A loop through an operation whose state counts its tries, one through two entities,
   two operations that take turns, and a chain of new parameters. An endless chain makes `advance` never return.
-- **Leads not followed.** The functions of a program are pure, so a world could step an operation's end again at a later
-  time, and see whether the timer's due time moves. That would tell the queue from bug 189. A bound on the firings of one
-  entity at one time would end the endless chain. Neither was tried.
-- **Dropped: a search of the outputs for the operation started again.** It ended at the next `Delivered`, and a message
-  of a caller or of another entity has none. The machine knows what the next state holds under the key, so it says it.
-- **An `answer` given up may still be delivered.** Its end is a fact of the process once it is recorded, and the next step
-  of the entity steps it, on `main` too. It is what a run's fiber does in the runtime, so it is no bug.
 - **The hooks.** `stepped` is called at the end of the act of `change`, once the runs are set. Before `change` a fiber may
   yield, and `watch.started` would name a run that the process does not hold.
 - `passed` is a hook of its own, since a round passes an entity over in no committed step.
@@ -242,9 +286,6 @@ Each part of the rule stands for a correct program that failed without it:
 
 ## Step 75: the storage
 
-- **202, dropped: a `DROP TABLE` after a launch that died.** A launch beside it may have recorded its migrations and not
-  committed them. The count of rows then reads 0, the drop waits for that commit, and takes the table with it.
-- **202, dropped: the table named with its schema.** `Migrator` splits a name at its dots, and a schema may hold one.
 - **202, the lock.** Two launches that make one table at once end with a unique violation on PostgreSQL, which ends the
   transaction. So the advisory lock comes first. Its key is `hashtext('effecttea_migrations')`, since the key of the gate
   is the id of a table that is not made yet.
@@ -253,11 +294,6 @@ Each part of the rule stands for a correct program that failed without it:
   role may make a table, and a launch that needs one and may not dies by naming `createTables`.
 - **201, the key of a wait.** `Rows.waiting` asks for an incarnation of at least 0, and a `sendFrom` draws one below. A
   listing joins the keys first and never reads such a row, but the sweep does. So the sweep has a schema of the key.
-- **201, dropped: a deletion by the step that ends the run.** It needs an index by the sender, costs each operation a
-  statement, and may lock two rows of one run in the order opposite to a resumption's. The sweep took 600 waits on both
-  dialects.
-- **201, dropped: the waits as rows of `effecttea_answers`** under a tag of their own. It takes out a table, but the
-  listing then needs an index of its own and the name of the request apart from its JSON.
 - **The beginning of a write.** `BeginTransaction` is a reference of the caller's context, so an application that sets it
   to `BEGIN` made the runtime's writes on SQLite begin with no lock. On PostgreSQL each already said its own.
 - **193.** 67 numbers of 300,000 with six decimals are misread by SQLite 3.46.1, and none is where both sides go through
@@ -266,14 +302,8 @@ Each part of the rule stands for a correct program that failed without it:
 
 ## Step 76: the checks of a program
 
-- **195, dropped: the check inside the machine's step.** It read well beside `start`, which checks the flags there. But a
-  message that does not encode was then answered `NotFound` or `Suspended`, by what the entity held. The test `flags that
-  do not encode are the caller's defect, at an entity that exists too` holds the other choice.
 - `offered` encodes each time, and does not keep what it encoded. A message changed after a send is then still refused,
   as on `main`, though the design says that no message is mutated.
-- **196.** With `shownOf` unwrapped too, seven tests of `check` and `storage` fail.
-- **198, dropped: `Projection extends Shown` alone.** A `Schema.Class` then compiled, which `main` refuses: `read` gave an
-  instance with its getters, and the outbox its JSON. The bound is `Shown & Json`.
 - **198.** The type refuses `Schema.NumberFromString`. It lets through a union of it with a number, and
   `Schema.StringFromBase64`. The check in `shownOf` costs 34 ms against 29 ms on a projection of 5,000 rows. Brands,
   optional keys, defaults, records, recursive and generic schemas compile and run as on `main`.

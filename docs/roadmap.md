@@ -31,8 +31,8 @@ Two of the 14, 192 and 196, are regressions of fixes that joined two things whic
 questions. So a step joins only what asks one question.
 
 **This plan is a proposal under review, and nothing of it is built.** `spikes/fourth-hunt.patch` holds a prototype of
-steps 73 to 76 and 80, and `spikes/fourth-hunt.md` what lies behind it. Each of them reads its section there first, and
-moves the tests of its lines from the patch to the file of what they hold. The last of them removes both files.
+steps 73 to 76 and 80, and `spikes/fourth-hunt.md` what lies behind it. Each first reads its section there and the designs
+dropped for it, and moves its tests from the patch to the file of what they hold. The last of them removes both files.
 
 A step that fixes bugs is done when their tests are each a `test` in the file of the tests of what they fix, their
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
