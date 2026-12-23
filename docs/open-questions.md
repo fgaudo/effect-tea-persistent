@@ -15,7 +15,7 @@ No question waits for the owner.
 
 ## Storage and reading
 
-- **The order of the fields of a projection.** `canonical` of `src/machine.ts` sorts the fields of every object, and a
+- **The order of the fields of a projection.** `canonical` of `src/program.ts` sorts the fields of every object, and a
   step compares the canonical text of its projection with the one before to decide whether it writes a row of the
   outbox. The columns are `TEXT` on both dialects, so PostgreSQL does not reorder what it holds. The test
   `an operation is the same whatever the order its schema writes its fields in`, of `src/machine.test.ts`, holds the
@@ -98,12 +98,6 @@ No question waits for the owner.
   with no `WHERE`, so every write of a projection, of any program, still keeps it. It costs writes and room, and
   changes no answer.
   - A reading of the cost on each dialect, and a comment or a drop of the index that follows it, would settle it.
-- **The name of a long index after a release whose `Hash.string` differs.** On PostgreSQL a name of an index longer
-  than 63 bytes ends with `Hash.string` of the whole name, in `indexName` of `src/storage/projections.ts`. A release of
-  Effect whose `Hash.string` differs would name the same index otherwise, and the next deploy would make it again.
-  No test reaches it yet. It would be decided by:
-  - what a deploy does when the index it would keep has a name of another hash;
-  - whether the name takes a hash the library computes itself.
 
 ## Running
 
@@ -183,7 +177,7 @@ No question waits for the owner.
 - **`Schema.optional` where TypeScript runs without `exactOptionalPropertyTypes`.** The declaration then compiles, and
   a field set to `undefined` is a defect of the state or of the message, as JSON holds no `undefined`. With the option,
   as here, the compiler refuses the schema. No page names the option. It would be decided by:
-  - whether the guide asks for the option, or `isJson` of `src/machine.ts` takes a field that `JSON.stringify` leaves
+  - whether the guide asks for the option, or `isJson` of `src/program.ts` takes a field that `JSON.stringify` leaves
     out.
 - **What `check` says of an at-most-once operation.** Its doc comment says that it covers the `unknown` of such an
   operation. The activation makes the message and `update` does not handle it, as [`design.md`](design.md) says, so an

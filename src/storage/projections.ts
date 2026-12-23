@@ -3,8 +3,8 @@
  * the queries that read them, alike on both dialects.
  */
 import * as Effect from 'effect/Effect'
-import * as Hash from 'effect/Hash'
 import type { Statement } from 'effect/sql'
+import { createHash } from 'node:crypto'
 import * as Machine from '../machine.ts'
 import { declaredIndexes, defect, isHeld, type Json, type Scalar, type Types } from '../program.ts'
 import type { Storage, Writer } from '../storage.ts'
@@ -88,15 +88,14 @@ export type Page = Reindexed & Readonly<{ next: string | null }>
 const quoted = (identifier: string) => `"${identifier.replaceAll('"', '""')}"`
 
 /**
- * The name of an index on PostgreSQL, which keeps the first 63 bytes of a name. A longer name keeps its first 50
- * bytes, and ends with the hash of the whole, so that two long names that share their first bytes name two indexes.
+ * The name of an index in the database: the first 50 bytes of `whole`, for a person, and a digest of the whole. The
+ * digest tells apart two names that differ by case, which SQLite takes for one, and two long names that begin alike,
+ * of which PostgreSQL keeps the first 63 bytes. It is no `Hash.string` of Effect, which another version may change.
  */
 const indexName = (whole: string) => {
-  const bytes = new TextEncoder().encode(whole)
-  if (bytes.length <= 63) return whole
-  const hash = (Hash.string(whole) >>> 0).toString(16).padStart(8, '0')
+  const digest = createHash('sha256').update(whole, 'utf8').digest('hex').slice(0, 12)
   // A character cut in the middle of its bytes is decoded as U+FFFD, which is dropped.
-  return `${new TextDecoder().decode(bytes.slice(0, 50)).replace(/\uFFFD$/u, '')} ${hash}`
+  return `${new TextDecoder().decode(new TextEncoder().encode(whole).slice(0, 50)).replace(/\uFFFD$/u, '')} ${digest}`
 }
 
 /**
@@ -163,12 +162,13 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
    * value lies under the index's name and then its type. So a row holds no value of an index whose type its version
    * declared otherwise, as it holds none of an index its version did not declare, and each database orders values of
    * one type alone. On SQLite `json_extract` gives the value, a boolean as 1 or 0. On PostgreSQL the value's text is
-   * cast to the index's type, and a string is compared by its bytes, as SQLite compares text.
+   * cast to the index's type, and a string is compared by its bytes, as SQLite compares text. The index's name is
+   * quoted in the path, since `null` without quotes is no text there.
    */
   const expressionOf = (index: string) => {
     const type = typeOf(index)
     if (dialect === 'sqlite') return `json_extract(indexes, '$.${index}.${type}')`
-    const text = `((indexes::jsonb) #>> '{${index},${type}}')`
+    const text = `((indexes::jsonb) #>> '{"${index}",${type}}')`
     return type === 'string' ? `(${text} COLLATE "C")` : `(CAST(${text} AS ${type === 'number' ? 'NUMERIC' : 'BOOLEAN'}))`
   }
 
@@ -184,11 +184,9 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
     for (const index of Object.keys(declared)) {
       // The id follows the value, so that the rows that tie are in the order of their id and a page reads them past
       // its cursor as a range. The name holds the type, so that an index declared again with another type is made
-      // beside the one before. PostgreSQL takes an expression of an index in parentheses, and cuts a name past
-      // 63 bytes, so the storage cuts a longer name itself, and ends it with a hash of the whole. PostgreSQL keeps
-      // the rows that hold no value last unless the index says first, which is where SQLite keeps them.
-      const whole = `effecttea_projections ${name} ${index} ${typeOf(index)} by id`
-      const named = dialect === 'pg' ? indexName(whole) : whole
+      // beside the one before. PostgreSQL takes an expression of an index in parentheses, and keeps the rows that hold
+      // no value last unless the index says first, which is where SQLite keeps them.
+      const named = indexName(`effecttea_projections ${name} ${index} ${typeOf(index)} by id`)
       if (made.some(({ name }) => name === named)) continue
       const on = `effecttea_projections (name, ${expressionOf(index)}${dialect === 'pg' ? ' NULLS FIRST' : ''}, id)`
       yield* Effect.mapError(sql.unsafe(`CREATE INDEX IF NOT EXISTS ${quoted(named)} ON ${on}`), (error) =>

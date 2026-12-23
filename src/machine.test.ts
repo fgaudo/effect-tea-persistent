@@ -7,6 +7,7 @@ import * as DateTime from 'effect/DateTime'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Equal from 'effect/Equal'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as SchemaTransformation from 'effect/SchemaTransformation'
 import fc from 'fast-check'
@@ -1396,6 +1397,32 @@ describe('what the program throws', () => {
     expect(DateTime.toEpochMillis(at) % 1).toBe(0.5)
   })
 
+  // The arithmetic of `DateTime` passes its last date, and no schema reads back what it gives.
+  test('a timer due past the last date of a DateTime is a defect, and one due at the last date is none', () => {
+    const base = checked((message) => message, () => ({}))
+    const armed = (millis: number) => {
+      const work = () => ({ deadline: timer(DateTime.addDuration(epoch, millis - DateTime.toEpochMillis(epoch)), 'rang') })
+      return { ...base, program: { ...base.program, work } }
+    }
+    const last = 8_640_000_000_000_000
+    for (const at of [last + 1, -last - 1]) {
+      const machine = armed(at)
+      expect(reasonOfFailure(machine, handled(machine, inbound))).toBe(
+        `the timer under 'deadline' is due at ${at}, past the last date of a DateTime`,
+      )
+    }
+    for (const at of [last, -last]) expect(handled(armed(at), inbound).written?.keys).toMatchObject([{ due: at }])
+  })
+
+  // `String` throws on each, and a cause with no text would leave the entity neither suspended nor stepped.
+  test('a cause that no text shows is given a text of its own', () => {
+    const silent = { toString: () => defect('no text') }
+    const unread = Object.defineProperty(new Error(), 'message', { get: () => defect('no message') })
+    for (const cause of [Object.create(null), /(?<code>\d+)/.exec('error 42')!.groups, silent, unread]) {
+      expect(Machine.render(cause)).toBe('a value that no text shows')
+    }
+  })
+
   test('what init throws is its defect, and the creation stores nothing', () => {
     const broken = new TypeError('a bug of the program')
     const program: Program<Tiny> = {
@@ -1518,15 +1545,40 @@ describe('what a runtime writes', () => {
     }
   })
 
-  test('a first state that does not encode stores nothing', () => {
-    const created = Machine.start(
-      tiny((message) => message, () => ({ charge: 'unmeasured operation' })),
-      'tiny',
-      null,
-      epoch,
-      by('creation'),
-    )
-    expect(created._tag).toBe('Defect')
+  test('a first state that does not encode, or does not come back, stores nothing', () => {
+    const base = tiny((message) => message, () => ({}))
+    const Last = Schema.Struct({ last: Schema.String })
+    const forgetful = Last.pipe(Schema.decodeTo(
+      Schema.toType(Last),
+      SchemaTransformation.transform({ decode: () => ({ last: 'gone' }), encode: (state) => state }),
+    ))
+    for (
+      const program of [
+        tiny((message) => message, () => ({ charge: 'unmeasured operation' })),
+        { ...base, schemas: { ...base.schemas, state: forgetful } },
+      ]
+    ) expect(Machine.start(program, 'tiny', null, epoch, by('creation'))._tag).toBe('Defect')
+  })
+
+  // A database may hold the fields in the order it was given them, and a schema may decode them in another.
+  test('a value whose fields come back in another order is admitted', () => {
+    const Fields = Schema.Record(Schema.String, Schema.Int)
+    const sorting = Fields.pipe(Schema.decodeTo(
+      Schema.toType(Fields),
+      SchemaTransformation.transform({
+        decode: (fields) => Object.fromEntries(Object.entries(fields).sort(([a], [b]) => (a < b ? -1 : 1))),
+        encode: (fields) => fields,
+      }),
+    ))
+    const base = tiny((message) => message, () => ({}))
+    const program = {
+      ...base,
+      schemas: { ...base.schemas, state: sorting },
+      init: () => ({ b: 1, a: 2 }),
+      project: () => '',
+    } as unknown as Program<Tiny>
+    const created = Machine.start(program, 'tiny', null, epoch, by('creation'))
+    expect(created._tag === 'Created' && JSON.stringify(created.machine.stored.state)).toBe('{"a":2,"b":1}')
   })
 
   test('flags a refinement of their schema refuses never reach init, and store nothing', () => {
@@ -1569,6 +1621,120 @@ describe('what a runtime writes', () => {
     const transition = handled(machine, inbound)
     expect(reasonOfFailure(machine, transition)).toStartWith('the reason of the rejection does not encode')
     expect(transition.outputs).toEqual([expect.objectContaining({ _tag: 'Failed', request: by('r') })])
+  })
+
+  // What a step stores is what the next step reads. A value that no reading gives back would leave the entity
+  // answering no call, and one that comes back as another would change with nobody told.
+  test('a value its schema does not give back from its JSON is a defect wherever a step stores it', () => {
+    const base = tiny((message) => message, () => ({})).schemas
+    /** The schema `held`, whose decoding of the value `lapses` finds throws, or gives another value. */
+    const lapsing = <A>(held: Schema.Codec<A, Json>, lapses: (value: A) => boolean, other: A | null) =>
+      held.pipe(Schema.decodeTo(
+        Schema.toType(held),
+        SchemaTransformation.transform({
+          decode: (value: A): A => !lapses(value) ? value : other ?? defect('no such value'),
+          encode: (value: A): A => value,
+        }),
+      )) as unknown as Schema.Codec<A, Json>
+    const started = (schemas: Partial<Program<Tiny>['schemas']>, work: (state: string) => TinyWork, more: object = {}) => {
+      const program: Program<Tiny> = { ...tiny((message) => message, work), ...more, schemas: { ...base, ...schemas } }
+      const created = Machine.start(program, 'tiny', null, epoch, by('creation'))
+      if (created._tag !== 'Created') throw created._tag === 'Defect' ? created.cause : created.reply
+      return { ...created.machine, program, replies: new Map() } satisfies Entity
+    }
+    const on = (state: string, work: TinyWork) => (held: string) => (held === state ? work : {})
+    for (
+      const [lapse, otherwise] of [
+        ['encodes to what its schema does not decode: ', false],
+        ['is decoded to a value that encodes otherwise', true],
+      ] as const
+    ) {
+      const internal = lapsing(base.internal, (message) => message !== 'kept', otherwise ? 'kept' : null)
+      const work = lapsing<Tiny['operation']>(base.operation, () => true, otherwise ? { _tag: 'Work', size: 2 } : null)
+      const reasons = lapsing(Schema.String, () => true, otherwise ? 'another reason' : null) as never
+      for (
+        const [entity, what] of [
+          [started({ state: lapsing(base.state, ({ last }) => last === 'go', otherwise ? { last: 'gone' } : null) }, () => ({})), 'state'],
+          [started({ operation: work }, on('go', { charge: 'operation' })), "operation under 'charge'"],
+          [started({ internal }, on('go', { deadline: 'timer' })), "message of the timer under 'deadline'"],
+          [started({ projection: lapsing(base.projection, (last) => last === 'go', otherwise ? 'gone' : null) }, () => ({})), 'projection'],
+          [
+            started({ rejection: reasons }, () => ({}), { update: () => () => rejectWith('a reason' as never) }),
+            'reason of the rejection',
+          ],
+        ] as const
+      ) expect(reasonOfFailure(entity, handled(entity, inbound))).toStartWith(`the ${what} ${lapse}`)
+      const running = started({ internal }, on('start', { charge: 'operation' }), {
+        operations: { Work: operation.atMostOnce(() => Effect.succeed('done'), () => 'unknown') },
+      })
+      const ended = stepped(running, { _tag: 'Complete', key: { name: 'charge' }, incarnation: 1, message: 'done' })
+      expect(ended.machine.stored.suspension?.on).toEqual({ _tag: 'Operation', key: { name: 'charge' }, incarnation: 1 })
+      expect(reasonOfSuspension(ended)).toStartWith(`the message of the operation under 'charge' ${lapse}`)
+      const restarted = stepped(running, { _tag: 'Restart' })
+      expect(restarted.machine.stored.suspension?.on).toEqual({ _tag: 'Activation' })
+      expect(reasonOfSuspension(restarted)).toStartWith(`the unknown of the operation under 'charge' ${lapse}`)
+    }
+  })
+
+  // JSON holds no `-0`, so a program that told it from `0` would do one thing now and another after a crash.
+  test('a step goes on with what its storage gives back: a -0 it stores is 0 to whatever it calls next', () => {
+    const met: Array<readonly [string, number]> = []
+    const meet = (where: string, value: number) => (met.push([where, value]), value)
+    const Size = Schema.Struct({ size: Schema.Number })
+    const program = declare({
+      state: Size,
+      flags: Schema.Null,
+      inbound: Schema.TaggedStruct('Go', {}),
+      internal: Schema.TaggedStruct('Done', { size: Schema.Number }),
+      operation: Schema.TaggedStruct('Work', { size: Schema.Number }),
+      projection: Size,
+    })({
+      name: 'Sized',
+      keys: ['work'],
+      init: () => ({ size: 1 }),
+      update: (message) => () => ({ size: message._tag === 'Done' ? meet('update', message.size) : -0 }),
+      work: ({ size }) => (meet('work', size) === 0 ? { work: { _tag: 'Work', size: -0 } as const } : {}),
+      operations: { Work: operation(() => Effect.never) },
+      project: ({ size }) => ({ size: -meet('project', size) }),
+      indexes: { size: index.number(({ size }) => meet('index', size)) },
+    })
+    const created = Machine.start(program, 's', null, epoch, by('creation'))
+    if (created._tag !== 'Created') throw new Error(created._tag)
+    met.length = 0
+    const from = { _tag: 'Caller', sender: null } as const
+    const gone = Machine.step(program, created.machine, {
+      _tag: 'Receive', request: by('r'), from, message: { _tag: 'Go' }, reply: null, at: epoch,
+    })
+    const run = gone.outputs.find((output) => output._tag === 'Started')
+    if (run?._tag !== 'Started') throw new Error('no operation started')
+    meet('operation', run.operation.size)
+    const { key, incarnation } = run
+    const ended = Machine.step(program, gone.machine, { _tag: 'Complete', key, incarnation, message: { _tag: 'Done', size: -0 } })
+    Machine.step(program, ended.machine, { _tag: 'Handle', at: epoch })
+    expect(new Set(met.map(([where]) => where))).toEqual(new Set(['work', 'project', 'index', 'operation', 'update']))
+    expect(met.filter(([, value]) => !Object.is(value, 0))).toEqual([])
+  })
+
+  // A reply holds null for a rejection with no reason, so the retry would be given null in the reason's place.
+  test('a reason that encodes to null is a defect, and a reason that is null is none', () => {
+    const base = checked((message) => message, () => ({}))
+    const refusing = (rejection: Schema.Codec<any, Json>, reason: unknown): Entity => ({
+      ...base,
+      program: {
+        ...base.program,
+        schemas: { ...base.program.schemas, rejection: rejection as never },
+        init: () => rejectWith(reason as never),
+        update: () => () => rejectWith(reason as never),
+      },
+    })
+    const optional = refusing(Schema.OptionFromNullOr(Schema.String), Option.none())
+    const reason = 'the reason of the rejection encodes to null, as no reason does'
+    expect(reasonOfFailure(optional, handled(optional, inbound))).toBe(reason)
+    const created = Machine.start(optional.program, 'tiny', null, epoch, by('creation'))
+    expect(created._tag === 'Defect' && reasonOfCause(created.cause)).toBe(reason)
+    const { outputs, written } = handled(refusing(Schema.NullOr(Schema.String), null), inbound)
+    expect(outputs).toEqual([{ _tag: 'Replied', request: by('r'), reply: { _tag: 'Rejected', reason: null as never } }])
+    expect(written?.replies).toMatchObject([{ tag: 'Rejected', reason: null }])
   })
 
   test('an operation whose message does not encode suspends the entity on the operation', () => {
@@ -2536,9 +2702,9 @@ describe('creation', () => {
 })
 
 describe('what an event writes', () => {
-  // The checks of a step encode what it stores, and publishing compares the projections before and after: what was
-  // computed is kept by the value, and written as it is.
-  test('a step that changes the state projects it once, and encodes it and its projection once', () => {
+  // A step encodes what it stores, decodes it and encodes it again, and publishing compares the projections before and
+  // after: what was computed is kept by the value, and written as it is.
+  test('a step that changes the state projects it once, and admits it and its projection once', () => {
     const count = { projected: 0, state: 0, projection: 0 }
     const counted = (what: keyof typeof count) =>
       Schema.makeFilter(() => {
@@ -2563,7 +2729,15 @@ describe('what an event writes', () => {
     count.projected = count.state = count.projection = 0
     const transition = handled(machine, { _tag: 'Receive', request: by('r'), message: 'go' })
     expect(transition.written?.published).toMatchObject({ projection: 'go' })
-    expect(count).toEqual({ projected: 1, state: 1, projection: 1 })
+    expect(count).toEqual({ projected: 1, state: 3, projection: 3 })
+  })
+
+  test('a step that gives the state it was given stores its reply, and neither the state nor the read model', () => {
+    const base = checked((message) => message, () => ({}))
+    const machine: Entity = { ...base, program: { ...base.program, update: () => (state) => state } }
+    const { machine: after, written } = handled(machine, { _tag: 'Receive', request: by('r'), message: 'go' })
+    expect(after.stored.state).toBe(machine.stored.state)
+    expect(written).toMatchObject({ entity: null, shown: null, published: null, replies: [{ tag: 'Accepted' }] })
   })
 
   /** The rows of what is stored, as the machine encodes them: what a storage holds of the entity. */

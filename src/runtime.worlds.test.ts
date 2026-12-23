@@ -100,21 +100,18 @@ kept('a world where two readings wait on one entity past its next step', [
   { act: 'Send', to: 0, say: { _tag: 'Hear' } },
 ])
 
-// Bug 142.
-open('a world where a new version moves a timer past the last date', [
+kept('a world where a new version moves a timer past the last date', [
   { act: 'Send', to: 0, say: alarm(lastDate) },
   { act: 'Deploy', program: 0, version: { ...first, shift: 1 } },
   { act: 'Send', to: 0, say: { _tag: 'Hear' } },
 ])
 
-// Bug 143.
-open('a world where a state holds a date past the last one', [
+kept('a world where a state holds a date past the last one', [
   { act: 'Send', to: 0, say: { _tag: 'Note', value: { when: lastDate, text: null, size: null } } },
   { act: 'Send', to: 0, say: { _tag: 'Postpone' } },
 ])
 
-// Bug 144.
-open('a world where a run dies of a value that no text shows', [
+kept('a world where a run dies of a value that no text shows', [
   { act: 'Send', to: 0, say: errand('once', 0, []) },
   release('DieBare'),
 ])
@@ -158,8 +155,7 @@ kept('a world where a program that reads nothing is deployed beside an operation
   { act: 'Deploy', program: 0, version: { ...first, unread: true } },
 ])
 
-// Bug 157.
-open('a world where a rejection whose reason encodes to null is asked for again', [
+kept('a world where a rejection whose reason encodes to null is asked for again', [
   { act: 'Send', to: 0, say: { _tag: 'Refuse', reason: null } },
   { act: 'Retry', pick: 0 },
 ])

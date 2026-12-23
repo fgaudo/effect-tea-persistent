@@ -9,6 +9,7 @@ import {
   migrationOf,
   type Program,
   readBack,
+  refusalOf,
   type Types,
   versionOf,
 } from './program.ts'
@@ -56,7 +57,7 @@ export const projectionViolations = <T extends Types>(program: Program<T>, allow
   candidates: Iterable<Candidate<T>>,
   at: DateTime.Utc,
 ): ReadonlyArray<ProjectionViolation<T>> => {
-  const projection = readBack(program.schemas.projection, program.project(state), 'projection')
+  const projection = readBack(program.schemas.projection, program.project(state), 'projection').value
   const violations: Array<ProjectionViolation<T>> = []
   for (const { message, sender } of candidates) {
     // `Allows` has a predicate for some tags of `T['inbound']`, which TypeScript cannot index by a tag it holds.
@@ -122,8 +123,7 @@ export const migrationViolations = <T extends Types>(
       if (!Equal.equals(got, read)) violations.push({ _tag: 'Changed', example, got })
       Schema.decodeSync(program.schemas[of] as Schema.Codec<unknown, Json>)(migrationOf(program, of, from)(written))
     } catch (cause) {
-      const reason = cause instanceof Error ? cause.message.split('\n')[0] ?? '' : String(cause)
-      violations.push({ _tag: 'Failed', example, reason })
+      violations.push({ _tag: 'Failed', example, reason: refusalOf(cause) })
     }
   }
   migrations.forEach((migration, at) => {

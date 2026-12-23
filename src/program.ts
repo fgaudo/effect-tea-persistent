@@ -25,7 +25,8 @@ export interface RejectedWith<Reason> {
 
 /**
  * Rejects with `reason`. Its type parameter is `const`, so a reason keeps its literal type where nothing around the
- * call types it, as in a case of `Match.valueTags`.
+ * call types it, as in a case of `Match.valueTags`. A reason that is not null and that its schema encodes to null is a
+ * defect, since a reply holds null for a rejection with no reason.
  */
 export const rejectWith = <const Reason>(reason: Reason): RejectedWith<Reason> => ({
   [RejectedWithTypeId]: RejectedWithTypeId,
@@ -100,37 +101,62 @@ export const ordered = (json: Json): Json =>
     )
     : json
 
+/** JSON as text with the fields of each object in order: two values that encode alike give the same text. */
+export const canonical = (json: Json): string => JSON.stringify(ordered(json))
+
 const encoders = new WeakMap<object, (value: unknown) => unknown>()
+const decoders = new WeakMap<object, (json: unknown) => unknown>()
+
+/** The function `make` gives for a schema, made once for each. */
+const madeOnce = <F>(held: WeakMap<object, F>, codec: object, make: () => F): F => {
+  const made = held.get(codec) ?? make()
+  held.set(codec, made)
+  return made
+}
+
+/** Why a schema refused a value, as a reason holds it: the first line of what it threw. */
+export const refusalOf = (cause: unknown): string =>
+  (cause instanceof Error ? cause.message.split('\n')[0] : undefined) ?? String(cause)
 
 /**
  * A value encoded by its schema, as a runtime writes it: one the schema refuses, or that encodes to what JSON
  * does not hold as it is, cannot be stored, and is a defect. `what` names it in the defect.
  */
 export const encode = <A>(codec: Schema.Codec<A, Json>, value: A, what: string): Json => {
-  let encoder = encoders.get(codec)
-  if (encoder === undefined) {
-    encoder = Schema.encodeSync(codec as Schema.Codec<unknown, unknown>)
-    encoders.set(codec, encoder)
-  }
   let encoded: unknown
   try {
-    encoded = encoder(value)
+    encoded = madeOnce(encoders, codec, () => Schema.encodeSync(codec as Schema.Codec<unknown, unknown>))(value)
   } catch (cause) {
-    const reason = cause instanceof Error ? cause.message.split('\n')[0] : String(cause)
-    throw new InvariantDefect({ reason: `the ${what} does not encode: ${reason}` })
+    throw new InvariantDefect({ reason: `the ${what} does not encode: ${refusalOf(cause)}` })
   }
   if (!isJson(encoded)) throw new InvariantDefect({ reason: `the ${what} encodes to what JSON does not hold` })
   return encoded as Json
 }
 
+/** A value as a database gives it back, and the JSON it is stored as. */
+export type Admitted<A> = Readonly<{ value: A; json: Json }>
+
 /**
- * A value as a caller reads it: encoded by its schema, written as JSON, read back and decoded, so `-0` is `0`. One
- * that does not encode is a defect, as `encode` says, and one its schema does not decode back throws the schema's
- * error. The rehearsal's projection, a rejection's reason and the projection `projectionViolations` checks are read
- * by it.
+ * A value as a database gives it back: encoded by its schema, written as text, parsed and decoded, so `-0` is `0`. A
+ * value that does not encode is a defect, as `encode` says. So is a value its schema does not decode back, since no
+ * call would read it once stored. So is a value that comes back as one of another JSON, since each step would store
+ * another. The order of the fields is no difference.
  */
-export const readBack = <A>(codec: Schema.Codec<A, Json>, value: A, what: string): A =>
-  Schema.decodeUnknownSync(codec)(JSON.parse(JSON.stringify(encode(codec, value, what))))
+export const readBack = <A>(codec: Schema.Codec<A, Json>, value: A, what: string): Admitted<A> => {
+  const text = JSON.stringify(encode(codec, value, what))
+  const json = JSON.parse(text) as Json
+  let back: A
+  try {
+    back = madeOnce(decoders, codec, () => Schema.decodeUnknownSync(codec))(json) as A
+  } catch (cause) {
+    throw new InvariantDefect({ reason: `the ${what} encodes to what its schema does not decode: ${refusalOf(cause)}` })
+  }
+  const again = encode(codec, back, what)
+  if (JSON.stringify(again) !== text && canonical(again) !== canonical(json)) {
+    throw new InvariantDefect({ reason: `the ${what} is decoded to a value that encodes otherwise` })
+  }
+  return { value: back, json }
+}
 
 /**
  * How the JSON one version of a program wrote is read by the next, by kind of stored value. Each kind is a pure
@@ -417,7 +443,7 @@ export interface Timer<Message> {
 
 /**
  * A timer that sends `message` to its entity at `at`, a whole millisecond: a step whose work holds a timer due
- * between two milliseconds is a defect. `Message` is `const`, so that a message's tag stays its literal
+ * between two milliseconds, or past the last date of a `DateTime`, is a defect. `Message` is `const`, so that a message's tag stays its literal
  * where nothing gives the call a type to infer from, as in a branch of `Match.valueTags`. `work` checks it against
  * the program's internal messages. `const` also makes an array a readonly tuple, which a mutable array of
  * `Schema.mutable` does not take, so a program with one writes `timer<Internal>(…)`.
@@ -574,7 +600,8 @@ export type Runners<T extends Types> = {
 /**
  * How everything that leaves the process is written. That is the flags and messages that arrive; the state and the
  * operations it holds, stored with each step; the reasons of rejections, stored with the replies; and the
- * projection, which callers read. Each of them encodes to what JSON holds. The schema of the sender only types it:
+ * projection, which callers read. Each of them encodes to what JSON holds, and what is stored is decoded back as it was
+ * encoded, or is a defect. The schema of the sender only types it:
  * a sender is given with a call and read by `update`, and nothing stores it.
  */
 export type Schemas<State, Flags, Inbound, Internal, Operation, Rejection, Sender, Projection> = Readonly<{

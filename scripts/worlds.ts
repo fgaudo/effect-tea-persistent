@@ -44,25 +44,7 @@ const changed = (world: World, change: (act: Forked) => Forked | null): World =>
 type Form = (world: World) => World
 
 /** The forms of the open bugs, by the bug's number. The fix of a bug takes its form out. */
-const forms: Readonly<Record<string, Form>> = {
-  // No timer is due near an end of the dates.
-  142: (world) =>
-    changed(world, (act) =>
-      act.act === 'Send' && act.say._tag === 'Alarm' && Math.abs(Number(act.say['at'])) > 1e15
-        ? { ...act, say: { ...act.say, at: 0 } }
-        : act),
-  // No date of a state moves.
-  143: (world) => changed(world, (act) => (act.act === 'Send' && act.say._tag === 'Postpone' ? null : act)),
-  // No run dies of a value that no text shows.
-  144: (world) =>
-    changed(world, (act) => (act.act === 'Release' && act.then === 'DieBare' ? { ...act, then: 'Die' } : act)),
-  // No reason encodes to null.
-  157: (world) =>
-    changed(world, (act) =>
-      act.act === 'Send' && act.say._tag === 'Refuse' && act.say['reason'] === null
-        ? { ...act, say: { ...act.say, reason: '' } }
-        : act),
-}
+const forms: Readonly<Record<string, Form>> = {}
 
 const { values } = parseArgs({
   options: {

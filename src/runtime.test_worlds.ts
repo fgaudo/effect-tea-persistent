@@ -446,7 +446,7 @@ export const makeStage = () => {
           const sending = send(
             receivers[receiver.program]!,
             receiver.id,
-            word === 'Refuse' ? { _tag: word, ...carried, reason: Option.none() } : { _tag: word, ...carried },
+            word === 'Refuse' ? { _tag: word, ...carried, reason: Option.some('no') } : { _tag: word, ...carried },
             `word ${at}`,
           )
           const reply = yield* errand.guarded
@@ -536,9 +536,16 @@ const messageOf = Schema.decodeUnknownSync(Inbound)
 
 /**
  * What the cause of a suspension says where a world gave it: a message that an unmended version dies on, a state that
- * an unread one does not read, or the death of a run.
+ * an unread one does not read, the death of a run, with a text or with none, or a timer that a version moves past the
+ * last date.
  */
-const causes = ['broken', 'the migration reads nothing', 'the run died']
+const causes = [
+  'broken',
+  'the migration reads nothing',
+  'the run died',
+  'a value that no text shows',
+  'past the last date of a DateTime',
+]
 
 const same = (one: Json, other: Json) => JSON.stringify(ordered(one)) === JSON.stringify(ordered(other))
 
@@ -560,8 +567,8 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
     // The programs whose rows a `reindex` wrote since their last deploy, and the last reading of each entity.
     const reindexed = new Set<Which>()
     const last = new Map<Member, Shown>()
-    // A date noted near the last one, which a `Postpone` may move past it.
-    let nearLast = false
+    // The latest date noted to each entity, in milliseconds, and how many times it may have been moved by a tick.
+    const noted = members.map(() => ({ latest: 0, moves: 0 }))
     // Whether the commits of the act under way may be given as failed.
     let losing = false
 
@@ -571,29 +578,32 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
      */
     const refusable = (to: Member, message: Inbound): boolean => {
       const { mended, shift } = versions[members[to].program]
-      return (message._tag === 'Break' && !mended) || (message._tag === 'Postpone' && nearLast) ||
+      return (message._tag === 'Break' && !mended) || (message._tag === 'Postpone' && noted[to]!.latest + noted[to]!.moves * tick > lastDate) ||
         (message._tag === 'Alarm' && DateTime.toEpochMillis(message.at) + shift * tick > lastDate) ||
         (message._tag === 'Refuse' && Option.isNone(message.reason))
     }
 
-    /** What `call` is answered, or `Failed` where it dies, which breaks a promise unless `may` says it may. */
+    /**
+     * What `call` is answered, or `Failed` where it dies, which breaks a promise unless `may` says it may. `may` is asked
+     * once the call has ended, since a message sent beside it may be what it dies of.
+     */
     const answered = <A, E>(
       what: string,
       call: Effect.Effect<A, E>,
       read: (value: A) => string,
-      may = false,
+      may = () => false,
     ): Effect.Effect<string> =>
       Effect.map(Effect.exit(call), (exit) => {
         if (Exit.isSuccess(exit)) return read(exit.value)
         if (losing && Cause.squash(exit.cause) instanceof Unavailable) return 'Unavailable'
-        if (!may) fault(`${what} dies: ${textOf(Cause.squash(exit.cause))}`, Cause.pretty(exit.cause))
+        if (!may()) fault(`${what} dies: ${textOf(Cause.squash(exit.cause))}`, Cause.pretty(exit.cause))
         return 'Failed'
       })
 
     const asked = (request: Request, requestId: string) => {
       const { program, id } = members[request.to]
       const call = host.handle(program).send(id, request.message, { requestId })
-      const may = refusable(request.to, request.message)
+      const may = () => refusable(request.to, request.message)
       return Effect.map(answered('a send', call, (answer) => JSON.stringify(answer), may), (answer) => {
         met.add(request.to)
         if (answer === 'Unavailable') request.unsure = true
@@ -632,8 +642,12 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
             const nonce = `n${at}`
             const request: Request = { to: act.to, nonce, message: messageOf({ ...act.say, nonce }), reply: null, unsure: false }
             requests[at] = request
-            const noted = request.message._tag === 'Note' ? request.message.value.when : null
-            if (noted !== null && DateTime.toEpochMillis(noted) > lastDate - 100 * tick) nearLast = true
+            const { message } = request
+            const held = noted[act.to]!
+            if (message._tag === 'Postpone') held.moves++
+            if (message._tag === 'Note' && message.value.when !== null) {
+              held.latest = Math.max(held.latest, DateTime.toEpochMillis(message.value.when))
+            }
             return asked(request, `q${at}`)
           }
           case 'Retry': {

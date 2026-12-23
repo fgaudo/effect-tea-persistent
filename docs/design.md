@@ -86,7 +86,7 @@ The library checks nothing of the rules below. A rule that no type and no defect
 
 **Inbound** messages come from callers, with a request id, and are answered `Accepted`, or `Rejected` with the reason
 `update` gave. One may arrive in any state, from a slow client, a retry or a malicious caller, and one that does not
-apply is rejected.
+apply is rejected. A bare `reject` has the reason null, so a reason that is not null and encodes to null is a defect.
 
 - **A request is its request id.** Among the requests to one entity, the request id alone names a request. The
   boundary makes it unique among the entity's callers: a UUID, or the identity it authenticated before an id the
@@ -148,8 +148,8 @@ ends with an internal message, and expected failures become messages.
   not compile, and one that escapes the type dies.
 
 **A timer** delivers one internal message, and may be dropped in any state. `timer(at, message)` keeps the message's
-literal tag, which `work` checks. A timer is due at a whole millisecond, as stored, and one due between two, or at a
-time that is no `DateTime`, is a defect. On the runtime a timer whose time has passed fires at once.
+literal tag, which `work` checks. A timer due between two milliseconds, past the last date of a `DateTime`, or at a time
+that is none, is a defect. On the runtime a timer whose time has passed fires at once.
 
 **Work is compared by what is stored.** A kept key keeps its work if the operation encodes to the same JSON, or the
 timer's time and message encode alike. A timer that changes is armed again as new work, and a key whose kind changes
@@ -222,13 +222,12 @@ changes what happens next, never what happened.
 
 **What a step costs.** A step writes the state whole, and the projection where it changed. The spike
 `spikes/large-states.test.ts` saw about 5 ms for a state of 48 KB, 21 ms for 0.5 MB and 240 ms for 5 MB, with the state
-as projection. A step is synchronous and holds the process's other entities, so the program splits a large state, and
-no size is refused.
+as projection. Reading back what a step stores adds about 3 ms for each 0.5 MB. A step is synchronous and holds the
+process's other entities, so the program splits a large state, and no size is refused.
 
 ### The tables
 
-The runtime writes JSON through the program's schemas, in tables of its own ([`src/storage.ts`](../src/storage.ts)).
-Each row carries the version that wrote it.
+The runtime writes JSON through the program's schemas in its own tables, each row with the version that wrote it.
 
 - **Names.** Every object of the runtime is named with the fixed prefix `effecttea_`, so an application's tables are
   never taken for its own, and an application uses no such name. A launch where an object holds one of the runtime's
@@ -237,12 +236,12 @@ Each row carries the version that wrote it.
   database cannot tell a schema put in front on purpose from one made by chance.
 - **What JSON holds.** A schema whose encoded side is no JSON does not compile: a time is
   `Schema.DateTimeUtcFromMillis`. A value that encodes to `NaN`, `Infinity` or an array with a hole cannot be stored,
-  and a step that would store one is a defect. An inbound message or flags that do not encode are their caller's
-  defect. What is stored comes back as its schema decodes its JSON, and what is not stored as it was given. So a
-  program relies on no difference that JSON does not hold, as `-0` from `0`.
-- **U+0000 is held**, since a column of JSON is text on both dialects. A refusal would suspend an entity whose
-  operation completes with a text it does not control, and no statement reads into the JSON, so `jsonb` would gain the
-  runtime nothing. An application that reads the tables as `jsonb` refuses U+0000 in its own schemas.
+  and is a defect. Inbound messages and flags are used as given, and are their caller's defect where they do not encode.
+- **What is stored comes back the same.** A step decodes what it encoded of the state, new work, its own work's
+  message, a reason and the projection, and goes on with that value, so `-0` is `0` at once, as after a crash. A value
+  its schema does not decode back, as a date past the last one, or that comes back with another JSON, is a defect.
+- **U+0000 is held**, since a column of JSON is text on both dialects, and an operation may complete with a text its
+  program does not control. An application that reads the tables as `jsonb` refuses U+0000 in its own schemas.
 
 ### The sweep
 
@@ -600,11 +599,11 @@ A program, its boundary and its tests rely on none of this section.
 
 ### What the storage writes
 
-**The machine decides, and the storage writes.** A transition gives the rows it writes, already encoded: the state, the
-keys that changed, the mailbox, the replies, the work that ended, the read model's row and the outbox's. Each value is
-encoded once. The machine holds no reply: the runtime reads the one stored under a message's request just before the
-step. A reply's row is keyed by its request's text alone, which no version writes, so a reply is found across a deploy,
-and its `version` says how the reason is read.
+**The machine decides, and the storage writes.** A transition gives the rows it writes, encoded: the state, the keys
+that changed, the mailbox, the replies, the work that ended, the read model's row and the outbox's. The machine holds
+no reply: the runtime reads the one stored under a message's request just before the step. A reply's row is keyed by
+its request's text, which no version writes, so a reply outlives a deploy, and its `version` says how its reason is
+read.
 
 **Every transaction that writes passes one gate**, `gate` of [`src/storage/tables.ts`](../src/storage/tables.ts), but
 the migrations and a launch, which make and move what it reads. It refuses a transaction of the client, takes the
@@ -623,12 +622,13 @@ incarnation is never drawn again. A batch locks its rows by `FOR UPDATE SKIP LOC
 again with a new time is left to a later batch.
 
 **A cause is stored as text**, by the machine's `render`, with each U+0000 and lone surrogate escaped as JSON escapes
-it, so every database holds it.
+it, so every database holds it. A cause that `String` throws on is given a text that says so.
 
-**Indexes.** A row holds each value under its index's name and type, and the database's index is one expression over
-that path, named with the type. So a row holds no value of an index its version typed otherwise, and no cast dies on
-one. An integer beyond 2^53 is written with the exact digits of its double, which both databases read as the number
-compared. No statement of PostgreSQL parses the program's JSON, which may escape U+0000.
+**Indexes.** A row holds each value under its index's name and type, so it holds no value of an index its version typed
+otherwise, and no cast dies on one. The database's index is one expression over that path, and its name ends with a
+digest, since SQLite compares names without case and PostgreSQL cuts a long one. An integer beyond 2^53 is written with
+the exact digits of its double, which both databases read as the number compared. No statement of PostgreSQL parses the
+program's JSON, which may escape U+0000.
 
 ### Fibers and locks
 

@@ -16,6 +16,7 @@ export type Mutation = Readonly<{
 }>
 
 const machine = 'src/machine.ts'
+const program = 'src/program.ts'
 const process = 'src/process.ts'
 const runtime = 'src/runtime.ts'
 const tables = 'src/storage/tables.ts'
@@ -65,6 +66,15 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: 'if (false) {',
     killedBy: [
       ['src/machine.test.ts', 'what the program throws > a timer due at no whole millisecond is a defect'],
+    ],
+  },
+  {
+    name: 'a timer due past the last date is admitted',
+    file: machine,
+    from: 'if (Option.isNone(DateTime.make(DateTime.toEpochMillis(work.at)))) {',
+    to: 'if (false) {',
+    killedBy: [
+      ['src/machine.test.ts', 'what the program throws > a timer due past the last date of a DateTime is a defect, and one due at the last date is none'],
     ],
   },
   {
@@ -147,9 +157,9 @@ export const mutations: ReadonlyArray<Mutation> = [
   // What a step checks before it is stored.
   {
     name: 'two values that encode alike in another order give other texts',
-    file: machine,
-    from: 'Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))',
-    to: 'value',
+    file: program,
+    from: 'JSON.stringify(ordered(json))',
+    to: 'JSON.stringify(json)',
     killedBy: [
       ['src/machine.test.ts', 'what a check of the machine refuses or keeps > two pieces of work whose JSON holds the same fields in another order are the same work'],
     ],
@@ -185,40 +195,99 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a step does not check its projection',
     file: machine,
-    from: '  shownOf(program, state)\n  encodeOnce',
-    to: '  encodeOnce',
+    from: '  const work = workUnder(program, state)\n  shownOf(program, state)\n',
+    to: '  const work = workUnder(program, state)\n',
     killedBy: [
       ['src/machine.test.ts', 'what a runtime writes > a state whose projection or work does not encode to JSON is a defect, and is not stored'],
       ['src/machine.test.ts', 'the checks of a step > a deploy whose program dies on the stored state suspends the entity on the activation, as it was'],
     ],
   },
   {
-    name: 'a step does not check that its state encodes',
+    name: 'a step stores its state as update gave it',
     file: machine,
-    from: "  encodeOnce(program.schemas.state, state, 'state')\n",
-    to: '',
+    from: "admitted(program.schemas.state, result, 'state').value",
+    to: 'result',
     killedBy: [
       ['src/machine.test.ts', 'what a runtime writes > a state its own schema refuses is a defect, and is not stored'],
+      ['src/machine.test.ts', 'what a runtime writes > a value its schema does not give back from its JSON is a defect wherever a step stores it'],
+      ['src/machine.test.ts', 'what a runtime writes > a step goes on with what its storage gives back: a -0 it stores is 0 to whatever it calls next'],
     ],
   },
   {
-    name: 'a step does not check that its work encodes',
+    name: 'a creation stores its state as init gave it',
     file: machine,
-    from: '  for (const { key, work: held } of Object.values(work)) encodeWork(program, key, held)\n',
-    to: '',
+    from: "admitted(program.schemas.state, first, 'state').value",
+    to: 'first',
     killedBy: [
-      ['src/machine.test.ts', 'what a runtime writes > a first state that does not encode stores nothing'],
+      ['src/machine.test.ts', 'what a runtime writes > a first state that does not encode, or does not come back, stores nothing'],
+    ],
+  },
+  {
+    name: 'a step that gives the state it was given stores it again',
+    file: machine,
+    from: 'result === stored.state ? result : admitted(',
+    to: 'admitted(',
+    killedBy: [
+      ['src/machine.test.ts', 'what an event writes > a step that gives the state it was given stores its reply, and neither the state nor the read model'],
+    ],
+  },
+  {
+    name: 'a value its schema does not decode back is admitted',
+    file: program,
+    from: 'back = madeOnce(decoders, codec, () => Schema.decodeUnknownSync(codec))(json) as A',
+    to: 'back = value',
+    killedBy: [
+      ['src/machine.test.ts', 'what a runtime writes > a value its schema does not give back from its JSON is a defect wherever a step stores it'],
+      ['src/machine.test.ts', 'what a runtime writes > a step goes on with what its storage gives back: a -0 it stores is 0 to whatever it calls next'],
+    ],
+  },
+  {
+    name: 'a value that comes back as another is admitted',
+    file: program,
+    from: 'if (JSON.stringify(again) !== text && canonical(again) !== canonical(json)) {',
+    to: 'if (false) {',
+    killedBy: [
+      ['src/machine.test.ts', 'what a runtime writes > a value its schema does not give back from its JSON is a defect wherever a step stores it'],
+    ],
+  },
+  {
+    name: 'a value that comes back with its fields in another order is refused',
+    file: program,
+    from: 'JSON.stringify(again) !== text && canonical(again) !== canonical(json)',
+    to: 'JSON.stringify(again) !== text',
+    killedBy: [
+      ['src/machine.test.ts', 'what a runtime writes > a value whose fields come back in another order is admitted'],
+    ],
+  },
+  {
+    name: 'a step stores its new work as the program gave it',
+    file: machine,
+    from: 'work: workAdmitted(program, key, work),',
+    to: 'work,',
+    killedBy: [
       ['src/machine.test.ts', 'what a runtime writes > a state whose projection or work does not encode to JSON is a defect, and is not stored'],
+      ['src/machine.test.ts', 'what a runtime writes > a value its schema does not give back from its JSON is a defect wherever a step stores it'],
+      ['src/machine.test.ts', 'what a runtime writes > a step goes on with what its storage gives back: a -0 it stores is 0 to whatever it calls next'],
     ],
   },
   {
     name: 'a rejection gives its reason as update returned it',
     file: machine,
-    from: "reason === null ? null : byProgram(() => readBack(codec, reason, 'reason of the rejection'))",
-    to: 'reason',
+    from: "const { value, json } = admitted(program.schemas.rejection, given, 'reason of the rejection')",
+    to: 'const [value, json]: [T[\'rejection\'], Json] = [given, 0]',
     killedBy: [
       ['src/machine.test.ts', 'what the program throws > a reason is given as a caller reads it from its JSON, -0 as 0'],
       ['src/machine.test.ts', 'what the program throws > flags init rejects create nothing, and the creator is given the reason'],
+      ['src/machine.test.ts', 'what a runtime writes > a value its schema does not give back from its JSON is a defect wherever a step stores it'],
+    ],
+  },
+  {
+    name: 'a reason that encodes to null is stored',
+    file: machine,
+    from: 'return json === null ? broken(',
+    to: 'return false ? broken(',
+    killedBy: [
+      ['src/machine.test.ts', 'what a runtime writes > a reason that encodes to null is a defect, and a reason that is null is none'],
     ],
   },
   // The keys and their incarnations.
@@ -343,12 +412,13 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'an unknown that does not encode is stored',
+    name: 'an unknown is stored as the runner gave it',
     file: machine,
-    from: "        encodeBy(program.schemas.internal, message, `unknown of the operation under '${shownKey(key)}'`)\n",
-    to: '',
+    from: 'admitted(program.schemas.internal, unknown, what).value',
+    to: 'unknown',
     killedBy: [
       ['src/machine.test.ts', 'what a runtime writes > an unknown that does not encode suspends the entity on the activation'],
+      ['src/machine.test.ts', 'what a runtime writes > a value its schema does not give back from its JSON is a defect wherever a step stores it'],
     ],
   },
   {
@@ -422,12 +492,14 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: "an operation's message that does not encode is recorded",
+    name: 'the message of an operation is recorded as its run gave it',
     file: machine,
-    from: "      encodeBy(program.schemas.internal, recorded, `message of the operation under '${shownKey(key)}'`)\n",
-    to: '',
+    from: "admitted(program.schemas.internal, recorded, `message of the operation under '${shownKey(key)}'`).value",
+    to: 'recorded',
     killedBy: [
       ['src/machine.test.ts', 'what a runtime writes > an operation whose message does not encode suspends the entity on the operation'],
+      ['src/machine.test.ts', 'what a runtime writes > a value its schema does not give back from its JSON is a defect wherever a step stores it'],
+      ['src/machine.test.ts', 'what a runtime writes > a step goes on with what its storage gives back: a -0 it stores is 0 to whatever it calls next'],
     ],
   },
   // A step.
@@ -531,10 +603,19 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a cause is stored with a lone surrogate or a U+0000',
     file: machine,
-    from: "    .replace(/\\u0000|\\p{Cs}/gu, (unheld) => `\\\\u${unheld.charCodeAt(0).toString(16).padStart(4, '0')}`)\n",
+    from: ".replace(/\\u0000|\\p{Cs}/gu, (unheld) => `\\\\u${unheld.charCodeAt(0).toString(16).padStart(4, '0')}`)\n",
     to: '\n',
     killedBy: [
       ['src/machine.test.ts', 'what the program throws > the cause a suspension writes is text a database holds, with each character none holds escaped'],
+    ],
+  },
+  {
+    name: 'a cause that no text shows leaves the step',
+    file: machine,
+    from: "  } catch {\n    return 'a value that no text shows'\n",
+    to: '  } catch (thrown) {\n    throw thrown\n',
+    killedBy: [
+      ['src/machine.test.ts', 'what the program throws > a cause that no text shows is given a text of its own'],
     ],
   },
   // What a step writes.

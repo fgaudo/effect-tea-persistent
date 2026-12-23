@@ -16,14 +16,14 @@ come first, since no feature is built while more than ten bugs are open.
 The hunt of 2026-12-22 opened 24 bugs, a day after no bug was open, and [`bugs.md`](bugs.md) lists those still open.
 The owner then asked what the bugs share. A reading of the 46 bugs numbered since the restart found six causes, so each
 step below takes out a cause, and a bug is fixed where its cause goes. The fix proposed in a bug's entry is a lead. The
-`test.failing` of a bug is the test that its step turns into a `test`. Three causes are out. One process of
+`test.failing` of a bug is the test that its step turns into a `test`. Four causes are out. One process of
 `src/process.ts` under the runtime and a rehearsal took out two: that the process was written twice, and that a step had
-no one owner in it. One gate of the storage took out that each entrance chose its guards by hand. Three are below.
+no one owner in it. One gate of the storage took out that each entrance chose its guards by hand. One function of
+`src/machine.ts`, `admitted`, took out that what enters was not held against what the database gives back. Two are
+below.
 
-1. **What enters is not held against what the database gives back.** Each kind of value has a check of its own. Bugs
-   142, 143, 144, 153, 154 and 157 come from it, and five closed before them.
-2. **A loop has no bound, and a statement no plan.** Bug 155 comes from it, as bugs 139 and 140 did.
-3. **Each check verifies a list, and the bugs stood outside the lists.** The histories play one entity, its acts one
+1. **A loop has no bound, and a statement no plan.** Bug 155 comes from it, as bugs 139 and 140 did.
+2. **Each check verifies a list, and the bugs stood outside the lists.** The histories play one entity, its acts one
    after another, on a toy that holds integers and strings. The bugs are two of one thing at once, a feature met by a
    deploy, a restart or a suspension, a value at its end, and a size. effect-tea said the same of its own hunt of
    that day, in its commit `580e661`. The worlds of `src/runtime.test_worlds.ts` answer the first three.
@@ -33,20 +33,12 @@ entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run ty
 and `bun run mutations` pass. The runtime and the storage have about as many lines as their budget allows, so a step
 looks first for what it can take out. The next number is 62.
 
-- **Step 59. What is stored comes back.** (Opus 5.5 · high) It depends on no step. Bugs 142, 143, 144, 153, 154 and 157.
-  One function of `src/machine.ts` admits what a step stores: it decodes what it encoded, and compares the two, for the
-  state, the work, a reason and a projection. The step measures what that costs a step, with
-  `spikes/runtime-cost.test.ts`, before it chooses. `checkProgram` refuses a name that becomes an identifier or a path
-  of SQL outside one grammar, and two names that differ by case alone, in place of a quoting for each dialect. The step
-  reads again the open question on the name of a long index. It narrows `refusable` of `src/runtime.test_worlds.ts`,
-  which lets a program refuse each message of bugs 142, 143 and 157, to what each fix refuses. A fix that suspends an
-  entity, as at an activation, adds its text to `causes` there, or the worlds find the suspension as a fault.
 - **Step 60. A plan for each statement.** (Opus 5.5 · medium) It depends on no step. Bug 155. The readings of a round
   are `due` and `interrupted` of `src/storage/entities.ts`, which `round` and `owing` of `src/process.ts` call. A
   test reads the plan of each statement that a step or a round runs, on both dialects, with rows enough to tell a scan
   from an index. A test of `src/form.test.ts` checks that it leaves out no statement of `src/storage/`. The step reads
   again the open question on the sweep.
-- **Step 61. A second hunt, as the measure.** (Opus 5.5 · high) It depends on steps 59 and 60. A hunt as that of
+- **Step 61. A second hunt, as the measure.** (Opus 5.5 · high) It depends on step 60. A hunt as that of
   2026-12-22 reads the six areas again, with a reviewer for each, and each reviewer keeps the programs it writes as
   tests. The step is done when the hunt finds no bug in `src/machine.ts`, `src/process.ts`, `src/runtime.ts` and
   `src/rehearse.ts`. A bug it finds there names its cause, among the six the first hunt found or a seventh, and the step

@@ -9,6 +9,7 @@ import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as DateTime from 'effect/DateTime'
 import * as Deferred from 'effect/Deferred'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
@@ -802,6 +803,89 @@ test('a message the program dies on fails its request alone, and the entity runs
     }),
     TestClock.layer(),
   )))
+
+/** A loan of so many days, which holds its end as a timer or as a date of its state. */
+const loan = (end: 'timer' | 'state') =>
+  program({
+    state: Schema.Struct({
+      days: Schema.Int,
+      until: Schema.NullOr(Schema.DateTimeUtcFromMillis),
+      touched: Schema.Int,
+    }),
+    flags: Schema.Null,
+    inbound: Schema.TaggedUnion({ Extend: { days: Schema.Int }, Touch: {} }),
+    internal: Schema.TaggedStruct('Ended', {}),
+    projection: Schema.Int,
+  })({
+    name: 'Loan',
+    keys: ['end'],
+    init: () => ({ days: 1, until: null, touched: 0 }),
+    update: (message, { at }) => (state) => {
+      if (message._tag === 'Touch') return { ...state, touched: state.touched + 1 }
+      if (message._tag === 'Ended') return state
+      const until = DateTime.addDuration(at, Duration.days(message.days))
+      return { ...state, days: message.days, until: end === 'state' ? DateTime.toUtc(until) : null }
+    },
+    work: ({ days }) =>
+      end === 'state'
+        ? {}
+        : { end: timer(DateTime.addDuration(DateTime.makeUnsafe(0), Duration.days(days + 100_000)), { _tag: 'Ended' } as const) },
+    project: ({ touched }) => touched,
+  })
+
+// The arithmetic of `DateTime` passes its last date, which no schema reads back. Stored, it would leave every later call
+// on the entity dying.
+const extendedTooFar = (end: 'timer' | 'state', reason: string) =>
+  run(Effect.scoped(Effect.gen(function*() {
+    const loans = yield* (yield* launch()).deploy(loan(end), { keep: 'forever' })
+    yield* loans.create('l', { requestId: 'create' })
+    const extend = loans.send('l', { _tag: 'Extend', days: 100_000_000 }, { requestId: 'extend' })
+    expect(yield* defect(extend)).toContain(reason)
+    expect(yield* loans.send('l', { _tag: 'Touch' }, { requestId: 'touch' })).toEqual({ _tag: 'Accepted' })
+    expect((yield* loans.inspect('l'))?.state).toMatchObject({ days: 1, touched: 1 })
+  })))
+
+test('a timer armed past the last date of a DateTime leaves its entity answering', () =>
+  extendedTooFar('timer', 'past the last date of a DateTime'))
+
+test('a state whose schema does not decode what it encoded leaves its entity answering', () =>
+  extendedTooFar('state', 'the state encodes to what its schema does not decode'))
+
+test('an operation that dies of a value no text shows suspends its entity', () =>
+  run(Effect.scoped(Effect.gen(function*() {
+    const groups = /(?<code>\d+)/.exec('error 42')!.groups
+    const counters = yield* (yield* launch()).deploy(counter(() => Effect.die(groups)), { keep: 'forever' })
+    yield* counters.create('c', { requestId: 'create' })
+    yield* counters.send('c', { _tag: 'Go' }, { requestId: 'go' })
+    yield* quiet
+    expect(yield* counters.suspended).toMatchObject([{ id: 'c', cause: 'a value that no text shows' }])
+  }))))
+
+/** Rejects each message with no reason, as a schema that encodes that to null has it. */
+const refusing = program({
+  state: Schema.Struct({}),
+  flags: Schema.Null,
+  inbound: Schema.TaggedStruct('Touch', {}),
+  projection: Schema.Null,
+  rejection: Schema.OptionFromNullOr(Schema.String),
+})({
+  name: 'Refusing',
+  keys: [],
+  init: () => ({}),
+  update: () => () => rejectWith(Option.none()),
+  work: () => noWork,
+  operations: {},
+  project: () => null,
+})
+
+test('a retry is given what the first request was, where the reason of the rejection encodes to null', () =>
+  run(Effect.scoped(Effect.gen(function*() {
+    const handle = yield* (yield* launch()).deploy(refusing, { keep: 'forever' })
+    yield* handle.create('r', { requestId: 'create' })
+    const touch = handle.send('r', { _tag: 'Touch' }, { requestId: 'touch' })
+    expect(yield* defect(touch)).toContain('the reason of the rejection encodes to null')
+    expect(yield* defect(touch)).toContain('the reason of the rejection encodes to null')
+  }))))
 
 const Replies = Schema.Array(Schema.Struct({ kept: Schema.Number }))
 

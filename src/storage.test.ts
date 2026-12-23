@@ -802,7 +802,9 @@ test('createTables makes the indexes of the programs it is given, and refuses a 
         yield* createTables([ranked])
         expect((yield* made).filter((name) => !tables.includes(name)))
           .toEqual(
-            Object.entries(ranked.indexes).map(([index, { type }]) => `effecttea_projections ${ranked.name} ${index} ${type} by id`),
+            Object.entries(ranked.indexes).map(([index, { type }]) =>
+              expect.stringMatching(new RegExp(`^effecttea_projections ${ranked.name} ${index} ${type} by id [0-9a-f]{12}$`))
+            ),
           )
       }).pipe(Effect.provide(client(dialect)), Effect.orDie),
     )))
@@ -1021,22 +1023,55 @@ test('on PostgreSQL every text column the storage makes compares bytes', () =>
       expect(columns.filter((column) => column.collation_name !== 'C')).toEqual([])
     }).pipe(Effect.orDie), ['pg']))
 
+// The indexes the database holds for the program Ranked once it is deployed twice with these indexes.
+const madeOf = (sql: SqlClient.SqlClient, indexes: ReadonlyArray<string>) =>
+  Effect.gen(function*() {
+    const program = {
+      ...ranked,
+      indexes: Object.fromEntries(indexes.map((index) => [index, ranked.indexes.rank])),
+    } as unknown as Program<Ranked>
+    yield* writable(program, sql).indexed
+    yield* writable(program, sql).indexed
+    return yield* dialectOf(sql) === 'sqlite'
+      ? sql<{ sql: string }>`SELECT sql FROM sqlite_master WHERE name LIKE 'effecttea_projections Ranked %'`
+      : sql<{ sql: string }>`SELECT indexdef AS sql FROM pg_indexes WHERE schemaname = current_schema()
+          AND indexname LIKE 'effecttea_projections Ranked %'`
+  }).pipe(Effect.orDie)
+
+// SQLite compares the names of indexes without case. A version that renames an index by its case alone declares one of
+// the two, so no check of a program sees both.
+test('two names of an index that differ by case make two indexes, declared together or by two versions', () =>
+  database((sql) =>
+    Effect.gen(function*() {
+      expect(yield* madeOf(sql, ['duedate', 'dueDate'])).toHaveLength(2)
+      expect(yield* madeOf(sql, ['duedate', 'dueDate', 'DUEDATE'])).toHaveLength(3)
+      const made = yield* madeOf(sql, ['DueDate'])
+      expect(made.filter((index) => index.sql.includes('DueDate') && index.sql.includes('indexes'))).not.toEqual([])
+      expect(made).toHaveLength(4)
+    })))
+
+// `null` without quotes is no text in a path of PostgreSQL.
+test('an index named null, in any case, holds its values', () =>
+  database((sql) =>
+    Effect.gen(function*() {
+      const indexes = { null: ranked.indexes.rank, NULL: ranked.indexes.rank }
+      const store = writable<Sorted>({ ...ranked, indexes } as unknown as Program<Sorted>, sql)
+      yield* store.indexed
+      yield* store.write('a', created({ shown: { projection: '2', indexes: { null: 2, NULL: 3 } } }), 0)
+      for (const [name, value] of [['null', 2], ['NULL', 3]] as const) {
+        const where = [{ index: name, is: '=', value }] as unknown as Query<Sorted>['where'] & {}
+        expect((yield* store.query({ limit: all, where })).map(({ id }) => id)).toEqual(['a'])
+      }
+    }).pipe(Effect.orDie)))
+
 // PostgreSQL keeps the first 63 bytes of a name. Two indexes whose long names share their first bytes are two
-// indexes, each named by the hash of its whole name.
-test('on PostgreSQL two long names of indexes that share their first bytes name two indexes', () =>
+// indexes, each named by the digest of its whole name.
+test('two long names of indexes that share their first bytes name two indexes', () =>
   database((sql) =>
     Effect.gen(function*() {
       const long = 'a'.repeat(60)
-      const program = {
-        ...ranked,
-        indexes: { [`${long}1`]: ranked.indexes.rank, [`${long}2`]: ranked.indexes.rank },
-      } as unknown as Program<Ranked>
-      yield* writable(program, sql).indexed
-      const indexes = yield* sql<{ indexname: string }>`
-        SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND indexname LIKE ${`effecttea_projections Ranked %`}
-      `
-      expect(new Set(indexes.map(({ indexname }) => indexname)).size).toBe(2)
-    }).pipe(Effect.orDie), ['pg']))
+      expect(yield* madeOf(sql, [`${long}1`, `${long}2`])).toHaveLength(2)
+    })))
 
 // PostgreSQL uses an index of an expression only where the statement writes the expression as the index does. The
 // test records the statements the storage runs, and reads the plan of each with every other plan turned off: a scan
@@ -1075,7 +1110,7 @@ test('on PostgreSQL a page and a reply are read by their indexes', () =>
           yield* store.write(id, created({ shown: { projection: id, indexes: { rank } } }), 0)
         }
         const type = program.indexes.rank.type
-        const page = new RegExp(`Index (Only )?Scan (Backward )?using "effecttea_projections ${program.name} rank ${type} by id"`)
+        const page = new RegExp(`Index (Only )?Scan (Backward )?using "effecttea_projections ${program.name} rank ${type} by id [0-9a-f]{12}"`)
         const pages = [
           ...yield* plans(store.query({ limit: all, order: { index: 'rank' }, after: { id: 'a', indexes: { rank: low } } })),
           ...yield* plans(store.query({ limit: all, order: { index: 'rank' }, after: { id: 'c', indexes: { rank: null } } })),
@@ -1282,10 +1317,10 @@ test('an index of the program holds the value and the id', () =>
       const made = yield* sql<{ name: string; sql: string }>`
         SELECT name, sql FROM sqlite_master WHERE type = 'index' AND name LIKE 'effecttea_projections %'
       `
-      expect(made).toEqual([{
-        name: 'effecttea_projections Ranked rank number by id',
-        sql: `CREATE INDEX "effecttea_projections Ranked rank number by id" ON effecttea_projections (name, ${column}, id)`,
-      }])
+      expect(made.map(({ name }) => name)).toEqual([
+        expect.stringMatching(/^effecttea_projections Ranked rank number by id [0-9a-f]{12}$/),
+      ])
+      expect(made[0]?.sql).toBe(`CREATE INDEX "${made[0]?.name}" ON effecttea_projections (name, ${column}, id)`)
     }).pipe(Effect.orDie), ['sqlite']))
 
 test('a cursor that holds no id, or no value of the type of the index ordered by, is its caller’s defect', () =>
@@ -1376,8 +1411,8 @@ test('a row holds no value of an index its version declared with another type, u
         ? yield* sql<{ name: string }>`SELECT name FROM sqlite_master WHERE name LIKE 'effecttea_projections Ranked rank %'`
         : yield* sql<{ name: string }>`SELECT relname AS name FROM pg_class WHERE relname LIKE 'effecttea_projections Ranked rank %'`
       expect(made.map(({ name }) => name).sort()).toEqual([
-        'effecttea_projections Ranked rank number by id',
-        'effecttea_projections Ranked rank string by id',
+        expect.stringContaining('effecttea_projections Ranked rank number by id'),
+        expect.stringContaining('effecttea_projections Ranked rank string by id'),
       ])
       yield* after.write('b', created({ shown: { projection: '"1"', indexes: { rank: '1' } } }), 0)
       const ranks = (store: typeof before) =>

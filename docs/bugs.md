@@ -21,25 +21,8 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 ## The list
 
-A hunt of 2026-12-22 found every bug below, at `7a3e5e5`, with a reviewer for each area. Each was run again by the
-session that wrote it here. PostgreSQL was PGlite throughout, so no bug was seen on a server. The number of a bug
-stands above its test, in `src/runtime.bugs.test.ts` for 142 to 144, and `src/storage.bugs.test.ts` for 153 to 157.
-Drawn worlds found 142 to 144 and 157 again.
-
-### High
-
-- **142. A timer past the last date of a `DateTime` is stored and never read back.** `checkWork` of `src/machine.ts`
-  asks that the time be whole, not that it be a date. A caller's message that arms a timer 100,000,000 days ahead is
-  answered `Accepted`. Every later call on the entity then dies, `resume` and `inspect` too, `suspended` does not
-  list the entity, and the next `deploy` of the program dies where the entity holds an operation. Past 2^53
-  milliseconds the table refuses the row, and a step of the entity's own work is tried again for ever. The fix refuses
-  a time beyond 8.64e15 milliseconds as a defect. The test is `a timer armed past the last date of a DateTime leaves
-  its entity answering`.
-- **143. A value whose schema does not decode what it encoded is stored and never read back.** `admitted` of
-  `src/machine.ts` encodes the state and its work, and decodes nothing. `Schema.DateTimeUtcFromMillis` encodes a date
-  out of range and refuses it back, so a state that holds one has the consequences of bug 142. The fix decodes what a
-  step encoded, as `replied` does for a rejection's reason, and measures what that costs a step. The test is `a state
-  whose schema does not decode what it encoded leaves its entity answering`.
+A hunt of 2026-12-22 found the bug below, at `7a3e5e5`, with a reviewer for each area. It was run again by the session
+that wrote it here. Its number stands above its test, in `src/storage.bugs.test.ts`.
 
 ### Medium
 
@@ -48,22 +31,3 @@ Drawn worlds found 142 to 144 and 157 again.
   stored. With 100,000 entities at rest a reading took 53 ms on SQLite, which holds the process, and 15 ms on PGlite.
   A partial index of the suspended entities took the first cost out, and `NOT EXISTS` with an index on `(name, due)`
   took out both. The test is `the reading of the due timers walks neither the entities of the program nor its timers`.
-
-### Low
-
-- **144. A defect whose value no text shows wedges its entity in silence.** `render` of `src/machine.ts` calls
-  `String`, which throws on an object with no prototype, as the `groups` of a match. The entity is not suspended, no
-  call of it succeeds, and nothing is logged. The fix gives such a value a text of its own. The test is `an operation
-  that dies of a value no text shows suspends its entity`.
-- **153. On SQLite two names of an index that differ by case make one index.** SQLite compares the names of indexes
-  without case, so `CREATE INDEX IF NOT EXISTS` of `src/storage/projections.ts` skips the second. An index renamed
-  from `duedate` to `dueDate` is never made, and its queries read every row. The fix makes the name on SQLite tell the
-  case. The test is `two names of an index that differ by case make two indexes on SQLite`.
-- **154. An index named `null` holds nothing on PostgreSQL.** The path `'{null,number}'` of
-  `src/storage/projections.ts` is a literal of an array, where `null` without quotes is no text. A query by the index
-  finds no row, in silence. The fix refuses the name or quotes it. The test is `an index named null holds its values on
-  PostgreSQL`.
-- **157. A rejection whose reason encodes to null is answered otherwise on a retry.** The storage writes no reason for
-  the encoded `null`, as for a bare `reject`. So with `Schema.OptionFromNullOr` a first reply holds `Option.none()`,
-  and the retry holds `null`. The fix makes such a reason a defect, or stores the two apart. The test is `a retry is
-  given the reason of the first reply, where the reason encodes to null`.

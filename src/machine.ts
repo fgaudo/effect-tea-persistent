@@ -6,10 +6,13 @@
  */
 import * as DateTime from 'effect/DateTime'
 import { Base64Url } from 'effect/encoding'
+import * as Option from 'effect/Option'
 import * as Records from 'effect/Record'
 import * as Schema from 'effect/Schema'
 import { createHash } from 'node:crypto'
 import {
+  type Admitted,
+  canonical,
   type Creation,
   type Piece,
   encode,
@@ -33,10 +36,12 @@ import {
   type Program,
   reasonOf,
   type Reply,
+  type Rejected,
   type Request,
   type Runner,
   runnerOf,
   type Scalar,
+  timer,
   type Timer,
   type Types,
 } from './program.ts'
@@ -76,13 +81,6 @@ const defectOf = (thrown: unknown): unknown => {
 /** A value encoded by one of the program's schemas: one it refuses, or that JSON does not hold, is its defect. */
 const encodeBy = <A>(codec: Schema.Codec<A, Json>, value: A, what: string): Json =>
   byProgram(() => encode(codec, value, what))
-
-/**
- * A rejection's reason as a caller reads it: encoded, written as JSON and decoded, so `-0` is `0`. A retry is given
- * the reason its storage holds, and Cluster's client the one it sends as text, so a first reply gives the same. A reason its schema refuses is a defect.
- */
-const replied = <Reason>(codec: Schema.Codec<Reason, Json>, reason: Reason | null): Reason | null =>
-  reason === null ? null : byProgram(() => readBack(codec, reason, 'reason of the rejection'))
 
 /** The schema of each key's parameter, or null for a key without one, by its name. */
 const declaredKeys = <T extends Types>(program: Program<T>) =>
@@ -135,6 +133,10 @@ const checkWork = <T extends Types>(program: Program<T>, key: string, work: unkn
     // are, so a time a sum of durations left between two milliseconds is a defect.
     if (!Number.isInteger(DateTime.toEpochMillis(work.at))) {
       broken(`the timer under '${key}' is due at ${DateTime.toEpochMillis(work.at)}, which is no whole millisecond`)
+    }
+    // The arithmetic of `DateTime` goes past the last date, which its schema and `DateTime.make` refuse.
+    if (Option.isNone(DateTime.make(DateTime.toEpochMillis(work.at)))) {
+      broken(`the timer under '${key}' is due at ${DateTime.toEpochMillis(work.at)}, past the last date of a DateTime`)
     }
     return
   }
@@ -192,26 +194,38 @@ const workUnder = <T extends Types>(program: Program<T>, state: T['state']): Hel
  */
 const encodings = new WeakMap<object, WeakMap<object, Json>>()
 
-const encodeOnce = <A>(codec: Schema.Codec<A, Json>, value: A, what: string): Json => {
-  if (typeof value !== 'object' || value === null) return encodeBy(codec, value, what)
-  let held = encodings.get(codec)
-  if (held === undefined) {
-    held = new WeakMap()
-    encodings.set(codec, held)
-  }
-  const cached = held.get(value)
-  if (cached !== undefined) return cached
-  const json = encodeBy(codec, value, what)
-  held.set(value, json)
+const keepEncoding = (codec: object, value: unknown, json: Json): Json => {
+  if (typeof value !== 'object' || value === null) return json
+  const held = encodings.get(codec) ?? new WeakMap<object, Json>()
+  encodings.set(codec, held.set(value, json))
   return json
 }
 
-/** JSON as text with the fields of each object in order: two values that encode alike give the same text. */
-const canonical = (json: Json): string =>
-  JSON.stringify(json, (_, value: unknown) =>
-    typeof value === 'object' && value !== null && !Array.isArray(value)
-      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-      : value)
+const encodeOnce = <A>(codec: Schema.Codec<A, Json>, value: A, what: string): Json =>
+  encodings.get(codec)?.get(value as object) ?? keepEncoding(codec, value, encodeBy(codec, value, what))
+
+/**
+ * A value of the program as the storage will give it back, which is the value the step goes on with. So a step, the
+ * steps after it and a process after a crash all act on one value. It is the one way in for what a step stores: the
+ * state, an operation, a message of the entity's own work, a rejection's reason and the projection. A value that does
+ * not come back the same, as `readBack` says, is a defect.
+ */
+const admitted = <A>(codec: Schema.Codec<A, Json>, value: A, what: string): Admitted<A> => {
+  const back = byProgram(() => readBack(codec, value, what))
+  keepEncoding(codec, back.value, back.json)
+  return back
+}
+
+/**
+ * The reason a rejection is answered with, null for a bare `reject`. A reply holds null for no reason, so a reason
+ * that is not null and encodes to null would be another one on a retry, and is a defect.
+ */
+const replied = <T extends Types>(program: Program<T>, rejected: Rejected<T['rejection']>): T['rejection'] | null => {
+  const given = reasonOf(rejected)
+  if (given === null) return null
+  const { value, json } = admitted(program.schemas.rejection, given, 'reason of the rejection')
+  return json === null ? broken('the reason of the rejection encodes to null, as no reason does') : value
+}
 
 /** A value's JSON and the canonical text it is compared by. */
 type Encoded = Readonly<{ json: Json; text: string }>
@@ -248,6 +262,19 @@ const encodeWork = <T extends Types>(
   return encoded
 }
 
+/** A piece of new work, admitted: an operation, or a timer with its message. */
+const workAdmitted = <T extends Types>(
+  { schemas }: Program<T>,
+  under: Key,
+  work: Piece<T['operation'], T['internal']>,
+): Piece<T['operation'], T['internal']> =>
+  isTimer(work)
+    ? timer(
+      work.at,
+      admitted(schemas.internal, work.message as T['internal'], `message of the timer under '${shownKey(under)}'`).value,
+    )
+    : admitted(schemas.operation, work, `operation under '${shownKey(under)}'`).value
+
 /** What callers read of a state, encoded, with the value of each index on it: the row a query reads. */
 export type Shown = Readonly<{ projection: Json; indexes: Readonly<Record<string, Scalar>> }>
 
@@ -261,8 +288,8 @@ const shown = new WeakMap<object, WeakMap<object, ShownRow>>()
 
 /**
  * What callers read of `state`, computed once for each program: a step compares its text with the one the step
- * before computed. A projection that does not encode, an index that is neither of its type nor null, an index that
- * is a number JSON does not hold, or an index that is a string a database does not hold, is a defect.
+ * before computed. A projection that does not come back from its JSON, an index that is neither of its type nor null,
+ * an index that is a number JSON does not hold, or an index that is a string a database does not hold, is a defect.
  */
 export const shownOf = <T extends Types>(
   program: Program<T>,
@@ -275,7 +302,8 @@ export const shownOf = <T extends Types>(
   }
   const cached = held.get(state)
   if (cached !== undefined) return cached
-  const projection = byProgram(() => program.project(state))
+  const projected = byProgram(() => program.project(state))
+  const { value: projection, json } = admitted(program.schemas.projection, projected, 'projection')
   const indexes = byProgram(() => indexesOf(program, projection))
   const declared = declaredIndexes(program)
   for (const [name, value] of Object.entries(indexes)) {
@@ -294,23 +322,18 @@ export const shownOf = <T extends Types>(
       broken(`the index '${name}' is a string a database does not hold`)
     }
   }
-  const json = encodeBy(program.schemas.projection, projection, 'projection')
   const row = { projection: json, indexes, text: canonical(json) }
   held.set(state, row)
   return row
 }
 
 /**
- * The work of a state the machine may store, with everything a runtime writes of it checked. The checks are
- * `work`, what callers read with the indexes a query reads it by, and the encoding of the state, its work and
- * its projection to what JSON holds. Any of them may die, and one that does suspends the entity. What is encoded
- * here is kept, and is what the step writes.
+ * The work of an admitted state, once `work` and what callers read of the state are checked. Any of them may die, and
+ * one that does suspends the entity. `renew` admits the work that is new.
  */
-const admitted = <T extends Types>(program: Program<T>, state: T['state']): Held<T> => {
+const checkedWork = <T extends Types>(program: Program<T>, state: T['state']): Held<T> => {
   const work = workUnder(program, state)
   shownOf(program, state)
-  encodeOnce(program.schemas.state, state, 'state')
-  for (const { key, work: held } of Object.values(work)) encodeWork(program, key, held)
   return work
 }
 
@@ -708,7 +731,7 @@ const deliveryOf = <T extends Types>(program: Program<T>, work: Piece<T['operati
  * The keys once the state holds `next`, as `program` delivers it: what is the same as in `previous`, the stored work
  * less any that is done, delivered the same way, keeps its run, and anything else is new work, which draws the next
  * incarnation of the entity's counter. A key that `next` leaves has no row. A key that does not change is the same
- * object, so that only the keys that changed are written.
+ * object, so that only the keys that changed are written. New work is admitted, and may be a defect.
  */
 const renew = <T extends Types>(
   program: Program<T>,
@@ -726,7 +749,12 @@ const renew = <T extends Types>(
       isSame(program, key, held.work, work)
     renewed[text] = same
       ? held
-      : { key, incarnation: ++incarnations, work, ...(delivery === undefined ? {} : { delivery }) }
+      : {
+        key,
+        incarnation: ++incarnations,
+        work: workAdmitted(program, key, work),
+        ...(delivery === undefined ? {} : { delivery }),
+      }
   }
   return { keys: renewed, incarnations }
 }
@@ -798,7 +826,7 @@ const reconcile = <T extends Types>(program: Program<T>, stored: Stored<T>): Sto
   if (program.name !== stored.name) {
     broken(`the program '${program.name}' replaces the entity's program '${stored.name}'`)
   }
-  const work = admitted(program, stored.state)
+  const work = checkedWork(program, stored.state)
   const { keys, incarnations } = renew(program, stored, workOf(stored), work)
   for (const [text, { key, work: was, delivery }] of Object.entries(stored.keys)) {
     // A droppable operation acts on nothing, so a new program may drop it, change it or deliver it otherwise.
@@ -827,7 +855,7 @@ const reconcile = <T extends Types>(program: Program<T>, stored: Stored<T>): Sto
  * work at this activation never ran, and starts: its incarnation is one the stored work did not hold. A suspended
  * entity starts nothing, and keeps what runs: a deploy of a fix leaves it as it is. A defect leaves the entity as it was before the
  * event, suspended on `on`: what suspended it for a resumption, the activation otherwise. The defect is the
- * program's on the stored state, or an `unknown` that dies or does not encode.
+ * program's on the stored state, or an `unknown` that dies or is not admitted.
  *
  * A passivation is a `Restart` the runtime chooses, with an empty mailbox and only timers under way: activating
  * again arms the same timers, in the same incarnations, which the stored work holds while it is unloaded.
@@ -855,8 +883,9 @@ const activate = <T extends Types>(
         continue
       }
       if (started && mayHaveRun && runner?.delivery === 'AtMostOnce') {
-        const message = byProgram(() => runner.unknown(work as T['operation']))
-        encodeBy(program.schemas.internal, message, `unknown of the operation under '${shownKey(key)}'`)
+        const unknown = byProgram(() => runner.unknown(work as T['operation']))
+        const what = `unknown of the operation under '${shownKey(key)}'`
+        const message = admitted(program.schemas.internal, unknown, what).value
         mailbox.push({ _tag: 'Internal', key, incarnation, message })
         outputs.push({ _tag: 'Recorded', key, incarnation })
       } else {
@@ -893,20 +922,17 @@ export const start = <T extends Types>(
   request: Request,
 ): Start<T> => {
   let state: T['state']
-  let work: Held<T>
+  let held: Pick<Stored<T>, 'keys' | 'incarnations'>
   try {
     // `init` is given the flags its schema takes, and no others: flags that do not encode are a defect, and
     // nothing is stored.
     encodeOnce(program.schemas.flags, flags, 'value of the flags')
     const first = byProgram(() => program.init(flags, at))
     if (isRejected(first)) {
-      // The reason reaches the creator as a message's does, and on Cluster as text: one that does not encode is a
-      // defect, as it is for `update`.
-      const reply = { _tag: 'Rejected', reason: replied(program.schemas.rejection, reasonOf(first)) } as const
-      return { _tag: 'Rejected', reply }
+      return { _tag: 'Rejected', reply: { _tag: 'Rejected', reason: replied(program, first) } }
     }
-    state = first
-    work = admitted(program, state)
+    state = admitted(program.schemas.state, first, 'state').value
+    held = renew(program, { keys: {}, incarnations: 0 }, {}, checkedWork(program, state))
   } catch (thrown) {
     return { _tag: 'Defect', cause: defectOf(thrown) }
   }
@@ -914,7 +940,7 @@ export const start = <T extends Types>(
     name: program.name,
     id,
     state,
-    ...renew(program, { keys: {}, incarnations: 0 }, {}, work),
+    ...held,
     mailbox: [],
     creation: request,
     suspension: null,
@@ -966,8 +992,8 @@ const receive = <T extends Types>(
 
 /**
  * Records the message of the work under way under `key` in `incarnation`. An incarnation is drawn once in an entity,
- * so it names one run, whose kind is the kind of the event. An operation's message that does not encode cannot be
- * stored, and is the operation's defect.
+ * so it names one run, whose kind is the kind of the event. An operation's message that is not admitted is the
+ * operation's defect. A timer's was admitted with the timer.
  */
 const record = <T extends Types>(
   program: Program<T>,
@@ -983,11 +1009,11 @@ const record = <T extends Types>(
   if (running === undefined || running.incarnation !== incarnation || work === undefined) {
     return { machine, outputs: [{ _tag: 'Dropped', key, incarnation }] }
   }
-  const recorded = message(work)
+  let recorded = message(work)
   const { [text]: _, ...others } = machine.running
   if (kind === 'Operation') {
     try {
-      encodeBy(program.schemas.internal, recorded, `message of the operation under '${shownKey(key)}'`)
+      recorded = admitted(program.schemas.internal, recorded, `message of the operation under '${shownKey(key)}'`).value
     } catch (thrown) {
       return died({ ...machine, running: others }, { cause: defectOf(thrown), on: { _tag: 'Operation', key, incarnation } })
     }
@@ -1041,7 +1067,7 @@ const take = <T extends Types>(
       if (taken._tag === 'Internal') {
         return broken(`update rejected the message of the work under '${shownKey(taken.key)}'`)
       }
-      const reply = { _tag: 'Rejected', reason: replied(program.schemas.rejection, reasonOf(result)) } as const
+      const reply = { _tag: 'Rejected', reason: replied(program, result) } as const
       return {
         machine,
         outputs: [{ _tag: 'Replied', request: taken.request, reply }],
@@ -1050,8 +1076,9 @@ const take = <T extends Types>(
         at,
       }
     }
-    const state: T['state'] = result
-    const after = admitted(program, state)
+    // A step that gives the state it was given stores none, and that state came from the storage.
+    const state: T['state'] = result === stored.state ? result : admitted(program.schemas.state, result, 'state').value
+    const after = checkedWork(program, state)
 
     // The work whose message is handled is done: its key counts as gone.
     const previous: Record<string, Keyed<T>> = { ...workOf(stored) }
@@ -1079,9 +1106,9 @@ const take = <T extends Types>(
     for (const [text, { key, work }] of Object.entries(after)) {
       const was = previous[text]?.work
       if (was !== undefined && isSame(program, key, was, work)) continue
-      const incarnation = keys[text]?.incarnation ?? 0
-      running[text] = { kind: kindOf(work), incarnation }
-      outputs.push(startWork({ ...stored, keys, incarnations }, key, incarnation, work))
+      const run = keys[text]!
+      running[text] = { kind: kindOf(work), incarnation: run.incarnation }
+      outputs.push(startWork({ ...stored, keys, incarnations }, key, run.incarnation, run.work))
     }
     if (taken._tag === 'Inbound') {
       outputs.unshift({ _tag: 'Replied', request: taken.request, reply: { _tag: 'Accepted' } })
@@ -1119,6 +1146,19 @@ const died = <T extends Types>(machine: Machine<T>, suspension: Suspension): Mov
   machine.stored.suspension === null ? suspend(machine, suspension) : { machine, outputs: [] }
 
 /**
+ * A value thrown, as text. `String` throws on an object with no prototype, as the `groups` of a match, and on one whose
+ * own text throws. `format` of `effect/Formatter` shows any value, but it walks the whole of it, and a cause may hold a
+ * client or a response.
+ */
+const textOf = (cause: unknown): string => {
+  try {
+    return cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause)
+  } catch {
+    return 'a value that no text shows'
+  }
+}
+
+/**
  * A defect's cause as an operator reads it: a suspension stores this, not the value. The cause holds
  * the program's data wherever `defect` or an error of a schema cites it, so it is made text every database holds:
  * each U+0000 and each lone surrogate is written as the escape JSON gives it, such as `\u0000`. A
@@ -1126,8 +1166,7 @@ const died = <T extends Types>(machine: Machine<T>, suspension: Suspension): Mov
  * only.
  */
 export const render = (cause: unknown): string =>
-  (cause instanceof Error ? `${cause.name}: ${cause.message}` : typeof cause === 'string' ? cause : String(cause))
-    .replace(/\u0000|\p{Cs}/gu, (unheld) => `\\u${unheld.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  textOf(cause).replace(/\u0000|\p{Cs}/gu, (unheld) => `\\u${unheld.charCodeAt(0).toString(16).padStart(4, '0')}`)
 
 /**
  * The cause of the program's defect `thrown`, as a suspension stores it. Anything else is thrown again, as the

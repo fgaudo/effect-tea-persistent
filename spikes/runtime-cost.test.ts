@@ -14,6 +14,10 @@
  * decoding of the state took 3 ms, which a loaded entity does not pay. The activation took 8 ms: 2 ms to encode the
  * state it read, and 6 ms to compute and encode its projection. The step took 9 ms, the write 3 ms and the commit
  * 8 ms. A step computes the projection of the state it read, since it compares the projection before and after.
+ *
+ * Seen on 2026-12-23, on Linux with Bun 1.4.5, once a step decoded what it encoded: the machine alone, with no database,
+ * took at best 1.4 ms and then 2.0 ms at 1 000 items, and 21 ms and then 30 ms at 10 000, with the items in the
+ * projection. With a count it took 0.3 ms and then 0.6 ms, and 3 ms and then 7 ms.
  */
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { expect, test } from 'bun:test'
