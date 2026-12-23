@@ -14,9 +14,9 @@ roadmap that waits for it.
 - **A draft of an issue for Effect.** [`upstream.md`](upstream.md) holds it, on a pool that gives up on a server that
   starts or is full. It was checked on 2026-12-23, and no session posts it before the owner approves its text. The
   agent's choice is to post it. Posting changes nothing for a user of the library today. Once Effect mends it, a
-  client's own retry of a connection covers such a server, and `57P03` leaves `passing` of `src/storage/tables.ts`.
-  `53300` leaves it only if Effect also gives it a new class on a session already open, as PgBouncer may send it there.
-  An issue posted cannot be taken back, only closed. No step waits for the answer.
+  client's own retry of a connection covers such a server. The two codes leave `passing` of `src/storage/tables.ts` only
+  if Effect also gives them a new class on a session already open, where a pooler may send them. An issue posted cannot
+  be taken back, only closed. No step waits for the answer.
 
 ## Storage and reading
 
