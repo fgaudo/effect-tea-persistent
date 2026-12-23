@@ -30,12 +30,11 @@ The plans before this one joined twins two by two, so the next twin was missed. 
 regressions of such a fix. Each joined two things that look alike and ask different questions. So a step joins only what
 asks one question.
 
-`spikes/fourth-hunt.patch` holds a prototype of steps 73 to 76 and 80, for `git apply` at the commit that added it. With
-it the tests of 189 to 196, 199, 201 and 202 pass, 197 and 198 no longer compile, and 200 passes on a copy of Effect
-that holds the change of 4.2.2. Two reviews found regressions in its earlier forms, whose tests are its
-`src/runtime.regressions.*.test.ts`. All pass on `main` but those of the projection. A step moves the tests of its lines
-to the file of what they hold. The patch lacks the mutations, the documents, and the new tests that the steps name. The
-last of those steps removes it.
+`spikes/fourth-hunt.patch` holds a prototype of steps 73 to 76 and 80. A step first reads its section of
+[`spikes/fourth-hunt.md`](../spikes/fourth-hunt.md): how to apply the patch, what then fails, what was tried and
+dropped, and what nobody checked. Two reviews found regressions in earlier forms of it, whose tests are in the patch. A
+step moves the tests of its lines to the file of what they hold. The patch lacks the mutations, the documents, and the
+new tests that the steps name. The last of those steps removes both files.
 
 A step that fixes bugs is done when their tests are each a `test` in the file of the tests of what they fix, their
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`

@@ -777,6 +777,43 @@ index 60c2c72..490fe91 100644
    })))
  
  // 198. The bound of the projection's type asks JSON of each side, and not that the two agree.
+diff --git a/src/runtime.busy.test.ts b/src/runtime.busy.test.ts
+new file mode 100644
+index 0000000..c1df194
+--- /dev/null
++++ b/src/runtime.busy.test.ts
+@@ -0,0 +1,31 @@
++/**
++ * The waits beside work that never pauses, for step 74 of the roadmap, which adds a send, `readAfter`, a deploy and
++ * `settled` to the drain.
++ */
++import { expect, test } from 'bun:test'
++import * as Effect from 'effect/Effect'
++import * as Exit from 'effect/Exit'
++import * as Logger from 'effect/Logger'
++import * as Scope from 'effect/Scope'
++import { launch } from './runtime.ts'
++import { counted, counter } from './runtime.test_counter.ts'
++import { client } from './storage.test_databases.ts'
++
++// PGlite has one connection, so the steps of the ten callers queue for it. In turn, the owners took over 2 s.
++test('a drain beside ten callers that never pause ends in a second', () =>
++  Effect.runPromise(Effect.gen(function*() {
++    const scope = yield* Scope.make()
++    const runtime = yield* launch({ drain: { millis: 10_000 } }).pipe(Effect.provideService(Scope.Scope, scope))
++    const counters = yield* runtime.deploy(counter(() => Effect.as(Effect.sleep(3), counted), 1_000_000), { keep: 'forever' })
++    for (let id = 0; id < 10; id++) {
++      yield* counters.create(`${id}`, { requestId: 'create' })
++      yield* counters.send(`${id}`, { _tag: 'Go' }, { requestId: 'go' })
++      let sent = 0
++      const calling = Effect.suspend(() => counters.send(`${id}`, { _tag: 'Touch' }, { requestId: `${sent++}` }))
++      yield* Effect.forkDetach(Effect.ignoreCause(Effect.forever(calling)))
++    }
++    yield* Effect.sleep(300)
++    const from = Date.now()
++    yield* Scope.close(scope, Exit.void)
++    expect(Date.now() - from).toBeLessThan(1_000)
++  }).pipe(Effect.provide([client('pg'), Logger.layer([])]))), 30_000)
 diff --git a/src/runtime.fibers.test.ts b/src/runtime.fibers.test.ts
 index dd93996..8ff7c53 100644
 --- a/src/runtime.fibers.test.ts
@@ -821,6 +858,113 @@ index f172d96..e622830 100644
        stop: () => {},
      })
      const notes = Process.handleOf(process, yield* Process.deployed(process, first, false), undefined)
+diff --git a/src/runtime.regressions.chosen.test.ts b/src/runtime.regressions.chosen.test.ts
+new file mode 100644
+index 0000000..129cd6b
+--- /dev/null
++++ b/src/runtime.regressions.chosen.test.ts
+@@ -0,0 +1,101 @@
++/**
++ * What the strict rules of a rehearsal choose, for step 73 of the roadmap. The first program is correct and refused, and
++ * the last two loop and pass. The design must say so.
++ */
++import { expect, test } from 'bun:test'
++import * as Cause from 'effect/Cause'
++import * as DateTime from 'effect/DateTime'
++import * as Effect from 'effect/Effect'
++import * as Exit from 'effect/Exit'
++import * as Schema from 'effect/Schema'
++import { key, noWork, operation, program, timer } from './program.ts'
++import { rehearse } from './rehearse.ts'
++
++const at = DateTime.makeUnsafe(0)
++const failure = (exit: Exit.Exit<unknown, unknown>) => (Exit.isFailure(exit) ? String(Cause.squash(exit.cause)) : 'passed')
++
++/** Empties a queue of two items, one at a time: each take arms the next at the time it ends. */
++const queue = program({
++  state: Schema.Struct({ next: Schema.NullOr(Schema.DateTimeUtcFromMillis) }),
++  flags: Schema.Null,
++  inbound: Schema.Never,
++  internal: Schema.TaggedUnion({ Due: {}, Took: {}, Empty: {} }),
++  operation: Schema.TaggedStruct('Take', {}),
++  projection: Schema.Boolean,
++})({
++  name: 'Queue',
++  keys: ['next', 'take'],
++  init: (_, at) => ({ next: at }),
++  update: (message, { at }) => () => ({
++    next: message._tag === 'Due' ? null : message._tag === 'Took' ? at : DateTime.add(at, { seconds: 10 }),
++  }),
++  work: ({ next }) =>
++    next === null ? { take: { _tag: 'Take' } as const } : { next: timer(next, { _tag: 'Due' } as const) },
++  operations: { Take: operation(() => Effect.succeed({ _tag: 'Empty' } as const)) },
++  project: ({ next }) => next === null,
++})
++
++test('a queue emptied at the time that stands is refused, and passes where the time moves between two takes', () =>
++  Effect.runPromise(Effect.gen(function*() {
++    const emptied = (moves: boolean) =>
++      Effect.exit(rehearse(queue, { at }, (one) =>
++        Effect.gen(function*() {
++          for (const _tag of ['Took', 'Took', 'Empty'] as const) {
++            yield* one.fire('next')
++            if (moves) yield* one.advance(1)
++            yield* one.answer('take', { _tag })
++          }
++        })))
++    expect(failure(yield* emptied(false))).toContain('move the time before it ends')
++    expect(failure(yield* emptied(true))).toBe('passed')
++  })))
++
++/** Two operations that take turns: each ends with the other, at once and for ever. */
++const turns = program({
++  state: Schema.Struct({ ping: Schema.Boolean }),
++  flags: Schema.Null,
++  inbound: Schema.Never,
++  internal: Schema.TaggedStruct('Done', {}),
++  operation: Schema.TaggedUnion({ Ping: {}, Pong: {} }),
++  projection: Schema.Boolean,
++})({
++  name: 'Turns',
++  keys: ['op'],
++  init: () => ({ ping: true }),
++  update: () => ({ ping }) => ({ ping: !ping }),
++  work: ({ ping }) => ({ op: ping ? { _tag: 'Ping' } as const : { _tag: 'Pong' } as const }),
++  operations: {
++    Ping: operation(() => Effect.succeed({ _tag: 'Done' } as const)),
++    Pong: operation(() => Effect.succeed({ _tag: 'Done' } as const)),
++  },
++  project: ({ ping }) => ping,
++})
++
++test('two operations that take turns for ever are missed', () =>
++  Effect.runPromise(rehearse(turns, { at }, (one) =>
++    Effect.gen(function*() {
++      for (let turn = 0; turn < 20; turn++) yield* one.answer('op', { _tag: 'Done' })
++    }))))
++
++/** Each firing arms the next attempt under a parameter of its own, at the same time. It ends at 300, by itself. */
++const attempts = program({
++  state: Schema.Struct({ attempt: Schema.Int, at: Schema.DateTimeUtcFromMillis }),
++  flags: Schema.Null,
++  inbound: Schema.Never,
++  internal: Schema.TaggedStruct('Due', {}),
++  projection: Schema.Int,
++})({
++  name: 'Attempts',
++  keys: [key('try', Schema.Int)],
++  init: (_, at) => ({ attempt: 0, at }),
++  update: () => (state) => ({ ...state, attempt: state.attempt + 1 }),
++  work: ({ attempt, at }) => attempt === 300 ? noWork : { try: [[attempt, timer(at, { _tag: 'Due' } as const)]] },
++  project: ({ attempt }) => attempt,
++})
++
++test('a chain of new parameters at one time is missed, and an endless one never returns', () =>
++  Effect.runPromise(rehearse(attempts, { at }, (one) =>
++    Effect.gen(function*() {
++      yield* one.advance(1)
++      expect(yield* one.projection).toBe(300)
++    }))))
 diff --git a/src/runtime.regressions.close.test.ts b/src/runtime.regressions.close.test.ts
 new file mode 100644
 index 0000000..d69dc3d

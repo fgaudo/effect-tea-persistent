@@ -11,12 +11,12 @@ What only the owner decides, as [`AGENTS.md`](../AGENTS.md) lists under Deciding
 first, what each answer changes for a user of the library, and whether it can be undone. It names the step of the
 roadmap that waits for it.
 
-- **Two drafts of issues for Effect.** [`upstream.md`](upstream.md) holds them. The agent's choice is to post the first,
-  on the classes of the errors of PostgreSQL, and to leave the second, on the table of `Migrator`, since step 75 of the
+- **Two drafts of issues for Effect.** [`upstream.md`](upstream.md) holds them. The owner is having them analysed since
+  2026-12-23, and no session posts them. The agent's choice is to post the first, on a pool that gives up on a server
+  that starts or is full, and to leave the second, on the table of `Migrator`, since step 75 of the
   [roadmap](roadmap.md) needs nothing of it. Posting changes nothing for a user of the library today. Once Effect mends
-  the first, a client's own retry of a connection covers a server that starts or is full, and `passing` of
-  `src/storage/tables.ts` loses those codes. An issue posted cannot be taken back, only closed. No step waits for the
-  answer.
+  the first, a client's own retry of a connection covers such a server, and `passing` of `src/storage/tables.ts` loses
+  those codes. An issue posted cannot be taken back, only closed. No step waits for the answer.
 
 ## Storage and reading
 
