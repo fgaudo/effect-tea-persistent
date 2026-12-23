@@ -225,7 +225,7 @@ changes what happens next, never what happened.
 **What a step costs.** A step writes the state whole, and the projection where it changed. The spike
 `spikes/large-states.test.ts` saw about 5 ms for a state of 48 KB, 21 ms for 0.5 MB and 240 ms for 5 MB, with the state
 as projection. Reading back what a step stores adds about 3 ms for each 0.5 MB. A step is synchronous and holds the
-process's other entities, so the program splits a large state, and no size is refused.
+process's other entities, so the program splits a large state, and no size is refused. It walks no other entity's rows.
 
 ### The tables
 

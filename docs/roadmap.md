@@ -17,10 +17,9 @@ The hunts of 2026-12-22 and 2026-12-23 opened 40 bugs, 135 to 174, and each is f
 of bugs the project can make impossible. Steps 54 to 60 took out six causes of the first hunt. A reading of the 16 bugs of
 the second one found five more, with a prototype of the remedies and a review of it by another Opus. The drawn worlds now
 play every call of the public surface, and `until` and `change` of `src/process.ts` took out two more. The type
-of the `rejection` schema took out a third, null as both no reason and a reason. One is left.
-
-- **A cost grows with a size no test varies.** Bugs 170 to 172, and 155 before them. No construction is known, so a
-  measure holds it. Step 66. Bugs 139 and 174 are of a loop's fairness, which it does not show.
+of the `rejection` schema took out a third, null as both no reason and a reason. No construction takes out the last, a
+cost that grows with a size no test varies, so `src/runtime.costs.test.ts` measures a send at two sizes of the
+stored rows it loops over. It does not show a loop's fairness, which bugs 139 and 174 were of.
 
 Bugs 160, 161 and 169 share no cause with another. A commit given as failed leaves the process ignorant of what it stored,
 which bugs 138 and 169 come from. No step takes that out: the entity is owed a step, and the tests of
@@ -31,14 +30,7 @@ entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run ty
 and `bun run mutations` pass. The runtime and the storage have about as many lines as their budget allows, so a step
 looks first for what it can take out. The next number is 67.
 
-- **Step 66. A few costs, each at two sizes.** (Opus 5.6 · medium) It depends on no step. A test times an act at a size and
-  at four times it, once it has checked that the entity reached the size. It fails above 6 times for an act that reads what
-  grows, and above 2 for any other. Its cells are where the code loops over stored rows: a send against the entity's keys,
-  against the messages that wait on a suspended one, and against other entities' replies past their time. At `90f16a7` they
-  gave 9.5 times for bug 170 and 3.0 for bug 171, and 2.8 and 1.1 at `38dd007`. A resumption grows as the square of the
-  messages that wait, as an open question says, and is no cell. A test of `src/form.test.ts` refuses a list spread into the
-  arguments of a call in `src/`, which was bug 172.
-- **Step 63. A third hunt, over four files.** (Opus 5.6 · high) It depends on step 66. A reviewer for each of
+- **Step 63. A third hunt, over four files.** (Opus 5.6 · high) It depends on no step. A reviewer for each of
   `src/machine.ts`, `src/process.ts` with `src/runtime.ts`, and `src/rehearse.ts` reads as those of 2026-12-23 did. It
   begins from what they did not do: a pool of PostgreSQL, whose statements take time. Before its fix `settled` ended
   early in 15 rounds of 20 with 1 ms added to each statement, and in none of 100 with none added. The drawn worlds play

@@ -1585,6 +1585,15 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
+    name: 'the mailbox is read once for each key',
+    file: machine,
+    from: '    Object.hasOwn(machine.running, text) || queued.has(',
+    to: '    Object.hasOwn(machine.running, text) || queuedOf(stored).has(',
+    killedBy: [
+      ['src/runtime.costs.test.ts', 'a send at four times the size takes no longer than its bound: the messages that wait on a suspended entity'],
+    ],
+  },
+  {
     name: 'a process that has not activated an entity does not activate it',
     file: machine,
     from: '  if (runs !== null && whole) return',

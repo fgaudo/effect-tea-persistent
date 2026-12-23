@@ -328,7 +328,7 @@ const makeWorld = (
   const timed = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provideService(effect, Clock.Clock, clock)
 
   // The entities that fell since the last act: each that a step suspended, and each that a round passed over.
-  const fallen: Array<Readonly<{ entity: Address; cause: Cause.Cause<never> }>> = []
+  let fallen: Array<Readonly<{ entity: Address; cause: Cause.Cause<never> }>> = []
   // The request ids the test named, which a drawn one never is.
   const named = new Set<string>()
   let requests = 0
@@ -366,8 +366,7 @@ const makeWorld = (
   /** Drops the suspensions of `address` the act would fail with, once an operator resumed it. */
   const forgive = (address: Address) =>
     Effect.sync(() => {
-      const others = fallen.filter(({ entity }) => !isSame(entity, address))
-      fallen.splice(0, fallen.length, ...others)
+      fallen = fallen.filter(({ entity }) => !isSame(entity, address))
     })
 
   const machineOf = <T extends Types>(d: Deployment<T>, id: string) =>

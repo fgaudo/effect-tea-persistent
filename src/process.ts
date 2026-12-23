@@ -545,7 +545,7 @@ const owned = <T extends Types, A>(
       const write = (moved: Machine.Transition<T>) =>
         Effect.gen(function*() {
           tx.machine = moved.machine
-          outputs.push(...moved.outputs)
+          for (const output of moved.outputs) outputs.push(output)
           if (moved.written !== null) yield* to.write(id, moved.written, millis)
           if (moved.written?.woken === true) woken = true
           if (moved.written !== null && moved.written.published !== null) published = true
@@ -1152,7 +1152,7 @@ const reindexing = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effec
       const from: string = after
       const page = yield* writing(p, d, null, (to) => to.reindex(from))
       written += page.written
-      failed.push(...page.failed)
+      for (const one of page.failed) failed.push(one)
       after = page.next
     }
     return { written, failed }

@@ -195,6 +195,27 @@ export const stepsOwn = (text: string): ReadonlyArray<string> =>
   [...codeOf(text).matchAll(/\bMachine\.(?:step|start)\b|\bstorage\.writing\b/gu)]
     .map((match) => `${lineOf(text, match.index)}: ${match[0]}`)
 
+/**
+ * The lists `text` spreads into the arguments of a call, one line each. The stack bounds how many arguments a call takes,
+ * so a list that grows with what is stored ends in a `RangeError`. A function passes on its own rest parameter, which
+ * its caller wrote as arguments, and a list written in the call has the length the code shows.
+ */
+export const listsSpread = (text: string): ReadonlyArray<string> => {
+  const code = codeOf(text)
+  const rest = new Set([...code.matchAll(/\.\.\.([\w$]+)\s*(?::[^=;{}]*?)?\)\s*(?::[^=;{}]*?)?(?:=>|\{)/g)].map((match) => match[1]!))
+  const found: Array<string> = []
+  // A call's `(` follows its name, the `)` or `]` of what gives it, a `!`, or the `>` of its type arguments.
+  for (const match of code.matchAll(/(?<=[\w$)\]!>])\(/g)) {
+    for (const [from, to] of callAt(code, match.index, match.index).args) {
+      const spread = /^\s*\.\.\.\s*([^]*?)\s*$/.exec(code.slice(from, to))?.[1]
+      if (spread === undefined || spread.startsWith('[') || rest.has(spread)) continue
+      if (/^[\w$]+\s*:/.test(spread)) continue
+      found.push(`${lineOf(text, from + code.slice(from, to).indexOf('...'))}: ...${spread}`)
+    }
+  }
+  return found
+}
+
 /** The raises and lowerings of a count in `text` that no `Effect.acquireUseRelease` pairs and none says why. */
 export const countsSplit = (text: string): ReadonlyArray<string> => {
   const code = codeOf(text)
@@ -331,6 +352,10 @@ describe('the form of src', () => {
   test('no statement of src deletes the row of an entity', () => {
     expect(modules).toContain('storage/entities.ts')
     expect(each(entitiesDeleted)).toEqual([])
+  })
+
+  test('no list of src is spread into the arguments of a call, whose number the stack bounds', () => {
+    expect(each(listsSpread)).toEqual([])
   })
 
   // A rehearsal that stepped the machine itself would be a second runtime, which the tests of the runtime miss.
@@ -900,6 +925,27 @@ describe('the check of the form', () => {
       'yield* sql`DELETE FROM effecttea_entities_old`',
     ].join('\n')
     expect(entitiesDeleted(text)).toEqual(['2: delete from effecttea_entities', '4: TRUNCATE TABLE effecttea_entities'])
+  })
+
+  test('a list spread into the arguments of a call is found, and a rest parameter and a list written there pass', () => {
+    const text = [
+      'found.push(...yield* page(clause, limit))',
+      'const most = Math.max(',
+      '  0,',
+      '  ...rows.map(({ step }) => step),',
+      ')',
+      'const all = [...rows, ...more]; const one = f({ ...row })',
+      'const passed = (first: A, ...rest: ReadonlyArray<B>): C => made(first, ...rest)',
+      'const typed = { run: <A>(...args) => runner.run<A>(...args) }',
+      'const known = create(id, ...[flags] as Flags)',
+      '// found.push(...rows)',
+      'left.splice(0, left.length, ...others)',
+    ].join('\n')
+    expect(listsSpread(text)).toEqual([
+      '1: ...yield* page(clause, limit)',
+      '4: ...rows.map(({ step }) => step)',
+      '11: ...others',
+    ])
   })
 
   test('a step of the machine and a write of a storage are found, and a read or a comment passes', () => {
