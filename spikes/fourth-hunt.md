@@ -15,8 +15,6 @@ the last of steps 73 to 76 and 80 removes this file and the patch.
 - Two rounds are done, on 2026-12-23, and each found faults. What the second found is mended, and **no review has read
   the proposal since**. So the next act is a third review of it as it stands.
 - Bugs 189 to 202 are open, each with its `test.failing`.
-- The issue of [`upstream.md`](../docs/upstream.md) is apart from the rounds, and waits for the owner's approval. No
-  session posts it.
 
 ## How a round goes
 

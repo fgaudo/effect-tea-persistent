@@ -11,15 +11,16 @@ What only the owner decides, as [`AGENTS.md`](../AGENTS.md) lists under Deciding
 first, what each answer changes for a user of the library, and whether it can be undone. It names the step of the
 roadmap that waits for it.
 
-- **A draft of an issue for Effect.** [`upstream.md`](upstream.md) holds it, on a pool that gives up on a server that
-  starts or is full. It was checked on 2026-12-23, and no session posts it before the owner approves its text. The
-  agent's choice is to post it. Posting changes nothing for a user of the library today. Once Effect mends it, a
-  client's own retry of a connection covers such a server. The two codes leave `passing` of `src/storage/tables.ts` only
-  if Effect also gives them a new class on a session already open, where a pooler may send them. An issue posted cannot
-  be taken back, only closed. No step waits for the answer.
+No question waits for the owner now.
 
 ## Storage and reading
 
+- **The codes of a server that starts or is full.** `passing` of `src/storage/tables.ts` holds `57P03` and `53300`,
+  since Effect's driver says that neither may be retried.
+  [Effect-TS/effect#12268](https://github.com/Effect-TS/effect/issues/12268) reports it for a connection that the server
+  refuses. The comment of `passing` does not cite the issue yet, and the next change of that file adds it.
+  - A release of Effect that answers the issue would decide it. The two codes leave `passing` only if they may also be
+    retried on a session already open, where a pooler may send them.
 - **The order of the fields of a projection.** `canonical` of `src/program.ts` sorts the fields of every object, and a
   step compares the canonical text of its projection with the one before to decide whether it writes a row of the
   outbox. The columns are `TEXT` on both dialects, so PostgreSQL does not reorder what it holds. The test

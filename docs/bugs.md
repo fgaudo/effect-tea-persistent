@@ -91,4 +91,5 @@ that wrote them here ran each again. The number of a bug stands above its test, 
 - **202. A launch that dies on a name of the application leaves `effecttea_migrations`, which holds back a launch in
   another schema.** `Migrator` makes that table before its transaction. The launch in a schema put in front then dies,
   and says that the tables are in the older one. Step 75 fixes it. The test is `a launch that died on a name the
-  application holds holds back no launch in another schema`.
+  application holds holds back no launch in another schema`. Effect needs no report of it: its documentation puts only
+  the migrations in the transaction, and its next run uses the empty table.
