@@ -1,7 +1,7 @@
 /**
  * One mutation for each check of `src/machine.ts`, and for each region, lock and fork of `src/process.ts` and
- * `src/runtime.ts`, that a rule of `docs/design.md` rests on, each with the tests that must fail under it. `scripts/mutate.ts` applies them one at a
- * time.
+ * `src/runtime.ts`, that a rule of `docs/design.md` rests on, each with the tests that must fail under it.
+ * `scripts/mutate.ts` applies them one at a time.
  */
 export type Mutation = Readonly<{
   /** The check the mutation takes out, as what the code does without it. */
@@ -1251,8 +1251,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a commit given as failed leaves the waker asleep',
     file: process,
-    from: 'Effect.andThen(change(p, (open) => void open(d).owed.set(id, 0)), tell(d.poked))',
-    to: 'change(p, (open) => void open(d).owed.set(id, 0))',
+    from: 'Effect.andThen(change(p, (open) => owe(open(d), id, 0)), tell(d.poked))',
+    to: 'change(p, (open) => owe(open(d), id, 0))',
     killedBy: [
       ['src/runtime.test.ts', 'a droppable operation dropped by a step whose commit was given as failed stops with no other step'],
     ],
@@ -1324,8 +1324,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a step owed that dies ends the wait of no reading',
     file: process,
-    from: '(waited === undefined ? Effect.void : tell(waited.published))',
-    to: '(waited === undefined ? Effect.void : Effect.void)',
+    from: 'waited === undefined ? Effect.void : tell(waited.published)',
+    to: 'Effect.void',
     killedBy: [
       ['src/runtime.read.test.ts', 'a step owed that dies, whose entity is passed over, ends the wait of a reading'],
     ],
@@ -1333,8 +1333,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a fire that fails in the database ends the waker',
     file: process,
-    from: '    Effect.catchCauseIf(failedInDatabase, (cause) =>\n      Effect.flatMap(',
-    to: '    Effect.catchCauseIf(() => false, (cause) =>\n      Effect.flatMap(',
+    from: 'Effect.catchCauseIf(effect, failedInDatabase, (cause) =>',
+    to: 'Effect.catchCauseIf(effect, () => false, (cause) =>',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a timer whose fire fails in the database fires at the retry'],
     ],
@@ -1361,8 +1361,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a fire that dies ends the waker',
     file: process,
-    from: 'Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause) && !(Cause.squash(cause) instanceof Replaced), (cause) => {',
-    to: 'Effect.catchCauseIf(() => false, (cause) => {',
+    from: "(cause) => !Cause.hasInterrupts(cause) && !(Cause.squash(cause) instanceof Replaced) && p.phase !== 'Closed',",
+    to: '() => false,',
     killedBy: [
       ['src/runtime.versions.test.ts', 'a due timer of a row of a version the program does not have waits for a deploy that reads it, and the rest fire'],
     ],
@@ -1548,10 +1548,67 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'settled ends while an operation runs',
     file: process,
-    from: "      if (p.operations.size > 0) return Option.none()\n",
+    from: '      if (isRunning(p)) return false\n',
     to: '',
     killedBy: [
       ['src/runtime.test.ts', 'settled waits for an operation that runs, and ends once the operation has ended'],
+    ],
+  },
+  {
+    name: 'a look waits for no step under way',
+    file: process,
+    from: '    for (const { owner } of [...p.entities.values()]) yield* owner.withPermit(Effect.void)\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.settled.test.ts', 'settled waits for the run that a fire has stored, where the process has not heard of the commit'],
+      ['src/runtime.settled.test.ts', 'settled called once a reading shows what a fire left waits for the run the fire stored'],
+      ['src/runtime.beside.test.ts', 'a drain waits for the at-most-once operation that a step under way starts'],
+    ],
+  },
+  {
+    name: 'a wait counts a run whose end no step can take',
+    file: process,
+    from: '!run.stuck && counts(run)',
+    to: 'counts(run)',
+    killedBy: [
+      ['src/runtime.beside.test.ts', 'a run whose end no step can take is told in the log, and settled ends'],
+      ['src/runtime.beside.test.ts', 'a drain does not wait for a run that ended and whose end no step can take'],
+    ],
+  },
+  {
+    name: 'the process forgets a run whose end no step can take',
+    file: process,
+    from: '        open(p)\n        run.stuck = true\n',
+    to: '        release(open(p), addressOf({ name: d.program.name, id }), run)\n',
+    killedBy: [
+      ['src/runtime.beside.test.ts', 'the end that no step could take is stepped by the next step of its entity, and the operation runs once'],
+    ],
+  },
+  {
+    name: 'a step that a closed process refuses is told as a death',
+    file: process,
+    from: " && p.phase !== 'Closed',",
+    to: ',',
+    killedBy: [
+      ['src/runtime.beside.test.ts', 'a run that ends once the scope has closed is told in no log, since the next process runs it again'],
+    ],
+  },
+  {
+    name: 'a step that fails keeps its place among the steps owed',
+    file: process,
+    from: '  owed.delete(id)\n  owed.set(id, at)\n',
+    to: '  owed.set(id, at)\n',
+    killedBy: [
+      ['src/runtime.loops.test.ts', 'the steps owed: a restart is taken within three rounds, though the 24 before it go on failing'],
+    ],
+  },
+  {
+    name: 'a round takes again a step that failed in it',
+    file: process,
+    from: 'taken.has(id) || isLater',
+    to: 'isLater',
+    killedBy: [
+      ['src/runtime.beside.test.ts', 'a step owed that fails in the database is taken again after the retry, and not at once'],
     ],
   },
   {
@@ -1675,7 +1732,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a planned stop waits for no operation',
     file: runtime,
-    from: "        if (drain > 0) yield* Effect.timeoutOption(Process.awaiting([p.changed], drained), `${drain} millis`)\n",
+    from: "        if (drain > 0) yield* Effect.timeoutOption(Process.drained(p), `${drain} millis`)\n",
     to: '',
     killedBy: [
       ['src/runtime.launch.test.ts', 'the closing of a runtime with a drain waits for the at-most-once operation under way, fires no timer and serves a call meanwhile'],
@@ -1686,17 +1743,18 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a planned stop waits past its time',
     file: runtime,
-    from: 'yield* Effect.timeoutOption(Process.awaiting([p.changed], drained), `${drain} millis`)',
-    to: 'yield* Process.awaiting([p.changed], drained)',
+    from: 'yield* Effect.timeoutOption(Process.drained(p), `${drain} millis`)',
+    to: 'yield* Process.drained(p)',
     killedBy: [
       ['src/runtime.launch.test.ts', 'a drain ends at its time, and an at-most-once operation still under way then stops as in a crash'],
+      ['src/runtime.beside.test.ts', 'a drain ends at its time, though a step under way still holds its entity'],
     ],
   },
   {
     name: 'a planned stop waits for an operation that may run again',
-    file: runtime,
-    from: "(run) => run.delivery === 'AtMostOnce')",
-    to: '() => true)',
+    file: process,
+    from: "({ delivery }) => delivery === 'AtMostOnce'",
+    to: '() => true',
     killedBy: [
       ['src/runtime.launch.test.ts', 'a drain waits for no operation that may run again'],
     ],
@@ -1742,10 +1800,19 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a process replaced acts on a commit',
     file: process,
-    from: "      if (p.phase === 'Replaced') return Effect.void\n      remember",
-    to: '      remember',
+    from: "      if (p.phase === 'Closed' || p.phase === 'Replaced') return Effect.void\n",
+    to: "      if (p.phase === 'Closed') return Effect.void\n",
     killedBy: [
       ['src/runtime.launch.test.ts', 'a step whose process is replaced between its commit and its act leaves the process no run'],
+    ],
+  },
+  {
+    name: 'a process that closed acts on a commit',
+    file: process,
+    from: "      if (p.phase === 'Closed' || p.phase === 'Replaced') return Effect.void\n",
+    to: "      if (p.phase === 'Replaced') return Effect.void\n",
+    killedBy: [
+      ['src/runtime.beside.test.ts', 'a step under way as the scope closes starts no run, and leaves its operation to the next process'],
     ],
   },
   {
@@ -1889,8 +1956,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a step owed that failed in the database is taken at each round',
     file: process,
-    from: 'open(d).owed.set(id, DateTime.toEpochMillis(now) + p.retry)',
-    to: 'open(d).owed.set(id, 0)',
+    from: 'owe(open(d), id, DateTime.toEpochMillis(now) + p.retry)',
+    to: 'owe(open(d), id, 0)',
     killedBy: [
       ['src/runtime.test.ts', 'a step owed whose own commit is given as failed is taken again at the retry, not at once'],
       ['src/runtime.test.ts', 'a timer due before the retry fires at its time while a step owed fails in the database'],
@@ -1927,8 +1994,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a share of the steps owed leaves the rest to the retry',
     file: process,
-    from: 'if (taken++ === most) return true',
-    to: 'if (taken++ === most) return false',
+    from: 'if (taken.size === most) return true',
+    to: 'if (taken.size === most) return false',
     killedBy: [
       ['src/runtime.test.ts', 'a timer due at a deploy fires while the deploy still restarts other entities'],
     ],

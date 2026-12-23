@@ -166,7 +166,7 @@ for (const own of [true, false]) {
 }
 
 // Bug 179. A call of `settled` is made as each step opens its transaction.
-open('a world where settled is called while a timer fires, whose commit is heard of late', [
+kept('a world where settled is called while a timer fires, whose commit is heard of late', [
   { act: 'Slow', yields: 3 },
   { act: 'Send', to: 0, say: { ...alarm(1_000), starts: order('often', 0, []) } },
   { act: 'Advance', ticks: 1 },

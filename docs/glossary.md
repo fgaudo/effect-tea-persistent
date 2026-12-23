@@ -128,7 +128,8 @@ so.
   caller's sender is the identity the boundary authenticated, given with each call. Nothing stores it, and it is no
   part of a request.
 - **Settled.** The runtime's wait until no operation runs in the process, no step is owed, a restart among them, and no
-  stored timer is due, save one the waker passed over because its fire died, which the tests use.
+  stored timer is due, save one the waker passed over because its fire died, which the tests use. An operation whose end
+  no step can take, as on a row no version reads, has ended and is told in the log.
 - **Signal, mark.** A signal is a count of the times it was told. A wait takes its mark, the counts of its signals,
   before it checks, and ends once one of them is told again.
 - **Spike.** A test in [`spikes/`](../spikes) that shows what a dependency does at the pinned version.
@@ -158,9 +159,9 @@ so.
 - **Version.** Of a program: how many migrations it carries, plus one. Every row carries the version that wrote it,
   and is read by migrating its JSON to the program's.
 - **Waker.** The fiber of a deployment that takes its rounds. Between two rounds it sleeps until the earliest time
-  stored, an hour at most, or until a step arms an earlier timer or a step is owed. A step is owed to each entity that
-  a deploy restarts, and to each whose commit was given as failed. A step or a fire that failed in the database is
-  taken again after `retry`.
+  stored, an hour at most, or until a step arms an earlier timer or a step is owed. A step is owed to each entity that a
+  deploy restarts, and to each whose commit was given as failed. A step or a fire that failed in the database is taken
+  again after `retry`, behind the other steps owed.
 - **Work.** What the state holds under its keys, operations and timers, computed by `work(state)` and compared with
   the previous state's after each step: a new key starts its work, a missing one ends it.
 - **World, member.** In a rehearsal: entities on one process together, with one time and one database for all of

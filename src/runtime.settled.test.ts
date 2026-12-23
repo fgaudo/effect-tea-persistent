@@ -94,6 +94,58 @@ test('settled waits for the operation that a due timer starts while settled read
   })))
 
 /**
+ * `real`, whose fiber hears of a commit once `answer` ends. The commit is visible to every other fiber before that, as
+ * on a pool, where the answer to a `COMMIT` and to a reading come on two connections.
+ */
+const slowAnswers = (real: SqlClient.SqlClient, answer: Effect.Effect<void>): SqlClient.SqlClient =>
+  new Proxy(real, {
+    get: (target, property) =>
+      property === 'withTransaction'
+        ? <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.tap(real.withTransaction(effect), answer)
+        : Reflect.get(target, property),
+  })
+
+// `settled` waits from the start. The operation of `a` ends while the waker waits for the answer to the commit that
+// fired the timer of `b`. `settled` looks then: no run is held, no timer is due any more, and nothing is owed.
+test('settled waits for the run that a fire has stored, where the process has not heard of the commit', () =>
+  run(Effect.gen(function*() {
+    const ends = yield* Deferred.make<void>()
+    let slow = false
+    const answer = Effect.suspend(() => {
+      if (!slow) return Effect.void
+      slow = false
+      return Effect.andThen(Deferred.succeed(ends, undefined), Effect.sleep(20))
+    })
+    const sql = slowAnswers(yield* SqlClient.SqlClient, answer)
+    const runtime = yield* Effect.provideService(launch({ sweep: 'none' }), SqlClient.SqlClient, sql)
+    let runs = 0
+    const runner = Effect.suspend(() => runs++ === 0 ? Deferred.await(ends) : Effect.sleep(50))
+    const relays = yield* runtime.deploy(relay(runner), { keep })
+    const now = Date.now()
+    yield* relays.create('a', { requestId: 'create', flags: { at: now } })
+    yield* relays.create('b', { requestId: 'create', flags: { at: now + 60 } })
+    yield* Effect.sleep(20)
+    expect((yield* relays.read('a'))?.projection).toBe('running')
+    slow = true
+    yield* runtime.settled
+    expect([(yield* relays.read('a'))?.projection, (yield* relays.read('b'))?.projection]).toEqual(['done', 'done'])
+  })))
+
+// The same gap where a test reads what the fire left, and then calls `settled`.
+test('settled called once a reading shows what a fire left waits for the run the fire stored', () =>
+  run(Effect.gen(function*() {
+    let slow = false
+    const sql = slowAnswers(yield* SqlClient.SqlClient, Effect.suspend(() => slow ? Effect.sleep(20) : Effect.void))
+    const runtime = yield* Effect.provideService(launch({ sweep: 'none' }), SqlClient.SqlClient, sql)
+    const relays = yield* runtime.deploy(relay(Effect.sleep(50)), { keep })
+    yield* relays.create('r', { requestId: 'create', flags: { at: Date.now() + 20 } })
+    slow = true
+    while ((yield* relays.read('r'))?.projection === 'armed') yield* Effect.sleep(1)
+    yield* runtime.settled
+    expect((yield* relays.read('r'))?.projection).toBe('done')
+  })))
+
+/**
  * A clock whose reading waits for `go` once, at the third reading after `failed` is set, and tells `reached` there. The
  * waker reads its clock for the retry of the step that failed, then for the timers due, and then as it decides how long
  * it sleeps. A wait there stands for a yield of the waker's fiber, which any budget of its scheduler may bring.

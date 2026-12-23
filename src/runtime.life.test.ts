@@ -205,15 +205,17 @@ test('a drain waits for a chain of at-most-once operations across two entities, 
 test('a runtime launched and deployed in an uninterruptible region closes, and interrupts its operations', () =>
   run(() => Effect.gen(function*() {
     const scope = yield* Scope.make()
+    const begun = yield* Deferred.make<void>()
     let interrupted = 0
-    const runner = () => Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++))
+    const waits = Effect.andThen(Deferred.succeed(begun, undefined), Effect.never)
+    const runner = () => Effect.onInterrupt(waits, () => Effect.sync(() => interrupted++))
     yield* Effect.uninterruptible(Effect.gen(function*() {
       const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
       const counters = yield* runtime.deploy(counter(runner), { keep })
       yield* counters.create('c', { requestId: 'create' })
       yield* counters.send('c', { _tag: 'Go' }, { requestId: 'go' })
     }))
-    yield* Effect.sleep(20)
+    yield* Deferred.await(begun)
     expect(yield* within(1_000, Effect.as(Scope.close(scope, Exit.void), 'closed'))).toBe('closed')
     expect(interrupted).toBe(1)
   })))

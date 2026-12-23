@@ -8,7 +8,6 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import type * as Fiber from 'effect/Fiber'
 import * as FiberSet from 'effect/FiberSet'
-import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
 import * as Scope from 'effect/Scope'
 import { SqlClient } from 'effect/sql'
@@ -159,7 +158,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
       Effect.gen(function*() {
         yield* Process.halt(p, 'Closing')
         yield* Scope.close(clocks, exit)
-        if (drain > 0) yield* Effect.timeoutOption(Process.awaiting([p.changed], drained), `${drain} millis`)
+        if (drain > 0) yield* Effect.timeoutOption(Process.drained(p), `${drain} millis`)
         yield* Process.halt(p)
         yield* Scope.close(work, exit)
       }))
@@ -176,13 +175,6 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
         // Forks from the deploy's context: the deploy refuses a transaction before its first fork.
         return FiberSet.runtime(set)()
       })
-
-    /** Whether the process holds no run that acts at most once, which is what a drain waits for. */
-    const drained = Effect.sync(() =>
-      [...p.operations.values()].some((runs) => [...runs.values()].some((run) => run.delivery === 'AtMostOnce'))
-        ? Option.none()
-        : Option.some(undefined)
-    )
 
     /** Starts the run of `job`, or stops the fiber of one. A run that a later step dropped is not started. */
     const performed = (job: Process.Job): void => {

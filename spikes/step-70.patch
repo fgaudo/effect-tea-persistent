@@ -1,5 +1,5 @@
 diff --git a/src/machine.ts b/src/machine.ts
-index e9bcbf7..bb64619 100644
+index 0ce695b..c65295e 100644
 --- a/src/machine.ts
 +++ b/src/machine.ts
 @@ -11,8 +11,8 @@ import * as Records from 'effect/Record'

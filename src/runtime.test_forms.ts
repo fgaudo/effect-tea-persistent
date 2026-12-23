@@ -44,9 +44,6 @@ const reordered = (world: World, change: (order: Order) => Order): World =>
 export const forms: Readonly<Record<string, (world: World) => World>> = {
   // An entity suspended on its run's message is suspended by it again.
   178: (world) => changed(world, (act) => act.act === 'Release' && act.then === 'Break' ? { ...act, then: 'End' } : act),
-  // The timer's message starts an operation.
-  179: (world) =>
-    changed(world, (act) => 'say' in act && act.say._tag === 'Alarm' ? { ...act, say: { ...act.say, starts: null } } : act),
   // A run releases what it acquired.
   180: (world) => reordered(world, (order) => ({ ...order, holds: null })),
 }

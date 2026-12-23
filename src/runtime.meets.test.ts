@@ -4,13 +4,15 @@
  */
 import { expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Schema from 'effect/Schema'
 import { SqlClient, SqlError } from 'effect/sql'
 import * as Machine from './machine.ts'
+import { first, type T, toy } from './machine.test_histories.ts'
 import { defect, Entities, type IdempotencyKey, key, noWork, operation, program, timer } from './program.ts'
-import { launch, launchProbed, type Point } from './runtime.ts'
+import { type Handle, launch, launchProbed, type Point } from './runtime.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
 import { onEach } from './storage.test_databases.ts'
 
@@ -46,27 +48,92 @@ const lostConnection = new SqlError.SqlError({
   reason: new SqlError.UnknownError({ cause: null, message: 'the connection was lost' }),
 })
 
+/**
+ * A probe that gives a commit as failed: the next one where `commits.left` is 1, the one after it where it is 2, and
+ * none where it is 0. It runs `before` at the end of each transaction.
+ */
+const losing = (before: Effect.Effect<void> = Effect.void) => {
+  const commits = { left: 0 }
+  const probe = (point: Point) =>
+    Effect.suspend(() => {
+      if (point === 'BeforeCommit') return before
+      return point === 'AfterCommit' && commits.left > 0 && --commits.left === 0 ? Effect.die(lostConnection) : Effect.void
+    })
+  return { commits, probe }
+}
+
 // The process lives on and never started the operation, so it knows that the operation did not act.
 test('an at-most-once operation whose step committed and was given as failed runs in the process that goes on', () =>
   onEach(dialects, (dialect) =>
     Effect.runPromise(
       Effect.scoped(Effect.gen(function*() {
         const sent: Array<string> = []
-        const lost = { next: false }
-        const probe = (point: Point) =>
-          Effect.suspend(() => {
-            if (point !== 'AfterCommit' || !lost.next) return Effect.void
-            lost.next = false
-            return Effect.die(lostConnection)
-          })
+        const { commits, probe } = losing()
         const runtime = yield* launchProbed({ probe })
         const handle = yield* runtime.deploy(letter(sent), { keep: 'forever' })
         yield* handle.create('l', { requestId: 'creation' })
-        lost.next = true
+        commits.left = 1
         expect(Exit.isFailure(yield* Effect.exit(handle.send('l', { _tag: 'Send' }, { requestId: 'send' })))).toBe(true)
         expect(yield* handle.send('l', { _tag: 'Send' }, { requestId: 'send' })).toEqual({ _tag: 'Accepted' })
         yield* runtime.settled
         expect([(yield* handle.read('l'))?.projection, sent]).toEqual(['Sent', ['mail']])
+      })).pipe(Effect.provide(clientOf(dialect)), quietly),
+    )), 60_000)
+
+/** The tags of the messages the toy `e` was given, which says `Unknown` where nobody knows how a run ended. */
+const seen = (handle: Handle<T>) =>
+  Effect.map(handle.read('e'), (read) => read?.projection.seen.map(({ tag, run }) => [tag, run.key, run.gen]))
+
+// The runs under `b` and `d` end while a caller's step holds the entity, so the next step takes both ends. The end of
+// `b` starts the second run under it, and the death of `d` suspends the entity. The process holds no run it did not
+// start, which is also how it holds one that died behind a suspension, so the resumption cannot tell the two apart.
+test('an at-most-once operation that a commit given as failed stored behind a suspension is given unknown at the resumption', () =>
+  onEach(dialects, (dialect) =>
+    Effect.runPromise(
+      Effect.scoped(Effect.gen(function*() {
+        const ends = yield* Deferred.make<void>()
+        const begun: Array<number> = []
+        let holding = false
+        const { commits, probe } = losing(Effect.suspend(() => {
+          if (!holding) return Effect.void
+          holding = false
+          // The commit of the caller's step comes first, and then the one of the step that takes the ends.
+          commits.left = 2
+          return Effect.andThen(Deferred.succeed(ends, undefined), Effect.sleep(20))
+        }))
+        const runtime = yield* launchProbed({ probe, sweep: 'none' })
+        const handle = yield* runtime.deploy(toy(first, (run) =>
+          Effect.suspend(() => {
+            if (run.key === 'd') return Effect.andThen(Deferred.await(ends), Effect.die('the run under d died'))
+            begun.push(run.gen)
+            return Effect.as(Deferred.await(ends), { _tag: 'Done', run, then: 'Again' } as const)
+          })), { keep: 'forever' })
+        yield* handle.create('e', { requestId: 'creation' })
+        yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'd' }, { requestId: 'd' })
+        holding = true
+        yield* handle.send('e', { _tag: 'Refuse', nonce: 'r' }, { requestId: 'r' })
+        yield* runtime.settled
+        const suspended = yield* handle.inspect('e')
+        expect([suspended?.suspension?.on._tag, suspended?.state.gen.b, begun]).toEqual(['Operation', 2, [1]])
+        expect(yield* handle.resume('e')).toEqual({ _tag: 'Resumed' })
+        yield* runtime.settled
+        expect([yield* seen(handle), begun]).toEqual([[['Done', 'b', 1], ['Unknown', 'b', 2]], [1]])
+      })).pipe(Effect.provide(clientOf(dialect)), quietly),
+    )), 60_000)
+
+// The process remembers an entity once it has acted on a commit of it, so the step it owes meets the entity as after a
+// crash.
+test('an at-most-once operation of a creation whose commit was given as failed is given unknown, and never runs', () =>
+  onEach(dialects, (dialect) =>
+    Effect.runPromise(
+      Effect.scoped(Effect.gen(function*() {
+        const { commits, probe } = losing()
+        const runtime = yield* launchProbed({ probe, sweep: 'none' })
+        const handle = yield* runtime.deploy(toy(first, () => Effect.die('a run began')), { keep: 'forever' })
+        commits.left = 1
+        expect(Exit.isFailure(yield* Effect.exit(handle.create('e', { requestId: 'creation' })))).toBe(true)
+        yield* runtime.settled
+        expect(yield* seen(handle)).toEqual([['Unknown', 'b', 1]])
       })).pipe(Effect.provide(clientOf(dialect)), quietly),
     )), 60_000)
 

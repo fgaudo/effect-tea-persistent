@@ -41,12 +41,6 @@ that wrote them here ran each again, and found 188 beside 185. The number of a b
   and the message the entity died on then suspends it again. `forgive` of `src/rehearse.ts` drops every suspension of
   the entity, though only the answer `StillSuspended` tells one. So a fix that does not work passes its test. Step 69
   fixes it. The test is `resume fails where the message the entity died on suspends it again`. Drawn worlds find it.
-- **179. `settled` ends while a commit has stored an operation that the process has not heard of.** On a pool another
-  connection reads a commit before the fiber that made it does. Once a fire commits, its timer is due no more, and no
-  fact of the process says that a run comes, until `acted` of `src/process.ts`. `settled` looks in that gap and ends. A
-  client whose commits answer late stands for a pool in the tests. Step 68 fixes it. The tests are `settled waits for
-  the run that a fire has stored, where the process has not heard of the commit` and `settled called once a reading
-  shows what a fire left waits for the run the fire stored`. Drawn worlds find it.
 - **180. A run of a rehearsal with no reply sends from its finalizers.** `Unanswered` interrupts the runner while its
   process goes on, so the release of what the runner acquired sends. The runtime goes on waiting, and a closing
   interrupts that send. So the world shows a message the runtime never sent. Step 69 fixes it. The test is `a run with
@@ -65,12 +59,6 @@ that wrote them here ran each again, and found 188 beside 185. The number of a b
 - **183. A rehearsal may call an at-most-once runner once its `unknown` was told.** `run` of `src/rehearse.ts` finds the
   operation in an act, and reads the process after that act. A restart may come between the two. Step 69 fixes it. The
   test is `an at-most-once runner is not called once unknown was told, wherever a fiber yields`.
-- **184. An at-most-once operation that never started may be given `unknown`, in the process that goes on.** It takes
-  two ends in one transaction, of which one stores the operation and the other suspends the entity, and a commit given
-  as failed. The process holds no run of the operation, which is also how it holds one that died behind a suspension. So
-  the resumption cannot tell the two apart, and `unknown` is the safe answer. Step 68 says so in the design. The test is
-  `an at-most-once operation of a commit given as failed, which also suspended the entity, runs at the resumption in the
-  process that goes on`.
 - **185. A projection nested too deep wedges its entity.** `shownOf`, `encodeWork` and `keyBy` of `src/machine.ts` order
   the fields of a value outside `byProgram`. From about 13,500 objects one in another the stack overflows there, and not
   in the schema before. The throw is then no defect of the program, and suspends nothing. Step 70 fixes it. The test is
@@ -78,14 +66,3 @@ that wrote them here ran each again, and found 188 beside 185. The number of a b
 - **186. `migrationViolations` throws where a migration throws a value no text shows.** `refusalOf` of `src/program.ts`
   calls `String`, as `textOf` of `src/machine.ts` did before bug 144. Step 70 fixes it. The test is `a migration that
   throws a value no text shows is a violation, as any migration that throws`.
-- **187. Entities whose steps go on failing in the database hold back the steps owed behind them.** `guarded` of
-  `src/process.ts` writes the time of the retry in place, so an entity that fails keeps its place before the others.
-  Where more than 16 fail, and a round of their failures lasts longer than `retry`, no round goes past them. Step 68
-  fixes it. The test is `a deploy restarts an entity though the restarts of 24 others go on failing in the database`.
-  `src/runtime.loops.test.ts` finds it too, by `the steps owed: a restart is taken within three rounds, though the 24
-  before it go on failing`.
-- **188. The end of a run that no step can take is told to no one.** The step of the end dies, as on a row no version
-  reads, and `life` of `src/process.ts` ends with it. Nothing is logged, the entity waits for ever, and so does
-  `settled`. A drain waits its whole time for a run that has ended. The waker logs such a death and passes the entity
-  over, by `guarded`. Step 68 fixes it. The test is `a run whose end no step can take is told in the log, and settled
-  ends`.

@@ -1315,7 +1315,9 @@ export const step = <T extends Types>(program: Program<T>, machine: Machine<T>, 
  * a process that holds the entity where a piece of its work neither runs nor has its message in the mailbox, since
  * no step would end that work: a commit that was given as failed stored it. The activation keeps the operations the
  * process runs and starts the rest. A process that has activated the entity holds each run it started, so an operation
- * it does not hold never ran, and none is given `unknown`. A suspended entity starts nothing.
+ * it does not hold never ran, and none is given `unknown`. Where `runs` is null nobody can tell, and an at-most-once
+ * operation is given `unknown`, though a commit given as failed may have stored it and nothing started it. A suspended
+ * entity starts nothing.
  */
 export const meet = <T extends Types>(program: Program<T>, stored: Stored<T>, runs: Runs | null): Transition<T> => {
   const machine = heldBy(stored, runs ?? [])

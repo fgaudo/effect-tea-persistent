@@ -330,8 +330,9 @@ integer under 2^53, and 0 gives the counts alone. The failures of each kind come
 - **Activation** reads the stored work, computes `work(state)`, compares them, starts the operations and arms the
   timers. It happens in an entity's first transaction of the process, which remembers the last 10,000 entities it
   stepped. It happens too where a commit given as failed stored an operation the process never started. It then keeps
-  the operations the process runs and starts the rest, so none is run twice or given `unknown`. Where that commit was
-  the entity's first in the process, the operation reads as one a crash interrupted.
+  the operations the process runs and starts the rest, so none is run twice. An at-most-once operation is given
+  `unknown` wherever the process holds no run of it and cannot tell that it never started: after a crash, at a
+  resumption, and at the first transaction of an entity the process does not remember.
 - **A message** is handled in the transaction that records it: `meta.at`, `update`, the checks of `work`, `project`
   and the indexes, the write, the answer, and the work whose keys changed. An inbound message is never queued, and a
   burst waits for the lock. A suspended entity queues its completions behind the message it died on.
@@ -563,10 +564,10 @@ starts its waker and its sweep in one region no interruption divides. It then wa
 entities a crash interrupted. So a deploy whose caller gives up leaves the program deployed whole and its entities
 restarted, or not deployed. A process deploys a name once, so a new version, a fix included, needs a new process.
 
-**A planned stop** is the closing of a runtime launched with `drain: { millis }`. The timers and the sweeps stop
-first. The closing then waits, up to `millis`, for the at-most-once operations under way and for those their steps
-start, so that a deploy gives none of them `unknown`. Calls are served meanwhile. No other operation is waited for,
-since the next process runs it again. What runs when the wait ends, or at once without `drain`, stops as in a crash.
+**A planned stop** is the closing of a runtime launched with `drain: { millis }`. The timers and the sweeps stop first.
+The closing then waits, up to `millis`, for the at-most-once operations under way and for those that a step starts by
+then, so that a deploy gives none of them `unknown`. Calls are served meanwhile. No other operation is waited for, since
+the next process runs it again. What runs when the wait ends, or at once without `drain`, stops as in a crash.
 
 **A runtime that closes refuses what it could not carry out.** From the start of the closing a deploy is the launcher's
 defect, since no timer of the program would fire. Once the scope has closed, a call that steps an entity is its
@@ -638,10 +639,8 @@ program's JSON, which may escape U+0000.
 
 **An entity has one owner in the process** of [`src/process.ts`](../src/process.ts). A step takes the owner before its
 transaction, and gives it back once the process has acted on its commit. So no two steps of an entity overlap in a
-process, and a fact of an entity changes under its owner alone. Without an owner the process acted after the database's
-lock had gone, and each rule that filled that gap, as a run claimed before its commit and given back, was found by a
-bug. The wait for the owner is the caller's to give up. From the owner on, the step is one region no interruption
-divides, so a caller that gives up after the commit leaves its operations to run.
+process, and a fact of an entity changes under its owner alone. The wait for the owner is the caller's to give up. From
+the owner on, no interruption divides the step, so a caller that gives up after the commit leaves its work to run.
 
 **The database's lock holds off another process**: `pg_advisory_xact_lock` of the name and the id on PostgreSQL, so two
 creations of one id wait for each other, and `BEGIN IMMEDIATE` on SQLite. On PostgreSQL the gate then shares an advisory
@@ -672,24 +671,26 @@ process does not hold. An entity leaves the steps owed at its next commit, whoev
 dies. Either tells the entity's readings, which the lost commit did not. The entities a deploy restarts are steps owed
 too, read and taken by the waker, so a deploy whose caller gives up leaves them restarted. The deploy waits for them,
 and dies of what a restart died of. A run's end whose step failed is not owed: the run's fiber takes the step again
-after `retry`, since a drain waits for that end once the waker has stopped.
+after `retry`, since a drain waits for that end once the waker has stopped. Where that step dies, as on a row no version
+reads, the log says so and no wait counts the run. The process holds the run on, since the machine starts again an
+operation that no run is held of.
 
 **A wait takes its mark before it checks**, so that what changes between the check and the wait ends the wait. A signal
 is a count in a `TxRef`, and a mark is its counts as taken. `Effect.tx` wakes a fiber that waits by a task of the
 scheduler, where a `Deferred` resumes its waiter on the stack of the fiber that completes it, inside that fiber's step.
-A drain and the waker's sleep wait so, and so does every call.
 
-**`until` is the wait of every call**: a send, a reading, a deploy and `settled`. It refuses a transaction of the client.
-Each call must say what it gives once the process has stopped, and `until` gives that in the place of a check that the
-stop made fail. A send ends interrupted, a reading interrupted or refused, a deploy dies, and `settled` just ends. The
-wait stands in its caller's region, since one made interruptible would lose the send of a finalizer. A reading holds its
-entity's signal while it waits, and nothing of the database.
+**`until` is the wait of every call**: a send, a reading, a deploy and `settled`. It refuses a transaction of the
+client. Each call must say what it gives once the process has stopped, and `until` gives that in the place of a check
+that the stop made fail. A send ends interrupted, a reading interrupted or refused, a deploy dies, and `settled` just
+ends. The wait stands in its caller's region, since one made interruptible would lose the send of a finalizer.
 
-**`change` alone writes the facts that fibers wait on**, and tells `changed` after them. Their types are read-only to all
-other code, so a fact that changes in silence does not compile. `change` also counts the facts it writes, in the act
+**`change` alone writes the facts that fibers wait on**, and tells `changed` after them. Their types are read-only to
+all other code, so a fact that changes in silence does not compile. `change` also counts the facts it writes, in the act
 itself, since its fiber may yield before the signal. `settled` reads the database between two looks at the facts, so it
-ends only where that count did not move. What a commit stored is no fact of the memory: the act on the commit tells by
-hand of a projection, of an earlier timer and of a resumption.
+ends only where that count did not move. A step may have committed what the reading found and not acted on it yet, so
+before its second look `settled` waits once for the owner of each entity, as a drain does. An owner serves its waiters
+in order, so neither waits for a step that begins later. What a commit stored is no fact of the memory: the act on the
+commit tells by hand of a projection, of an earlier timer and of a resumption.
 
 **The process has two hosts, the runtime of [`src/runtime.ts`](../src/runtime.ts) and a rehearsal, and a host decides
 only when.** Both take from the process a round of the waker, the run of an operation and the step of its end. The
@@ -701,7 +702,7 @@ in the runtime, and ends the run in a rehearsal.
 So the restarts of a deploy hold back no timer, an entity whose timers catch up holds back no other, and the next round
 reads past the page. **The storage has an index for every statement**: a round reads the timers due and the next, and a
 sweep the replies past their time and those to operations under way. A step or a fire that fails in the database is
-taken again after `retry`, however many pages fail, and one that dies is passed over. The waker sleeps until the
+taken again after `retry`, behind every other step owed, and one that dies is passed over. The waker sleeps until the
 earliest time stored, an hour at most, since a sleep counts no time while the host is suspended, and for a signal alone
 where none is stored. It then reads the clock and the due timers again, so a clock set back fires nothing early. It
 takes its mark before the round, so a timer armed while it reads wakes it. The keys' table refuses a time that is no
@@ -723,11 +724,11 @@ The table crosses seven actors with six moments: three of a step another fiber b
 
 Each cell names the files of the tests that reach it, each marked by a comment, as `// Who may act: the waker, in a
 wait.`, with `at a step` for the first three moments. A crossing is a test of `runtime.interruption.test.ts`, on SQLite,
-whose step is a caller's, or that of a fiber of the runtime, and yields after each of its own steps. The test "a
-crossing reaches a step before its lock, in its transaction, and after its commit before the process acts" is what the
-crossings rest on. `runtime` is `runtime.test.ts`, and any other name `runtime.<name>.test.ts`. "No entry" is a cell
-where the actor cannot act: the closing stops the waker and the sweep first, the operations last, and a scope closes
-once. A crossing orders two fibers on one connection, and `runtime.pool.test.ts` overlaps two on a pool.
+whose step yields after each of its own steps. The test "a crossing reaches a step before its lock, in its transaction,
+and after its commit before the process acts" is what the crossings rest on. `runtime` is `runtime.test.ts`, and any
+other name `runtime.<name>.test.ts`. "No entry" is a cell where the actor cannot act: the closing stops the waker and
+the sweep first, the operations last, and a scope closes once. A crossing orders two fibers on one connection, and
+`runtime.pool.test.ts` overlaps two on a pool.
 
 |                          | Before the lock | In the transaction | After the commit | In a wait                | In the drain | Once closed      |
 | ------------------------ | --------------- | ------------------ | ---------------- | ------------------------ | ------------ | ---------------- |
@@ -750,5 +751,4 @@ hear of a commit late. The runtime over SQLite, the runtime over PostgreSQL and 
 runner the same after each act, until acts forked at once whose order may change what they do, or a commit given as
 failed. The promises are checked after every act. `bun run test:orders` plays worlds in orders of the fibers that a seed
 decides, and checks the promises alone. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts) kills a process at
-each line of [what survives a crash](#what-survives-a-crash). [One](../src/runtime.interruption.test.ts) interrupts a
-`send`, a `create` and a `deploy` at each yield, and runs each [actor](#who-may-act-and-when) at each yield of a step.
+each line of [what survives a crash](#what-survives-a-crash).

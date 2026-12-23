@@ -83,9 +83,8 @@ const restarting = (count: number) =>
     return seen()
   }))
 
-// 187
 // A round takes 16 of the steps owed, and their failures last longer than the retry of the first.
-test.failing('the steps owed: a restart is taken within three rounds, though the 24 before it go on failing', async () => {
+test('the steps owed: a restart is taken within three rounds, though the 24 before it go on failing', async () => {
   expect(await restarting(24)).toEqual({ served: true, hasty: [] })
 }, 60_000)
 
