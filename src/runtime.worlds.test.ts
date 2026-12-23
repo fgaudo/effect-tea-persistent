@@ -11,7 +11,7 @@ import { afterAll, expect, test } from 'bun:test'
 import fc from 'fast-check'
 import type { HostName } from './runtime.test_hosts.ts'
 import { Player } from './runtime.test_player.ts'
-import { drawn, first, type World } from './runtime.test_worlds.ts'
+import { type Act, drawn, first, type Forked, playedBy, type World } from './runtime.test_worlds.ts'
 
 const hosts: ReadonlyArray<HostName> = ['sqlite', 'rehearsal', 'pg']
 
@@ -102,8 +102,17 @@ const everyAct: World = [
   { act: 'Send', to: 1, say: errand('often', 0, ['Pair']) },
   { act: 'Release', pick: 1, then: 'End' },
   { act: 'Lossy', commits: ['committed'], acts: [{ act: 'Send', to: 1, say: { _tag: 'Hear' } }, { act: 'Retry', pick: 0 }] },
+  { act: 'Expire', program: 0 },
+  { act: 'Drain', acts: [{ act: 'Send', to: 1, say: { _tag: 'Hear' } }] },
 ]
 kept('a world of every act keeps the promises of the design, alike on every host', everyAct)
+
+test('the world of every act has each act that plays a call of the public surface', () => {
+  const acts = everyAct.flatMap((act): ReadonlyArray<Act | Forked> => 'acts' in act ? [act, ...act.acts] : [act])
+  const played = new Set<string>(acts.map(({ act }) => act))
+  const byItself = ['the start', 'each look', 'each act']
+  expect(Object.values(playedBy).filter((by) => !byItself.includes(by) && !played.has(by))).toEqual([])
+})
 
 kept('a world of droppable runs, a request sent otherwise, launches beside a process and an idle version', [
   { act: 'Send', to: 0, say: { _tag: 'Watch' } },
@@ -126,6 +135,55 @@ kept('a world of droppable runs, a request sent otherwise, launches beside a pro
 kept('a world where the commit of a step that drops a droppable run is given as failed', [
   { act: 'Send', to: 0, say: { _tag: 'Watch' } },
   { act: 'Lossy', commits: ['committed'], acts: [{ act: 'Send', to: 0, say: { _tag: 'Stop', slot: 'loose' } }] },
+])
+
+// The step owed starts the run at the tick, while `settled` reads what is due.
+kept('a world where settled is called while a step owed starts a run', [
+  { act: 'Lossy', commits: ['committed', 'rolled back'], acts: [{ act: 'Send', to: 0, say: errand('often', 0, []) }] },
+])
+
+kept('a world where settled waits for a step owed, which a caller’s step takes', [
+  {
+    act: 'Lossy',
+    commits: ['rolled back', 'rolled back'],
+    acts: [{ act: 'Send', to: 0, say: { _tag: 'Hear' } }],
+    touched: true,
+  },
+])
+
+// The first drain ends as its last run at most once does, and the second one cuts such a run, which is then unknown.
+kept('a world where a process drains', [
+  { act: 'Send', to: 0, say: errand('once', 2, ['Hear']) },
+  { act: 'Send', to: 1, say: errand('often', 2, ['Hear']) },
+  { act: 'Send', to: 2, say: alarm(1_000) },
+  {
+    act: 'Drain',
+    acts: [
+      { act: 'Send', to: 0, say: { _tag: 'Hear' } },
+      release(),
+      release(),
+      { act: 'Send', to: 0, say: { _tag: 'Hear' } },
+    ],
+  },
+  { act: 'Send', to: 0, say: errand('once', 2, ['Hear']) },
+  { act: 'Drain', acts: [{ act: 'Send', to: 2, say: errand('once', 0, []) }, release()] },
+])
+
+kept('a world where an expiry leaves the replies that a run started again is given', [
+  { act: 'Send', to: 0, say: errand('often', 2, ['Hear', 'Hear']) },
+  release(),
+  { act: 'Expire', program: 1 },
+  { act: 'Restart' },
+  release(),
+  release(),
+])
+
+kept('a world where two entities of a program are suspended, the second by its id first', [
+  { act: 'Send', to: 1, say: errand('often', 1, []) },
+  release('Die'),
+  { act: 'Advance', ticks: 1 },
+  { act: 'Send', to: 0, say: errand('often', 0, []) },
+  release('Die'),
 ])
 
 // Bug 128.

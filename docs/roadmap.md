@@ -15,7 +15,8 @@ come first, since no feature is built while more than ten bugs are open.
 
 The hunts of 2026-12-22 and 2026-12-23 opened 40 bugs, 135 to 174, and each is fixed. The owner then asked which classes
 of bugs the project can make impossible. Steps 54 to 60 took out six causes of the first hunt. A reading of the 16 bugs of
-the second one found five that are left, with a prototype of the remedies and a review of it by another Opus.
+the second one found five more, with a prototype of the remedies and a review of it by another Opus. Four are left, since
+the drawn worlds now play every call of the public surface.
 
 1. **Each wait chooses its protections by hand**: the signals that end it, the refusal of a transaction of the client, and
    what it gives once the process has stopped. Bugs 162, 166 to 168 and 173 come from it, and so does bug 175, which is
@@ -25,8 +26,6 @@ the second one found five that are left, with a prototype of the remedies and a 
 3. **Null is both no reason and a reason.** Bugs 157, 159, 163 and 176. Step 65.
 4. **A cost grows with a size no test varies.** Bugs 170 to 172, and 155 before them. No construction is known, so a
    measure holds it. Step 66. Bugs 139 and 174 are of a loop's fairness, which it does not show.
-5. **The drawn worlds do not play what users call.** None calls `settled`, `expire` or `suspended`, nor closes with a
-   drain, and `settled` alone had four of the 16 bugs. Step 64.
 
 Bugs 160, 161 and 169 share no cause with another. A commit given as failed leaves the process ignorant of what it stored,
 which bugs 138 and 169 come from. No step takes that out: the entity is owed a step, and the tests of
@@ -37,18 +36,7 @@ entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run ty
 and `bun run mutations` pass. The runtime and the storage have about as many lines as their budget allows, so a step
 looks first for what it can take out. The next number is 67.
 
-- **Step 64. The drawn worlds play every call of the public surface.** (Opus 5.6 · high) It depends on no step. It is the
-  net under step 62, so it comes first. The worlds call `settled` beside the acts, and check that it ends only with no run
-  under way, and that it ends once nothing is stored to do. They call `expire` and `suspended`, and close with a drain. A
-  table typed by the names of `Handle` and of `Runtime` says which act plays each call, or why none does, so a call added
-  with no act does not compile.
-  - On 2026-12-23 fifteen lines in `advance` of `src/runtime.test_hosts.ts` did so for `settled`. On the code before the
-    fixes, at `90f16a7`, the worlds then found bug 167 with no help, in a minute, on SQLite and on PGlite.
-  - `settled` is called with the clock still too, since a tick of the worlds is as long as `retry` and hides a wait that
-    ends late. Two false alarms are known: a step owed after `Lossy`, which no reading of the database shows, and a
-    droppable run just dropped, which `stage.waiting()` still holds.
-  - It is done when the worlds find bugs 166 and 167 at `90f16a7`, or the report says what form they lack for one.
-- **Step 62. One wait, and one writer of the facts, under both hosts.** (Opus 5.6 · high) It depends on step 64. Bug 175.
+- **Step 62. One wait, and one writer of the facts, under both hosts.** (Opus 5.6 · high) It depends on no step. Bug 175.
   [`spikes/step-62.patch`](../spikes/step-62.patch) is a prototype on `38dd007`, which the step applies, reads and removes.
   It passed `bun test` but for the texts of the mutations, and the worlds and the orders of a minute each.
   - **`until` is the wait of every call**: `settled`, a deploy's, `readAfter` and a send with no reply. It refuses a
@@ -66,6 +54,10 @@ looks first for what it can take out. The next number is 67.
     itself failed too, it gives both causes, which the prototype does not.
   - The prototype tells `changed` after every step, which costs 4% of a step. The step tells it only where a fact
     changed, so that callers' steps that start nothing do not hold `settled` back.
+  - The drawn worlds hold `settled` to its promises. On the code before the fixes, at `90f16a7`, they find that it ends
+    too soon, that it waits for ever once a caller's step takes the step owed, and that it outlives its process. They
+    play no `settled` in a transaction of the client, and no commit given as failed during a launch. So a deploy that
+    waits for ever shows in the tests of `src/runtime.settled.test.ts` alone.
   - The budget rises by about 55 lines, and the rehearsal loses 22. It is done when bug 175 is fixed, the tests of
     `src/runtime.settled.test.ts` and `src/runtime.waits.test.ts` pass unchanged, and `Fibers and locks` of `design.md`
     names the two functions.
@@ -82,7 +74,7 @@ looks first for what it can take out. The next number is 67.
   gave 9.5 times for bug 170 and 3.0 for bug 171, and 2.8 and 1.1 at `38dd007`. A resumption grows as the square of the
   messages that wait, as an open question says, and is no cell. A test of `src/form.test.ts` refuses a list spread into the
   arguments of a call in `src/`, which was bug 172.
-- **Step 63. A third hunt, over four files.** (Opus 5.6 · high) It depends on steps 62 and 64 to 66. A reviewer for each of
+- **Step 63. A third hunt, over four files.** (Opus 5.6 · high) It depends on steps 62, 65 and 66. A reviewer for each of
   `src/machine.ts`, `src/process.ts` with `src/runtime.ts`, and `src/rehearse.ts` reads as those of 2026-12-23 did. It
   begins from what they did not do: a pool of PostgreSQL, whose statements take time. Before its fix `settled` ended
   early in 15 rounds of 20 with 1 ms added to each statement, and in none of 100 with none added. The step is done when

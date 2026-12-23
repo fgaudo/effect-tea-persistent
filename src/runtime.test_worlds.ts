@@ -5,8 +5,9 @@
  *
  * A history of `machine.test_histories.ts` plays one entity on the machine, its acts one after another, on integers and
  * strings. A world adds what two entities do to each other, acts forked at once, readings that wait, a `reindex`, a
- * deploy that moves a timer or reads nothing of what is stored, a launch beside the process that runs, commits given as
- * failed, and values drawn from the schemas, with dates and nulls at their ends.
+ * deploy that moves a timer or reads nothing of what is stored, a launch beside the process that runs, a planned stop,
+ * commits given as failed, and values drawn from the schemas, with dates and nulls at their ends. `playedBy` says what
+ * plays each call of the public surface.
  */
 import * as Arbitrary from 'effect/Arbitrary'
 import * as Cause from 'effect/Cause'
@@ -37,7 +38,7 @@ import {
   type TypesOf,
 } from './program.ts'
 import { Unanswered } from './rehearse.ts'
-import { type Handle, Replaced, Unavailable } from './runtime.ts'
+import { type Handle, Replaced, type Runtime, Unavailable } from './runtime.ts'
 
 /** The unit of a world's time. The times a world draws are whole ticks, and so is the runtime's retry. */
 export const tick = 1_000
@@ -287,6 +288,7 @@ export type Forked =
   /** Lets a run that waits say its next word, or end by `then` once it has said them all. */
   | Readonly<{ act: 'Release'; pick: number; then: Then }>
   | Readonly<{ act: 'Reindex'; program: Which }>
+  | Readonly<{ act: 'Expire'; program: Which }>
 
 /** What became of a transaction whose commit is given as failed. */
 export type Lost = 'rolled back' | 'committed'
@@ -296,9 +298,10 @@ export type Act =
   | Readonly<{ act: 'Together'; acts: ReadonlyArray<Forked> }>
   /**
    * Acts at once, and as many commits given as failed as `commits` holds: the runtime's first ones from there. The act
-   * ends a tick after them, by which the runtime has made up for each.
+   * ends a tick after them, by which the runtime has made up for each. With `touched`, a caller steps each entity
+   * before the tick, so that the caller's step makes up for what the entity was owed.
    */
-  | Readonly<{ act: 'Lossy'; commits: ReadonlyArray<Lost>; acts: ReadonlyArray<Forked> }>
+  | Readonly<{ act: 'Lossy'; commits: ReadonlyArray<Lost>; acts: ReadonlyArray<Forked>; touched?: boolean }>
   | Readonly<{ act: 'Advance'; ticks: number }>
   /**
    * The process dies, and another one runs, of a new version in a `Deploy`. With `beside`, the new one is launched
@@ -306,9 +309,36 @@ export type Act =
    */
   | Readonly<{ act: 'Restart'; beside?: boolean }>
   | Readonly<{ act: 'Deploy'; program: Which; version: Version; beside?: boolean }>
+  /**
+   * The process closes with a drain of a tick, and another one runs. The acts come one after another while the drain
+   * lasts, and those left once it has ended do nothing.
+   */
+  | Readonly<{ act: 'Drain'; acts: ReadonlyArray<Forked> }>
   | Readonly<{ act: 'Resume'; on: Member }>
 
 export type World = ReadonlyArray<Act>
+
+/**
+ * What plays each call of the public surface in a world: an act, or the player by itself. `the start` creates the
+ * entities, `each look` is the reading after each act, and `each act` has the call made beside it. A call added to a
+ * handle or to the runtime does not compile until it is named here.
+ */
+export const playedBy: Readonly<
+  Record<keyof Handle<T> | keyof Runtime, Act['act'] | 'the start' | 'each look' | 'each act'>
+> = {
+  create: 'the start',
+  send: 'Send',
+  read: 'each look',
+  readAfter: 'Wait',
+  query: 'each look',
+  reindex: 'Reindex',
+  expire: 'Expire',
+  suspended: 'each look',
+  inspect: 'each look',
+  resume: 'Resume',
+  deploy: 'Deploy',
+  settled: 'each act',
+}
 
 /** The encoded values of `schema`: `ends` first, which a failure shrinks to, then those Effect draws from the schema. */
 const valuesOf = <A, I extends Json>(schema: Schema.Codec<A, I>, ends: ReadonlyArray<I>): fc.Arbitrary<I> =>
@@ -375,6 +405,7 @@ const forked: fc.Arbitrary<Forked> = fc.oneof(
     }),
   },
   { weight: 1, arbitrary: fc.record({ act: fc.constant('Reindex' as const), program: which }) },
+  { weight: 1, arbitrary: fc.record({ act: fc.constant('Expire' as const), program: which }) },
 )
 
 const version: fc.Arbitrary<Version> = fc.record({
@@ -397,11 +428,16 @@ const act: fc.Arbitrary<Act> = fc.oneof(
       act: fc.constant('Lossy' as const),
       commits: fc.array(fc.constantFrom<Lost>('rolled back', 'committed'), { minLength: 1, maxLength: 3 }),
       acts: atOnce,
+      touched: fc.boolean(),
     }),
   },
   { weight: 3, arbitrary: fc.record({ act: fc.constant('Advance' as const), ticks: fc.integer({ min: 1, max: 12 }) }) },
   { weight: 1, arbitrary: fc.record({ act: fc.constant('Restart' as const), beside }) },
   { weight: 2, arbitrary: fc.record({ act: fc.constant('Deploy' as const), program: which, version, beside }) },
+  {
+    weight: 1,
+    arbitrary: fc.record({ act: fc.constant('Drain' as const), acts: fc.array(forked, { maxLength: 3 }) }),
+  },
   { weight: 2, arbitrary: fc.record({ act: fc.constant('Resume' as const), on: member }) },
 )
 
@@ -415,7 +451,7 @@ export const drawn: fc.Arbitrary<World> = fc.array(act, { maxLength: 20, size: '
  * write its value, or both change its work, since the incarnations of its runs are drawn in their order.
  */
 const commute = (acts: ReadonlyArray<Forked>): boolean => {
-  const changing = acts.filter(({ act }) => act !== 'Wait' && act !== 'Reindex')
+  const changing = acts.filter(({ act }) => act !== 'Wait' && act !== 'Reindex' && act !== 'Expire')
   if (changing.length < 2) return true
   const written = new Set<string>()
   for (const one of changing) {
@@ -446,6 +482,9 @@ export const textOf = (thrown: unknown): string => {
 /** A receiver by its name alone, as a reference names it, which is all that `send` reads of one. */
 const receivers = names.map((name) => ({ name })) as unknown as ReadonlyArray<Declared>
 
+/** One call of a runner, with the process it began in. A run started again is another call. */
+type Call = Readonly<{ run: string; life: number }>
+
 /**
  * Where the runners of a world wait. A run waits before each word and before its end, until the world lets it past.
  * What lets it past is kept by run, so a run started again after a crash goes at once to where the run before it was.
@@ -459,6 +498,8 @@ export const makeStage = () => {
   const waiting = new Set<Readonly<{ run: string; at: number; life: number; past: Deferred.Deferred<void> }>>()
   /** The run of each call of a runner, in order. */
   const begun: Array<string> = []
+  /** The calls of runners that have not ended. */
+  const calls = new Set<Call>()
   /** Runs what `body` gives as the runner of `run`, which waits at each place `body` says it has reached. */
   const staged = <R>(
     run: string,
@@ -467,6 +508,8 @@ export const makeStage = () => {
     Effect.suspend(() => {
       const { life } = stage
       begun.push(run)
+      const call: Call = { run, life }
+      calls.add(call)
       let place = 0
       const reached = (at: number): Effect.Effect<void> =>
         Effect.suspend(() => {
@@ -484,7 +527,7 @@ export const makeStage = () => {
           // The runtime sends again by itself to a receiver with no reply, so that run has not died.
           const died = !Cause.hasInterrupts(cause) && !(Cause.squash(cause) instanceof Unanswered)
           if (died && life === stage.life) passed.set(run, place)
-        }))
+        })).pipe(Effect.ensuring(Effect.sync(() => calls.delete(call))))
     })
   /** How `run` ends once it is let past its last place: it dies, or gives `then`. */
   const ended = (run: string): Effect.Effect<Exclude<Then, 'Die' | 'DieBare'>> =>
@@ -538,6 +581,8 @@ export const makeStage = () => {
     /** The runs that wait in the process that runs, each with the word it is at. One listed twice is called twice. */
     waiting: (): ReadonlyArray<string> =>
       [...waiting].filter(({ life }) => life === stage.life).map(({ run, at }) => `${run}@${at}`).sort(),
+    /** The calls of runners under way in the process that runs, those that wait for a reply among them. */
+    underWay: (): ReadonlyArray<Call> => [...calls].filter(({ life }) => life === stage.life),
     /** The runs that wait in a process launched before the one that runs. */
     outlived: (): ReadonlyArray<string> => [...waiting].filter(({ life }) => life !== stage.life).map(({ run }) => run),
     /** Lets one of the runs that wait past, in whichever process, and gives it. */
@@ -560,21 +605,31 @@ export type Stage = ReturnType<typeof makeStage>
 export interface Host {
   readonly name: string
   readonly handle: (program: Which) => Handle<T>
+  /** The `settled` of the process that runs, or null for a rehearsal, which has none. */
+  readonly settled: () => Effect.Effect<void> | null
   /**
-   * The process dies, and a new one runs both programs at the versions given, of which `deployed` is new. With
-   * `beside`, the new one is launched before, and the older one is refused at its next step. A rehearsal has one
-   * process, which dies either way.
+   * The process ends, and a new one runs both programs at the versions given, of which `deployed` is new. `Beside` has
+   * the new one launched before, and the older one refused at its next step. `Drained` has a tick pass before the new
+   * one, by which the drain that `drain` began has ended. A rehearsal has one process, which dies each way.
    */
   readonly restart: (
     versions: readonly [Version, Version],
     deployed: Which | null,
-    beside: boolean,
+    how: 'Dead' | 'Beside' | 'Drained',
   ) => Effect.Effect<void>
-  readonly advance: (ticks: number) => Effect.Effect<void>
+  /** Begins to close the process with a drain of a tick, for a `Drain` alone. A rehearsal has nothing to begin. */
+  readonly drain: Effect.Effect<void, never, Scope.Scope>
+  /** Whether the drain has nothing left to wait for, once every fiber waits. */
+  readonly drained: Effect.Effect<boolean>
+  /**
+   * Time passes. The runtime runs `beside` as it opens each transaction meanwhile, so that a reading `beside` makes
+   * waits for the connection, and is given what the transaction left.
+   */
+  readonly advance: (ticks: number, beside: Effect.Effect<void>) => Effect.Effect<void>
   /** Has the next commits given as failed, each once it did what it is told. A rehearsal loses none. */
   readonly losing: (commits: ReadonlyArray<Lost>) => Effect.Effect<void>
   /** Ends once every fiber waits for a run to be let past, for time, or for a step. */
-  readonly settled: Effect.Effect<void>
+  readonly quiet: Effect.Effect<void>
   /** Whether a deploy died that should not have, so that a program has no handle, and the world ends there. */
   readonly ended: () => boolean
   /** The promises the host itself found broken. */
@@ -609,6 +664,15 @@ type Request = {
 /** What a caller read of an entity: the projection, and the step that left it. */
 type Shown = Readonly<{ step: number; projection: Json }>
 type Waiting = { readonly on: Member; readonly after: number; readonly life: number; status: 'waits' | 'cut' | Shown }
+
+/** A call of the runtime's `settled`, with the process it was made in and the runs under way as it was made. */
+type Settling = {
+  readonly life: number
+  readonly under: ReadonlyArray<Call>
+  /** Whether the process had something to do as the call was made, and no caller has acted since. */
+  busy: boolean
+  ended: boolean
+}
 
 /** Whether a call failed since a newer launch holds the database, as an older process beside one is told. */
 export const isReplaced = (thrown: unknown) => thrown instanceof Unavailable && thrown.cause instanceof Replaced
@@ -653,6 +717,10 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
     const noted = members.map(() => ({ latest: 0, moves: 0 }))
     // Whether the commits of the act under way may be given as failed.
     let losing = false
+    // The calls of `settled` that no look has found ended, and whether the last look found something to do.
+    const scope = yield* Effect.scope
+    const settlings = new Set<Settling>()
+    let busy = false
 
     /**
      * Whether a caller may be given a defect for `message`: an unmended version dies on `Break`, and a value that
@@ -738,6 +806,64 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
         return 'waits'
       })
 
+    /** Calls `calm`, the `settled` of the process of `life`, beside what comes next. */
+    const settling = (calm: Effect.Effect<void> | null, life = stage.life): Effect.Effect<void> =>
+      Effect.suspend(() => {
+        if (calm === null) return Effect.void
+        const one: Settling = { life, under: stage.underWay(), busy, ended: false }
+        settlings.add(one)
+        return Effect.asVoid(Effect.forkIn(Effect.map(Effect.exit(calm), (exit) => {
+          one.ended = true
+          if (Exit.isFailure(exit)) fault(`settled dies: ${textOf(Cause.squash(exit.cause))}`, Cause.pretty(exit.cause))
+        }), scope))
+      })
+
+    /**
+     * The promises of `settled`, once every fiber waits. The process has something to do while a run is under way, or
+     * while an entity that is read, and is not suspended, holds an operation or a timer due. Time alone gives nothing
+     * to a process that has nothing to do. So a call made with something to do, beside no caller, ended too soon where
+     * something is left. Beside a caller, it did where a run was under way from the call until now. `owing` says that a
+     * commit given as failed may have left a step owed, which no reading shows.
+     */
+    const settledChecked = (all: ReadonlyArray<Read | null>, owing: boolean) => {
+      const under = stage.underWay()
+      const held = all.flatMap((one) => one === null || one.found.suspension !== null ? [] : one.found.work)
+        .flatMap(({ work }) => {
+          if (!isTimer(work)) return [runOf(work)]
+          return DateTime.toEpochMillis(work.at) <= now ? ['a timer due'] : []
+        })
+      busy = under.length > 0 || held.length > 0
+      const left = [...under.map(({ run }) => run), ...held]
+      const kinds = new Set<string>()
+      for (const one of settlings) {
+        if (one.life !== stage.life) {
+          if (!one.ended) kinds.add('settled goes on in a process that has stopped')
+        } else if (one.ended) {
+          const throughout = one.busy || one.under.some((run) => under.includes(run))
+          if (busy && throughout) kinds.add('settled ends with something to do')
+        } else {
+          if (busy || owing) continue
+          kinds.add('settled goes on with nothing to do')
+        }
+        settlings.delete(one)
+      }
+      for (const kind of kinds) fault(kind, left)
+    }
+
+    /** A step of each entity that changes nothing of it: a creation of what is created already. */
+    const touched = Effect.forEach(everyMember, (on) =>
+      Effect.suspend(() => {
+        if (unread(on)) return Effect.void
+        const { program, id } = members[on]
+        met.add(on)
+        return Effect.map(
+          answered('a creation', host.handle(program).create(id, { requestId: 'again', flags: id }), ({ _tag }) => _tag),
+          (answer) => {
+            if (answer !== 'AlreadyExists' && answer !== 'Failed') fault('an entity is created twice', answer)
+          },
+        )
+      }), { discard: true })
+
     const forkedAct = (act: Forked): Effect.Effect<string, never, Scope.Scope> =>
       Effect.suspend(() => {
         switch (act.act) {
@@ -770,6 +896,9 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
               reindexed.add(act.program)
               return 'reindexed'
             })
+          case 'Expire':
+            if (versions[act.program].unread) return Effect.succeed('unread')
+            return answered('an expiry', host.handle(act.program).expire, () => 'expired')
         }
       })
 
@@ -783,27 +912,52 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
               losing = true
               yield* host.losing(act.commits)
               const answers = yield* Effect.all(act.acts.map(forkedAct), { concurrency: 'unbounded' })
-              yield* host.settled
+              yield* host.quiet
               yield* host.losing([])
               losing = false
+              if (act.touched === true) {
+                yield* settling(host.settled())
+                yield* host.quiet
+                yield* touched
+                yield* host.quiet
+              }
+              // A run may have created entities of `late`, which no caller steps.
+              settledChecked(yield* everyRead, act.touched !== true || act.acts.some((one) => one.act === 'Release'))
               // What failed is tried again after `retry`, which is a tick.
               now += tick
-              yield* host.advance(1)
+              yield* host.advance(1, settling(host.settled()))
               return answers
             })
           case 'Advance':
             now += act.ticks * tick
-            return Effect.as(host.advance(act.ticks), 'advanced')
+            return Effect.as(host.advance(act.ticks, settling(host.settled())), 'advanced')
           case 'Restart':
             stage.life++
             met.clear()
-            return Effect.as(host.restart(versions, null, act.beside === true), 'restarted')
+            return Effect.as(host.restart(versions, null, act.beside === true ? 'Beside' : 'Dead'), 'restarted')
           case 'Deploy':
             versions[act.program] = act.version
             stage.life++
             met.clear()
             reindexed.delete(act.program)
-            return Effect.as(host.restart(versions, act.program, act.beside === true), 'deployed')
+            return Effect.as(host.restart(versions, act.program, act.beside === true ? 'Beside' : 'Dead'), 'deployed')
+          case 'Drain':
+            return Effect.gen(function*() {
+              const answers: Array<string> = []
+              yield* host.drain
+              yield* host.quiet
+              for (const one of act.acts) {
+                if (yield* host.drained) break
+                answers.push(yield* forkedAct(one))
+                yield* host.quiet
+              }
+              answers.push((yield* host.drained) ? 'drained' : 'cut')
+              now += tick
+              stage.life++
+              met.clear()
+              yield* host.restart(versions, null, 'Drained')
+              return answers
+            })
           case 'Resume': {
             if (unread(act.on)) return Effect.succeed('unread')
             const { program, id } = members[act.on]
@@ -824,24 +978,26 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
           handle.inspect(id),
           handle.read(id),
           handle.query({ limit: members.length, order: { index: 'alarm' } }),
+          handle.suspended,
         ])
         return Effect.map(Effect.exit(reading), (exit) => {
           if (Exit.isFailure(exit)) {
             fault(`an entity stored is not read back: ${textOf(Cause.squash(exit.cause))}`, id)
             return null
           }
-          const [found, shown, rows] = exit.value
+          const [found, shown, rows, suspended] = exit.value
           if (found === null || shown === null) {
             fault('an entity is lost', id)
             return null
           }
-          return { id, found, shown, rows, state: projected(found.state) }
+          return { id, found, shown, rows, suspended, state: projected(found.state) }
         })
       })
     type Read = NonNullable<Effect.Success<ReturnType<typeof read>>>
+    const everyRead = Effect.forEach(everyMember, read)
 
     /** The promises each reading of the entities shows. */
-    const checked = (on: Member, { id, found, shown, rows, state }: Read, all: ReadonlyArray<Read | null>) => {
+    const checked = (on: Member, { id, found, shown, rows, suspended, state }: Read, all: ReadonlyArray<Read | null>) => {
       if (!same(state, shown.projection)) fault('a row of the read model is not the projection of the state', id)
       const { program } = members[on]
       const { shift } = versions[program]
@@ -851,6 +1007,12 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
       else if (reindexed.has(program) && row.indexes.alarm !== indexed(state.alarm, shift)) {
         fault('a reindex leaves an index as it was', id)
       }
+      const listed = suspended.filter((one) => one.id === id)
+      if (JSON.stringify(listed) !== JSON.stringify(found.suspension === null ? [] : [found.suspension])) {
+        fault('the suspended entities are not listed as each is read', id)
+      }
+      const since = suspended.map((one) => DateTime.toEpochMillis(one.since))
+      if (since.some((at, place) => at < since[place - 1]!)) fault('the longest suspended is not listed first', since)
       const before = last.get(on)
       if (before !== undefined && (before.step < shown.step) === same(before.projection, shown.projection)) {
         fault('the step of a reading does not follow its projection', id)
@@ -918,20 +1080,29 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
     const looks: Array<Look> = []
     let alike = true
     for (const act of world) {
+      if (act.act !== 'Advance') {
+        busy = false
+        for (const one of settlings) one.busy = false
+      }
+      const [life, calm] = [stage.life, host.settled()]
+      yield* settling(calm)
       const answers = yield* played(act)
       if (host.ended()) return { faults: [...faults, ...host.faults], looks }
-      yield* host.settled
-      const all = yield* Effect.forEach(everyMember, read)
+      // The process that stopped is asked once more.
+      if (life !== stage.life) yield* settling(calm, life)
+      yield* host.quiet
+      const all = yield* everyRead
       for (const on of everyMember) {
         const one = all[on]
         if (one) checked(on, one, all)
       }
+      settledChecked(all, false)
       if (act.act === 'Lossy' || (act.act === 'Together' && !commute(act.acts))) alike = false
       if (alike) looks.push({ answers, running: stage.waiting(), entities: all.map(shownOf) })
     }
 
     // Of the messages sent under one request, the one that was answered first is applied, once, where it was accepted.
-    for (const [on, one] of (yield* Effect.forEach(everyMember, read)).entries()) {
+    for (const [on, one] of (yield* everyRead).entries()) {
       if (one === null) continue
       const { applied, seen } = one.state
       if (new Set(applied).size < applied.length) fault('a message is applied twice', applied)

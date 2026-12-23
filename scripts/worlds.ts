@@ -36,7 +36,7 @@ const changed = (world: World, change: (act: Forked) => Forked | null): World =>
     return next === null ? [] : [next]
   }
   return world.flatMap((act): World => {
-    if (act.act === 'Together' || act.act === 'Lossy') return [{ ...act, acts: act.acts.flatMap(one) }]
+    if ('acts' in act) return [{ ...act, acts: act.acts.flatMap(one) }]
     return act.act === 'Advance' || act.act === 'Restart' || act.act === 'Deploy' || act.act === 'Resume' ? [act] : one(act)
   })
 }

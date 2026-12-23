@@ -54,15 +54,16 @@ const programs: ReadonlyArray<Which> = [0, 1]
 
 /**
  * `real`, whose next transactions have their commits given as failed, as many as `lost` holds. Each yields before it
- * fails, since a server's answer comes over a network, and another connection may commit before it comes.
+ * fails, since a server's answer comes over a network, and another connection may commit before it comes. Each
+ * transaction is opened beside what `opening` gives.
  */
-const losing = (real: SqlClient.SqlClient, lost: Array<Lost>): SqlClient.SqlClient => {
+const losing = (real: SqlClient.SqlClient, lost: Array<Lost>, opening: () => Effect.Effect<void>): SqlClient.SqlClient => {
   const failed = Effect.andThen(
     Effect.yieldNow,
     Effect.fail(new SqlError.SqlError({ reason: new SqlError.ConnectionError({ cause: null }) })),
   )
   const withTransaction = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | SqlError.SqlError, R> =>
-    Effect.suspend(() => {
+    Effect.flatMap(Effect.suspend(opening), () => {
       const next = lost.shift()
       if (next === undefined) return real.withTransaction(effect)
       if (next === 'committed') return Effect.andThen(real.withTransaction(effect), failed)
@@ -80,18 +81,27 @@ const losing = (real: SqlClient.SqlClient, lost: Array<Lost>): SqlClient.SqlClie
  * The runtime, whose process a restart kills and launches again on the same database, on the test's clock. `quiet`
  * ends once the runtime has nothing left to do but wait.
  */
-const onRuntime = (name: string, stage: Stage, quiet: Effect.Effect<void>) =>
+const onRuntime = (name: string, world: World, stage: Stage, quiet: Effect.Effect<void>) =>
   Effect.gen(function*() {
+    // A launch is told whether its process drains. So each act that ends a process says it of the launch before it.
+    const drains = world.flatMap(({ act }) =>
+      act === 'Drain' ? [true] : act === 'Restart' || act === 'Deploy' ? [false] : []
+    )
     const lost: Array<Lost> = []
-    const sql = losing(yield* SqlClient.SqlClient, lost)
+    let opening: Effect.Effect<void> = Effect.void
+    const sql = losing(yield* SqlClient.SqlClient, lost, () => opening)
     const faults: Array<Fault> = []
     const handles: Array<Handle<T> | undefined> = []
     let lateHandle: Handle<TypesOf<typeof late>> | undefined
     let ended = false
     let scope = yield* Scope.make()
+    let settled: Effect.Effect<void> = Effect.void
+    let closed = false
     const start = (versions: readonly [Version, Version]) =>
       Effect.gen(function*() {
-        const runtime = yield* launch({ retry: { millis: tick }, sweep: 'none' })
+        const drain = { millis: drains.shift() === true ? tick : 0 }
+        const runtime = yield* launch({ retry: { millis: tick }, sweep: 'none', drain })
+        settled = runtime.settled
         lateHandle = yield* runtime.deploy(late, { keep: 'forever' })
         for (const which of programs) {
           const deployed = yield* Effect.exit(
@@ -121,10 +131,21 @@ const onRuntime = (name: string, stage: Stage, quiet: Effect.Effect<void>) =>
         if (handle === undefined) throw new Error(`the deploy of ${which} died, and gave no handle`)
         return handle
       },
-      restart: (versions, _, beside) =>
+      settled: () => settled,
+      drain: Effect.suspend(() => {
+        closed = false
+        const closing = Effect.andThen(Scope.close(scope, Exit.void), Effect.sync(() => (closed = true)))
+        return Effect.asVoid(Effect.forkScoped(closing))
+      }),
+      drained: Effect.sync(() => closed),
+      restart: (versions, _, how) =>
         Effect.gen(function*() {
+          const beside = how === 'Beside'
           const older = { scope, handle: lateHandle! }
-          if (!beside) yield* Scope.close(older.scope, Exit.void)
+          if (how === 'Drained') {
+            yield* Effect.andThen(TestClock.adjust(tick), quiet)
+            if (!closed) faults.push({ kind: `${name}: a drain lasts longer than it was given`, detail: '' })
+          } else if (!beside) yield* Scope.close(older.scope, Exit.void)
           scope = yield* Scope.make()
           yield* start(versions)
           if (!beside) return
@@ -140,9 +161,14 @@ const onRuntime = (name: string, stage: Stage, quiet: Effect.Effect<void>) =>
           yield* Scope.close(older.scope, Exit.void)
         }),
       // A tick at a time, since a step on PostgreSQL ends after the clock would have moved on.
-      advance: (ticks) => Effect.replicateEffect(Effect.andThen(TestClock.adjust(tick), quiet), ticks, { discard: true }),
+      advance: (ticks, beside) =>
+        Effect.gen(function*() {
+          opening = beside
+          yield* Effect.replicateEffect(Effect.andThen(TestClock.adjust(tick), quiet), ticks, { discard: true })
+          opening = Effect.void
+        }),
       losing: (commits) => Effect.sync(() => void lost.splice(0, lost.length, ...commits)),
-      settled: quiet,
+      quiet,
       ended: () => ended,
       faults,
       dropped: new Set(),
@@ -219,14 +245,16 @@ const onRehearsal = (
       const handles = yield* Effect.forEach(declared, (program) =>
         Effect.map(world.handle(program, { keep: 'forever' }), (handle): Handle<T> => ({
           ...handle,
+          create: (...args) => again(handle.create(...args)),
           send: (...args) => again(handle.send(...args)),
           resume: (...args) => again(handle.resume(...args)),
           read: (...args) => again(handle.read(...args)),
           reindex: again(handle.reindex),
+          expire: again(handle.expire),
         })))
 
       const loose = new Set<Readonly<{ run: Begun; fiber: Fiber.Fiber<void> }>>()
-      const settled = Effect.gen(function*() {
+      const calm = Effect.gen(function*() {
         // The runtime sends again to a receiver with no reply, and here the test runs the operation again.
         begun.push(...unanswered.splice(0))
         do {
@@ -249,23 +277,35 @@ const onRehearsal = (
         } while (begun.length > 0)
       })
 
-      yield* settled
+      /** Whether the process holds a run of `once` of the entity `on`. A program that reads nothing holds none. */
+      const holdsOnce = (on: Rehearsed<T>) =>
+        Effect.map(Effect.exit(on.underWay('once')), (exit) => Exit.isSuccess(exit) && exit.value !== null)
+
+      yield* calm
       yield* body({
         name,
         handle: (which) => handles[which]!,
-        restart: (next, deployed) =>
+        settled: () => null,
+        drain: Effect.void,
+        drained: Effect.map(Effect.forEach(entities, holdsOnce), (held) => !held.includes(true)),
+        restart: (next, deployed, how) =>
           Effect.suspend(() => {
             versions = [...next]
             for (const run of under) doubled.add(run)
             begun.length = 0
             unanswered.length = 0
-            return deployed === null
-              ? acted('a restart', world.restart)
-              : acted('a deploy', world.deploy(programOf(deployed, next[deployed], stage.runners)))
+            // The tick of a drain passes once the process has restarted, since a process that drains fires no timer.
+            const passed = how === 'Drained' ? acted('time', world.advance(tick)) : Effect.void
+            return Effect.andThen(
+              deployed === null
+                ? acted('a restart', world.restart)
+                : acted('a deploy', world.deploy(programOf(deployed, next[deployed], stage.runners))),
+              passed,
+            )
           }),
         advance: (ticks) => acted('time', world.advance(ticks * tick)),
         losing: () => Effect.void,
-        settled,
+        quiet: calm,
         ended: () => false,
         faults,
         dropped,
@@ -294,7 +334,7 @@ const playedOn = (world: World, name: HostName, quiet: Effect.Effect<void>): Eff
   Effect.suspend(() => {
     const stage = makeStage()
     if (name !== 'rehearsal') {
-      return Effect.scoped(Effect.flatMap(onRuntime(name, stage, quiet), (host) => play(world, host, stage))).pipe(
+      return Effect.scoped(Effect.flatMap(onRuntime(name, world, stage, quiet), (host) => play(world, host, stage))).pipe(
         Effect.provide([databaseOf(name), TestClock.layer()]),
       )
     }
