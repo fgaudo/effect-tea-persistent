@@ -15,16 +15,17 @@ come first, since no feature is built while more than ten bugs are open.
 
 The hunts of 2026-12-22 and 2026-12-23 found 24, 16, 12 and 14 bugs. The last 14, 189 to 202 of [`bugs.md`](bugs.md),
 are open: one is High and four are Medium. More than ten bugs are open, so no feature is built. A second reading of the
-14, on 2026-12-23, found that each belongs to a class, and that each class had bugs before.
+14, on 2026-12-23, found that each but 202 belongs to a class, and that each class had bugs before.
 
 | Class | Bugs | Before | What closes it | What stays open |
 | ----- | ---- | ------ | -------------- | --------------- |
-| A rule stands in one way in, and another way in lacks it | 189, 190, 195, 201 | 145 to 151, 177, 178, 181 to 183 | The rule moves to what every way passes: the act on a commit, one check of what a caller gives, the list of the sweep | A rehearsal misses the loops that step 73 names |
-| An end is written by each way to end | 194, 199 | 162, 175, 180 | A phase only rises, and one place cuts a run | Nothing known |
+| A rule stands in one way in, and another way in lacks it | 189, 190, 195, 201 | 145 to 151, 177, 178, 181 to 183 | The rule moves to what every way passes: the act on a commit, one check of what a caller gives, the list of the sweep | A rehearsal misses the loops that step 73 names. Nothing checks the address a test gives to `sendFrom`, which leaves no behaviour undefined |
+| An end is written by each way to end | 194, 199 | 162, 175, 180 | A phase only rises, one place cuts a run, and the end of a rehearsal stops its process | Nothing known |
 | A wait is right only beside a quiet process | 192 | 166, 167, 179, 187 | Each wait asks its own question, and a test runs each beside work that never pauses | A wait added later needs its line in that test |
 | One value has two readings | 193, 197, 198 | 142, 143, 153, 154, 157, 159, 163, 176 | One parser reads a number, a type refuses a null reason, and a projection that is not its own JSON is a defect | An index that an older SQLite wrote |
 | A failure crosses a border and loses what it says | 196, 200 | 144, 185, 186, 188 | The machine lets out the program's own defect, and Effect 4.2.2 mends 200 | `reindex` and `check` need the private error |
-| A write lacks a guard that the gate gives | 191, 202 | 137, 152, 156 | No process exists without the number of a launch, and the migrations run in one transaction | `raise` moves what the gate reads, and `createTables(programs)` passes it with no number |
+| A write lacks a guard that the gate gives | 191 | 137, 152, 156 | No process exists without the number of a launch | `raise` moves what the gate reads, and `createTables(programs)` passes it with no number |
+| None: a table is made outside the transaction of its migrations | 202 | | The migrations run in one transaction of ours | Nothing known |
 
 Two of the 14, 192 and 196, are regressions of fixes that joined two things which look alike and ask different
 questions. So a step joins only what asks one question.
@@ -43,59 +44,58 @@ left, so a step cuts there before it adds. The next number is 82.
   - A round goes as [`spikes/fourth-hunt.md`](../spikes/fourth-hunt.md) says, and changes no file of `src/`. The step is
     done when a review finds nothing that changes the plan or the prototype, and the owner says so. Then 78 is next.
 - **Step 78. Effect moves to 4.2.2.** (Opus 5.6 · medium) It depends on step 81. Bug 200.
-  - [Effect-TS/effect#11709](https://github.com/Effect-TS/effect/issues/11709) is bug 200, and 4.2.2 mends it. A
-    statement of an ended session fails with the error that ended it, which `passes` of `src/storage/tables.ts` knows.
-  - 4.2.2 also mends two faults of a pool: a connection lost for ever by an interruption, and reservations that wait.
+  - 4.2.2 mends [Effect-TS/effect#11709](https://github.com/Effect-TS/effect/issues/11709): a statement of an ended
+    session fails with the error that ended it, which `passes` of `src/storage/tables.ts` knows.
   - It is a move as `AGENTS.md` says. Where a spike fails on it, this step alone waits for the next release.
 - **Step 74. A drain asks its own question, and a phase only rises.** (Opus 5.6 · high) It depends on step 81. Bugs 192
   and 199.
   - `drained` of `src/process.ts` looks for an at-most-once run, waits for the steps under way to act, and looks again.
-    It compares no count of the facts. `settled` goes on comparing it from its first look until those steps have acted.
-    Work that passes from a run to a timer shows in neither of two looks: without the count, bug 179 came back.
-  - The two share only the wait for the steps under way, which takes every owner at once. In turn, it also counts the
-    steps that began later, which the design denies. Ten callers that never pause held a drain on PGlite for over two
-    seconds in turn, and for a fifth of a second at once.
-  - `halt` takes a phase only after the one the process is in: `Running`, `Closing`, `Replaced`, `Closed`. The drain of
-    a process that has stopped ends at once. It does not wait by `until`, which refuses a transaction of the client. A
-    closing within one would stop halfway, and leave the operations running.
+    It compares no count of the facts. `settled` goes on comparing it, since work that passes from a run to a timer
+    shows in neither of two looks: without the count, bug 179 came back.
+  - The two share only the wait for the steps under way, by every owner at once. In turn, it counts later ones.
+  - `halt` takes a phase only after the one the process is in: `Running`, `Closing`, `Replaced`, `Closed`. A process
+    that stopped holds no run, so its drain waits for the steps under way alone, and `drained` reads no phase.
+  - `drained` does not wait by `until`, which refuses a transaction of the client. A closing within one would stop
+    halfway, and leave the operations running.
   - A new file of tests runs each wait beside entities and callers that never pause, on both dialects, with commits that
     take time: a send, `readAfter`, a deploy, `settled` and the drain.
 - **Step 80. A world launches and cuts its runs as the runtime does.** (Opus 5.6 · high) It depends on step 74, which
   changes the same functions. Bugs 191 and 194.
   - `Process.make` takes the number of a launch itself, so no process exists without one, and the gate refuses the older
     process of a world. A restart halts the older process before it makes the next. Otherwise a newer launch replaces
-    the older one, and a reading that waits is given `Unavailable`. A `readAfter` takes the lock of the acts to choose
-    its process.
+    the older one, and a reading that waits is given `Unavailable`.
+  - The end of a rehearsal halts its process too. Today a send of a fiber that a runner left never ends.
   - A run lives on a fiber of its own. One place cuts it: it says that the life is over, and then interrupts. A runner
     that ended by itself was not cut, and a fiber it left may send, as in the runtime. The test of the forks in
     `src/form.test.ts` learns of this fork, whose context holds no transaction of the world's client.
   - `run` with `{ crash: true }` of a runner that dies suspends the entity and restarts nothing. Its comment says so.
 - **Step 73. The world of a rehearsal hears each commit.** (Opus 5.6 · xhigh) It depends on step 80. Bugs 189 and 190.
-  - The process tells its host what each committed step gave, by one hook, `stepped`, inside the act of `change`. It
-    takes the place of `fell` for a suspension. The world holds its strict rules there, whichever act took the step.
+  - The process tells its host what each committed step gave, by the hook `stepped`, inside the act of `change`. The
+    world holds its strict rules there, whichever act took the step. `stepped` and `passed` take the place of `fell`:
+    the second tells of an entity that a round passes over, which no committed step does.
   - At one time, a timer fires again only if it is due later, or if a message has reached its entity since. After the
     end of an operation it may also fire again in a state it has not fired in, compared as it is stored. The world
     forgets as the time moves, and at a restart or a deploy.
-  - An operation that comes back the same fails the test only as the message of its own end is handled, up to the next
-    `Delivered`. An `unknown` is no end. The world remembers its run, since a suspension may keep it past the step.
-  - Two reviews found ten correct programs that earlier forms of these rules failed, now tests of the patch. An eleventh
-    still fails, by choice: a queue that a timer empties, armed anew at the time of each step. An operation takes no
-    time in a rehearsal, so nothing tells it from bug 189. The design and the defect say to move the time in between.
-  - The design names the loops that a rehearsal misses: through an operation whose state counts its tries, through two
-    entities, two operations that take turns, and a chain of new parameters, an open question.
+  - An operation fails the test only where the step of its own end returns it. The machine says so: `Delivered` holds
+    the work of the next state. An `unknown` is no end. The world remembers its run, which a suspension may keep.
+  - Three reviews found eleven correct programs that earlier forms of these rules failed, now tests of the patch. A
+    twelfth fails by choice: a queue that a timer empties, armed anew at the time of each step. An operation takes no
+    time in a rehearsal, so nothing tells it from bug 189. The defect says to move the time between.
+  - The design names that program, and the loops that a rehearsal misses: through an operation whose state counts its
+    tries, through two entities, two operations that take turns, and a chain of new parameters, an open question.
 - **Step 75. The storage has one transaction, one list and one parser.** (Opus 5.6 · high) It depends on step 81. Bugs
   193, 201 and 202.
   - 202: `migrate` opens the transaction, takes an advisory lock on PostgreSQL, checks the schema and runs `Migrator` in
-    it, whose own transaction is then a savepoint. So a launch that dies leaves nothing, and the test at `leaves no
-    object of its own` of `src/storage.test.ts` expects no `effecttea_migrations`. It drops no table, since a drop could
-    take the table of a launch beside it. The design's sentence on the level of the migrations changes, and the open
-    question on the `search_path` of a pool keeps only `raise` and the steps.
+    it, whose own transaction is then a savepoint. So a launch that dies leaves nothing, and a test of
+    `src/storage.test.ts` expects no `effecttea_migrations`. A role that may not make the tables is told so first, as
+    `Migrator` would hide it. The design's sentence on the level of the migrations changes, and the open question on a
+    pool's `search_path` keeps only `raise` and the steps.
   - `transaction` says how each transaction begins, a write or a snapshot, on both dialects. So every write asks SQLite
-    for `BEGIN IMMEDIATE` by name.
-  - 201: the sweep takes the waits of runs that ended, by one list of the tables that hold a row for a run. A test finds
-    every table with a `sender_incarnation` in that list. The step that ends a run leaves them, since a deletion would
-    need an index and cost each operation a statement. Under `sweep: 'none'` they stay until an `expire`. The design's
-    section The sweep and the operator's page are changed to say so.
+    for `BEGIN IMMEDIATE` by name. Today a `BeginTransaction` that the application sets reaches the runtime's writes.
+  - 201: the sweep takes the waits of runs that ended, by one list of the tables that hold a row for a run. The list
+    says which of them the step that ends the run deletes too: not the waits, since a deletion would need an index and
+    cost each operation a statement. A test finds every table with a `sender_incarnation` in the list. Under
+    `sweep: 'none'` they stay until an `expire`. The design's section The sweep and the operator's page say so.
   - 193: a query binds the digits of a number, and `json_extract` reads them as it reads a row's. A spike holds that the
     two are read alike. SQLite 3.46.1 misreads some digits, and 3.53.0 wrote the reading anew. So an index of the older
     one is stale under the newer one, and the guide tells an operator to run `REINDEX` after such a move.
@@ -107,8 +107,8 @@ left, so a step cuts there before it adds. The next number is 82.
     gives each a program that dies. `shownOf` goes on throwing the private error, by which `reindex` and `check` tell a
     program's death from the runtime's.
   - 197: the type of a case refuses a null reason, and so the case `dropped` of `src/testing.test.ts` goes.
-  - 198: the projection extends what its schema encodes to. A type cannot tell a text from its Base64, so `shownOf` also
-    refuses a projection that is not its own JSON. The step measures what that costs a step whose projection is large.
+  - 198: the projection is JSON and extends what its schema encodes to, so a class still does not compile. A type cannot
+    tell a text from its Base64, so `shownOf` also refuses a projection that is not its own JSON.
 - **Step 79. The parts that agree today are joined.** (Opus 5.6 · medium) It depends on steps 73 to 76 and 80. No bug is
   in them. A part is joined where the code gets shorter, and the commit says of each that it is joined, or why it stays.
   - `reconcile` and `take` of `src/machine.ts` each say which operation a program may not drop or change. `start` checks
@@ -116,17 +116,17 @@ left, so a step cuts there before it adds. The next number is 82.
   - The five columns of a sender are written by hand for a reply, an answer and a wait, in `src/storage/entities.ts`.
   - `answered`, `owing` and `round` of `src/process.ts` each turn a failure of the database into a warning and null.
   - Four places check a non-negative integer: `given`, `asked` and `readAfter` of `src/process.ts`, and `src/check.ts`.
-    Three check a whole millisecond: `startsAt` and `advance` of `src/rehearse.ts`, and `checkWork`.
+    Three check a whole millisecond: `startsAt` and `advance` of `src/rehearse.ts`, and `checkWork`. Only the predicate
+    is joined, since `given` may ask for a positive one and `checkWork` refuses a time past the last date.
   - `failure`, `run`, `within` and `together` are declared in up to 18 files of tests.
 - **Step 77. A fifth hunt, as the measure.** (Opus 5.6 · high) It depends on every step above. A reviewer for each of
   the four areas of the fourth hunt. A worktree made for a subagent starts from `origin/main`, so each reviewer first
   checks out the commit of the local `main`. A reviewer begins from each class of the table, looks for a way in that its
   remedy does not cover, and reads the commits of the steps for regressions. The step is done when the hunt finds no bug
   above Low, and none of a class but what its last column names.
-  - The fourth hunt left these suspicions, with no test. In a rehearsal, an `answer` interrupted between the record of
-    its end and the owner may be delivered by the next step. An `advance` may pass a timer that a run beside it arms, in
-    a program the round has read. In the runtime, a deploy that a newer launch refuses may leave a sweep running until
-    its next interval. A call within the caller's own `Effect.tx` may hang.
+  - The fourth hunt left these suspicions, with no test. In a rehearsal, an `advance` may pass a timer that a run beside
+    it arms, in a program the round has read. In the runtime, a deploy that a newer launch refuses may leave a sweep
+    running until its next interval. A call within the caller's own `Effect.tx` may hang.
   - These stay apart, each for a reason. `settled` counts the facts, and a drain asks for one kind of run. The closing
     is no call, so it waits by no `until`. The four forms of a retry differ in who lives on through a drain. A deploy
     and the waker ask for other facts than `settled`. What SQL finds by an index the machine decides again under the

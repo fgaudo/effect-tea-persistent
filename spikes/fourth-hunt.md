@@ -12,8 +12,8 @@ the last of steps 73 to 76 and 80 removes this file and the patch.
 
 ## Where the proposal stands
 
-- Two rounds are done, on 2026-12-23, and each found faults. What the second found is mended, and **no review has read
-  the proposal since**. So the next act is a third review of it as it stands.
+- Three rounds are done, on 2026-12-23, and each found faults. What the third found is mended, and **no review has read
+  the proposal since**. So the next act is a fourth review of it as it stands.
 - Bugs 189 to 202 are open, each with its `test.failing`.
 
 ## How a round goes
@@ -33,24 +33,26 @@ the proposal alone.
 
 3. **Give the proposal to a new agent**, with the brief below. It gets neither the conversation nor the reports before
    it. The owner names its model and effort. The first two were an Opus at `xhigh` and an Opus at `high`, and the owner's
-   table names Fable 5.2 at `high` for the review of a hard design.
+   table names Fable 5.2 at `high` for the review of a hard design, as the third was.
 4. **Run each of its tests again**, on both copies, before believing it. A test that fails on both is the reviewer's own
    mistake, as one was in the first round. A finding that was only read is read again in the code.
 5. **Mend the plan and the prototype.** A fault that a test shows leaves that test in the patch, as
    `src/runtime.regressions.<subject>.test.ts`. A design that falls is written in its section here, with its reason.
-6. **Check the prototype whole**: the suite in groups at once, the examples, `bun run test:worlds` and
-   `bun run test:orders`. What fails is the list of `How to use the prototype`, and nothing else.
+6. **Check the prototype whole**: the suite in groups at once, the examples, `bun run test:worlds`,
+   `bun run test:orders` and `bun run mutations`, which takes 8 minutes. What fails is the list of `How to use the
+   prototype`, and nothing else. Then take out each new line in a copy, one at a time. A line that no test misses goes,
+   or gets a test. The third round found two dead tests by the mutations, and a lock that did nothing by the lines.
 7. **Write the round** in the table below, and the patch anew:
 
    ```bash
-   (cd "$SCRATCH/proto" && git add -N src && git diff -- src) > spikes/fourth-hunt.patch
+   (cd "$SCRATCH/proto" && git add -N src && git diff -- src scripts) > spikes/fourth-hunt.patch
    ```
 
 8. **Commit** the three parts, with `bun run links` and `bun test src/form.test.ts` passing. Tell the owner what the
    review found, and whether it was more than details.
 
 **The proposal is settled** when a review finds nothing that changes the plan or the prototype. A remark of taste changes
-nothing. A round that mended anything is followed by another, since both rounds so far found faults in what was mended.
+nothing. A round that mended anything is followed by another, since each round so far found faults in what was mended.
 
 ### The brief of the reviewer
 
@@ -91,41 +93,46 @@ The words in angle brackets are filled in.
 | ----- | -------- | ------------- | ----------------- |
 | 1, 2026-12-23 | Opus 5.6 · xhigh | `settled` ends while a chain of work goes on. The rule on timers fails correct programs, and the one on operations fires on an `unknown` and past the next `Delivered`. A restart gives `Unavailable` to a reading. A closing within a transaction stops halfway. The type does not close bug 198. A fiber left behind sends no more. The test on private errors cannot hold for `shownOf`. The hook stands before the act. Loops that a rehearsal misses | All mended, or said in the plan. The deletion of the waits went to the sweep alone, for a deadlock that was only read |
 | 2, 2026-12-23 | Opus 5.6 · high | The rule on timers fails four more programs: a bigint, a `Map`, an `unknown` kept by a suspension, and two products that touch one index. A queue is refused without a word. Step 75 hid a change of the design. Two tests that must change were not named. 191 was in the wrong class. Step 73 held two pieces of work | All mended. The queue is refused by choice. The replies and answers left to the sweep are an open question. Step 80 was cut out of 73 |
+| 3, 2026-12-23 | Fable 5.2 · high | The rule on operations fails a program whose end and next message one transaction steps. `expire` dies on the wait of a `sendFrom`. A class compiles as a projection. A role that may make no table is told of an aborted transaction. The drain of a stopped process does not end at once. The end of a rehearsal stops no process. 202 was in the wrong class. Two lists of the kept rows, and two hooks where the plan said one | All mended, or said in the plan. The address of a `sendFrom` stays unchecked by choice |
+| 3, by the session | Opus 5.6 · xhigh | Two mutations outlive the prototype, by the phase that `drained` read. The lock of `readAfter` did nothing, and made a test wait for ever on Effect 4.2.2. No test held how a write of SQLite begins, nor what `keyOf` throws | Both the phase and the lock are gone. Two tests are new |
 
 ### Where to look next
 
-- **The rule of step 73 fell in both rounds**, on ten programs. It is the weakest part. The next round may ask whether a
-  simpler rule, or one of the two leads of its section, is worth more than a third patch of it.
+- **The rule of step 73 fell in all three rounds**, on eleven programs. Its half on operations no longer reads a list of
+  outputs, since the machine says what the next state holds. Its half on timers is still a guess from what fired. The
+  third review found no program against that half.
 - **What was only read**: that a drain needs no count, that no path needs a phase which `halt` refuses, and the lock order
   of `migrate` on a server.
-- **What was never run**: the prototype on Effect 4.2.2, `bun run mutations` on it, and every pool of PostgreSQL.
-- **What has no prototype**: the joins of step 79, the sentences of `docs/design.md`, and the spikes that steps name.
+- **What was never run**: every pool of PostgreSQL, and `@effect/platform-bun`, `@effect/platform-node-shared` and
+  `@effect/sql-sqlite-node` at 4.2.2.
+- **What has no prototype**: the joins of step 79, the sentences of `docs/design.md`, the spikes that steps name, and the
+  mutations of the new rules.
 
 ### Attacked, and held so far
 
 `migrate` by three clients of one SQLite file at once, and by a role that only reads and writes rows. The sweep of 600
 waits on both dialects, and beside 100 senders. A run on its own fiber within an uninterruptible region, with a restart,
 with no reply, and with a child that never ends. The types of a projection with brands, optional keys, defaults, records,
-recursive and generic schemas. A query by `NaN` or `Infinity`. The joins that step 79 lists, by reading.
+recursive and generic schemas. A query by `NaN` or `Infinity`. The joins that step 79 lists, by reading. The wait for
+every owner at once, beside 100,000 readings that wait. A chain of at-most-once runs across entities, by reading.
 
 ## How to use the prototype
 
 `git apply spikes/fourth-hunt.patch` applies it at the commit that last changed it. It holds steps 73 to 76 and 80
-together. Once the plan is settled, a step takes its own functions out of it. The patch lacks the mutations, the
-documents, and the new tests that the steps name. On a clean clone these fail,
-and nothing else does:
+together. Once the plan is settled, a step takes its own functions out of it. The patch holds the five mutations whose
+text it moves. It lacks the mutations of the new rules, the documents, and the new tests that the steps name. On a clean
+clone these fail, and nothing else does:
 
 - The tests of bugs 189 to 196, 199, 201 and 202, as `test.failing` that pass.
 - `bun run typecheck`, at four places. Two are the test of bug 198 and one is that of bug 197, which must no longer
   compile. The fourth is the case `dropped` of `src/testing.test.ts`, which step 76 takes out.
 - `every fork of src runs with the context of a deploy` of `src/form.test.ts`. Step 80 marks the fork of a run.
-- `every mutation finds its text once in its file` of `src/form.test.ts`. Each step mends its mutations.
 - `a launch on a database that holds a table named as one of the runtime's dies` of `src/storage.test.ts`. It expects the
   empty `effecttea_migrations` that bug 202 leaves, and step 75 takes that out.
 
 Bug 200 stays open with the patch, since it is Effect's. `src/runtime.interruption.test.ts` takes 80 s and
-`src/runtime.worlds.test.ts` 45 s, on `main` too. The test `a run that ends once the scope has closed is told in no log`
-fails now and then on a loaded host, on `main` too.
+`src/runtime.worlds.test.ts` 45 s, on `main` too. On a loaded host tests pass their time and fail, and `a run that ends
+once the scope has closed is told in no log` fails now and then, on `main` too. So look at the load before the failure.
 
 | File of the patch | What it holds | Step |
 | ----------------- | ------------- | ---- |
@@ -137,15 +144,24 @@ fails now and then on a loaded host, on `main` too.
 | `src/runtime.regressions.rehearse.test.ts` | Six correct programs that an early rule failed, and three of them on the runtime | 73 |
 | `src/runtime.regressions.rule.test.ts` | Four more, which the second review found | 73 |
 | `src/runtime.regressions.chosen.test.ts` | What the rule refuses by choice, and two loops it misses | 73 |
-| `src/runtime.regressions.projection.test.ts` | Two projections that a type cannot refuse. It fails on `main` | 76 |
+| `src/runtime.regressions.merged.test.ts` | A message that starts an operation again, in the transaction that steps its end | 73 |
+| `src/runtime.regressions.ended.test.ts` | A send of a fiber left behind, once the rehearsal has ended. It fails on `main` | 80 |
+| `src/runtime.regressions.sweep.test.ts` | A sweep over the wait of a `sendFrom`. It fails on `main`, which sweeps no wait | 75 |
+| `src/runtime.regressions.migrate.test.ts` | A launch by a role that may make no table. It fails on `main`, whose error names no remedy | 75 |
+| `src/storage/regressions.begin.test.ts` | A write where the caller's transactions begin by `BEGIN`. It fails on `main` | 75 |
+| `src/runtime.regressions.projection.test.ts` | Two projections that a type cannot refuse, and a class that it does. It fails on `main` | 76 |
+| `src/runtime.regressions.checks.test.ts` | What `keyOf` throws. It fails on `main` | 76 |
 
 ## Step 78: Effect 4.2.2
 
 - `isTransaction` of `@effect/sql-pg` gave false for a dead session, and `SqlClient` then failed the statement with an
   `UnknownError` whose cause is undefined. [#11994](https://github.com/Effect-TS/effect/pull/11994) lets the driver give
   the error that ended the session.
-- That change was imitated by hand in a copy of `node_modules`, and the test of bug 200 passed with no change of ours.
-  The packages of 4.2.2 themselves were never installed here.
+- The packages `effect`, `sql-pg`, `sql-pglite` and `sql-sqlite-bun` of 4.2.2 were put in a copy of `node_modules`, with
+  the other three at 4.2.1. The test of bug 200 passed with no change of ours, and so did the suite on the last form of
+  the prototype. The spikes, 821 drawn worlds and 4,476 orders passed on earlier forms.
+- All six packages have 4.2.2 on npm. It also mends two faults of a pool: a connection lost for ever by an interruption,
+  and reservations that wait.
 - The set `passing` of `src/storage/tables.ts` stays. 4.2.2 classifies `57P01`, `57P02`, `57P03`, `57P05`, `25P03`,
   `25P04`, `53200` and `53300` as before, as an `UnknownError`.
 - Dropped: reading the words `already ended` in the message, as the first sketch did. SQLite gives the same words after a
@@ -164,16 +180,23 @@ fails now and then on a loaded host, on `main` too.
   in 28 s in turn, and took under 0.5 s for each at once. `main` takes the whole `drain`, which is bug 192 itself.
 - **Why the drain does not use `until`.** `until` refuses a transaction of the client. A scope closed within one died
   before `halt` and before the scope of the operations closed, and the operations ran on for ever. The closing is no call.
-- **The test of bug 199 changed.** Its reading waited while the drain did. The drain of a replaced process now ends at
-  once, so the reading meets a closed process and is interrupted. The test holds the time of the closing alone.
+- **Dropped: a drain that ends by the phase of a stopped process.** `halt` forgets the runs of such a process, so the
+  look at the runs says the same. By the phase, a process replaced could keep its runs, or act on a commit, and the two
+  tests of `src/runtime.launch.test.ts` that hold those rules passed all the same.
+- **The drain of a stopped process waits for the steps under way**, whose commits it acts on nothing of. Beside a commit
+  held for 420 ms it lasted 429 ms. To end sooner it would read the phase again, and `drain` bounds it. So the test of
+  bug 199 passes as `main` has it. The second round had changed it for nothing.
 
 ## Step 80: a world launches and cuts its runs
 
 - **The order in `restart`.** The older process is halted, then the next is made, which raises the number, then the
   programs are deployed. The other order let a late send of a run meet the gate. The older process became `Replaced`, and
   519 of 3,000 orders gave a waiting reading `Unavailable` in place of an interruption.
-- **`readAfter` takes the lock of the acts to choose its process**, and gives it back before it waits. Otherwise a
-  reading asked during a restart meets the older process.
+- **Dropped: a `readAfter` that takes the lock of the acts to choose its process.** Without it, a reading asked during a
+  restart meets the older process, and is interrupted as one asked just before. With it, such a reading waits in the new
+  process. On Effect 4.2.2 the fibers of one order in 3,000 came to it so, and the test of the orders waited for ever.
+- **The end of a rehearsal halts its process**, before its database closes. A detached fiber that a runner left waited for
+  ever at its send, where a restart or the closing of a runtime interrupts it.
 - **One place cuts a run.** It sets `life.over` and then interrupts the runner's fiber, whether the run has no reply, its
   process died, or the test gave up. It does neither where the runner has ended, since a fiber that a runner left behind
   still sends in the runtime.
@@ -185,8 +208,8 @@ fails now and then on a loaded host, on `main` too.
 ## Step 73: the rule on what comes back the same
 
 The rule, as a user is told it: at one time, a timer fires again only if it is due later, or if a message has reached its
-entity since. After the end of an operation it may also fire again in a state it has not fired in. An operation may not
-come back the same on its own end.
+entity since. After the end of an operation it may also fire again in a state it has not fired in. The step of an
+operation's own end may not return the operation.
 
 Each part of the rule stands for a correct program that failed without it:
 
@@ -198,7 +221,7 @@ Each part of the rule stands for a correct program that failed without it:
 | A restart or a deploy clears | A new version with a shorter interval, whose timer is due in the past |
 | An `unknown` is no end | An at-most-once operation that is started again after a restart |
 | The world remembers an `unknown` past its step | The same, where the first version dies on the `unknown` and a fix resumes it |
-| The search stops at the next `Delivered` | Two ends that a suspension kept, stepped by one `resume` |
+| Only the step of the end counts | Two ends that a suspension kept, stepped by one `resume`. An end and then a message that starts the operation again, stepped by one transaction |
 
 - **Refused by choice.** A queue that a timer empties, with the next take due at `meta.at`. The time stands, so it looks
   like bug 189, whose due time never moves. The test moves the time between two takes, and the defect says so.
@@ -207,9 +230,15 @@ Each part of the rule stands for a correct program that failed without it:
 - **Leads not followed.** The functions of a program are pure, so a world could step an operation's end again at a later
   time, and see whether the timer's due time moves. That would tell the queue from bug 189. A bound on the firings of one
   entity at one time would end the endless chain. Neither was tried.
-- **The hook.** `stepped` is called at the end of the act of `change`, once the runs are set. Before `change` a fiber may
+- **Dropped: a search of the outputs for the operation started again.** It ended at the next `Delivered`, and a message
+  of a caller or of another entity has none. The machine knows what the next state holds under the key, so it says it.
+- **An `answer` given up may still be delivered.** Its end is a fact of the process once it is recorded, and the next step
+  of the entity steps it, on `main` too. It is what a run's fiber does in the runtime, so it is no bug.
+- **The hooks.** `stepped` is called at the end of the act of `change`, once the runs are set. Before `change` a fiber may
   yield, and `watch.started` would name a run that the process does not hold.
-- The machine tells more for this: `Recorded` marks an `unknown`, and `Delivered` carries the work and the state before.
+- `passed` is a hook of its own, since a round passes an entity over in no committed step.
+- The machine tells more for this: `Recorded` marks an `unknown`, and `Delivered` carries the work, the state before, and
+  the work of the next state. The world compares the two works, so a step of the runtime pays nothing for it.
 
 ## Step 75: the storage
 
@@ -219,11 +248,18 @@ Each part of the rule stands for a correct program that failed without it:
 - **202, the lock.** Two launches that make one table at once end with a unique violation on PostgreSQL, which ends the
   transaction. So the advisory lock comes first. Its key is `hashtext('effecttea_migrations')`, since the key of the gate
   is the id of a table that is not made yet.
+- **202, the role.** `Migrator` looks for its table again once the server refused to make it. In our transaction that
+  look fails too, with `current transaction is aborted`, and the refusal is lost. So `onFirstSchema` reads whether the
+  role may make a table, and a launch that needs one and may not dies by naming `createTables`.
+- **201, the key of a wait.** `Rows.waiting` asks for an incarnation of at least 0, and a `sendFrom` draws one below. A
+  listing joins the keys first and never reads such a row, but the sweep does. So the sweep has a schema of the key.
 - **201, dropped: a deletion by the step that ends the run.** It needs an index by the sender, costs each operation a
   statement, and may lock two rows of one run in the order opposite to a resumption's. The sweep took 600 waits on both
   dialects.
 - **201, dropped: the waits as rows of `effecttea_answers`** under a tag of their own. It takes out a table, but the
   listing then needs an index of its own and the name of the request apart from its JSON.
+- **The beginning of a write.** `BeginTransaction` is a reference of the caller's context, so an application that sets it
+  to `BEGIN` made the runtime's writes on SQLite begin with no lock. On PostgreSQL each already said its own.
 - **193.** 67 numbers of 300,000 with six decimals are misread by SQLite 3.46.1, and none is where both sides go through
   `json_extract`. 3.53.4 and 3.54.1 read `109.336036` right. An index that 3.46.1 wrote and 3.54.1 reads misses the row,
   corrupts nothing, and is mended by the next write of the row or by `REINDEX`.
@@ -236,14 +272,16 @@ Each part of the rule stands for a correct program that failed without it:
 - `offered` encodes each time, and does not keep what it encoded. A message changed after a send is then still refused,
   as on `main`, though the design says that no message is mutated.
 - **196.** With `shownOf` unwrapped too, seven tests of `check` and `storage` fail.
+- **198, dropped: `Projection extends Shown` alone.** A `Schema.Class` then compiled, which `main` refuses: `read` gave an
+  instance with its getters, and the outbox its JSON. The bound is `Shown & Json`.
 - **198.** The type refuses `Schema.NumberFromString`. It lets through a union of it with a number, and
   `Schema.StringFromBase64`. The check in `shownOf` costs 34 ms against 29 ms on a projection of 5,000 rows. Brands,
   optional keys, defaults, records, recursive and generic schemas compile and run as on `main`.
 
 ## What was checked, and what was not
 
-- On the last form of the prototype: the suite, the examples, 688 drawn worlds and 3,684 orders of the fibers, with no
-  fault but those above.
-- Not checked: a server of PostgreSQL, so two launches at once and every pool. The packages of Effect 4.2.2.
-  `bun run mutations`, and the spikes but five. SQLite 3.46.1 beside the whole library.
+- On the last form of the prototype: the suite, the examples, 544 drawn worlds, 2,754 orders of the fibers, and the
+  208 mutations, with no fault but those above. Of the new lines, 20 were taken out in turn, and a test failed for each.
+- Not checked: a server of PostgreSQL, so two launches at once and every pool. SQLite 3.46.1 beside
+  the whole library.
 - Read, and not tested: no path needs a phase that `halt` now refuses.
