@@ -1,8 +1,8 @@
 # A draft for Effect
 
 An issue for [Effect-TS/effect](https://github.com/Effect-TS/effect), which only the owner posts. A session that did not
-write it ran it on 4.2.2 with Effect alone, on 2026-12-23. A search that day found no issue on it, and one pull request
-that names it as work left. The draft leaves this file once it is posted or dropped.
+write it ran it on 4.2.2 with Effect alone, and then on PostgreSQL 18.7, on 2026-12-23. A search that day found no issue
+on it, and one pull request that names it as work left. The draft leaves this file once it is posted or dropped.
 
 The draft says what fails, how to see it and why it seems wrong, and holds no analysis of the cause or of a fix. The
 owner chose so, since Effect's own agents analyse each issue.
@@ -21,11 +21,12 @@ Title: `@effect/sql-pg: connectRetrySchedule gives up on a server that is starti
 
 ### What version of Effect is running?
 
-`effect@4.2.2`, `@effect/sql-pg@4.2.2`, Bun 1.4.5.
+`effect@4.2.2`, `@effect/sql-pg@4.2.2`, on Bun 1.4.5 and Node 26.14.0, with PostgreSQL 18.7.
 
 ### What steps can reproduce the bug?
 
-The script plays a server that turns two connections away, and serves from the third on.
+Run a statement with `connectRetrySchedule` set, while the server is starting or has no connection left. The script
+needs no PostgreSQL. It plays a server that turns two connections away, and serves from the third on.
 
 ```js
 import { PgClient } from "@effect/sql-pg"
@@ -104,6 +105,10 @@ socket closed: connected, after 3 connection(s)
 ```
 
 For the two codes `error.isRetryable` is `false`, and the client makes no second connection.
+
+PostgreSQL 18.7 gives the same result. The client fails on its first attempt, with `sorry, too many clients already`
+where every connection is taken, and with `the database system is starting up` during a start. The same server accepts
+connections a few seconds later. Where the server is still off, the client retries, and connects once it is up.
 
 ### Additional information
 
