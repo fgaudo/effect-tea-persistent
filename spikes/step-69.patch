@@ -594,24 +594,6 @@ index e6f7b05..1349925 100644
        retry: 1,
        probe: () => Effect.void,
        perform: () => {
-diff --git a/src/runtime.test_hosts.ts b/src/runtime.test_hosts.ts
-index 344001f..8559e7f 100644
---- a/src/runtime.test_hosts.ts
-+++ b/src/runtime.test_hosts.ts
-@@ -247,7 +247,12 @@ const onRehearsal = (
-           ...handle,
-           create: (...args) => again(handle.create(...args)),
-           send: (...args) => again(handle.send(...args)),
--          resume: (...args) => again(handle.resume(...args)),
-+          // The runtime answers `Resumed` where the message the entity died on suspends it again, and a rehearsal fails.
-+          resume: (id) =>
-+            again(Effect.catchDefect(handle.resume(id), (defect) =>
-+              defect instanceof EntitySuspended && defect.entity.name === program.name && defect.entity.id === id
-+                ? Effect.succeed({ _tag: 'Resumed' } as const)
-+                : Effect.die(defect))),
-           read: (...args) => again(handle.read(...args)),
-           reindex: again(handle.reindex),
-           expire: again(handle.expire),
 diff --git a/src/runtime.ts b/src/runtime.ts
 index d003115..d28bd04 100644
 --- a/src/runtime.ts

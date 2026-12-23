@@ -745,10 +745,10 @@ The machine's properties ([`src/machine.test.ts`](../src/machine.test.ts)) check
 rows before it to the rows after it, and the storage's tests that it writes them. The histories of
 [`src/machine.test_histories.ts`](../src/machine.test_histories.ts) play one entity on the machine. The worlds of
 [`src/runtime.test_worlds.ts`](../src/runtime.test_worlds.ts) hold three entities of two programs that send to each
-other, and `bun test` draws some at each run. They play every call of a handle and of the runtime. The runtime over
-SQLite, the runtime over PostgreSQL and a rehearsal must show a caller and a runner the same after each act, until acts
-forked at once whose order may change what they do, or a commit given as failed. The promises are checked after every
-act. `bun run test:orders` plays worlds in orders of the fibers that a seed decides, and checks the promises alone.
-[`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts) kills a process at each line of
-[what survives a crash](#what-survives-a-crash). [One](../src/runtime.interruption.test.ts) interrupts a `send`, a
-`create` and a `deploy` at each yield, and runs each [actor](#who-may-act-and-when) at each yield of a step.
+other, and `bun test` draws some at each run. They play every call of a handle and of the runtime, on a client that may
+hear of a commit late. The runtime over SQLite, the runtime over PostgreSQL and a rehearsal must show a caller and a
+runner the same after each act, until acts forked at once whose order may change what they do, or a commit given as
+failed. The promises are checked after every act. `bun run test:orders` plays worlds in orders of the fibers that a seed
+decides, and checks the promises alone. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts) kills a process at
+each line of [what survives a crash](#what-survives-a-crash). [One](../src/runtime.interruption.test.ts) interrupts a
+`send`, a `create` and a `deploy` at each yield, and runs each [actor](#who-may-act-and-when) at each yield of a step.

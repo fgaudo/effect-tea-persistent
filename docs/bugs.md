@@ -11,7 +11,9 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
   so that `bun run typecheck` fails once a change fixes it.
 - A bug that a drawn world finds has a world in [`src/runtime.worlds.test.ts`](../src/runtime.worlds.test.ts) too,
   under its number, which the fix declares by `kept` in place of `open`. A bug that only an order of the fibers shows
-  has none. The form of either is in `forms` of [`scripts/worlds.ts`](../scripts/worlds.ts), and the fix takes it out.
+  has none. The form of either is in `forms` of
+  [`src/runtime.test_forms.ts`](../src/runtime.test_forms.ts), which `bun test` leaves out of the worlds it draws, and
+  the fix takes it out.
 - The agent that fixes a bug chooses its fix by the values of [`AGENTS.md`](../AGENTS.md), and says the choice in a
   line of the commit. A bug is fixed where its cause goes. The step of the [roadmap](roadmap.md) that holds a bug
   names the cause the bug shares with others. A third bug of one cause gets no fix of its own: a step takes out or
@@ -38,17 +40,17 @@ that wrote them here ran each again, and found 188 beside 185. The number of a b
 - **178. `resume` of a rehearsal hides the suspension it causes.** The activation succeeds, so the answer is `Resumed`,
   and the message the entity died on then suspends it again. `forgive` of `src/rehearse.ts` drops every suspension of
   the entity, though only the answer `StillSuspended` tells one. So a fix that does not work passes its test. Step 69
-  fixes it. The test is `resume fails where the message the entity died on suspends it again`.
+  fixes it. The test is `resume fails where the message the entity died on suspends it again`. Drawn worlds find it.
 - **179. `settled` ends while a commit has stored an operation that the process has not heard of.** On a pool another
   connection reads a commit before the fiber that made it does. Once a fire commits, its timer is due no more, and no
   fact of the process says that a run comes, until `acted` of `src/process.ts`. `settled` looks in that gap and ends. A
   client whose commits answer late stands for a pool in the tests. Step 68 fixes it. The tests are `settled waits for
   the run that a fire has stored, where the process has not heard of the commit` and `settled called once a reading
-  shows what a fire left waits for the run the fire stored`.
+  shows what a fire left waits for the run the fire stored`. Drawn worlds find it.
 - **180. A run of a rehearsal with no reply sends from its finalizers.** `Unanswered` interrupts the runner while its
   process goes on, so the release of what the runner acquired sends. The runtime goes on waiting, and a closing
   interrupts that send. So the world shows a message the runtime never sent. Step 69 fixes it. The test is `a run with
-  no reply sends nothing from its finalizers, as on the runtime`.
+  no reply sends nothing from its finalizers, as on the runtime`. Drawn worlds find it.
 - **181. `projectionViolations` passes an action whose step dies.** It takes a message that `update` does not reject for
   one that is accepted. The step also dies where the next state drops an operation under way, or where `work`, `project`
   or a schema dies on it. Step 70 fixes it. The test is `projectionViolations names an action the projection allows and
@@ -80,6 +82,8 @@ that wrote them here ran each again, and found 188 beside 185. The number of a b
   `src/process.ts` writes the time of the retry in place, so an entity that fails keeps its place before the others.
   Where more than 16 fail, and a round of their failures lasts longer than `retry`, no round goes past them. Step 68
   fixes it. The test is `a deploy restarts an entity though the restarts of 24 others go on failing in the database`.
+  `src/runtime.loops.test.ts` finds it too, by `the steps owed: a restart is taken within three rounds, though the 24
+  before it go on failing`.
 - **188. The end of a run that no step can take is told to no one.** The step of the end dies, as on a row no version
   reads, and `life` of `src/process.ts` ends with it. Nothing is logged, the entity waits for ever, and so does
   `settled`. A drain waits its whole time for a run that has ended. The waker logs such a death and passes the entity

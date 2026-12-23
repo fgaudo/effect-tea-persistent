@@ -24,8 +24,8 @@ run.
 `bun run test:worlds` draws worlds for 50 seconds: histories of three entities of two programs that send to each
 other, each played on the runtime and on a rehearsal. It prints the smallest world it finds for each kind of fault,
 and fails where it finds one. `bun test` draws some 260 worlds of its own at each run.
-[`scripts/worlds.ts`](scripts/worlds.ts) says how to leave out the forms that show an open bug, and how to play one
-world again.
+[`scripts/worlds.ts`](scripts/worlds.ts) says how to leave out the forms that show an open bug, which `bun test` does,
+and how to play one world again.
 
 `bun run test:orders` plays each world on the runtime over SQLite or on a rehearsal, in an order of its fibers that a
 seed decides. It prints the seed with the world. The CI runs it with `--without=open`, which leaves out every form that

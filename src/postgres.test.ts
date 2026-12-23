@@ -18,7 +18,7 @@ import { Migrator, SqlClient, SqlError, Statement } from 'effect/sql'
 import * as Machine from './machine.ts'
 import { index, InvariantDefect, noWork, operation, type Program } from './program.ts'
 import { launch } from './runtime.ts'
-import { createTables, migrate, storage, type Writer } from './storage.ts'
+import { batch, createTables, migrate, storage, type Writer } from './storage.ts'
 import { database, pool, server } from './storage.test_databases.ts'
 import { writable } from './storage.test_writes.ts'
 
@@ -572,3 +572,30 @@ describe('a reply to work that ends while its receiver stores it', () => {
       }))
   }
 })
+
+// The rows of a whole batch, the first by their time, are held by another transaction, as by the steps of their
+// entities. A batch reads past them, so the row behind them is deleted at once, and they are at the next sweep.
+onServer('a batch of the sweep deletes a reply though more than a batch before it are held by a step', (url, sql) =>
+  Effect.gen(function*() {
+    yield* on(sql)(createTables([]))
+    const until = (id: string, time: number) =>
+      ({ request: Machine.requestKey({ _tag: 'Caller', id }), tag: 'Accepted', reason: null, asked: null, until: time }) as const
+    const held = Array.from({ length: batch + 1 }, (_, at) => until(`held ${at}`, 1))
+    const store = writable(ranked, sql)
+    yield* store.write('r', { ...created(), replies: [...held, until('behind', 2)] }, 0)
+    const locked = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    const step = yield* Effect.forkChild(sql.withTransaction(Effect.gen(function*() {
+      expect(yield* sql`SELECT 1 FROM effecttea_replies WHERE until = 1 FOR UPDATE`).toHaveLength(held.length)
+      yield* Deferred.succeed(locked, undefined)
+      yield* Deferred.await(release)
+    })))
+    yield* Deferred.await(locked)
+    const sweeping = writable(ranked, yield* connect(url))
+    expect(yield* sweeping.expire(10).pipe(Effect.timeout('5 seconds'))).toBe(1)
+    expect(yield* sweeping.expire(10).pipe(Effect.timeout('5 seconds'))).toBe(0)
+    yield* Deferred.succeed(release, undefined)
+    yield* Fiber.join(step)
+    // The planner may run the selection of a batch again for each row, and one sweep then deletes more than a batch.
+    expect((yield* sweeping.expire(10)) + (yield* sweeping.expire(10))).toBe(held.length)
+  }))

@@ -20,7 +20,7 @@ import { SqlClient, SqlError } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { EntitySuspended, type Member as Rehearsed, type Pending, Unanswered, watched } from './rehearse.ts'
 import type { TypesOf } from './program.ts'
-import { type Handle, launch } from './runtime.ts'
+import { type Handle, launch, type Operated } from './runtime.ts'
 import { scheduled } from './runtime.test_scheduler.ts'
 import { clientOf, quiet, quietly } from './runtime.test_shared.ts'
 import {
@@ -53,11 +53,17 @@ export type HostName = 'sqlite' | 'rehearsal' | 'pg'
 const programs: ReadonlyArray<Which> = [0, 1]
 
 /**
- * `real`, whose next transactions have their commits given as failed, as many as `lost` holds. Each yields before it
- * fails, since a server's answer comes over a network, and another connection may commit before it comes. Each
+ * `real`, as a pool on a network gives it. Its next transactions have their commits given as failed, as many as `lost`
+ * holds. Each yields before it fails, since a server's answer comes over a network, and another connection may commit
+ * before it comes. A commit is answered once `answer` ends, and every other fiber may read what it left before. Each
  * transaction is opened beside what `opening` gives.
  */
-const losing = (real: SqlClient.SqlClient, lost: Array<Lost>, opening: () => Effect.Effect<void>): SqlClient.SqlClient => {
+const pooled = (
+  real: SqlClient.SqlClient,
+  lost: Array<Lost>,
+  opening: () => Effect.Effect<void>,
+  answer: Effect.Effect<void>,
+): SqlClient.SqlClient => {
   const failed = Effect.andThen(
     Effect.yieldNow,
     Effect.fail(new SqlError.SqlError({ reason: new SqlError.ConnectionError({ cause: null }) })),
@@ -65,8 +71,8 @@ const losing = (real: SqlClient.SqlClient, lost: Array<Lost>, opening: () => Eff
   const withTransaction = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | SqlError.SqlError, R> =>
     Effect.flatMap(Effect.suspend(opening), () => {
       const next = lost.shift()
-      if (next === undefined) return real.withTransaction(effect)
-      if (next === 'committed') return Effect.andThen(real.withTransaction(effect), failed)
+      if (next === undefined) return Effect.tap(real.withTransaction(effect), answer)
+      if (next === 'committed') return Effect.andThen(Effect.andThen(real.withTransaction(effect), answer), failed)
       // A failure of the effect itself is its own, and the client gives it as it is.
       const undone = Effect.flip(real.withTransaction(Effect.andThen(Effect.mapError(effect, (own) => ({ own })), Effect.fail(null))))
       return Effect.flatMap(undone, (why): Effect.Effect<never, E | SqlError.SqlError> =>
@@ -85,11 +91,16 @@ const onRuntime = (name: string, world: World, stage: Stage, quiet: Effect.Effec
   Effect.gen(function*() {
     // A launch is told whether its process drains. So each act that ends a process says it of the launch before it.
     const drains = world.flatMap(({ act }) =>
-      act === 'Drain' ? [true] : act === 'Restart' || act === 'Deploy' ? [false] : []
+      act === 'Drain' ? [true] : act === 'Restart' || act === 'Crash' || act === 'Deploy' ? [false] : []
     )
     const lost: Array<Lost> = []
     let opening: Effect.Effect<void> = Effect.void
-    const sql = losing(yield* SqlClient.SqlClient, lost, () => opening)
+    let lag = 0
+    const answer = Effect.suspend(() => Effect.replicateEffect(Effect.yieldNow, lag, { discard: true }))
+    // The run whose message is lost with the process.
+    let crashing: string | undefined
+    stage.telling = (text, message) => Effect.suspend(() => text === crashing ? Effect.never : Effect.succeed(message))
+    const sql = pooled(yield* SqlClient.SqlClient, lost, () => opening, answer)
     const faults: Array<Fault> = []
     const handles: Array<Handle<T> | undefined> = []
     let lateHandle: Handle<TypesOf<typeof late>> | undefined
@@ -138,14 +149,20 @@ const onRuntime = (name: string, world: World, stage: Stage, quiet: Effect.Effec
         return Effect.asVoid(Effect.forkScoped(closing))
       }),
       drained: Effect.sync(() => closed),
-      restart: (versions, _, how) =>
+      restart: (versions, _, how, crashed) =>
         Effect.gen(function*() {
           const beside = how === 'Beside'
           const older = { scope, handle: lateHandle! }
           if (how === 'Drained') {
             yield* Effect.andThen(TestClock.adjust(tick), quiet)
             if (!closed) faults.push({ kind: `${name}: a drain lasts longer than it was given`, detail: '' })
-          } else if (!beside) yield* Scope.close(older.scope, Exit.void)
+          } else if (!beside) {
+            const closing = Scope.close(older.scope, Exit.void)
+            crashing = crashed
+            const crash = Effect.andThen(Effect.andThen(Effect.sync(() => stage.letPast(crashed!)), quiet), closing)
+            yield* crashed === undefined ? closing : stage.ends(crashed, crash)
+            crashing = undefined
+          }
           scope = yield* Scope.make()
           yield* start(versions)
           if (!beside) return
@@ -160,13 +177,21 @@ const onRuntime = (name: string, world: World, stage: Stage, quiet: Effect.Effec
           }
           yield* Scope.close(older.scope, Exit.void)
         }),
-      // A tick at a time, since a step on PostgreSQL ends after the clock would have moved on.
-      advance: (ticks, beside) =>
-        Effect.gen(function*() {
-          opening = beside
-          yield* Effect.replicateEffect(Effect.andThen(TestClock.adjust(tick), quiet), ticks, { discard: true })
-          opening = Effect.void
-        }),
+      // A tick at a time, since a step on PostgreSQL ends after the clock would have moved on. The readings of `after`
+      // open transactions of their own there.
+      advance: (ticks, beside, after) =>
+        Effect.replicateEffect(
+          Effect.gen(function*() {
+            opening = beside
+            yield* Effect.andThen(TestClock.adjust(tick), quiet)
+            opening = Effect.void
+            yield* after
+          }),
+          ticks,
+          { discard: true },
+        ),
+      slow: (yields) => Effect.sync(() => void (lag = yields)),
+      resume: (on) => Effect.suspend(() => host.handle(members[on].program).resume(members[on].id)),
       losing: (commits) => Effect.sync(() => void lost.splice(0, lost.length, ...commits)),
       quiet,
       ended: () => ended,
@@ -180,6 +205,8 @@ const onRuntime = (name: string, world: World, stage: Stage, quiet: Effect.Effec
 /** A run that a step of the rehearsal started, with the process the step ran in. */
 type Begun = Readonly<{ on: number; pending: Pending; life: number }>
 
+const textOfRun = ({ pending }: Begun) => runOf(pending.work as Parameters<typeof runOf>[0])
+
 /** Gives `body` a rehearsal's world as a host. `quiet` ends once every fiber of the world waits. */
 const onRehearsal = (
   stage: Stage,
@@ -190,6 +217,8 @@ const onRehearsal = (
   const faults: Array<Fault> = []
   const begun: Array<Begun> = []
   const unanswered: Array<Begun> = []
+  // The messages of the runners that ended for the test to answer their operations, which wait for their interruption.
+  const answers: Array<Readonly<{ text: string; message: T['internal'] }>> = []
   const dropped = new Set<string>()
   // The runs whose runner is under way, and those whose runner outlived its process: the end of one of these tells
   // nothing of the run started again beside it.
@@ -216,12 +245,12 @@ const onRehearsal = (
           faults.push({ kind: `${name}: ${what} dies: ${textOf(thrown)}`, detail: Cause.pretty(exit.cause) })
         })
 
-      /** Runs an operation, as a fiber of the runtime does. */
-      const running = (run: Begun): Effect.Effect<void> =>
+      /** The end of `run`, by the act that ends it. Given an act that did nothing for `run`, `undone` does it again. */
+      const ending = (run: Begun, act: Effect.Effect<'Delivered' | 'Dropped'>, undone: () => void): Effect.Effect<void> =>
         Effect.suspend(() => {
-          const text = runOf(run.pending.work as Parameters<typeof runOf>[0])
+          const text = textOfRun(run)
           under.add(text)
-          return Effect.map(Effect.exit(entities[run.on]!.run(run.pending)), (exit) => {
+          return Effect.map(Effect.exit(act), (exit) => {
             under.delete(text)
             if (run.life !== stage.life) return
             if (Exit.isSuccess(exit)) {
@@ -232,28 +261,71 @@ const onRehearsal = (
             if (thrown instanceof Unanswered) unanswered.push(run)
             else if (thrown instanceof EntitySuspended) {
               // The suspension of another entity may be told to this run before its runner is called.
-              if (thrown.entity.id !== members[run.on]!.id) begun.push(run)
+              if (thrown.entity.id !== members[run.on]!.id) undone()
             } else if (!textOf(thrown).includes('no operation is running')) {
               faults.push({ kind: `${name}: a run dies: ${textOf(thrown)}`, detail: Cause.pretty(exit.cause) })
             }
           })
         })
 
-      /** `call`, made again where it was told of an entity that another act suspended. The request is the same. */
-      const again = <A, E>(call: Effect.Effect<A, E>): Effect.Effect<A, E> =>
-        Effect.catchDefect(call, (defect) => defect instanceof EntitySuspended ? again(call) : Effect.die(defect))
+      /** Runs an operation, as a fiber of the runtime does. */
+      const running = (run: Begun) => ending(run, entities[run.on]!.run(run.pending), () => begun.push(run))
+
+      /**
+       * What the resumption of the entity `on` answers on the runtime. A rehearsal is stricter: where the message the
+       * entity died on suspends it again, the act fails, and says so nowhere else.
+       */
+      const resuming = <E>(on: number, act: Effect.Effect<Operated, E>): Effect.Effect<Operated, E> =>
+        Effect.gen(function*() {
+          const { id } = members[on]!
+          const answer = yield* Effect.catchDefect(act, (defect) =>
+            defect instanceof EntitySuspended && defect.entity.id === id ? Effect.succeed(null) : Effect.die(defect))
+          if (answer?._tag === 'Resumed' && (yield* entities[on]!.suspension) !== null) {
+            faults.push({ kind: `${name}: a resumption hides that its entity is suspended again`, detail: id })
+          }
+          return answer ?? { _tag: 'Resumed' }
+        })
+
+      /**
+       * `call`, made again where it was told of an entity that another act suspended. The request is the same. A
+       * resumption is told of the entity `own` by its own act.
+       */
+      const again = <A, E>(call: Effect.Effect<A, E>, own?: string): Effect.Effect<A, E> =>
+        Effect.catchDefect(call, (defect) =>
+          defect instanceof EntitySuspended && defect.entity.id !== own ? again(call, own) : Effect.die(defect))
       const handles = yield* Effect.forEach(declared, (program) =>
         Effect.map(world.handle(program, { keep: 'forever' }), (handle): Handle<T> => ({
           ...handle,
           create: (...args) => again(handle.create(...args)),
           send: (...args) => again(handle.send(...args)),
-          resume: (...args) => again(handle.resume(...args)),
+          resume: (id) => resuming(members.findIndex((one) => one.id === id), again(handle.resume(id), id)),
           read: (...args) => again(handle.read(...args)),
           reindex: again(handle.reindex),
           expire: again(handle.expire),
         })))
 
       const loose = new Set<Readonly<{ run: Begun; fiber: Fiber.Fiber<void> }>>()
+      // The last run begun under each name, whose test answers it or crashes the process at its end.
+      const latest = new Map<string, Readonly<{ run: Begun; fiber: Fiber.Fiber<void> }>>()
+      // The run whose end the process dies at, and whether its runner has ended.
+      let crashing: string | undefined
+      let crashed = false
+      /** Answers the operation of each runner that ended for it, and drops the runner, as a test that has a double does. */
+      const answering = Effect.suspend(() =>
+        Effect.forEach(answers.splice(0), (one) => {
+          const { run, fiber } = latest.get(one.text)!
+          if (run.life !== stage.life) return Effect.void
+          const answered = ending(run, entities[run.on]!.answer(run.pending, one.message), () => answers.push(one))
+          return Effect.andThen(answered, Fiber.interrupt(fiber))
+        }, { discard: true })
+      )
+      stage.telling = (text, message, answered) =>
+        Effect.suspend(() => {
+          if (text === crashing) crashed = true
+          if (!answered) return Effect.succeed(message)
+          answers.push({ text, message })
+          return Effect.never
+        })
       const calm = Effect.gen(function*() {
         // The runtime sends again to a receiver with no reply, and here the test runs the operation again.
         begun.push(...unanswered.splice(0))
@@ -261,8 +333,11 @@ const onRehearsal = (
           for (const run of begun.splice(0)) {
             if (run.life !== stage.life) continue
             const fiber = yield* Effect.forkIn(running(run), scope)
+            latest.set(textOfRun(run), { run, fiber })
             if (run.pending.key.name === 'loose') loose.add({ run, fiber })
           }
+          yield* quiet
+          yield* answering
           yield* quiet
           yield* acted('time', world.advance(0))
           yield* quiet
@@ -274,12 +349,26 @@ const onRehearsal = (
             loose.delete(one)
             yield* Fiber.interrupt(one.fiber)
           }
-        } while (begun.length > 0)
+        } while (begun.length > 0 || answers.length > 0)
       })
 
       /** Whether the process holds a run of `once` of the entity `on`. A program that reads nothing holds none. */
       const holdsOnce = (on: Rehearsed<T>) =>
         Effect.map(Effect.exit(on.underWay('once')), (exit) => Exit.isSuccess(exit) && exit.value !== null)
+
+      /**
+       * The process dies at the end of the run named `text`: the test runs it again, to its end, and drops its message. A
+       * run that has no reply ends before, and the test then restarts the world itself.
+       */
+      const crash = (text: string): Effect.Effect<void> =>
+        Effect.gen(function*() {
+          const { run } = latest.get(text)!
+          crashing = text
+          crashed = false
+          yield* stage.ends(text, Effect.exit(entities[run.on]!.run(run.pending, { crash: true })))
+          crashing = undefined
+          if (!crashed) yield* acted('a restart', world.restart)
+        })
 
       yield* calm
       yield* body({
@@ -288,14 +377,16 @@ const onRehearsal = (
         settled: () => null,
         drain: Effect.void,
         drained: Effect.map(Effect.forEach(entities, holdsOnce), (held) => !held.includes(true)),
-        restart: (next, deployed, how) =>
+        restart: (next, deployed, how, crashedAt) =>
           Effect.suspend(() => {
             versions = [...next]
             for (const run of under) doubled.add(run)
             begun.length = 0
             unanswered.length = 0
+            answers.length = 0
             // The tick of a drain passes once the process has restarted, since a process that drains fires no timer.
             const passed = how === 'Drained' ? acted('time', world.advance(tick)) : Effect.void
+            if (crashedAt !== undefined) return crash(crashedAt)
             return Effect.andThen(
               deployed === null
                 ? acted('a restart', world.restart)
@@ -303,7 +394,11 @@ const onRehearsal = (
               passed,
             )
           }),
-        advance: (ticks) => acted('time', world.advance(ticks * tick)),
+        advance: (ticks, _beside, _after, firing) =>
+          acted('time', firing === undefined ? world.advance(ticks * tick) : entities[firing]!.fire('alarm')),
+        slow: () => Effect.void,
+        resume: (on, own) =>
+          own ? resuming(on, again(entities[on]!.resume, members[on].id)) : handles[members[on].program]!.resume(members[on].id),
         losing: () => Effect.void,
         quiet: calm,
         ended: () => false,

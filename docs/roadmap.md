@@ -28,35 +28,23 @@ construction where it can be, and that joins the parts that do one job apart. Th
 | A loop takes a share, and what fails keeps its place in it | 187, as 139 and 174 | One function owes a step, behind every other | construction for this loop, a test for each loop |
 | A value of the program is handled outside the guard that makes its defects | 185, as 144 | One function of the machine orders a value, inside the guard | construction |
 
-A sixth cause is behind all: the drawn worlds play none of the forms that the reviewers wrote by hand. Step 67 mends
-that first, so that the open bugs measure it.
+A sixth cause was behind all: the drawn worlds played none of the forms that the reviewers wrote by hand. Step 67 mended
+it, so drawn worlds find 178, 179 and 180, and `src/runtime.loops.test.ts` finds 187.
 
 A prototype of steps 68 to 70 lies in `spikes/step-68.patch`, `spikes/step-69.patch` and `spikes/step-70.patch`, for
 `git apply` in that order. It turns the tests of every bug but 184, and 29,000 drawn worlds and orders kept their
-promises on it. The tests of `src/` and of the examples pass, save those a step names and the mutations whose text
-moved. A step begins from its patch, removes it, and writes what the patch lacks: its mutations, its documents, and the
-bugs' tests in their files. Another model reviewed the plan and the first prototype. It found four regressions, whose
-tests are in `src/runtime.beside.test.ts` of the first patch, and a check that step 70 made weaker, whose test step 70
-writes.
+promises on it, as did 9,000 drawn with the forms of step 67. The tests of `src/` and of the examples pass, save those a
+step names and the mutations whose text moved. A step begins from its patch, removes it, and writes what the patch
+lacks: its mutations, its documents, and the bugs' tests in their files. Another model reviewed the plan and the first
+prototype. It found four regressions, whose tests are in `src/runtime.beside.test.ts` of the first patch, and a check
+that step 70 made weaker, whose test step 70 writes.
 
 A step that fixes bugs is done when their tests are each a `test` in the file of the tests of what they fix, their
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. The runtime and the storage have about as many lines as their budget allows, so a step
 looks first for what it can take out. The next number is 73.
 
-- **Step 67. The checks draw what the reviewers wrote by hand.** (Opus 5.6 · high) It depends on no step.
-  - The runtime's host of `src/runtime.test_hosts.ts` hears of a commit late, by a drawn number of yields, as a pool
-    does. `settledChecked` of `src/runtime.test_worlds.ts` judges a call only where the process was busy as the call was
-    made. It judges one beside a fire too.
-  - The rehearsal's host plays a member's `fire`, `resume`, `answer` and `{ crash: true }` where the world has such an
-    act, and not the handle alone. A runner of the worlds acquires by a send, and sends again as it releases.
-  - A test takes each loop that serves a share: the steps owed, a page of the due timers, a batch of the sweep and a
-    page of `reindex`. All before one entity go on failing. That one is served within a number of rounds, and an entity
-    that goes on failing is tried once in each `retry`. The first prototype was fair, and tried 69 times where it owed
-    11.
-  - It is done when drawn worlds find bugs 178, 179 and 180, and the test of the loops finds 187, with no help of their
-    `test.failing`. The commit names the form the worlds lack for each other bug.
-- **Step 68. A look waits for the owners, and a step's death is told.** (Opus 5.6 · high) It depends on step 67. Bugs
+- **Step 68. A look waits for the owners, and a step's death is told.** (Opus 5.6 · high) It depends on no step. Bugs
   179, 184, 187 and 188.
   - A step holds the owner of its entity from before its transaction until the process has acted on it. So `still` of
     `src/process.ts`, once a look found nothing left, takes each owner once, and looks at the count of the facts again.
@@ -88,7 +76,7 @@ looks first for what it can take out. The next number is 73.
     handle.
   - `fire` of a timer no longer under way is `Dropped` with no step. So `src/rehearse.ts` takes no `Process.step`, and a
     test of `src/form.test.ts` lists what it takes. The open question on such a `fire` is read again.
-- **Step 70. A program's value has one way through the machine.** (Opus 5.6 · high) It depends on step 67. Bugs 181, 185
+- **Step 70. A program's value has one way through the machine.** (Opus 5.6 · high) It depends on no step. Bugs 181, 185
   and 186.
   - `candidate` of `src/machine.ts` is an entity in a state, and what a caller's message does to it.
     `projectionViolations` asks it. A message whose step dies is a new violation, `Failed` with its reason, whether the
@@ -112,7 +100,7 @@ looks first for what it can take out. The next number is 73.
   - These stay apart, each for a reason. The four forms of a retry differ in who lives on through a drain. A deploy and
     the waker ask for other facts than `settled`. What SQL finds by an index the machine decides again under the lock.
     `send` and `create` tell a defect at different moments.
-- **Step 72. A fourth hunt, as the measure.** (Opus 5.6 · high) It depends on steps 67 to 71. A reviewer for each of the
+- **Step 72. A fourth hunt, as the measure.** (Opus 5.6 · high) It depends on steps 68 to 71. A reviewer for each of the
   three areas of the third hunt, and one for `src/storage/`, which that hunt left out. A worktree made for a subagent
   starts from `origin/main`, so each reviewer first checks out the commit of the local `main`. A reviewer begins from
   each rule of `docs/design.md`, and looks for a second place that should keep it. The step is done when the hunt finds

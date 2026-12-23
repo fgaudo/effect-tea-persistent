@@ -6,8 +6,9 @@
  *
  *     bun run test:worlds                      worlds for 50 seconds, from a seed that is printed
  *     --seconds=<n> --seed=<n> --jobs=<n>      for how long, from which seed, and in how many processes
- *     --without=<bug>,…                        worlds without the form that shows an open bug, one of `forms`, so that
- *                                              the bugs it covers show, or without every form, by `--without=open`
+ *     --without=<bug>,…                        worlds without the form that shows an open bug, one of `forms` of
+ *                                              `src/runtime.test_forms.ts`, so that the bugs it covers show, or
+ *                                              without every form, by `--without=open`
  *     --world='<the world as it was printed>'  that world alone
  *
  *     bun run test:orders                      each world on one host, in an order of its fibers that a seed decides
@@ -24,28 +25,11 @@ import fc from 'fast-check'
 import { availableParallelism } from 'node:os'
 import { parseArgs } from 'node:util'
 import type { HostName, InOrder } from '../src/runtime.test_hosts.ts'
+import { forms, without } from '../src/runtime.test_forms.ts'
 import { Player } from '../src/runtime.test_player.ts'
-import { drawn, type Fault, type Forked, type World } from '../src/runtime.test_worlds.ts'
+import { drawn, type Fault, type World } from '../src/runtime.test_worlds.ts'
 
 const hosts: ReadonlyArray<HostName> = ['sqlite', 'rehearsal', 'pg']
-
-/** Each act of `world` changed by `change`, those forked at once among them, and taken out where it gives null. */
-const changed = (world: World, change: (act: Forked) => Forked | null): World => {
-  const one = (act: Forked) => {
-    const next = change(act)
-    return next === null ? [] : [next]
-  }
-  return world.flatMap((act): World => {
-    if ('acts' in act) return [{ ...act, acts: act.acts.flatMap(one) }]
-    return act.act === 'Advance' || act.act === 'Restart' || act.act === 'Deploy' || act.act === 'Resume' ? [act] : one(act)
-  })
-}
-
-/** What takes the form that shows an open bug out of a world. */
-type Form = (world: World) => World
-
-/** The forms of the open bugs, by the bug's number. The fix of a bug takes its form out. */
-const forms: Readonly<Record<string, Form>> = {}
 
 const { values } = parseArgs({
   options: {
@@ -65,11 +49,9 @@ for (const given of [seconds, seed, jobs]) {
 if (values.host !== 'sqlite' && values.host !== 'rehearsal') throw new Error('the host is sqlite or rehearsal')
 const host: InOrder = values.host
 const bugs = values.without === 'open' ? Object.keys(forms) : values.without.split(',').filter((bug) => bug !== '')
-const without = bugs.map((bug) => {
-  const form = forms[bug]
-  if (form === undefined) throw new Error(`no form of bug ${bug} is known: ${Object.keys(forms).join(', ')}`)
-  return form
-})
+for (const bug of bugs) {
+  if (forms[bug] === undefined) throw new Error(`no form of bug ${bug} is known: ${Object.keys(forms).join(', ')}`)
+}
 
 const shown = (faults: ReadonlyArray<Fault>) =>
   faults.map(({ kind, detail }) => `${kind}\n    ${detail.split('\n').slice(0, 4).join('\n    ')}`).join('\n')
@@ -121,7 +103,7 @@ const search = async (job: number) => {
       await fc.check(
         fc.asyncProperty(values.orders ? inOrder : compared, async (one) => {
           if (broken !== undefined) throw broken
-          const world = without.reduce((held, form) => form(held), one.world)
+          const world = without(one.world, bugs)
           // The first world is played in one order, and a smaller one in several.
           for (let order = 0; order < ('seed' in one && sought !== undefined ? tries : 1); order++) {
             const found: Drawn = 'seed' in one ? { ...one, world, seed: one.seed + order } : { ...one, world }

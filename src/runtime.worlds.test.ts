@@ -9,6 +9,7 @@
  */
 import { afterAll, expect, test } from 'bun:test'
 import fc from 'fast-check'
+import { without } from './runtime.test_forms.ts'
 import type { HostName } from './runtime.test_hosts.ts'
 import { Player } from './runtime.test_player.ts'
 import { type Act, drawn, first, type Forked, playedBy, type World } from './runtime.test_worlds.ts'
@@ -40,7 +41,7 @@ const playedDrawn = (runs: number, on: ReadonlyArray<HostName>) =>
     const own = new Player()
     try {
       await fc.assert(
-        fc.asyncProperty(drawn, async (world) => {
+        fc.asyncProperty(drawn.map((world) => without(world)), async (world) => {
           const faults = await own.play(world, on)
           if (faults.length === 0) return
           const kinds = faults.map(({ kind, detail }) => `${kind}\n${detail}`).join('\n')
@@ -59,11 +60,14 @@ test('a drawn world keeps the promises of the design, on the runtime over SQLite
 test('a drawn world keeps the promises of the design, on the runtime over PostgreSQL as over SQLite', () =>
   playedDrawn(all ? 600 : 24, ['sqlite', 'pg']), all ? 900_000 : 60_000)
 
-/** A caller's message that starts an operation, which says `words` to the entity `to`. */
-const errand = (slot: 'once' | 'often', to: 0 | 1 | 2, words: ReadonlyArray<'Hear' | 'Refuse' | 'Break' | 'Pair'>, guarded = false) =>
-  ({ _tag: 'Errand', slot, to, words, guarded }) as const
+/** An order, whose operation says `words` to the entity `to`. */
+const order = (slot: 'once' | 'often', to: 0 | 1 | 2, words: ReadonlyArray<'Hear' | 'Refuse' | 'Break' | 'Pair'>, guarded = false) =>
+  ({ slot, to, words, guarded, holds: null }) as const
 
-const alarm = (at: number) => ({ _tag: 'Alarm', at }) as const
+/** A caller's message that starts the operation of an order. */
+const errand = (...given: Parameters<typeof order>) => ({ _tag: 'Errand', ...order(...given) }) as const
+
+const alarm = (at: number) => ({ _tag: 'Alarm', at, starts: null }) as const
 
 /** Lets the first run that waits say its next word, or end. */
 const release = (then: 'End' | 'Again' | 'Break' | 'Die' | 'DieBare' = 'End') => ({ act: 'Release', pick: 0, then }) as const
@@ -91,6 +95,7 @@ const everyAct: World = [
   { act: 'Restart' },
   release(),
   release('Die'),
+  { act: 'Slow', yields: 3 },
   { act: 'Send', to: 0, say: { _tag: 'Break' } },
   { act: 'Send', to: 0, say: { _tag: 'Refuse', reason: 'no' } },
   { act: 'Deploy', program: 0, version: { ...first, mended: true, shift: 2 } },
@@ -104,6 +109,9 @@ const everyAct: World = [
   { act: 'Lossy', commits: ['committed'], acts: [{ act: 'Send', to: 1, say: { _tag: 'Hear' } }, { act: 'Retry', pick: 0 }] },
   { act: 'Expire', program: 0 },
   { act: 'Drain', acts: [{ act: 'Send', to: 1, say: { _tag: 'Hear' } }] },
+  { act: 'Send', to: 1, say: alarm(20_000) },
+  { act: 'Fire', on: 1 },
+  { act: 'Crash', pick: 0 },
 ]
 kept('a world of every act keeps the promises of the design, alike on every host', everyAct)
 
@@ -128,6 +136,47 @@ kept('a world of droppable runs, a request sent otherwise, launches beside a pro
   { act: 'Resume', on: 0 },
   release(),
   release(),
+  release(),
+])
+
+// The run holds an entity as its process dies with its message, and the test of a rehearsal answers it once.
+kept('a world where a run that holds an entity is lost as it ends, starts again, and is answered', [
+  { act: 'Send', to: 0, say: { ...errand('often', 2, ['Hear']), holds: 1 } },
+  release(),
+  { act: 'Crash', pick: 0 },
+  { ...release('Again'), answered: true },
+  release(),
+  { ...release(), answered: true },
+])
+
+kept('a world where a timer starts an operation, and another timer is due at the same time', [
+  { act: 'Send', to: 0, say: { ...alarm(2_000), starts: order('often', 2, ['Hear']) } },
+  { act: 'Send', to: 2, say: alarm(2_000) },
+  { act: 'Fire', on: 0 },
+  release(),
+])
+
+// Bug 178, once by the member of the entity and once by the handle.
+for (const own of [true, false]) {
+  open(`a world where the message an entity died on suspends it again, resumed by the ${own ? 'member' : 'handle'}`, [
+    { act: 'Send', to: 0, say: errand('often', 0, []) },
+    release('Break'),
+    { act: 'Resume', on: 0, own },
+  ])
+}
+
+// Bug 179. A call of `settled` is made as each step opens its transaction.
+open('a world where settled is called while a timer fires, whose commit is heard of late', [
+  { act: 'Slow', yields: 3 },
+  { act: 'Send', to: 0, say: { ...alarm(1_000), starts: order('often', 0, []) } },
+  { act: 'Advance', ticks: 1 },
+])
+
+// Bug 180.
+open('a world where a run that holds an entity sends to a suspended one', [
+  { act: 'Send', to: 2, say: errand('often', 0, []) },
+  release('Die'),
+  { act: 'Send', to: 0, say: { ...errand('often', 2, ['Hear']), holds: 1 } },
   release(),
 ])
 

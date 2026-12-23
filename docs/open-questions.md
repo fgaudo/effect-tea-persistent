@@ -176,8 +176,10 @@ No question waits for the owner.
   - whether a test that breaks the database wants `settled` to wait for its return, or to be told.
 - **A sweep on PostgreSQL with no statistics.** `expire` read every reply past its time for each batch of 256: 100,000
   replies on one entity took 8 s on PGlite, and 1 s after `ANALYZE`. A server's autovacuum gathers statistics by
-  itself. It would be decided by:
-  - a measure on a server, right after a burst of replies and before its autovacuum.
+  itself. With no statistics the planner may also run the selection of a batch again for each row, as a nested loop, so
+  one transaction of `expire` deletes more than a batch: 257 replies in one, on PGlite. It would be decided by:
+  - a measure on a server, right after a burst of replies and before its autovacuum, beside a selection that is run once,
+    as a materialized one.
 - **A resumption of an entity with thousands of messages.** It handles the whole mailbox in one transaction, and each
   message computes the work again: the machine alone took 2 s for 1,000 messages, each of an operation under way. It
   would be decided by:
