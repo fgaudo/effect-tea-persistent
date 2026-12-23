@@ -44,13 +44,13 @@ that wrote them here ran each again. The number of a bug stands above its test, 
   returns the same operation fails the test, as an answer does`.
 - **191. An operation that a run stores beside a restart of a rehearsal is under way nowhere.** A process of a rehearsal
   holds the number `Infinity`, so the gate never refuses the older one. A step past its check of the phase commits once
-  the new process has read what to restart. The operation starts at the entity's next transaction. Step 73 fixes it.
-  The test is `an operation stored by a run beside a restart is under way after it, wherever a fiber yields`.
+  the new process has read what to restart. The operation starts at the entity's next transaction. Step 80 fixes it. The
+  test is `an operation stored by a run beside a restart is under way after it, wherever a fiber yields`.
 - **192. A drain lasts its whole time with no at-most-once operation under way.** `still` of `src/process.ts` ends only
   where no fact changed while it waited for the owners, and the start or the end of any run changes one. Three callers
-  on PGlite are enough. `9ccaf2c` brought it. Nothing is lost, and each planned stop of a busy server waits in vain.
-  Step 74 fixes it. The test is `a drain waits for no operation that may run again, beside entities that go on starting
-  some`.
+  on PGlite are enough. `9ccaf2c` brought it. Nothing is lost, and each planned stop of a busy server waits in vain. The
+  owners are also waited for in turn, so ten callers that never pause add seconds. Step 74 fixes it. The test is `a
+  drain waits for no operation that may run again, beside entities that go on starting some`.
 - **193. A query by a number misses rows on an older SQLite, and a pager may give one row for ever.** A row's number is
   read off its digits by `json_extract`, and `bound` of `src/storage/projections.ts` binds the double itself. SQLite
   3.46.1 misreads the last bit of 78 numbers in 300,000 of six decimals, such as `109.336036`. The SQLite of the pinned
@@ -60,7 +60,7 @@ that wrote them here ran each again. The number of a bug stands above its test, 
 ### Low
 
 - **194. A run of a rehearsal that the test interrupts sends from its finalizers.** Only a send with no reply ends the
-  `Life` of a run in `src/rehearse.ts`. Step 73 fixes it. The test is `a run the test interrupts sends nothing from its
+  `Life` of a run in `src/rehearse.ts`. Step 80 fixes it. The test is `a run the test interrupts sends nothing from its
   finalizers, as one a restart interrupts`.
 - **195. `projectionViolations` passes a message that its schema refuses.** `send` of `src/process.ts` encodes the
   message before the step, and `candidate` of `src/machine.ts` does not. A boundary refuses such a message first, so it
@@ -81,8 +81,9 @@ that wrote them here ran each again. The number of a bug stands above its test, 
   closes, and acts on no commit`.
 - **200. A session of PostgreSQL that ends between two statements gives a defect.** The next statement fails with an
   error of Effect that has no code and is not retryable, so `passes` of `src/storage/tables.ts` does not know it. It is
-  seen in a transaction that the caller holds open. Step 75 fixes it. The test is `a reading fails with Unavailable
-  where the session ended between two statements of its transaction`.
+  seen in a transaction that the caller holds open. It is
+  [Effect-TS/effect#11709](https://github.com/Effect-TS/effect/issues/11709), mended in 4.2.2. Step 78 fixes it. The
+  test is `a reading fails with Unavailable where the session ended between two statements of its transaction`.
 - **201. `effecttea_waiting` keeps a row for each run that ended, while its receiver is suspended.** A step and a sweep
   delete what an ended run left in `effecttea_replies` and `effecttea_answers`, and not there. A runner that bounds its
   wait and tries again adds a row at each try. Step 75 fixes it. The test is `the waits of runs that ended leave the

@@ -11,7 +11,12 @@ What only the owner decides, as [`AGENTS.md`](../AGENTS.md) lists under Deciding
 first, what each answer changes for a user of the library, and whether it can be undone. It names the step of the
 roadmap that waits for it.
 
-No question waits for the owner.
+- **Two drafts of issues for Effect.** [`upstream.md`](upstream.md) holds them. The agent's choice is to post the first,
+  on the classes of the errors of PostgreSQL, and to leave the second, on the table of `Migrator`, since step 75 of the
+  [roadmap](roadmap.md) needs nothing of it. Posting changes nothing for a user of the library today. Once Effect mends
+  the first, a client's own retry of a connection covers a server that starts or is full, and `passing` of
+  `src/storage/tables.ts` loses those codes. An issue posted cannot be taken back, only closed. No step waits for the
+  answer.
 
 ## Storage and reading
 
@@ -95,6 +100,14 @@ No question waits for the owner.
   - a test that checks after each history that every row of the read model is the projection of the stored state,
     and a test that reads after an answer while the commit is held;
   - a test of `src/storage.test.ts` whose projection's schema refuses to encode a state.
+- **The replies and the answers of ended runs, left to the sweep.** The step that ends a run deletes what other entities
+  stored for it, in `effecttea_replies` and `effecttea_answers`, by an index of the sender on each. The sweep deletes
+  the same rows where that step missed them. The sweep alone would take out two deletions of each operation, the two
+  indexes, and `ended` of `Written` in `src/machine.ts`. Under `sweep: 'none'` the rows would then stay until an
+  operator's `expire`, and an `expire` beside sends that never pause would have more to delete at each batch. It would
+  be decided by:
+  - the cost of a step that ends an operation, with and without the two deletions, in `spikes/runtime-cost.test.ts`;
+  - whether `expire` ends beside a steady flow of operations that send.
 - **An index a program no longer declares.** `indexed` of `src/storage/projections.ts` makes an index of
   `effecttea_projections` for each index a program declares, and an index the program drops, or declares again with
   another type, is left. The comment of
