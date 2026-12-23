@@ -12,7 +12,7 @@ checked. A session that takes one of the steps reads its section here. The step 
   patch and here.
 - The next step is 78. Then come 74, 80 and 73, in that order, since they change the same functions. 75 and 76 depend on
   nothing. 79 and 77 come last.
-- The owner is having the two issues of [`upstream.md`](../docs/upstream.md) analysed. No session posts them.
+- The issue of [`upstream.md`](../docs/upstream.md) waits for the owner's approval. No session posts it.
 
 ## How to use the prototype
 

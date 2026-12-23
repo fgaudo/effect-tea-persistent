@@ -1,20 +1,23 @@
-# Drafts for Effect
+# A draft for Effect
 
-Issues for [Effect-TS/effect](https://github.com/Effect-TS/effect), which only the owner posts. Each was run on 4.2.1
-with Effect alone, and its code read again at the tag `effect@4.2.2`. A search on 2026-12-23 found neither reported. A
-draft leaves this file once it is posted or dropped.
+An issue for [Effect-TS/effect](https://github.com/Effect-TS/effect), which only the owner posts. A session that did not
+write it ran it on 4.2.2 with Effect alone, on 2026-12-23. A search that day found no issue on it, and one pull request
+that names it as work left. The draft leaves this file once it is posted or dropped.
+
+The empty table that `Migrator` leaves after a first run that fails needs no issue. The next run uses the table, the
+documentation puts only the migrations in the transaction, and a caller's own transaction leaves no table.
 
 Two other bugs of the fourth hunt come from outside, and need no draft. Bug 200 is
 [Effect-TS/effect#11709](https://github.com/Effect-TS/effect/issues/11709), mended in 4.2.2. Bug 193 comes from SQLite:
 3.46.1 reads some decimals one bit off, and 3.53.0 wrote that reading anew.
 
-## 1. A server that is starting or full is not retryable
+## A server that is starting or full is not retryable
 
 Title: `@effect/sql-pg: connectRetrySchedule gives up on a server that is starting (57P03) or full (53300)`
 
 ### What version of Effect is running?
 
-`effect@4.2.1`, `@effect/sql-pg@4.2.1`, Bun 1.4.5. `classifySqlState` is the same in 4.2.2.
+`effect@4.2.2`, `@effect/sql-pg@4.2.2`, Bun 1.4.5. `main` has the same `classifySqlState`.
 
 ### What steps can reproduce the bug?
 
@@ -96,61 +99,19 @@ socket closed: connected, after 3 connection(s)
 
 ### Additional information
 
-`classifySqlState` of `packages/sql/pg/src/internal/sqlError.ts` knows class `08` as a `ConnectionError`, and gives an
-`UnknownError` for these two. `connectRetrySchedule` retries while `error.isRetryable`, so it gives up on them. Both
-come before any statement, so a retry repeats nothing. Would you take them as a `ConnectionError`, with the server's
-own error as the `cause`? #10789 asked for the schedule, and #10792 added it.
+`connectRetrySchedule` retries while `error.isRetryable`. `classifySqlState` of
+`packages/sql/pg/src/internal/sqlError.ts` gives a `ConnectionError` for class `08`, and an `UnknownError` for these
+two, so the schedule gives up on them. The documentation of the schedule names no code but class `08`, so this is a gap
+more than a broken promise. #10789 asked for the schedule, and #10792 added it.
 
-## 2. A first run that fails leaves an empty table of migrations
+Would you take `57P03` and `53300` as a `ConnectionError`, with the server's own error as the `cause`? With that change
+alone, the script prints what is expected.
 
-This one is an improvement more than a bug, since the documentation promises nothing of the table.
+#11994 left the class of `57P01`, `57P02` and `57P03` for a decision of its own, since a new class changes behavior on
+every code path. `57P03` and `53300` are narrower than that. PostgreSQL raises them only while it admits a connection,
+in `backend_startup.c`, `proc.c`, `procarray.c`, `miscinit.c` and `postinit.c`. No statement has been sent by then, so a
+retry repeats nothing. `57P01` and `57P02` end a session that may have run a statement, and this issue does not ask for
+them.
 
-Title: `Migrator: a first run that fails leaves an empty migrations table, made before the transaction`
-
-### What version of Effect is running?
-
-`effect@4.2.1`, `@effect/sql-sqlite-bun@4.2.1`. `Migrator.make` is the same in 4.2.2.
-
-### What steps can reproduce the bug?
-
-```ts
-import { SqliteClient } from "@effect/sql-sqlite-bun"
-import { Effect } from "effect"
-import { Migrator, SqlClient } from "effect/sql"
-
-const failing = Migrator.make({})({
-  loader: Migrator.fromRecord({
-    "0001_first": Effect.flatMap(SqlClient.SqlClient, (sql) =>
-      Effect.andThen(sql`CREATE TABLE users (id INTEGER)`, sql`CREATE TABLE users (id INTEGER)`))
-  })
-})
-
-const program = Effect.gen(function*() {
-  const sql = yield* SqlClient.SqlClient
-  const error = yield* Effect.flip(failing)
-  console.log(error._tag, "-", error.message)
-  console.log(yield* sql`SELECT name FROM sqlite_master WHERE type = 'table'`)
-})
-
-Effect.runPromise(program.pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))))
-```
-
-### What is the expected behavior?
-
-The database is as it was before the run, since the run failed and its migrations are in one transaction.
-
-### What do you see instead?
-
-`users` is rolled back, and `effect_sql_migrations` stays, empty.
-
-### Additional information
-
-`make` runs `ensureMigrationsTable` before `sql.withTransaction(run)`. On PostgreSQL the table left behind matters
-where the `search_path` changes afterwards. `to_regclass` then finds the old, empty table in the schema further on, and
-the next run records its migrations there, while it makes its tables in the first schema.
-
-Making the table in the transaction needs a lock before it on PostgreSQL, since two runs that make one table at once
-end with a unique violation, which ends the transaction of the second. An advisory lock keyed by the table's name would
-do. A caller can already get this by running the migrator in a transaction of its own, under such a lock.
-
-#11892 and #11979 are open on the same part of `Migrator`, and ask for something else: a check of the history.
+The MySQL client already takes a full server as a `ConnectionError`, since `mysqlConnectionErrorCodes` holds `1040` and
+`1203`. Where a limit never clears, the schedule bounds the retries, as it does for a server that cannot be reached.
