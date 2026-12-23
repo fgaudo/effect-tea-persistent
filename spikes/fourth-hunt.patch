@@ -1,0 +1,259 @@
+diff --git a/src/machine.ts b/src/machine.ts
+index 31835b3..fc52151 100644
+--- a/src/machine.ts
++++ b/src/machine.ts
+@@ -936,11 +936,14 @@ const beginning = <T extends Types>(
+ export const candidate = <T extends Types>(program: Program<T>, given: T['state'], at: DateTime.Utc) => {
+   const request: Request = { _tag: 'Caller', id: 'candidate' }
+   // Nothing runs of it: a step reads the work under way off what is stored.
+-  const machine: Machine<T> = { stored: beginning(program, 'candidate', given, request), running: {} }
++  let stored: Stored<T>
++  try { stored = beginning(program, 'candidate', given, request) } catch (thrown) { throw defectOf(thrown) }
++  const machine: Machine<T> = { stored, running: {} }
+   return {
+     state: machine.stored.state,
+     answer: (message: T['inbound'], sender: T['sender']) => {
+       const from: Origin<T['sender']> = { _tag: 'Caller', sender }
++      try { encodeBy(program.schemas.inbound, message, 'inbound message') } catch (thrown) { return { _tag: 'Failed' as const, cause: defectOf(thrown) } }
+       const { outputs } = receive(program, machine, { _tag: 'Receive', request, from, message, reply: null, at })
+       const answer = outputs.find((output) => output._tag === 'Failed' || output._tag === 'Replied')
+       if (answer === undefined) throw new Error('the step of a message gave no answer to it')
+diff --git a/src/process.ts b/src/process.ts
+index 9ce6cbc..b85fe70 100644
+--- a/src/process.ts
++++ b/src/process.ts
+@@ -779,7 +779,7 @@ const awaited = <T extends Types>(p: Process, d: Deployment<T>, id: string, afte
+  * and ends each wait. It is what the closing of the runtime's scope does, and the kill of a rehearsal's process.
+  */
+ export const halt = (p: Process, phase: 'Closing' | 'Closed' | 'Replaced' = 'Closed'): Effect.Effect<void> =>
+-  change(p, (open) => {
++  phase === 'Closing' && p.phase === 'Replaced' ? Effect.void : change(p, (open) => {
+     // A process that stopped holds no run: a closing leaves them to the next process, and a newer launch has its own.
+     if (phase !== 'Closing') open(p).operations.clear()
+     open(p).phase = phase
+@@ -1154,12 +1154,12 @@ export const restarted = <T extends Types>(p: Process, d: Deployment<T>): Effect
+  * what the look found, and not acted on it yet: it holds the owner of its entity until then. So the look waits once for
+  * each owner, and not for the steps that begin after it.
+  */
+-const still = (p: Process, nothing: Effect.Effect<boolean>): Effect.Effect<Option.Option<void>> =>
++const still = (p: Process, nothing: Effect.Effect<boolean>, again = false): Effect.Effect<Option.Option<void>> =>
+   Effect.gen(function*() {
+     const { changes } = p
+     if (!(yield* nothing)) return Option.none()
+     for (const { owner } of [...p.entities.values()]) yield* owner.withPermit(Effect.void)
+-    return p.changes === changes ? Option.some(undefined) : Option.none()
++    return p.changes === changes || (again && (yield* nothing)) ? Option.some(undefined) : Option.none()
+   })
+ 
+ /** Whether the process waits for the end of a run that `counts`. */
+@@ -1168,7 +1168,7 @@ const isRunning = (p: Process, counts: (run: Held) => boolean = () => true): boo
+ 
+ /** Ends once no operation that acts at most once runs, which is what a drain waits for. */
+ export const drained = (p: Process): Effect.Effect<void> =>
+-  awaiting([p.changed], still(p, Effect.sync(() => !isRunning(p, ({ delivery }) => delivery === 'AtMostOnce'))))
++  awaiting([p.changed], still(p, Effect.sync(() => !isRunning(p, ({ delivery }) => delivery === 'AtMostOnce')), true))
+ 
+ /**
+  * Ends once no operation runs, no stored timer is due, save one passed over, and no step is owed. A process that stopped
+diff --git a/src/program.ts b/src/program.ts
+index 7ab5703..6bfbf91 100644
+--- a/src/program.ts
++++ b/src/program.ts
+@@ -1049,13 +1049,14 @@ export const program = <
+   Inbound,
+   // The projection is JSON: what `read`, a query and an index read is one shape, and a schema that
+   // decodes to what JSON does not hold, a `DateTime`, is refused here.
+-  Projection extends Json,
++  Projection extends Shown,
+   // A schema left out gives its type nothing to infer from, so the type is its default, the type of the schema
+   // `filledSchemas` puts in its place.
+   Internal = never,
+   Operation extends Readonly<{ _tag: string }> = never,
+   Rejection = never,
+   Sender = null,
++  Shown extends Json = Json,
+ >(
+   schemas: Readonly<{
+     state: Schema.Codec<State, Json>
+@@ -1066,7 +1067,7 @@ export const program = <
+     /** The schema of the reasons `rejectWith` gives. A schema that may encode a reason to null does not compile. */
+     rejection?: Schema.Codec<Rejection, Exclude<Json, null>>
+     sender?: Schema.Codec<Sender, Json>
+-    projection: Schema.Codec<Projection, Json>
++    projection: Schema.Codec<Projection, Shown>
+   }>,
+ ) =>
+ <
+diff --git a/src/rehearse.ts b/src/rehearse.ts
+index 47e1c5d..ff48512 100644
+--- a/src/rehearse.ts
++++ b/src/rehearse.ts
+@@ -42,7 +42,7 @@ import {
+ } from './program.ts'
+ import * as Process from './process.ts'
+ import { type Deployment, type Handle, type Keep, keptFor, type Operated } from './process.ts'
+-import { createTables, type Suspended } from './storage.ts'
++import { createTables, raise, type Suspended } from './storage.ts'
+ 
+ /** The reply `Accepted`, to compare with. */
+ export const accepted: Readonly<{ _tag: 'Accepted' }> = { _tag: 'Accepted' }
+@@ -292,6 +292,7 @@ const makeWorld = (
+   sql: SqlClient.SqlClient,
+   at: DateTime.Utc,
+   watch: Watch,
++  launched: number,
+ ): World & { readonly memberOf: <T extends Types>(address: Address) => Member<T> } => {
+   let now = millisOf(at)
+   // The entities that fell since the last act: each that a step suspended, and each that a round passed over.
+@@ -305,10 +306,10 @@ const makeWorld = (
+   // A process of a rehearsal takes no number. Its world holds a database of its own, and kills the process before it
+   // makes the next. It queues no job: a test is told of each run a step started, and runs it. The process is given the
+   // test's time, so a scenario keeps its own `Clock`.
+-  const making = () =>
++  const making = (launch: number) =>
+     Process.make({
+       sql,
+-      launch: Infinity,
++      launch,
+       retry: 1,
+       now: Effect.sync(() => DateTime.makeUnsafe(now)),
+       probe: () => Effect.void,
+@@ -324,7 +325,7 @@ const makeWorld = (
+         }),
+       stop: () => {},
+     })
+-  let process = making()
++  let process = making(launched)
+ 
+   /** The deployment of `program`, which the act that names it deploys where the world does not run it yet. */
+   const deployedAs = <T extends Types>(program: Program<T>): Effect.Effect<Deployment<T>> =>
+@@ -351,7 +352,19 @@ const makeWorld = (
+ 
+   /** An operator's act on `address`, whose answer `StillSuspended` tells the suspension the act would fail with. */
+   const resuming = <E>(address: Address, resume: Effect.Effect<Operated, E>): Effect.Effect<Operated, E> =>
+-    Effect.tap(resume, ({ _tag }) =>
++    Effect.tap(Effect.gen(function*() {
++      const d = process.deployments.get(address.name)!
++      const before = yield* d.storage.load(address.id)
++      const answered = yield* resume
++      const after = yield* d.storage.load(address.id)
++      if (answered._tag === 'Resumed') for (const { key, incarnation } of before!.mailbox) {
++        const [one, two] = [before, after].map((held) => held!.keys[Machine.keyText(key)])
++        if (one?.incarnation === incarnation && two !== undefined && two.incarnation !== incarnation && Machine.isSame(d.program, key, one.work, two.work)) {
++          return yield* Effect.die(`the operation under '${Machine.shownKey(key)}' came back the same`)
++        }
++      }
++      return answered
++    }), ({ _tag }) =>
+       Effect.sync(() => {
+         if (_tag === 'StillSuspended') fallen = fallen.filter(({ entity }) => !isSame(entity, address))
+       }))
+@@ -365,7 +378,7 @@ const makeWorld = (
+   // program is deployed in it, since a reading that waits holds no act's lock and may be asked for meanwhile.
+   const restart = (deployed?: Program<any>): Effect.Effect<void> =>
+     Effect.uninterruptible(Effect.gen(function*() {
+-      const next = making()
++      const next = making(yield* Effect.provideService(raise, SqlClient.SqlClient, sql))
+       for (const { program } of process.deployments.values()) {
+         yield* Process.deployed(next, program.name === deployed?.name ? deployed : program, false)
+       }
+@@ -384,9 +397,9 @@ const makeWorld = (
+    * again only with a due time later than the one it last fired with, or the test fails: a key armed again at a due
+    * time not later would fire for ever.
+    */
++  const fired = new Map<string, DateTime.Utc>()
+   const fireBy = (until: number, each: (entity: Address, timer: Machine.Due) => void = () => {}): Effect.Effect<void> =>
+     Effect.gen(function*() {
+-      const fired = new Map<string, DateTime.Utc>()
+       // A round that read an entity as due and fired nothing of it is taken once more: its step may have armed the
+       // timer anew, later, as a new version does.
+       let idle = false
+@@ -422,6 +435,7 @@ const makeWorld = (
+         }
+         idle = false
+         if (next === null || next > until) {
++          if (until > now) fired.clear()
+           now = Math.max(now, until)
+           return
+         }
+@@ -583,7 +597,8 @@ const makeWorld = (
+         const killed = Process.until(began, [], Effect.succeedNone, () => Effect.interrupt)
+         // The runner runs outside the lock, so its sends step their receivers one transaction at a time.
+         const ran = Process.ran(began, started.d, id, started.work, started.run, wait, life)
+-        const exit = yield* Effect.exit(Effect.raceFirst(Effect.raceFirst(ran, Deferred.await(unanswered)), killed))
++        const alive = Effect.onInterrupt(Effect.never, () => Effect.sync(() => void (life.over = true)))
++        const exit = yield* Effect.exit(Effect.raceFirst(Effect.raceFirst(Effect.raceFirst(alive, ran), Deferred.await(unanswered)), killed))
+         // The end is an act too, so that a suspension a send of the run made fails this run, and no later act.
+         return yield* act(Effect.flatMap(exit, (event): Effect.Effect<'Delivered' | 'Dropped' | void> =>
+           began !== process
+@@ -747,7 +762,7 @@ const inWorld = <A, E, R>(
+           const sql = Context.get(context, SqlClient.SqlClient)
+           return Effect.andThen(
+             Effect.provideService(createTables([]), SqlClient.SqlClient, sql),
+-            Effect.suspend(() => body(makeWorld(sql, at, watch))),
++            Effect.flatMap(Effect.provideService(raise, SqlClient.SqlClient, sql), (n) => body(makeWorld(sql, at, watch, n))),
+           )
+         }),
+       (scope, exit) => Scope.close(scope, exit),
+diff --git a/src/storage/entities.ts b/src/storage/entities.ts
+index 61276e5..589094b 100644
+--- a/src/storage/entities.ts
++++ b/src/storage/entities.ts
+@@ -359,7 +359,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
+       }
+       for (const { key, incarnation } of written.ended) {
+         const ended = keyRow(key)
+-        for (const table of ['effecttea_replies', 'effecttea_answers']) {
++        for (const table of ['effecttea_replies', 'effecttea_answers', 'effecttea_waiting']) {
+           yield* sql`
+             DELETE FROM ${sql(table)}
+             WHERE sender_name = ${name} AND sender_id = ${id} AND sender_key = ${ended.key}
+diff --git a/src/storage/projections.ts b/src/storage/projections.ts
+index bda91b6..695df12 100644
+--- a/src/storage/projections.ts
++++ b/src/storage/projections.ts
+@@ -216,6 +216,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
+    * A number is bound by the digits a row of it holds.
+    */
+   const bound = (value: Exclude<Scalar, null>): Statement.Fragment => {
++    if (dialect === 'sqlite' && typeof value === 'number') return sql`json_extract(${digitsOf(value)}, '$')`
+     if (dialect === 'sqlite') return sql`${typeof value === 'boolean' ? (value ? 1 : 0) : value}`
+     if (typeof value === 'string') return sql`CAST(${value} AS TEXT)`
+     if (typeof value === 'boolean') return sql`CAST(${String(value)} AS BOOLEAN)`
+diff --git a/src/storage/tables.ts b/src/storage/tables.ts
+index 7f5ae4c..f6e393e 100644
+--- a/src/storage/tables.ts
++++ b/src/storage/tables.ts
+@@ -123,7 +123,7 @@ const passing = new Set<unknown>(['25P03', '25P04', '53200', '53300', '57P01', '
+  */
+ export const passes = (thrown: unknown): boolean =>
+   SqlError.isSqlError(thrown) &&
+-  (thrown.isRetryable || passing.has((thrown.reason.cause as { code?: unknown } | null | undefined)?.code))
++  (thrown.isRetryable || thrown.message.includes('already ended') || (thrown.reason as {message?:string}).message?.includes('already ended') || passing.has((thrown.reason.cause as { code?: unknown } | null | undefined)?.code))
+ 
+ /**
+  * The tables, made by the migrations not yet recorded in `effecttea_migrations`. Every entity of every program sits in
+@@ -147,7 +147,9 @@ export const migrate: Effect.Effect<void, never, SqlClient.SqlClient> = Effect.g
+   const begun = dialect === 'sqlite'
+     ? Effect.provideService(migrated, SqlClient.BeginTransaction, 'BEGIN IMMEDIATE')
+     : migrated
+-  yield* Effect.provideService(begun, SqlClient.SqlClient, sql)
++  yield* Effect.onError(Effect.provideService(begun, SqlClient.SqlClient, sql), () => Effect.gen(function*() {
++    if ((yield* sql`SELECT 1 FROM effecttea_migrations`).length === 0) yield* sql`DROP TABLE effecttea_migrations`
++  }).pipe(Effect.ignore))
+ }).pipe(Effect.orDie)
+ 
+ /**
+diff --git a/src/testing.ts b/src/testing.ts
+index b23f07a..b39013c 100644
+--- a/src/testing.ts
++++ b/src/testing.ts
+@@ -124,7 +124,7 @@ export const migrationViolations = <T extends Types>(
+       violations.push({ _tag: 'Unknown', example })
+       continue
+     }
+-    recorded.add(`${of}@${from}`)
++    if (of !== 'rejection' || written !== null) recorded.add(`${of}@${from}`)
+     try {
+       const got = migrated(migrations[from - 1], of, written)
+       if (!Equal.equals(got, read)) violations.push({ _tag: 'Changed', example, got })

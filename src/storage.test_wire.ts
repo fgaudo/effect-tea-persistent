@@ -14,8 +14,9 @@ import { copied } from './storage.test_databases.ts'
 /**
  * How a connection ends at a statement: `Unsent` before the server is given it, `Unanswered` once the server has run it
  * and before its answer, and a code with the error a server gives as it ends a session, before it runs the statement.
+ * `answered` ends the session once the client has the answer, with no statement under way.
  */
-export type Drop = 'Unsent' | 'Unanswered' | Readonly<{ code: string }>
+export type Drop = 'Unsent' | 'Unanswered' | Readonly<{ code: string; answered?: true }>
 
 /** What the server does with a statement, or with the start of a session, whose text is `startup`. */
 export type Dropping = (text: string) => Drop | undefined
@@ -46,6 +47,11 @@ const connection = (pg: PGlite, dropping: Dropping): Duplex => {
       const drop = dropping(text)
       const answer = async () => {
         if (typeof drop === 'object') {
+          if (drop.answered === true) {
+            stream.push(await pg.execProtocolRaw(chunk))
+            // The driver reads the answer whole before the end, and not in one chunk with it.
+            await new Promise((resolve) => setImmediate(resolve))
+          }
           stream.push(refused(drop.code))
           stream.push(null)
           return

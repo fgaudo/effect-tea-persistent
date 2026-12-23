@@ -17,7 +17,7 @@
     "test:parallel": "bun test --parallel=8",
     "test:release": "SCHEDULES=all bun test",
     "test:spikes": "bun test '--path-ignore-patterns=node_modules/**' ./spikes",
-    "test:postgres": "bun test '--path-ignore-patterns=node_modules/**' src/check.test.ts src/storage.test.ts src/storage.plans.test.ts src/storage.values.test.ts src/postgres.test.ts src/fixtures.property.test.ts src/program.values.test.ts src/runtime",
+    "test:postgres": "bun test '--path-ignore-patterns=node_modules/**' src/check.test.ts src/storage.test.ts src/storage.plans.test.ts src/storage.values.test.ts src/storage.bugs.test.ts src/postgres.test.ts src/fixtures.property.test.ts src/program.values.test.ts src/runtime",
     "test:worlds": "bun scripts/worlds.ts",
     "test:orders": "bun scripts/worlds.ts --orders",
     "links": "bun scripts/check-links.ts",
