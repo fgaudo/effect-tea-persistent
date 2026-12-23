@@ -5,7 +5,8 @@ write it ran it on 4.2.2 with Effect alone, on 2026-12-23. A search that day fou
 that names it as work left. The draft leaves this file once it is posted or dropped.
 
 The empty table that `Migrator` leaves after a first run that fails needs no issue. The next run uses the table, the
-documentation puts only the migrations in the transaction, and a caller's own transaction leaves no table.
+documentation puts only the migrations in the transaction, and on PostgreSQL and SQLite a caller's own transaction
+leaves no table.
 
 Two other bugs of the fourth hunt come from outside, and need no draft. Bug 200 is
 [Effect-TS/effect#11709](https://github.com/Effect-TS/effect/issues/11709), mended in 4.2.2. Bug 193 comes from SQLite:
@@ -86,8 +87,8 @@ socket closed: connected, after 3 connection(s)
 53300: connected, after 3 connection(s)
 ```
 
-A server that restarts answers `57P03 cannot_connect_now` until it is ready, and a full one answers `53300
-too_many_connections`. Those are the failures that a retry of the connection is for.
+A server that starts, stops or recovers answers `57P03 cannot_connect_now`, and a full one answers `53300
+too_many_connections`. Both refuse a connection for now, which is what a retry of the connection is for.
 
 ### What do you see instead?
 
@@ -99,19 +100,27 @@ socket closed: connected, after 3 connection(s)
 
 ### Additional information
 
-`connectRetrySchedule` retries while `error.isRetryable`. `classifySqlState` of
-`packages/sql/pg/src/internal/sqlError.ts` gives a `ConnectionError` for class `08`, and an `UnknownError` for these
-two, so the schedule gives up on them. The documentation of the schedule names no code but class `08`, so this is a gap
-more than a broken promise. #10789 asked for the schedule, and #10792 added it.
+`connectRetrySchedule` retries a checkout that fails to open a connection, while `error.isRetryable`. `classifySqlState`
+of `packages/sql/pg/src/internal/sqlError.ts` gives a `ConnectionError` for class `08`, and an `UnknownError` for these
+two, so the schedule gives up on them. The documentation of the option gives class `08` as an example, and names neither
+code. The span of the attempt already gives them the `error.type` of a socket error, `refused`. #10789 asked for the
+schedule, and #10792 added it.
 
-Would you take `57P03` and `53300` as a `ConnectionError`, with the server's own error as the `cause`? With that change
-alone, the script prints what is expected.
+Would you take `57P03` and `53300` as a `ConnectionError` where the server refuses the connection, in
+`failErrorResponse` of `connect`, in `packages/sql/pg/src/PgConnection.ts`? The server's own error stays the `cause`.
+With that change alone, the script prints what is expected. The client has sent no statement by then, so a retry repeats
+nothing.
 
-#11994 left the class of `57P01`, `57P02` and `57P03` for a decision of its own, since a new class changes behavior on
-every code path. `57P03` and `53300` are narrower than that. PostgreSQL raises them only while it admits a connection,
-in `backend_startup.c`, `proc.c`, `procarray.c`, `miscinit.c` and `postinit.c`. No statement has been sent by then, so a
-retry repeats nothing. `57P01` and `57P02` end a session that may have run a statement, and this issue does not ask for
-them.
+#11994 left the class of `57P03` for a decision of its own, since a new class changes behavior on every code path. A
+change in `connect` touches only a connection that never opened. A statement or a transaction that finds no connection
+would fail with a `ConnectionError`, with or without the schedule, as it does after a socket error. An error that the
+server gives on an open session keeps its class. That matters for `53300`, which can also arrive there: behind
+PgBouncer, or from a parallel worker of PostgreSQL before 17.3, 16.7, 15.11 and 14.16.
 
-The MySQL client already takes a full server as a `ConnectionError`, since `mysqlConnectionErrorCodes` holds `1040` and
-`1203`. Where a limit never clears, the schedule bounds the retries, as it does for a server that cannot be reached.
+The change also reaches `isTransient` of `packages/effect/src/cluster/internal/entityManager.ts`. Where a
+`WithTransaction` request finds no connection for `BEGIN`, only the request would be retried, as after a socket error.
+Today the entity restarts, or with `disableFatalDefects` the request is answered with a defect. A refusal that never
+clears would then be retried for as long as `defectRetryPolicy` allows.
+
+The MySQL client already takes such refusals as a `ConnectionError`: `1040`, a full server, and `1203`, a user over its
+limit.
