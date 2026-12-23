@@ -120,7 +120,7 @@ const failure = new SqlError.SqlError({
   reason: new SqlError.UnknownError({ cause: null, message: 'the statement failed' }),
 })
 
-// On a pool a step of another entity may commit its timer after the waker's statement of `MIN(due)` and before the
+// On a pool a step of another entity may commit its timer after the waker's reading of the next time and before the
 // waker stores the time it sleeps until. The test runs that step in place of the statement, and runs the statement
 // blind to that entity, as a snapshot taken before its commit reads. The timer of `x` was stopped, so the waker
 // still holds its time, which is before the new timer of `y`.
@@ -133,7 +133,7 @@ test('fires a timer that a step arms while the waker reads what is due', () =>
       const blind: Statement.Transformer = (statement, sql) =>
         Effect.gen(function*() {
           const [text, params] = statement.compile()
-          if (!armed.now || !text.includes('MIN(due)') || handle === undefined) return statement
+          if (!armed.now || !text.includes('ORDER BY due LIMIT 1') || handle === undefined) return statement
           armed.now = false
           yield* handle.send('y', { _tag: 'Start', key: 't', nonce: 'n' }, { requestId: 'r' }).pipe(
             Effect.orDie,
@@ -171,7 +171,7 @@ test('a reading of what is due that fails in the database is read again at the r
       const armed = { now: false }
       const failing: Statement.Transformer = (statement) =>
         Effect.suspend(() => {
-          if (!armed.now || !statement.compile()[0].includes('MIN(due)')) return Effect.succeed(statement)
+          if (!armed.now || !statement.compile()[0].includes('ORDER BY due LIMIT 1')) return Effect.succeed(statement)
           armed.now = false
           return Effect.die(failure)
         })
@@ -1358,7 +1358,7 @@ test('settled ends when the waker fires a timer while settled reads what is due'
     // The first statement of `settled`'s reading found the entity due, and the second waits for the fire.
     const firing: Statement.Transformer = (statement) =>
       Effect.suspend(() => {
-        if (!armed.settled || !statement.compile()[0].includes('MIN(due)')) return Effect.succeed(statement)
+        if (!armed.settled || !statement.compile()[0].includes('ORDER BY due LIMIT 1')) return Effect.succeed(statement)
         armed.settled = false
         const fired = Effect.andThen(Deferred.succeed(go, undefined), handle.readAfter('l', 1)).pipe(
           Effect.orDie,

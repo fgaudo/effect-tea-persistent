@@ -459,32 +459,37 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
       return removed.length
     })
 
-  /** The entities of the program an operator has to resume: nothing of theirs is handled, and no timer of theirs fires. */
-  const onHold = sql`(SELECT id FROM effecttea_entities WHERE name = ${name} AND suspended_on IS NOT NULL)`
+  /** The condition that the entity of a row of `keys` is not suspended: nothing of one is handled, and no timer fires. */
+  const awake = (keys: string) =>
+    sql`NOT EXISTS (
+      SELECT 1 FROM effecttea_entities AS held
+      WHERE held.name = ${name} AND held.id = ${sql.literal(keys)}.id AND held.suspended_on IS NOT NULL
+    )`
 
   // A key holding an operation has no `due`: the time of a timer is what that column is for. The mailbox is not
   // read, since each transaction handles it to its end, and only a suspended entity holds a message.
-  const interrupted = Effect.gen(function*() {
-      const found = yield* rows('effecttea_entity_keys', Rows.id)(sql`
-        SELECT DISTINCT id FROM effecttea_entity_keys
-        WHERE name = ${name} AND due IS NULL AND id NOT IN ${onHold}
-        ORDER BY id
-      `)
-      return found.map((row) => row.id)
-    }).pipe(Effect.orDie)
+  const interrupted = rows('effecttea_entity_keys', Rows.id)(sql`
+    SELECT DISTINCT id FROM effecttea_entity_keys AS work
+    WHERE name = ${name} AND due IS NULL AND ${awake('work')} ORDER BY id
+  `).pipe(Effect.map((found) => found.map(({ id }) => id)), Effect.orDie)
 
+  // The timers due are read first, in the order of their index. Read by id with a limit, SQLite walks every timer
+  // of the program, and so does PostgreSQL where its statistics are old. The next time is no `min`, which PostgreSQL
+  // reads from every timer beside `NOT EXISTS`.
   const due = (now: number, after: string = '') =>
     Effect.gen(function*() {
       const ready = (yield* rows('effecttea_entity_keys', Rows.id)(sql`
-        SELECT DISTINCT id FROM effecttea_entity_keys
-        WHERE name = ${name} AND due IS NOT NULL AND due <= ${now} AND id > ${after} AND id NOT IN ${onHold}
-        ORDER BY id LIMIT ${batch}
+        WITH timer AS MATERIALIZED (
+          SELECT id FROM effecttea_entity_keys WHERE name = ${name} AND due <= ${now} AND id > ${after} ORDER BY due
+        )
+        SELECT DISTINCT id FROM timer WHERE ${awake('timer')} ORDER BY id LIMIT ${batch}
       `)).map(({ id }) => id)
       const [earliest] = ready.length === batch ? [] : yield* rows('effecttea_entity_keys', Rows.earliest)(sql`
-        SELECT MIN(due) AS at FROM effecttea_entity_keys
-        WHERE name = ${name} AND due > ${now} AND id NOT IN ${onHold}
+        SELECT due FROM effecttea_entity_keys AS timer
+        WHERE name = ${name} AND due > ${now} AND ${awake('timer')}
+        ORDER BY due LIMIT 1
       `)
-      return { ready, next: earliest?.at ?? null } satisfies Due
+      return { ready, next: earliest?.due ?? null } satisfies Due
     }).pipe(Effect.orDie)
 
   const listedAs = (id: string, on: Machine.Suspension['on'], cause: string, at: number): Suspension => ({

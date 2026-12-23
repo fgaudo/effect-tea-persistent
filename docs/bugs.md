@@ -21,13 +21,4 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 ## The list
 
-A hunt of 2026-12-22 found the bug below, at `7a3e5e5`, with a reviewer for each area. It was run again by the session
-that wrote it here. Its number stands above its test, in `src/storage.bugs.test.ts`.
-
-### Medium
-
-- **155. Each reading of the due timers walks every entity of the program.** `onHold` of `src/storage/entities.ts`
-  lists the suspended entities, and no index covers `suspended_on`. On SQLite the reading also walks every timer
-  stored. With 100,000 entities at rest a reading took 53 ms on SQLite, which holds the process, and 15 ms on PGlite.
-  A partial index of the suspended entities took the first cost out, and `NOT EXISTS` with an index on `(name, due)`
-  took out both. The test is `the reading of the due timers walks neither the entities of the program nor its timers`.
+No bug is open.

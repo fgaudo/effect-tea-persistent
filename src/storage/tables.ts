@@ -217,6 +217,8 @@ const tables = Effect.gen(function*() {
       PRIMARY KEY (name, id)
     )
   `
+  // The suspended entities, which each round leaves out, and which `suspended` lists by the time they suspended.
+  yield* sql`CREATE INDEX effecttea_entities_suspended ON effecttea_entities (name, suspended_at, id) WHERE suspended_on IS NOT NULL`
   // One row per key the state holds work under, with its incarnation. A key whose work is gone has no row, since the
   // entity's counter keeps its incarnations from going back. `due` is a timer's time, by which an entity nothing else
   // holds loaded is woken. `key` is the key's name and `parameter` the JSON of its parameter, or '' for a key without
@@ -243,7 +245,7 @@ const tables = Effect.gen(function*() {
       PRIMARY KEY (name, id, key, parameter)
     )
   `
-  yield* sql`CREATE INDEX effecttea_entity_keys_due ON effecttea_entity_keys (due)`
+  yield* sql`CREATE INDEX effecttea_entity_keys_due ON effecttea_entity_keys (name, due, id)`
   // The mailbox, in order: `seq` is given as a message is queued, and the first message is the lowest. Every message
   // is an internal one, of a suspended entity or of the transaction that handles it, and holds the key of its work
   // as `effecttea_entity_keys` does. An inbound message is never queued.
@@ -315,7 +317,10 @@ const tables = Effect.gen(function*() {
       PRIMARY KEY (name, id, request)
     )
   `
-  yield* sql`CREATE INDEX effecttea_replies_sender ON effecttea_replies (sender_name, sender_id)`
+  // A caller's reply has no sender, and is in neither index of those that do: a step reads them by the sender, and a
+  // sweep by the receiver.
+  yield* sql`CREATE INDEX effecttea_replies_sender ON effecttea_replies (sender_name, sender_id) WHERE sender_name IS NOT NULL`
+  yield* sql`CREATE INDEX effecttea_replies_asked ON effecttea_replies (name, id, request) WHERE sender_name IS NOT NULL`
   yield* sql`CREATE INDEX effecttea_replies_until ON effecttea_replies (name, until) WHERE until IS NOT NULL`
   // The answers another entity's operation was given that no entity stores: a creation `init` rejected, and a
   // message to no entity. Each is kept under the receiver and the request while the work

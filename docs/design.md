@@ -684,13 +684,13 @@ in the runtime. In a rehearsal it ends the run beside its runner, so a runner th
 
 **A round** takes a share of the steps owed, reads a page of the entities with a timer due, and fires one timer of each.
 So the restarts of a deploy hold back no timer, an entity whose timers catch up holds back no other, and the next round
-reads past the page. A step or a fire that fails in the database is taken again after `retry`, however many pages fail,
-and one that dies is passed over. The waker sleeps by `Effect.sleep` until the earliest time stored, an hour at most,
-since a sleep counts no time while the host is suspended, and for a signal alone where no time is stored. It then reads
-the clock and the due timers again, so a clock set back fires nothing early. It takes its mark before the round, so
-every timer armed while it reads wakes it, as on a pool another entity's step may commit after its snapshot. The keys'
-table refuses a time that is no integer of milliseconds within 2^53, so a row written by hand cannot stop the waker.
-Effect sets a sleep past 2^31 − 1 milliseconds as several timers of the host.
+reads past the page. **The storage has an index for every statement**: a round reads the timers due and the next, and a
+sweep the replies past their time and those to operations under way. A step or a fire that fails in the database is
+taken again after `retry`, however many pages fail, and one that dies is passed over. The waker sleeps until the
+earliest time stored, an hour at most, since a sleep counts no time while the host is suspended, and for a signal alone
+where none is stored. It then reads the clock and the due timers again, so a clock set back fires nothing early. It
+takes its mark before the round, so a timer armed while it reads wakes it. The keys' table refuses a time that is no
+integer of milliseconds within 2^53, so no row written by hand stops it. Effect splits a sleep past 2^31 − 1.
 
 ### Who may act, and when
 

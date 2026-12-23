@@ -156,10 +156,11 @@ No question waits for the owner.
   `step` of `src/process.ts`. On 2026-12-22 `Effect.timeoutOption(send, 200)` ended after three seconds, while a
   transaction that is none of the runtime's held SQLite's writer, and the message was applied. It would be decided by:
   - whether a boundary that bounds its caller's wait needs the send to end before its transaction begins.
-- **The sweep reads every reply kept.** `expire` of `src/storage/entities.ts` finds the replies to operations that
-  ended with no index of its own. On SQLite it took 57 ms at 500,000 replies, once in each interval of the sweep. It
-  would be decided by:
-  - a measure at the replies a real program keeps, and what a partial index costs each step.
+- **A page of many late timers.** `due` of `src/storage/entities.ts` reads every timer due to give the first 256 by id.
+  With 100,000 timers late, as after a long stop, a page took 70 ms on SQLite, before the 256 transactions that fire
+  it. A page by the time would read 256 timers alone, but an entity whose timers catch up would hold back the later
+  ones. It would be decided by:
+  - a program with that many timers late at once, and what the pages add to the time its timers take to fire.
 - **A suspension told to another act of a rehearsal.** `fallen` of `src/rehearse.ts` is one list for the world. A run
   forked by a test may suspend a receiver while an act of another fiber ends, and that act may fail with it. The
   drawn worlds meet it, and `onRehearsal` of `src/runtime.test_hosts.ts` calls again an act that failed so. It would be
