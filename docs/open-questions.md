@@ -15,8 +15,8 @@ roadmap that waits for it.
   starts or is full. It was checked on 2026-12-23, and no session posts it before the owner approves its text. The
   agent's choice is to post it. Posting changes nothing for a user of the library today. Once Effect mends it, a
   client's own retry of a connection covers such a server, and `57P03` leaves `passing` of `src/storage/tables.ts`.
-  `53300` stays there, since a session already open can give it too. An issue posted cannot be taken back, only closed.
-  No step waits for the answer.
+  `53300` leaves it only if Effect also gives it a new class on a session already open, as PgBouncer may send it there.
+  An issue posted cannot be taken back, only closed. No step waits for the answer.
 
 ## Storage and reading
 

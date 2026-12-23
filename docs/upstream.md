@@ -4,6 +4,9 @@ An issue for [Effect-TS/effect](https://github.com/Effect-TS/effect), which only
 write it ran it on 4.2.2 with Effect alone, on 2026-12-23. A search that day found no issue on it, and one pull request
 that names it as work left. The draft leaves this file once it is posted or dropped.
 
+The draft says what fails, how to see it and why it seems wrong, and holds no analysis of the cause or of a fix. The
+owner chose so, since Effect's own agents analyse each issue.
+
 The empty table that `Migrator` leaves after a first run that fails needs no issue. The next run uses the table, the
 documentation puts only the migrations in the transaction, and on PostgreSQL and SQLite a caller's own transaction
 leaves no table.
@@ -18,7 +21,7 @@ Title: `@effect/sql-pg: connectRetrySchedule gives up on a server that is starti
 
 ### What version of Effect is running?
 
-`effect@4.2.2`, `@effect/sql-pg@4.2.2`, Bun 1.4.5. `main` has the same `classifySqlState`.
+`effect@4.2.2`, `@effect/sql-pg@4.2.2`, Bun 1.4.5.
 
 ### What steps can reproduce the bug?
 
@@ -87,8 +90,10 @@ socket closed: connected, after 3 connection(s)
 53300: connected, after 3 connection(s)
 ```
 
-A server that starts, stops or recovers answers `57P03 cannot_connect_now`, and a full one answers `53300
-too_many_connections`. Both refuse a connection for now, which is what a retry of the connection is for.
+A server that is starting answers `57P03 cannot_connect_now`, and a full one answers `53300 too_many_connections`. Both
+refusals usually clear by themselves, and the client has sent no statement yet. The documentation of
+`connectRetrySchedule` gives a socket error, `connectTimeout` and SQLSTATE class `08` as examples of what it retries,
+and these two seem to me the same kind of failure.
 
 ### What do you see instead?
 
@@ -98,29 +103,9 @@ socket closed: connected, after 3 connection(s)
 53300: failed with UnknownError, after 1 connection(s)
 ```
 
+For the two codes `error.isRetryable` is `false`, and the client makes no second connection.
+
 ### Additional information
 
-`connectRetrySchedule` retries a checkout that fails to open a connection, while `error.isRetryable`. `classifySqlState`
-of `packages/sql/pg/src/internal/sqlError.ts` gives a `ConnectionError` for class `08`, and an `UnknownError` for these
-two, so the schedule gives up on them. The documentation of the option gives class `08` as an example, and names neither
-code. The span of the attempt already gives them the `error.type` of a socket error, `refused`. #10789 asked for the
-schedule, and #10792 added it.
-
-Would you take `57P03` and `53300` as a `ConnectionError` where the server refuses the connection, in
-`failErrorResponse` of `connect`, in `packages/sql/pg/src/PgConnection.ts`? The server's own error stays the `cause`.
-With that change alone, the script prints what is expected. The client has sent no statement by then, so a retry repeats
-nothing.
-
-#11994 left the class of `57P03` for a decision of its own, since a new class changes behavior on every code path. A
-change in `connect` touches only a connection that never opened. A statement or a transaction that finds no connection
-would fail with a `ConnectionError`, with or without the schedule, as it does after a socket error. An error that the
-server gives on an open session keeps its class. That matters for `53300`, which can also arrive there: behind
-PgBouncer, or from a parallel worker of PostgreSQL before 17.3, 16.7, 15.11 and 14.16.
-
-The change also reaches `isTransient` of `packages/effect/src/cluster/internal/entityManager.ts`. Where a
-`WithTransaction` request finds no connection for `BEGIN`, only the request would be retried, as after a socket error.
-Today the entity restarts, or with `disableFatalDefects` the request is answered with a defect. A refusal that never
-clears would then be retried for as long as `defectRetryPolicy` allows.
-
-The MySQL client already takes such refusals as a `ConnectionError`: `1040`, a full server, and `1203`, a user over its
-limit.
+`@effect/sql-mysql2` gives a `ConnectionError`, which is retryable, for a full server (`1040`). #11994 names `57P03`
+among its follow-ups.
