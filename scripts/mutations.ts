@@ -273,8 +273,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a rejection gives its reason as update returned it',
     file: machine,
-    from: "const { value, json } = admitted(program.schemas.rejection, given, 'reason of the rejection')",
-    to: 'const [value, json]: [T[\'rejection\'], Json] = [given, 0]',
+    from: "given === null ? null : admitted(program.schemas.rejection, given, 'reason of the rejection').value",
+    to: 'given',
     killedBy: [
       ['src/machine.test.ts', 'what the program throws > a reason is given as a caller reads it from its JSON, -0 as 0'],
       ['src/machine.test.ts', 'what the program throws > flags init rejects create nothing, and the creator is given the reason'],
@@ -282,12 +282,13 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'a reason that encodes to null is stored',
-    file: machine,
-    from: 'return json === null ? broken(',
-    to: 'return false ? broken(',
+    name: 'a migration is given the null of a reason dropped',
+    file: program,
+    from: "(of === 'rejection' && json === null)",
+    to: 'false',
     killedBy: [
-      ['src/machine.test.ts', 'what a runtime writes > a reason that encodes to null is a defect, and a reason that is null is none'],
+      ['src/program.values.test.ts', 'a reason that a version drops is given to no migration after it'],
+      ['src/testing.test.ts', 'migrationViolations of a reason > a case of a reason read as null breaks nothing, since a retry reads it'],
     ],
   },
   // The keys and their incarnations.

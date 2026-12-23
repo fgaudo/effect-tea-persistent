@@ -6,6 +6,7 @@ import {
   isRejected,
   type Json,
   type Migrated,
+  migrated,
   migrationOf,
   type Program,
   readBack,
@@ -118,9 +119,8 @@ export const migrationViolations = <T extends Types>(
       continue
     }
     recorded.add(`${of}@${from}`)
-    const up = migrations[from - 1]?.[of] ?? ((json: Json) => json)
     try {
-      const got = up(written)
+      const got = migrated(migrations[from - 1], of, written)
       if (!Equal.equals(got, read)) violations.push({ _tag: 'Changed', example, got })
       const schema = of === 'rejection' ? reasonOn(program.schemas.rejection) : program.schemas[of]
       Schema.decodeSync(schema as Schema.Codec<unknown, Json>)(migrationOf(program, of, from)(written))

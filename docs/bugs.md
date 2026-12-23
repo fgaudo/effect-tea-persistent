@@ -21,11 +21,4 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 ## The list
 
-### Low
-
-- **176. A reason that a version drops is given to the migration after it.** `migrationOf` of `src/program.ts` composes the
-  migrations of `rejection`, and `upReason` of `src/storage/held.ts` guards the first one alone. So where one version drops
-  its reasons, by `rejection: () => null`, and a later one reads reasons again, the later migration is given null. It may
-  throw, and a retry then dies where it should be given the stored reply. `migrationViolations` tells it as `Failed`. Step
-  65 fixes it. The test is `a reason that a version drops is given to no migration after it`, in
-  `src/program.values.test.ts`.
+No bug is open.

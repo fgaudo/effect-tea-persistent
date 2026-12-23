@@ -93,6 +93,9 @@ const When = Schema.DateTimeUtcFromMillis
 const Reason = Schema.OptionFromNullOr(Schema.String)
 const Value = Schema.Struct({ when: Schema.NullOr(When), text: Reason, size: Schema.NullOr(Schema.Finite) })
 
+/** The reason of a rejection, which its schema decodes to other than its JSON. */
+const Refusal = Schema.Struct({ why: Reason })
+
 const nonce = Schema.String
 
 /** The messages of both programs. Each has a nonce no other message has, so the state tells which it applied. */
@@ -161,7 +164,7 @@ export const programOf = (which: Which, { mended, shift, unread, idle }: Version
     inbound: Inbound,
     internal: Internal,
     operation: Schema.TaggedUnion({ Once: Errand.fields, Often: Errand.fields, Loose: Watch.fields }),
-    rejection: Reason,
+    rejection: Refusal,
     projection: Projection,
   })({
     name: names[which] as string,
@@ -176,7 +179,7 @@ export const programOf = (which: Which, { mended, shift, unread, idle }: Version
       watch: null,
       gens: { once: 0, often: 0, loose: 0 },
     }),
-    update: (message, { at }) => (state): State | Rejected<Option.Option<string>> => {
+    update: (message, { at }) => (state): State | Rejected<typeof Refusal.Type> => {
       const taking = (next: Partial<State>): State =>
         'nonce' in message ? { ...state, ...next, applied: [...state.applied, message.nonce].sort() } : { ...state, ...next }
       const told = (what: string) => [...state.seen, what].sort()
@@ -211,7 +214,7 @@ export const programOf = (which: Which, { mended, shift, unread, idle }: Version
           if (message.slot === 'loose') return state.watch === null ? reject : taking({ watch: null })
           return state.errands[message.slot] === null ? reject : taking(errands(message.slot, null))
         case 'Refuse':
-          return rejectWith(message.reason)
+          return Option.isNone(message.reason) ? reject : rejectWith({ why: message.reason })
         case 'Break':
           return mended ? taking({}) : defect('broken')
         case 'Rang':
@@ -730,7 +733,7 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
       const { mended, shift } = versions[members[to].program]
       return (message._tag === 'Break' && !mended) || (message._tag === 'Postpone' && noted[to]!.latest + noted[to]!.moves * tick > lastDate) ||
         (message._tag === 'Alarm' && DateTime.toEpochMillis(message.at) + shift * tick > lastDate) ||
-        (message._tag === 'Refuse' && Option.isNone(message.reason)) || drops(to, message)
+        drops(to, message)
     }
 
     /** Whether `message` drops an operation under way that is not droppable, which no version may apply. */

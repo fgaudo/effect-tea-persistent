@@ -82,6 +82,9 @@ works on the JSON, which every schema encodes to, as the schema encodes it: a `D
 So the types and the schemas of version 1 do not live on in the code. `Json` is the type of
 `@fgaudo/effect-tea-persistent/program`.
 
+A migration of `rejection` may give null, which drops the reason: a retry is then answered a rejection with no reason,
+and no later migration is given that null.
+
 A migration gives only what the old version knew. Version 1 never counted rides, and a migration cannot know how
 many a bike had. The business accepts that rides are counted from the deploy of version 2, so the migration gives
 0. A migration that needs a value the old JSON does not hold, and that no default can stand for, is a sign that the

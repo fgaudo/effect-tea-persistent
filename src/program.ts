@@ -25,8 +25,8 @@ export interface RejectedWith<Reason> {
 
 /**
  * Rejects with `reason`. Its type parameter is `const`, so a reason keeps its literal type where nothing around the
- * call types it, as in a case of `Match.valueTags`. A reason that is not null and that its schema encodes to null is a
- * defect, since a reply holds null for a rejection with no reason.
+ * call types it, as in a case of `Match.valueTags`. A reply holds null for a rejection with no reason, so a
+ * `rejection` schema that may encode a reason to null does not compile.
  */
 export const rejectWith = <const Reason>(reason: Reason): RejectedWith<Reason> => ({
   [RejectedWithTypeId]: RejectedWithTypeId,
@@ -171,8 +171,8 @@ export type Migration = Readonly<{
   internal?: (json: Json) => Json
   /** Reads an operation stored as work under way. */
   operation?: (json: Json) => Json
-  /** Reads the reason of a stored reply. */
-  rejection?: (json: Json) => Json
+  /** Reads the reason of a stored reply. It gives null to drop the reason, and no migration after it runs. */
+  rejection?: (json: Exclude<Json, null>) => Json
   /** Reads a stored projection, in the read model. */
   projection?: (json: Json) => Json
 }>
@@ -610,7 +610,7 @@ export type Schemas<State, Flags, Inbound, Internal, Operation, Rejection, Sende
   inbound: Schema.Codec<Inbound, Json>
   internal: Schema.Codec<Internal, Json>
   operation: Schema.Codec<Operation, Json>
-  rejection: Schema.Codec<Rejection, Json>
+  rejection: Schema.Codec<Rejection, Exclude<Json, null>>
   sender: Schema.Codec<Sender, Json>
   projection: Schema.Codec<Projection, Json>
 }>
@@ -721,6 +721,15 @@ export interface Program<T extends Types, Name extends string = string> {
 export const versionOf = (program: Pick<Program<Types>, 'migrations'>): number => (program.migrations?.length ?? 0) + 1
 
 /**
+ * What one migration reads a stored value of one kind as. Null is no reason, so a migration of `rejection` is never
+ * given it: neither the null of a bare `reject`, nor the one by which a version before dropped the reason.
+ */
+export const migrated = (migration: Migration | undefined, of: Migrated, json: Json): Json => {
+  const up = migration?.[of] as ((json: Json) => Json) | undefined
+  return up === undefined || (of === 'rejection' && json === null) ? json : up(json)
+}
+
+/**
  * How the JSON a version wrote of one kind is read at the program's version: the migrations from `from` on, of
  * that kind, composed. A version the program does not have is not read at all — nothing of it can be decoded —
  * and this throws, which the runtime dies on.
@@ -735,8 +744,8 @@ export const migrationOf = <T extends Types>(
   if (!Number.isInteger(from) || from < 1 || from > version) {
     throw new Error(`'${program.name}' is version ${version}, and has no reading of version ${from}`)
   }
-  const steps = migrations.slice(from - 1).flatMap((migration) => migration[of] ?? [])
-  return steps.length === 0 ? (json) => json : (json) => steps.reduce((held, up) => up(held), json)
+  const steps = migrations.slice(from - 1)
+  return (json) => steps.reduce((held, migration) => migrated(migration, of, held), json)
 }
 
 /**
@@ -1016,7 +1025,8 @@ export const program = <
     inbound: Schema.Codec<Inbound, Json>
     internal?: Schema.Codec<Internal, Json>
     operation?: Schema.Codec<Operation, Json>
-    rejection?: Schema.Codec<Rejection, Json>
+    /** The schema of the reasons `rejectWith` gives. A schema that may encode a reason to null does not compile. */
+    rejection?: Schema.Codec<Rejection, Exclude<Json, null>>
     sender?: Schema.Codec<Sender, Json>
     projection: Schema.Codec<Projection, Json>
   }>,
@@ -1120,11 +1130,8 @@ export type Creation<Reason = never> =
  */
 export type Answer<Reason = never> = Reply<Reason> | Readonly<{ _tag: 'Suspended' }>
 
-/**
- * The reason of a rejection, stored or on the wire: the program's reason, or null for a bare `reject`. Null comes first,
- * since the program's schema may decode it to a reason of its own, which no rejection holds.
- */
-export const reasonOn = <Reason>(rejection: Schema.Codec<Reason, Json>): Schema.Codec<Reason | null, Json> =>
+/** The reason of a rejection, stored or on the wire: the program's reason, or null for a bare `reject`. */
+export const reasonOn = <Reason>(rejection: Schema.Codec<Reason, Exclude<Json, null>>): Schema.Codec<Reason | null, Json> =>
   Schema.Union([Schema.Null, rejection])
 
 /**
@@ -1133,7 +1140,7 @@ export const reasonOn = <Reason>(rejection: Schema.Codec<Reason, Json>): Schema.
  * runtime cannot drift apart.
  */
 export const Creation = <Reason = never>(
-  rejection: Schema.Codec<Reason, Json> = Schema.Never as unknown as Schema.Codec<Reason, Json>,
+  rejection: Schema.Codec<Reason, Exclude<Json, null>> = Schema.Never as unknown as Schema.Codec<Reason, never>,
 ): Schema.Codec<Creation<Reason>, Json> =>
   Schema.Union([
     Schema.TaggedStruct('Created', {}),
@@ -1147,7 +1154,7 @@ export const Creation = <Reason = never>(
  * cannot drift apart.
  */
 export const Answer = <Reason = never>(
-  rejection: Schema.Codec<Reason, Json> = Schema.Never as unknown as Schema.Codec<Reason, Json>,
+  rejection: Schema.Codec<Reason, Exclude<Json, null>> = Schema.Never as unknown as Schema.Codec<Reason, never>,
 ): Schema.Codec<Answer<Reason>, Json> =>
   Schema.Union([
     Schema.TaggedStruct('Accepted', {}),

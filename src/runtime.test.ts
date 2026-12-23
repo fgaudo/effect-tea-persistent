@@ -861,32 +861,6 @@ test('an operation that dies of a value no text shows suspends its entity', () =
     expect(yield* counters.suspended).toMatchObject([{ id: 'c', cause: 'a value that no text shows' }])
   }))))
 
-/** Rejects each message with no reason, as a schema that encodes that to null has it. */
-const refusing = program({
-  state: Schema.Struct({}),
-  flags: Schema.Null,
-  inbound: Schema.TaggedStruct('Touch', {}),
-  projection: Schema.Null,
-  rejection: Schema.OptionFromNullOr(Schema.String),
-})({
-  name: 'Refusing',
-  keys: [],
-  init: () => ({}),
-  update: () => () => rejectWith(Option.none()),
-  work: () => noWork,
-  operations: {},
-  project: () => null,
-})
-
-test('a retry is given what the first request was, where the reason of the rejection encodes to null', () =>
-  run(Effect.scoped(Effect.gen(function*() {
-    const handle = yield* (yield* launch()).deploy(refusing, { keep: 'forever' })
-    yield* handle.create('r', { requestId: 'create' })
-    const touch = handle.send('r', { _tag: 'Touch' }, { requestId: 'touch' })
-    expect(yield* defect(touch)).toContain('the reason of the rejection encodes to null')
-    expect(yield* defect(touch)).toContain('the reason of the rejection encodes to null')
-  }))))
-
 const Replies = Schema.Array(Schema.Struct({ kept: Schema.Number }))
 
 /** How many replies to callers are stored for the toy's entities. */

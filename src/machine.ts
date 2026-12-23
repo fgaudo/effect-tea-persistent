@@ -216,15 +216,10 @@ const admitted = <A>(codec: Schema.Codec<A, Json>, value: A, what: string): Admi
   return back
 }
 
-/**
- * The reason a rejection is answered with, null for a bare `reject`. A reply holds null for no reason, so a reason
- * that is not null and encodes to null would be another one on a retry, and is a defect.
- */
+/** The reason a rejection is answered with, null for a bare `reject`. */
 const replied = <T extends Types>(program: Program<T>, rejected: Rejected<T['rejection']>): T['rejection'] | null => {
   const given = reasonOf(rejected)
-  if (given === null) return null
-  const { value, json } = admitted(program.schemas.rejection, given, 'reason of the rejection')
-  return json === null ? broken('the reason of the rejection encodes to null, as no reason does') : value
+  return given === null ? null : admitted(program.schemas.rejection, given, 'reason of the rejection').value
 }
 
 /** A value's JSON and the canonical text it is compared by. */

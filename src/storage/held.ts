@@ -99,9 +99,6 @@ export const heldOf = <T extends Types>(program: Program<T>, given: SqlClient.Sq
       : { ...written, operation: up('operation', from)(written.operation ?? null) }
   }
 
-  /** The reason a reply carries, null for a bare `reject`, which no migration reads. */
-  const upReason = (from: number) => (held: Json): Json => held === null ? held : up('rejection', from)(held)
-
   const readWork = (text: string, from: number, guard: Guard = unguarded): Piece<T['operation'], T['internal']> => {
     const held = work.read(text, upWork(from), guard)
     return held._tag === 'Timer' ? timer(held.at, held.message) : held.operation
@@ -138,7 +135,6 @@ export const heldOf = <T extends Types>(program: Program<T>, given: SqlClient.Sq
     upsert,
     rows,
     up,
-    upReason,
     readWork,
     snapshot,
     lockingTheCondition,

@@ -10,7 +10,6 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Match from 'effect/Match'
-import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import fc from 'fast-check'
 import {
@@ -824,15 +823,21 @@ test('an answer and a creation have schemas for a program\'s reasons, and a bare
   expect(() => Schema.decodeUnknownSync(Creation())({ _tag: 'Suspended' })).toThrow()
 })
 
-// Without null first, a browser reads a bare rejection as the reason that the program's schema decodes null to.
-test('a bare rejection crosses as null, where the schema of the reasons reads null as a reason', () => {
-  const Reason = Schema.OptionFromNullOr(Schema.String)
-  const bare = { _tag: 'Rejected', reason: null } as const
-  const late = { _tag: 'Rejected', reason: Option.some('late') } as const
-  for (const each of [bare, late]) {
-    expect(Schema.decodeUnknownSync(Answer(Reason))(Schema.encodeSync(Answer(Reason))(each))).toEqual(each)
-    expect(Schema.decodeUnknownSync(Creation(Reason))(Schema.encodeSync(Creation(Reason))(each))).toEqual(each)
-  }
+// A reply holds null for a rejection with no reason, so a reason that is null on the wire would be none on a retry.
+test('a schema of reasons that may encode to null does not compile, and one with a null inside does', () => {
+  const Optional = Schema.OptionFromNullOr(Schema.String)
+  const inside = program({ ...schemas, rejection: Schema.Struct({ why: Optional }) })
+  // @ts-expect-error a reason that is none encodes to null
+  const optional = program({ ...schemas, rejection: Optional })
+  // @ts-expect-error a reason that is null encodes to null
+  const nullable = program({ ...schemas, rejection: Schema.NullOr(Schema.String) })
+  // @ts-expect-error the encoded side is any JSON, null too
+  const any = program({ ...schemas, rejection: Schema.Json })
+  // @ts-expect-error a boundary's schema of an answer takes the program's schema of reasons
+  const answer = Answer(Optional)
+  // @ts-expect-error a boundary's schema of a creation takes the program's schema of reasons
+  const creation = Creation(Optional)
+  expect([inside, optional, nullable, any, answer, creation]).toHaveLength(6)
 })
 
 test('work under a key does not compile where the program declares no key', () => {

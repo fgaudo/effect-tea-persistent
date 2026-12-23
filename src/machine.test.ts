@@ -7,7 +7,6 @@ import * as DateTime from 'effect/DateTime'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Equal from 'effect/Equal'
-import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as SchemaTransformation from 'effect/SchemaTransformation'
 import fc from 'fast-check'
@@ -1431,7 +1430,7 @@ describe('what the program throws', () => {
 
   test('flags init rejects create nothing, and the creator is given the reason', () => {
     const base = tiny((message) => message, () => ({}))
-    const refusing = (init: Program<Tiny>['init'], rejection: Schema.Codec<never, Json> = Schema.String as never) => ({
+    const refusing = (init: Program<Tiny>['init'], rejection: Program<Tiny>['schemas']['rejection'] = Schema.String as never) => ({
       ...base,
       schemas: { ...base.schemas, rejection },
       init,
@@ -1708,28 +1707,6 @@ describe('what a runtime writes', () => {
     Machine.step(program, ended.machine, { _tag: 'Handle', at: epoch })
     expect(new Set(met.map(([where]) => where))).toEqual(new Set(['work', 'project', 'index', 'operation', 'update']))
     expect(met.filter(([, value]) => !Object.is(value, 0))).toEqual([])
-  })
-
-  // A reply holds null for a rejection with no reason, so the retry would be given null in the reason's place.
-  test('a reason that encodes to null is a defect, and a reason that is null is none', () => {
-    const base = checked((message) => message, () => ({}))
-    const refusing = (rejection: Schema.Codec<any, Json>, reason: unknown): Entity => ({
-      ...base,
-      program: {
-        ...base.program,
-        schemas: { ...base.program.schemas, rejection: rejection as never },
-        init: () => rejectWith(reason as never),
-        update: () => () => rejectWith(reason as never),
-      },
-    })
-    const optional = refusing(Schema.OptionFromNullOr(Schema.String), Option.none())
-    const reason = 'the reason of the rejection encodes to null, as no reason does'
-    expect(reasonOfFailure(optional, handled(optional, inbound))).toBe(reason)
-    const created = Machine.start(optional.program, 'tiny', null, epoch, by('creation'))
-    expect(created._tag === 'Defect' && reasonOfCause(created.cause)).toBe(reason)
-    const { outputs, written } = handled(refusing(Schema.NullOr(Schema.String), null), inbound)
-    expect(outputs).toEqual([{ _tag: 'Replied', request: by('r'), reply: { _tag: 'Rejected', reason: null as never } }])
-    expect(written?.replies).toMatchObject([{ tag: 'Rejected', reason: null }])
   })
 
   test('an operation whose message does not encode suspends the entity on the operation', () => {

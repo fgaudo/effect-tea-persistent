@@ -261,5 +261,10 @@ describe('migrationViolations of a reason', () => {
   test('a case of a reason read as null breaks nothing, since a retry reads it', () => {
     const recorded: MigrationCase = { from: 1, of: 'rejection', written: 'shut', read: null }
     expect(migrationViolations(reasonless, [recorded])).toEqual([])
+    // A migration after it is given no null, neither the one a version before gave nor one a case records.
+    const reads = door([{ rejection: () => null }, { rejection: (json) => (json as string).toUpperCase() }])
+    const dropped: MigrationCase = { from: 2, of: 'rejection', written: null, read: null }
+    const renamed: MigrationCase = { from: 2, of: 'rejection', written: 'shut', read: 'SHUT' }
+    expect(migrationViolations(reads, [recorded, dropped, renamed])).toEqual([])
   })
 })

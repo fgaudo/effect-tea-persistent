@@ -228,8 +228,7 @@ const refusing = (migrations: ReadonlyArray<Migration>) =>
     migrations,
   })
 
-// Bug 176 of docs/bugs.md.
-test.failing('a reason that a version drops is given to no migration after it', () =>
+test('a reason that a version drops is given to no migration after it', () =>
   run(Effect.gen(function*() {
     const drops: Migration = { rejection: () => null }
     const renames: Migration = { rejection: (json) => ({ code: (json as Readonly<{ code: string }>).code.toUpperCase() }) }

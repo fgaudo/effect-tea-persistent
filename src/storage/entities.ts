@@ -70,7 +70,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
   >
   writes: Pick<Writer<T>, 'keepAnswer' | 'write' | 'expire'>
 }> => {
-  const { program, sql, name, version, upsert, rows, up, upReason, readWork, snapshot } = held
+  const { program, sql, name, version, upsert, rows, up, readWork, snapshot } = held
   const { lockingTheConditionSkipping } = held
   const { state, internal, request, reason, suspended } = held.codecs
   const row = rowOf(held)
@@ -174,7 +174,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
 
   /** The reason a stored rejection carries, read through the migrations of the version that stored it. */
   const reasonIn = (held: Readonly<{ reason: string | null; version: number }>) =>
-    held.reason === null ? null : reason.read(held.reason, upReason(held.version))
+    held.reason === null ? null : reason.read(held.reason, up('rejection', held.version))
 
   const entities = (after: string) =>
     rows('effecttea_entities', Rows.listed)(sql`

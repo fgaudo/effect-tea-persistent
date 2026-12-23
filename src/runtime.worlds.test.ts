@@ -276,7 +276,7 @@ kept('a world where a program that reads nothing is deployed beside an operation
   { act: 'Deploy', program: 0, version: { ...first, unread: true } },
 ])
 
-kept('a world where a rejection whose reason encodes to null is asked for again', [
+kept('a world where a rejection with no reason is asked for again', [
   { act: 'Send', to: 0, say: { _tag: 'Refuse', reason: null } },
   { act: 'Retry', pick: 0 },
 ])

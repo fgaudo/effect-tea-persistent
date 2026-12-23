@@ -86,7 +86,8 @@ The library checks nothing of the rules below. A rule that no type and no defect
 
 **Inbound** messages come from callers, with a request id, and are answered `Accepted`, or `Rejected` with the reason
 `update` gave. One may arrive in any state, from a slow client, a retry or a malicious caller, and one that does not
-apply is rejected. A bare `reject` has the reason null, so a reason that is not null and encodes to null is a defect.
+apply is rejected. A bare `reject` has the reason null, so a `rejection` schema that may encode a reason to null
+does not compile: a retry would read that reason as none.
 
 - **A request is its request id.** Among the requests to one entity, the request id alone names a request. The
   boundary makes it unique among the entity's callers: a UUID, or the identity it authenticated before an id the
@@ -266,6 +267,7 @@ flags, a sender or an inbound message, which only the outbox stores. The types o
 - **A program keeps every migration**, since a row is migrated only when written again, and a deployed migration is
   never changed. The migrations of `rejection` are kept while a reply of a version they read is stored. A test
   records cases of each migration, and `migrationViolations` checks them.
+- **A migration of `rejection` that gives null drops the reason.** Null is no reason, so no migration is given it.
 
 ### What a deploy may change
 
