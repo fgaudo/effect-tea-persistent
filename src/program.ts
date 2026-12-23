@@ -881,9 +881,12 @@ type ParametersOf<Keys> = {
     : never
 }
 
-/** `work`: it may be left out exactly where no key is declared, since a state then holds no work. */
+/**
+ * `work`: it may be left out exactly where no key is declared, since a state then holds no work. What it gives there is
+ * a record of nothing, since TypeScript lets work under any key into a record of no key.
+ */
 type WorkOf<State, Internal, Operation, Keys> = [keyof Keys] extends [never]
-  ? Readonly<{ work?: (state: State) => Work<never, unknown, Operation, Internal> }>
+  ? Readonly<{ work?: (state: State) => Readonly<Record<string, never>> }>
   : Readonly<{ work: (state: State) => Work<Extract<keyof Keys, string>, ParametersOf<Keys>, Operation, Internal> }>
 
 /** `update`: it may be left out exactly where there is no message, and leaves the state as it is then. */
@@ -1117,8 +1120,12 @@ export type Creation<Reason = never> =
  */
 export type Answer<Reason = never> = Reply<Reason> | Readonly<{ _tag: 'Suspended' }>
 
-/** The reason of a rejection on the wire: the program's reason, or null for a bare `reject`. */
-const reasonOn = <Reason>(rejection: Schema.Codec<Reason, Json>) => Schema.NullOr(rejection)
+/**
+ * The reason of a rejection, stored or on the wire: the program's reason, or null for a bare `reject`. Null comes first,
+ * since the program's schema may decode it to a reason of its own, which no rejection holds.
+ */
+export const reasonOn = <Reason>(rejection: Schema.Codec<Reason, Json>): Schema.Codec<Reason | null, Json> =>
+  Schema.Union([Schema.Null, rejection])
 
 /**
  * The schema of what creating an entity is answered, for a program's `rejection` schema, or for none where the

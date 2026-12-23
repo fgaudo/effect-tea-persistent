@@ -17,7 +17,7 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
   names the cause the bug shares with others. A third bug of one cause gets no fix of its own: a step takes out or
   replaces what the cause comes from.
 - A bug fixed leaves this file in the commit of its fix. A bug whose piece of the library goes leaves with it.
-- A bug found is added under its severity, with the next number. The next number is 159.
+- A bug found is added under its severity, with the next number. The next number is 175.
 
 ## The list
 

@@ -316,6 +316,8 @@ export interface Process {
   readonly deployments: Map<string, Deployment<any>>
   /** The runs of operations this process holds, by entity and by run. */
   readonly operations: Map<string, Map<string, Held>>
+  /** How many runs the steps have started, by which a check that waits tells that none began meanwhile. */
+  runs: number
   /**
    * The entities this process activated, the most recently stepped last, at most `remembered` of them. A set keeps
    * the order of its additions, which is all the bound needs: Effect's `Cache` computes its values by an effect.
@@ -323,7 +325,7 @@ export interface Process {
   readonly activated: Set<string>
   /** The owner and the signal of each entity that a step or a reading holds, and of no other. */
   readonly entities: Map<string, Entity>
-  /** Told when an operation ends in this process or a round ends: what `settled`, a drain and a deploy wait on. */
+  /** Told as an operation or a round ends, and as a step owed is taken: what `settled`, a drain and a deploy wait on. */
   readonly changed: Signal
   /** Told when an entity is resumed or a program deployed: what a sender's retry waits on. */
   readonly resumed: Signal
@@ -343,6 +345,7 @@ export const make = (
   ...given,
   deployments: new Map(),
   operations: new Map(),
+  runs: 0,
   activated: new Set(),
   entities: new Map(),
   changed: signal(),
@@ -554,6 +557,7 @@ const owned = <T extends Types, A>(
           const run: Held = { key: output.key, incarnation: output.incarnation, delivery, fiber: null, end: null, outputs: null }
           const holding = p.operations.get(address) ?? new Map<string, Held>()
           p.operations.set(address, holding.set(under(run.key, run.incarnation), run))
+          p.runs++
           p.perform({ _tag: 'Start', d, id, started: output, run })
         } else if (output._tag === 'Suspended') p.suspended(entity, output.cause)
         else if (output._tag === 'Armed') {
@@ -574,7 +578,8 @@ const owned = <T extends Types, A>(
       if (woken) told.push(p.resumed)
       // The readings that wait read again once a step has committed another projection. A commit given as failed
       // told none, and this step took the owner after it, so what it stored is there to read.
-      if (d.owed.delete(id) || published) told.push(mine.published)
+      if (d.owed.delete(id)) told.push(mine.published, p.changed)
+      else if (published) told.push(mine.published)
       return Effect.forEach(told, tell, { discard: true })
     }
     const committed = Effect.tap(writing(p, d, id, stepped), p.probe('AfterCommit', entity))
@@ -906,7 +911,7 @@ export const dueOf = <T extends Types>(d: Deployment<T>, now: number, from = '')
   })
 
 /**
- * A step or a fire of a round on the entity `id`. One that fails in the database is taken again at a later round.
+ * A step or a fire of a round on the entity `id`. One that fails in the database owes the entity a step after `retry`.
  * One that dies otherwise, as on a row no migration reads, is logged once, and the entity is passed over in this
  * process.
  */
@@ -918,7 +923,9 @@ const guarded = <T extends Types, A>(
   effect: Effect.Effect<A | undefined>,
 ): Effect.Effect<A | undefined> =>
   effect.pipe(
-    Effect.catchCauseIf(failedInDatabase, (cause) => Effect.as(retried(cause), undefined)),
+    Effect.catchCauseIf(failedInDatabase, (cause) =>
+      Effect.flatMap(Effect.andThen(retried(cause), DateTime.now), (now) =>
+        Effect.sync(() => void d.owed.set(id, DateTime.toEpochMillis(now) + p.retry)))),
     // A process replaced stops, and passes no entity over. No test holds the guard of an interruption: the region
     // is uninterruptible, and the closing waits for it.
     Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause) && !(Cause.squash(cause) instanceof Replaced), (cause) => {
@@ -951,16 +958,20 @@ export const owing = <T extends Types>(p: Process, d: Deployment<T>, most = Infi
     }
     const now = DateTime.toEpochMillis(yield* DateTime.now)
     let taken = 0
-    for (const [id, from] of d.owed) {
-      // A time further than `retry` was written before the clock was set back.
-      if (from > now && from - now <= p.retry) continue
+    for (const id of d.owed.keys()) {
+      if (isLater(p, d, id, now)) continue
       if (taken++ === most) return true
       yield* guarded(p, d, id, 'a step', step(p, d, id, () => Effect.void))
-      // It failed in the database, as its commit may have.
-      if (d.owed.has(id)) d.owed.set(id, now + p.retry)
     }
     return false
   })
+
+/** Whether the entity `id` is owed a step at a later time than `now`, as one whose step or fire failed is. */
+const isLater = <T extends Types>(p: Process, d: Deployment<T>, id: string, now: number): boolean => {
+  const from = d.owed.get(id)
+  // A time further than `retry` was written before the clock was set back.
+  return from !== undefined && from > now && from - now <= p.retry
+}
 
 /**
  * What the rounds did since the one that read the first page, this one the last: the timers they fired, and the
@@ -997,7 +1008,8 @@ export const round = <T extends Types>(
     pass.ready += due.ready.length
     if (due.after === '') d.pass = { fired: 0, ready: 0 }
     for (const id of due.ready) {
-      // A fire that fails in the database fires nothing, and its timer is read again as one due and not fired.
+      // An entity whose step or fire failed waits for the retry, however soon the next round begins.
+      if (isLater(p, d, id, now)) continue
       const timer = yield* guarded(p, d, id, 'a fire', firing(p, d, id))
       if (timer === undefined) continue
       pass.fired++

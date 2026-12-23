@@ -1,0 +1,222 @@
+/**
+ * What `settled` and a deploy wait for: a fact of the process that changes beside their check, or as the waker's round
+ * ends, a process that closes, and a transaction of the caller's. The tests run on SQLite and on the host's clock.
+ */
+import { expect, test } from 'bun:test'
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as DateTime from 'effect/DateTime'
+import * as Deferred from 'effect/Deferred'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Fiber from 'effect/Fiber'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import * as Scope from 'effect/Scope'
+import { SqlClient, SqlError, Statement } from 'effect/sql'
+import { Entities, InvariantDefect, operation, program, timer } from './program.ts'
+import { counted, counter } from './runtime.test_counter.ts'
+import { launch, launchProbed, type Point } from './runtime.ts'
+import { client } from './storage.test_databases.ts'
+
+const keep = 'forever' as const
+
+/** Runs `body` on a new database of SQLite, in a scope of its own. */
+const run = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>) =>
+  Effect.runPromise(Effect.scoped(body).pipe(Effect.provide(client('sqlite'))))
+
+/** Ends with what `effect` gives, or with undefined where it has given nothing after `millis`. */
+const within = <A, E, R>(millis: number, effect: Effect.Effect<A, E, R>) =>
+  Effect.map(Effect.timeoutOption(effect, millis), Option.getOrUndefined)
+
+const dropped = () => new SqlError.SqlError({ reason: new SqlError.ConnectionError({ cause: null }) })
+
+/** A timer due at the time of the flags, whose message starts an operation. */
+const relay = (runner: Effect.Effect<void>) =>
+  program({
+    state: Schema.Struct({ at: Schema.Int, stage: Schema.Literals(['armed', 'running', 'done']) }),
+    flags: Schema.Struct({ at: Schema.Int }),
+    inbound: Schema.TaggedStruct('Touch', {}),
+    internal: Schema.TaggedUnion({ Rang: {}, Ran: {} }),
+    operation: Schema.TaggedStruct('Run', {}),
+    projection: Schema.String,
+  })({
+    name: 'Relay',
+    keys: ['alarm', 'run'],
+    init: ({ at }) => ({ at, stage: 'armed' as const }),
+    update: (message) => (state) =>
+      message._tag === 'Touch' ? state : { ...state, stage: message._tag === 'Rang' ? 'running' as const : 'done' as const },
+    work: ({ at, stage }) =>
+      stage === 'armed'
+        ? { alarm: timer(DateTime.makeUnsafe(at), { _tag: 'Rang' } as const) }
+        : stage === 'running'
+        ? { run: { _tag: 'Run' } as const }
+        : {},
+    operations: { Run: operation(() => Effect.as(runner, { _tag: 'Ran' } as const)) },
+    project: ({ stage }) => stage,
+  })
+
+// The timer is due before `settled` begins, so no moment of the call finds the process with nothing due and nothing
+// running. `settled` looks at the operations before the fire, and at the timers after it.
+test('settled waits for the operation that a due timer starts while settled reads what is due', () =>
+  run(Effect.gen(function*() {
+    const blocked = yield* Deferred.make<void>()
+    const go = yield* Deferred.make<void>()
+    const running = yield* Deferred.make<void>()
+    let armed = false
+    const holding: Statement.Transformer = (statement) =>
+      Effect.suspend(() => {
+        if (!armed || !statement.compile()[0].includes('due <=')) return Effect.succeed(statement)
+        armed = false
+        return Effect.as(Effect.andThen(Deferred.succeed(blocked, undefined), Deferred.await(go)), statement)
+      })
+    const runtime = yield* launch({ sweep: 'none' })
+    const runner = Effect.andThen(Deferred.succeed(running, undefined), Effect.sleep(100))
+    const relays = yield* runtime.deploy(relay(runner), { keep }).pipe(
+      Effect.provideService(Statement.CurrentTransformer, holding),
+    )
+    yield* Effect.sleep(20)
+    armed = true
+    yield* relays.create('r', { requestId: 'create', flags: { at: 0 } })
+    yield* Deferred.await(blocked)
+    let first = true
+    const firing: Statement.Transformer = (statement) =>
+      Effect.suspend(() => {
+        if (!first) return Effect.succeed(statement)
+        first = false
+        return Effect.as(Effect.andThen(Deferred.succeed(go, undefined), Deferred.await(running)), statement)
+      })
+    yield* runtime.settled.pipe(Effect.provideService(Statement.CurrentTransformer, firing))
+    expect((yield* relays.read('r'))?.projection).toBe('done')
+  })))
+
+/**
+ * A clock whose reading waits for `go` once, at the third reading after `failed` is set, and tells `reached` there. The
+ * waker reads its clock for the retry of the step that failed, then for the timers due, and then as it decides how long
+ * it sleeps. A wait there stands for a yield of the waker's fiber, which any budget of its scheduler may bring.
+ */
+const holdingTheWaker = Effect.gen(function*() {
+  const real = yield* Clock.Clock
+  const reached = yield* Deferred.make<void>()
+  const go = yield* Deferred.make<void>()
+  const at = { failed: false, readings: 0 }
+  const clock: Clock.Clock = {
+    currentTimeMillisUnsafe: () => real.currentTimeMillisUnsafe(),
+    currentTimeMillis: Effect.suspend(() =>
+      at.failed && ++at.readings === 3
+        ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(go)), Effect.andThen(real.currentTimeMillis))
+        : real.currentTimeMillis
+    ),
+    currentTimeNanosUnsafe: () => real.currentTimeNanosUnsafe(),
+    currentTimeNanos: real.currentTimeNanos,
+    monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: real.monotonicTimeNanos,
+    sleep: (duration) => real.sleep(duration),
+  }
+  return { clock, reached, go, at }
+})
+
+// The waker finds no step owed after the caller's step, and sleeps for ever, so that step alone can tell `settled`.
+test('settled ends where a caller’s step takes the step owed as the waker’s round ends', () =>
+  run(Effect.gen(function*() {
+    const waker = yield* holdingTheWaker
+    const plan: Array<Point> = []
+    const runtime = yield* launchProbed({
+      sweep: 'none',
+      probe: (point) =>
+        Effect.suspend(() => {
+          if (plan[0] !== point) return Effect.void
+          plan.shift()
+          if (point === 'BeforeCommit') waker.at.failed = true
+          return Effect.die(dropped())
+        }),
+    })
+    const counters = yield* runtime.deploy(counter(() => Effect.succeed(counted)), { keep }).pipe(
+      Effect.provideService(Clock.Clock, waker.clock),
+    )
+    yield* counters.create('c', { requestId: 'create' })
+    yield* Effect.sleep(20)
+    // The caller's commit is given as failed, and then the step the waker owes fails before its commit.
+    plan.push('AfterCommit', 'BeforeCommit')
+    yield* Effect.exit(counters.send('c', { _tag: 'Touch' }, { requestId: 'one' }))
+    const settling = yield* Effect.forkChild(runtime.settled)
+    yield* Deferred.await(waker.reached)
+    yield* Effect.sleep(20)
+    yield* counters.send('c', { _tag: 'Touch' }, { requestId: 'two' })
+    yield* Deferred.succeed(waker.go, undefined)
+    expect(Option.isSome(yield* Effect.timeoutOption(Fiber.join(settling), 500))).toBe(true)
+  })))
+
+// The step that takes the restart is that of a message of another program's operation, since the deploy has given no
+// handle yet. The operation runs on after it, since an operation that ends tells the deploy to look again.
+test('a deploy ends where an operation’s message takes the restart it owes as the waker’s round ends', () =>
+  run(Effect.gen(function*() {
+    const target = counter(() => Effect.never, 1, 'Target')
+    const before = yield* Scope.make()
+    const old = yield* Effect.flatMap(launch(), (runtime) => runtime.deploy(target, { keep })).pipe(
+      Effect.provideService(Scope.Scope, before),
+    )
+    yield* old.create('t', { requestId: 'create' })
+    yield* old.send('t', { _tag: 'Go' }, { requestId: 'go' })
+    yield* Scope.close(before, Exit.void)
+    const waker = yield* holdingTheWaker
+    const runtime = yield* launchProbed({
+      sweep: 'none',
+      probe: (point, entity) =>
+        Effect.suspend(() => {
+          if (waker.at.failed || point !== 'BeforeCommit' || entity.name !== 'Target') return Effect.void
+          waker.at.failed = true
+          return Effect.die(dropped())
+        }),
+    })
+    const send = yield* Deferred.make<void>()
+    const sent = yield* Deferred.make<void>()
+    const senders = yield* runtime.deploy(
+      counter(() =>
+        Effect.gen(function*() {
+          yield* Deferred.await(send)
+          yield* (yield* Entities).send(target, 't', { _tag: 'Touch' }, 'touch')
+          yield* Deferred.succeed(sent, undefined)
+          return yield* Effect.never
+        }), 1, 'Sender'),
+      { keep },
+    )
+    yield* senders.create('s', { requestId: 'create' })
+    yield* senders.send('s', { _tag: 'Go' }, { requestId: 'go' })
+    const deploying = yield* Effect.forkChild(
+      runtime.deploy(target, { keep }).pipe(Effect.provideService(Clock.Clock, waker.clock)),
+    )
+    yield* Deferred.await(waker.reached)
+    yield* Effect.sleep(20)
+    yield* Deferred.succeed(send, undefined)
+    yield* Deferred.await(sent)
+    yield* Deferred.succeed(waker.go, undefined)
+    expect(Option.isSome(yield* Effect.timeoutOption(Fiber.join(deploying), 500))).toBe(true)
+  })))
+
+// The closing interrupts the run and keeps it in what the process holds, and nothing tells `settled` to look again.
+test('settled ends once the scope has closed over an operation, whether it was called before or after', () =>
+  run(Effect.gen(function*() {
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
+    const counters = yield* runtime.deploy(counter(() => Effect.never), { keep })
+    yield* counters.create('c', { requestId: 'create' })
+    yield* counters.send('c', { _tag: 'Go' }, { requestId: 'go' })
+    const before = yield* Effect.forkChild(Effect.as(runtime.settled, 'ended'))
+    yield* Effect.sleep(20)
+    yield* Scope.close(scope, Exit.void)
+    const after = yield* within(200, Effect.as(runtime.settled, 'ended'))
+    expect([yield* within(200, Fiber.join(before)), after]).toEqual(['ended', 'ended'])
+  })))
+
+// The transaction holds the one connection, which the step that ends the operation needs.
+test('settled within a transaction of the client is refused, as every call that waits', () =>
+  run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const runtime = yield* launch()
+    const counters = yield* runtime.deploy(counter(() => Effect.as(Effect.sleep(20), counted)), { keep })
+    yield* counters.create('c', { requestId: 'create' })
+    yield* counters.send('c', { _tag: 'Go' }, { requestId: 'go' })
+    const exit = yield* within(300, Effect.exit(sql.withTransaction(runtime.settled)))
+    expect(exit !== undefined && Exit.isFailure(exit) && Cause.squash(exit.cause)).toBeInstanceOf(InvariantDefect)
+  })))

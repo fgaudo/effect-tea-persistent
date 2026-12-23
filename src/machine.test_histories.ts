@@ -1,7 +1,7 @@
 /**
- * Histories of one entity, and the promises each history keeps. A history is data, played on a `Target`: the
- * machine, and each store of the runtime once the runtime runs on the transaction. The checks read what a caller
- * and a runner see, and no output of the machine, so one property holds every target to the same promises.
+ * Histories of one entity, and the promises each history keeps. A history is data, played on a `Target`, which is the
+ * machine: the worlds of `runtime.test_worlds.ts` play the runtime and a rehearsal. The checks read what a caller and a
+ * runner see, and no output of the machine. The tests of the runtime use the toy and the checks too.
  */
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -221,14 +221,11 @@ export type Act =
   | Readonly<{ _tag: 'Late'; pick: number }>
   | Readonly<{ _tag: 'Advance'; millis: number }>
   /**
-   * A caller's `Stop` of `key`, whose step commits and is given to the process as failed. The process acts on nothing
-   * of the step, and then steps the entity once more by itself. `Stop` starts no work, so the step leaves the process
-   * only a run it no longer should hold.
+   * A caller's message whose step commits and is given to the process as failed. The process acts on nothing of the
+   * step, and then steps the entity once more by itself.
    */
-  | Readonly<{ _tag: 'Lost'; key: Key }>
+  | Readonly<{ _tag: 'Lost'; message: Sent }>
   | Readonly<{ _tag: 'Restart'; deploy: Deploy }>
-  /** A newer launch beside the process that runs, which is refused at its next step and stops. */
-  | Readonly<{ _tag: 'Launch'; deploy: Deploy }>
   | Readonly<{ _tag: 'Resume'; deploy: Deploy }>
 
 const key = fc.constantFrom(...keys)
@@ -257,18 +254,17 @@ export const act: fc.Arbitrary<Act> = fc.oneof(
   { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Die' as const), pick }) },
   { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Late' as const), pick }) },
   { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Advance' as const), millis: fc.integer({ min: 0, max: 25 }) }) },
-  { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Lost' as const), key }) },
+  { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Lost' as const), message: sent }) },
   { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Restart' as const), deploy }) },
-  { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Launch' as const), deploy }) },
   { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Resume' as const), deploy }) },
 )
 
 export const history = fc.array(act, { maxLength: 40 })
 
 /**
- * The histories that broke a promise once, which every target plays first. A drawn history finds such a bug one seed
- * in many, and the run that fails looks like a failure of the host, as bug 128 did. A history kept here fails at
- * every run of every target that has the bug again.
+ * The histories that broke a promise once, which are played first. A drawn history finds such a bug one seed in many,
+ * and the run that fails looks like a failure of the host, as bug 128 did. A history kept here fails at every run once
+ * the machine has the bug again. The runtime plays the worlds of the same bugs, in `runtime.worlds.test.ts`.
  */
 export const fixed: ReadonlyArray<ReadonlyArray<Act>> = [
   // Bug 128. The droppable run dies, and suspends the entity while the at-most-once run of the creation runs on. The
@@ -276,12 +272,15 @@ export const fixed: ReadonlyArray<ReadonlyArray<Act>> = [
   [{ _tag: 'Send', message: { _tag: 'Start', key: 'd' } }, { _tag: 'Die', pick: 1 }, { _tag: 'Resume', deploy: null }],
   // Bugs 132 and 133. A step drops the droppable run, and its commit is given as failed. The process acted only on
   // what its own step changed, so its next step left the run under way, and until bug 133 nothing stepped it again.
-  [{ _tag: 'Send', message: { _tag: 'Start', key: 'd' } }, { _tag: 'Lost', key: 'd' }],
+  [{ _tag: 'Send', message: { _tag: 'Start', key: 'd' } }, { _tag: 'Lost', message: { _tag: 'Stop', key: 'd' } }],
+  // Bug 169. A step starts an at-most-once run, and its commit is given as failed. The process, which went on and had
+  // started nothing, gave `unknown` to the run.
+  [{ _tag: 'Complete', pick: 0, then: 'End' }, { _tag: 'Lost', message: { _tag: 'Start', key: 'b' } }],
 ]
 
 /**
- * What fast-check plays the histories of a target with: the fixed ones, then `numRuns` drawn ones. A failure prints
- * its seed and its path, and `HISTORY_SEED` and `HISTORY_PATH` play that history again, on any target.
+ * What fast-check plays the histories with: the fixed ones, then `numRuns` drawn ones. A failure prints its seed and
+ * its path, and `HISTORY_SEED` and `HISTORY_PATH` play that history again.
  */
 export const playing = (numRuns: number): fc.Parameters<[ReadonlyArray<Act>]> => {
   const seed = Bun.env['HISTORY_SEED']
@@ -314,8 +313,7 @@ export interface Target {
   readonly send: (requestId: string, message: Inbound) => Effect.Effect<Answer, unknown>
   /**
    * Sends a caller's message whose step commits and is given to the process as failed, so the process acts on
-   * nothing of it, and then steps the entity once more by itself. A target that cannot fail a commit sends it as
-   * `send` does.
+   * nothing of it, and then steps the entity once more by itself.
    */
   readonly lose: (requestId: string, message: Inbound) => Effect.Effect<void, unknown>
   /** The runs of operations under way, which a history completes or kills. */
@@ -330,11 +328,6 @@ export interface Target {
   readonly advance: (millis: number) => Effect.Effect<void>
   /** The process dies, and the entity is activated again, by `version` when one is given. */
   readonly restart: (version: Version | null) => Effect.Effect<void, unknown>
-  /**
-   * A new process is launched while the one before it still runs, and activates the entity as `restart` does. The
-   * older process is refused at its next step, and stops with whatever it runs. A target of one process restarts it.
-   */
-  readonly launch: (version: Version | null) => Effect.Effect<void, unknown>
   /** An operator resumes the entity, after a deploy of `version` when one is given. */
   readonly resume: (version: Version | null) => Effect.Effect<void, unknown>
   /** The projection, which is the state whole. */
@@ -417,14 +410,11 @@ export const play = (acts: ReadonlyArray<Act>, target: Target): Effect.Effect<Pl
           break
         case 'Lost': {
           const at = requests++
-          yield* target.lose(`r${at}`, { _tag: 'Stop', key: act.key, nonce: `n${at}` })
+          yield* target.lose(`r${at}`, { ...act.message, nonce: `n${at}` } as Inbound)
           break
         }
         case 'Restart':
           yield* target.restart(deployed(act.deploy))
-          break
-        case 'Launch':
-          yield* target.launch(deployed(act.deploy))
           break
         case 'Resume':
           yield* target.resume(deployed(act.deploy))

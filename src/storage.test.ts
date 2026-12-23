@@ -493,22 +493,14 @@ describe('how long a caller’s reply is kept', () => {
         expect(yield* after.reply('r', caller('kept'), 500)).toBeNull()
       })))
 
-  test('a step that stores a reply deletes the replies of its entity past their time, and no others', () =>
+  test('a request stepped again past the time of its reply stores the new reply in the place of the old one', () =>
     database((sql) =>
       Effect.gen(function*() {
         const store = writable(receiver, sql)
-        yield* store.write('r', created({ replies: [until('gone', 500), until('kept', 900)] }), 0)
-        yield* store.write('s', created({ replies: [until('other', 500)] }), 0)
-        // A step that stores no reply deletes nothing.
-        yield* store.write('r', written({ shown: { projection: 'start', indexes: {} } }), 600)
-        const left = () => sql<{ id: string; request: string }>`SELECT id, request FROM effecttea_replies ORDER BY id, request`
-        expect((yield* left()).length).toBe(3)
-        yield* store.write('r', written({ replies: [until('new', 1_600)] }), 600)
-        expect((yield* left()).map(({ id, request }) => [id, JSON.parse(request).id])).toEqual([
-          ['r', 'kept'],
-          ['r', 'new'],
-          ['s', 'other'],
-        ])
+        yield* store.write('r', created({ replies: [until('again', 500)] }), 0)
+        yield* store.write('r', written({ replies: [until('again', 1_600)] }), 600)
+        expect(yield* store.reply('r', caller('again'), 1_599)).toEqual({ _tag: 'Accepted' })
+        expect(yield* sql`SELECT request FROM effecttea_replies`).toHaveLength(1)
       }).pipe(Effect.orDie)))
 
   test('expire deletes the replies of the program past their time, counts them, and leaves the rest', () =>

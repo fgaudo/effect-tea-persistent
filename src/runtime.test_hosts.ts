@@ -13,11 +13,13 @@ import * as Cause from 'effect/Cause'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
+import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { EntitySuspended, type Member as Rehearsed, type Pending, Unanswered, watched } from './rehearse.ts'
+import type { TypesOf } from './program.ts'
 import { type Handle, launch } from './runtime.ts'
 import { scheduled } from './runtime.test_scheduler.ts'
 import { clientOf, quiet, quietly } from './runtime.test_shared.ts'
@@ -26,6 +28,7 @@ import {
   type Fault,
   first,
   type Host,
+  isReplaced,
   late,
   type Lost,
   makeStage,
@@ -33,6 +36,7 @@ import {
   play,
   type Played,
   programOf,
+  runOf,
   type Stage,
   type T,
   textOf,
@@ -82,15 +86,16 @@ const onRuntime = (name: string, stage: Stage, quiet: Effect.Effect<void>) =>
     const sql = losing(yield* SqlClient.SqlClient, lost)
     const faults: Array<Fault> = []
     const handles: Array<Handle<T> | undefined> = []
+    let lateHandle: Handle<TypesOf<typeof late>> | undefined
     let ended = false
     let scope = yield* Scope.make()
     const start = (versions: readonly [Version, Version]) =>
       Effect.gen(function*() {
         const runtime = yield* launch({ retry: { millis: tick }, sweep: 'none' })
-        yield* runtime.deploy(late, { keep: 'forever' })
+        lateHandle = yield* runtime.deploy(late, { keep: 'forever' })
         for (const which of programs) {
           const deployed = yield* Effect.exit(
-            runtime.deploy(programOf(which, versions[which], stage.runner), { keep: 'forever' }),
+            runtime.deploy(programOf(which, versions[which], stage.runners), { keep: 'forever' }),
           )
           handles[which] = Exit.isSuccess(deployed) ? deployed.value : undefined
           if (Exit.isFailure(deployed) && !versions[which].unread) {
@@ -116,11 +121,23 @@ const onRuntime = (name: string, stage: Stage, quiet: Effect.Effect<void>) =>
         if (handle === undefined) throw new Error(`the deploy of ${which} died, and gave no handle`)
         return handle
       },
-      restart: (versions) =>
+      restart: (versions, _, beside) =>
         Effect.gen(function*() {
-          yield* Scope.close(scope, Exit.void)
+          const older = { scope, handle: lateHandle! }
+          if (!beside) yield* Scope.close(older.scope, Exit.void)
           scope = yield* Scope.make()
           yield* start(versions)
+          if (!beside) return
+          const answer = yield* Effect.exit(older.handle.create('refused', { requestId: 'refused' }))
+          const thrown = Exit.isFailure(answer) ? Cause.squash(answer.cause) : null
+          if (!isReplaced(thrown)) {
+            faults.push({ kind: `${name}: an older process is not refused beside a newer launch`, detail: textOf(thrown) })
+          }
+          yield* quiet
+          if (stage.outlived().length > 0) {
+            faults.push({ kind: `${name}: a run goes on in a process replaced`, detail: stage.outlived().join() })
+          }
+          yield* Scope.close(older.scope, Exit.void)
         }),
       // A tick at a time, since a step on PostgreSQL ends after the clock would have moved on.
       advance: (ticks) => Effect.replicateEffect(Effect.andThen(TestClock.adjust(tick), quiet), ticks, { discard: true }),
@@ -159,7 +176,7 @@ const onRehearsal = (
     Effect.scoped(Effect.gen(function*() {
       const scope = yield* Effect.scope
       let versions: readonly [Version, Version] = [first, first]
-      const declared = programs.map((which) => programOf(which, first, stage.runner))
+      const declared = programs.map((which) => programOf(which, first, stage.runners))
       yield* world.deploy(late)
       const entities: Array<Rehearsed<T>> = []
       for (const { program, id } of members) entities.push(yield* world.create(declared[program]!, id, id))
@@ -176,8 +193,7 @@ const onRehearsal = (
       /** Runs an operation, as a fiber of the runtime does. */
       const running = (run: Begun): Effect.Effect<void> =>
         Effect.suspend(() => {
-          const { slot, gen, by } = run.pending.work as Readonly<{ slot: string; gen: number; by: string }>
-          const text = `${by}/${slot}/${gen}`
+          const text = runOf(run.pending.work as Parameters<typeof runOf>[0])
           under.add(text)
           return Effect.map(Effect.exit(entities[run.on]!.run(run.pending)), (exit) => {
             under.delete(text)
@@ -209,16 +225,27 @@ const onRehearsal = (
           reindex: again(handle.reindex),
         })))
 
+      const loose = new Set<Readonly<{ run: Begun; fiber: Fiber.Fiber<void> }>>()
       const settled = Effect.gen(function*() {
         // The runtime sends again to a receiver with no reply, and here the test runs the operation again.
         begun.push(...unanswered.splice(0))
         do {
           for (const run of begun.splice(0)) {
-            if (run.life === stage.life) yield* Effect.forkIn(running(run), scope)
+            if (run.life !== stage.life) continue
+            const fiber = yield* Effect.forkIn(running(run), scope)
+            if (run.pending.key.name === 'loose') loose.add({ run, fiber })
           }
           yield* quiet
           yield* acted('time', world.advance(0))
           yield* quiet
+          // A rehearsal interrupts no droppable run that a step dropped, so its test does, as the runtime would.
+          for (const one of loose) {
+            const { on, pending, life } = one.run
+            const held = life === stage.life ? yield* entities[on]!.underWay('loose') : null
+            if (held?.incarnation === pending.incarnation) continue
+            loose.delete(one)
+            yield* Fiber.interrupt(one.fiber)
+          }
         } while (begun.length > 0)
       })
 
@@ -234,7 +261,7 @@ const onRehearsal = (
             unanswered.length = 0
             return deployed === null
               ? acted('a restart', world.restart)
-              : acted('a deploy', world.deploy(programOf(deployed, next[deployed], stage.runner)))
+              : acted('a deploy', world.deploy(programOf(deployed, next[deployed], stage.runners)))
           }),
         advance: (ticks) => acted('time', world.advance(ticks * tick)),
         losing: () => Effect.void,

@@ -9,6 +9,7 @@ import {
   migrationOf,
   type Program,
   readBack,
+  reasonOn,
   refusalOf,
   type Types,
   versionOf,
@@ -121,7 +122,8 @@ export const migrationViolations = <T extends Types>(
     try {
       const got = up(written)
       if (!Equal.equals(got, read)) violations.push({ _tag: 'Changed', example, got })
-      Schema.decodeSync(program.schemas[of] as Schema.Codec<unknown, Json>)(migrationOf(program, of, from)(written))
+      const schema = of === 'rejection' ? reasonOn(program.schemas.rejection) : program.schemas[of]
+      Schema.decodeSync(schema as Schema.Codec<unknown, Json>)(migrationOf(program, of, from)(written))
     } catch (cause) {
       violations.push({ _tag: 'Failed', example, reason: refusalOf(cause) })
     }

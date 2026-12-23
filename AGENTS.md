@@ -80,7 +80,7 @@ its third agent or fails its third review, or when every open step waits for the
   of the three passes `bun run mutations`, and mends in the list a text it moved, as a test of `src/form.test.ts` checks.
 - **Removing comes first.** A change asks what it can take out before it asks what to add. An edge case is refused
   where it enters, before it is given a mechanism. One job has one mechanism.
-- **Budgets.** The process, the runtime and the storage, without tests, stay under 3,250 lines together. `AGENTS.md`
+- **Budgets.** The process, the runtime and the storage, without tests, stay under 3,260 lines together. `AGENTS.md`
   stays under 180 lines and `docs/roadmap.md` under 200. `docs/design.md` stays under 740 lines. A change that would
   cross a budget first takes something out. Where nothing can go, its commit raises the number, and says in a line
   what the lines buy.
@@ -134,8 +134,8 @@ its third agent or fails its third review, or when every open step waits for the
 - [`src/machine.ts`](src/machine.ts) is the runtime's semantics. A rule it adds or changes changes its sentence of
   `docs/design.md`, and [`src/machine.test.ts`](src/machine.test.ts) has a test that fails without it.
 - A history of [`src/machine.test_histories.ts`](src/machine.test_histories.ts) that fails is played again by the
-  `HISTORY_SEED` and `HISTORY_PATH` it prints, on the machine first. One that showed a bug joins `fixed` there. A
-  world that `bun run test:worlds` prints joins [`src/runtime.worlds.test.ts`](src/runtime.worlds.test.ts). An order
+  `HISTORY_SEED` and `HISTORY_PATH` it prints. One that showed a bug joins `fixed` there. A world that `bun test` or
+  `bun run test:worlds` prints joins [`src/runtime.worlds.test.ts`](src/runtime.worlds.test.ts). An order
   that `bun run test:orders` prints becomes a test that a gate decides, and never one by its seed.
 - A spike is a test in `spikes/`, run by `bun run test:spikes` and by a job of the CI, never by `bun test`. It
   checks what a rule rests on, never a detail of a version, so a move of Bun or Effect fails it only where that fell.

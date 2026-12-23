@@ -13,7 +13,7 @@ bun test
 bun run links
 ```
 
-`bun test` runs fewer histories and fewer cases of the property tests than a release, and runs no spike.
+`bun test` runs fewer worlds, fewer histories and fewer cases of the property tests than a release, and no spike.
 `bun run test:spikes` runs the spikes. `bun run mutations` takes out, one at a time, each check that
 [`scripts/mutations.ts`](scripts/mutations.ts) lists, and fails where a test that the mutation names passes without
 the check. `bun run test:parallel` runs the same tests in eight processes at once, for a
@@ -23,7 +23,7 @@ run.
 
 `bun run test:worlds` draws worlds for 50 seconds: histories of three entities of two programs that send to each
 other, each played on the runtime and on a rehearsal. It prints the smallest world it finds for each kind of fault,
-and fails where it finds one. It finds bugs that are open today, so no other command and no job of the CI runs it.
+and fails where it finds one. `bun test` draws some 260 worlds of its own at each run.
 [`scripts/worlds.ts`](scripts/worlds.ts) says how to leave out the forms that show an open bug, and how to play one
 world again.
 
@@ -80,8 +80,8 @@ reads it, steps the machine and writes, through Effect's `SqlClient` and the sto
 [`src/runtime.ts`](src/runtime.ts), runs it with fibers, and `rehearse`, in [`src/rehearse.ts`](src/rehearse.ts), by
 hand on a database of SQLite in memory. [`src/check.ts`](src/check.ts) steps the activation of every stored
 entity with the machine, before a deploy, and writes nothing.
-[`src/runtime.histories.test.ts`](src/runtime.histories.test.ts) plays generated histories on the runtime and
-compares where each ends with the machine, and [`src/runtime.crash.test.ts`](src/runtime.crash.test.ts) kills a
+[`src/runtime.worlds.test.ts`](src/runtime.worlds.test.ts) plays drawn worlds of three entities on the runtime and on a
+rehearsal, which must show the same, and [`src/runtime.crash.test.ts`](src/runtime.crash.test.ts) kills a
 process at each point of the design's crash table. A file that only tests import is named
 `<module>.test_<role>.ts`, beside the module whose tests it serves, and no module of the library imports one. A
 folder of `src/` beside a module of its name is a group, which a module outside the group imports through that

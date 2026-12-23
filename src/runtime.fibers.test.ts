@@ -15,10 +15,11 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError, Statement } from 'effect/sql'
-import { create, type Entities, operation, program, reference, timer } from './program.ts'
+import * as Process from './process.ts'
+import { create, Entities, operation, program, reference, timer } from './program.ts'
 import { counted, counter } from './runtime.test_counter.ts'
-import { launch } from './runtime.ts'
-import { batch } from './storage.ts'
+import { launch, launchProbed } from './runtime.ts'
+import { batch, createTables } from './storage.ts'
 import { client } from './storage.test_databases.ts'
 
 const keep = 'forever' as const
@@ -261,4 +262,125 @@ test('a call within a transaction of the client is refused while another step ow
     }))).pipe(Effect.timeoutOption('2 seconds'))
     expect(Option.isSome(exit) && Exit.isFailure(exit.value)).toBe(true)
     expect(yield* Fiber.join(step)).toEqual({ _tag: 'Accepted' })
+  })))
+
+/** Sends one `Give` to each entity of `to` in turn, `left` in all, and counts what it is given. */
+const peer = program({
+  state: Schema.Struct({ to: Schema.Array(Schema.String), left: Schema.Int, got: Schema.Int }),
+  flags: Schema.Struct({ to: Schema.Array(Schema.String), left: Schema.Int }),
+  inbound: Schema.TaggedStruct('Give', {}),
+  internal: Schema.TaggedStruct('Sent', {}),
+  operation: Schema.TaggedStruct('Send', { to: Schema.String, at: Schema.Int }),
+  projection: Schema.Struct({ left: Schema.Int, got: Schema.Int }),
+})({
+  name: 'Peer',
+  keys: ['send'],
+  init: ({ to, left }) => ({ to, left, got: 0 }),
+  update: (message) => (state) =>
+    message._tag === 'Give' ? { ...state, got: state.got + 1 } : { ...state, left: state.left - 1 },
+  work: ({ to, left }) => (left > 0 ? { send: { _tag: 'Send', to: to[left % to.length]!, at: left } as const } : {}),
+  operations: {
+    Send: operation(({ to }): Effect.Effect<Readonly<{ _tag: 'Sent' }>, never, Entities> =>
+      Effect.gen(function*() {
+        yield* (yield* Entities).send(reference<typeof peer>('Peer'), to, { _tag: 'Give' }, 'give')
+        return { _tag: 'Sent' } as const
+      })
+    ),
+  },
+  project: ({ left, got }) => ({ left, got }),
+})
+
+// A step of one entity never waits for the owner of another, so two that send to each other close no cycle.
+test('two entities that send to each other and to themselves at once give each message once, while commits are given as failed', () =>
+  run(Effect.gen(function*() {
+    let commits = 0
+    const runtime = yield* launchProbed({
+      retry: { millis: 1 },
+      probe: (point) =>
+        Effect.suspend(() => (point === 'AfterCommit' && ++commits % 5 === 0 ? Effect.die(dropped()) : Effect.void)),
+    })
+    const peers = yield* runtime.deploy(peer, { keep })
+    const create = (id: string) =>
+      Effect.retry(peers.create(id, { requestId: 'create', flags: { to: ['a', 'b'], left: 40 } }), { times: 5 })
+    yield* Effect.all([create('a'), create('b')], { concurrency: 'unbounded' })
+    yield* runtime.settled
+    expect(commits).toBeGreaterThan(160)
+    expect((yield* peers.read('a'))?.projection).toEqual({ left: 0, got: 40 })
+    expect((yield* peers.read('b'))?.projection).toEqual({ left: 0, got: 40 })
+  })))
+
+// A message to an entity that is not stored is a step of the process too, and the cheapest one.
+test('an at-most-once operation that runs while the process steps more entities than it remembers is given no unknown', () =>
+  run(Effect.gen(function*() {
+    const go = yield* Deferred.make<void>()
+    let ran = 0
+    const once = program({
+      state: Schema.Struct({ ended: Schema.NullOr(Schema.String), touched: Schema.Int }),
+      flags: Schema.Null,
+      inbound: Schema.TaggedStruct('Touch', {}),
+      internal: Schema.TaggedUnion({ Done: {}, Unknown: {} }),
+      operation: Schema.TaggedStruct('Act', {}),
+      projection: Schema.NullOr(Schema.String),
+    })({
+      name: 'Once',
+      keys: ['act'],
+      init: () => ({ ended: null, touched: 0 }),
+      update: (message) => (state) =>
+        message._tag === 'Touch' ? { ...state, touched: state.touched + 1 } : { ...state, ended: message._tag },
+      work: ({ ended }) => (ended === null ? { act: { _tag: 'Act' } as const } : {}),
+      operations: {
+        Act: operation.atMostOnce(
+          () => Effect.suspend(() => (ran++, Effect.as(Deferred.await(go), { _tag: 'Done' } as const))),
+          (): Readonly<{ _tag: 'Done' | 'Unknown' }> => ({ _tag: 'Unknown' }),
+        ),
+      },
+      project: ({ ended }) => ended,
+    })
+    const runtime = yield* launch()
+    const acts = yield* runtime.deploy(once, { keep })
+    yield* acts.create('o', { requestId: 'create' })
+    for (let other = 0; other <= 10_000; other++) {
+      yield* acts.send(`n${other}`, { _tag: 'Touch' }, { requestId: 'touch' })
+    }
+    yield* acts.send('o', { _tag: 'Touch' }, { requestId: 'touch' })
+    expect((yield* acts.read('o'))?.projection).toBe(null)
+    yield* Deferred.succeed(go, undefined)
+    yield* runtime.settled
+    expect({ ran, ended: (yield* acts.read('o'))?.projection }).toEqual({ ran: 1, ended: 'Done' })
+  })), 20_000)
+
+// What a process holds of its entities shows in no answer, so the test reads it off a process with no host.
+test('a thousand sends given up while they wait for the owner of their entity leave nothing in the process', () =>
+  run(Effect.gen(function*() {
+    yield* createTables([])
+    const go = yield* Deferred.make<void>()
+    const held = yield* Deferred.make<void>()
+    let holding = false
+    const process = Process.make({
+      sql: yield* SqlClient.SqlClient,
+      launch: Infinity,
+      retry: 1,
+      probe: () => holding ? Effect.andThen(Deferred.succeed(held, undefined), Deferred.await(go)) : Effect.void,
+      perform: () => {},
+      suspended: () => {},
+      stop: () => {},
+    })
+    const deployment = yield* Process.deployed(process, counter(() => Effect.never), false)
+    const counters = Process.handleOf(process, deployment, undefined)
+    yield* counters.create('c', { requestId: 'create' })
+    holding = true
+    const owner = yield* Effect.forkChild(counters.send('c', { _tag: 'Touch' }, { requestId: 'owner' }))
+    yield* Deferred.await(held)
+    const waiting: Array<Fiber.Fiber<unknown, unknown>> = []
+    for (let one = 0; one < 1_000; one++) {
+      waiting.push(yield* Effect.forkChild(counters.send('c', { _tag: 'Touch' }, { requestId: `w${one}` })))
+    }
+    yield* Effect.sleep(20)
+    expect([...process.entities.values()].map(({ holders }) => holders)).toEqual([1_001])
+    yield* Fiber.interruptAll(waiting)
+    expect([...process.entities.values()].map(({ holders }) => holders)).toEqual([1])
+    yield* Deferred.succeed(go, undefined)
+    yield* Fiber.join(owner)
+    expect({ entities: process.entities.size, owed: deployment.owed.size }).toEqual({ entities: 0, owed: 0 })
+    expect((yield* counters.inspect('c'))?.state).toEqual({ on: false, count: 0, touched: 1 })
   })))

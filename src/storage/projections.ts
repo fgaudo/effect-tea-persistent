@@ -338,7 +338,8 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
         const found: Array<Effect.Success<ReturnType<typeof page>>[number]> = []
         for (const { clause, by } of read) {
           if (found.length >= limit) break
-          found.push(...yield* page(clause, by, limit - found.length))
+          // The rows are no arguments of one call, whose number the stack bounds.
+          for (const row of yield* page(clause, by, limit - found.length)) found.push(row)
         }
         return found
       }))

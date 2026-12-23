@@ -45,12 +45,15 @@ const pages = [
 
 /**
  * Whether a reading walks the rows of a program: it goes by no index, or by the name alone, or by the name and a range
- * of ids, which leaves out none. The time of a timer or of a reply bounds what is read, and any other column names
- * an entity.
+ * of ids, which leaves out none. The time of a timer or of a reply bounds what a round or a sweep reads, and any other
+ * column names an entity. A statement on one entity goes by its id: a range of times would read every entity's rows.
  */
-const walks = ({ table, index, by }: Access, page: boolean) =>
+const walks = ({ table, index, by }: Access, page: boolean, one = false) =>
   !small.has(table) && !small.has(index ?? '') && !(page && index !== null)
-  && !by.some((term) => /^(?!name\b)\w+ ?=/.test(term) || /^(due|until)\b/.test(term))
+  && !by.some((term) => /^(?!name\b)\w+ ?=/.test(term) || (!one && /^(due|until)\b/.test(term)))
+
+/** The condition of a statement on one entity. */
+const ofOne = /WHERE name = \S+ AND id = /
 
 /** The text of a statement on one line. */
 const flat = (text: string) => text.replaceAll(/\s+/g, ' ').trim()
@@ -255,7 +258,7 @@ test('no statement of the storage walks the rows of a program, and the plan of e
         ran.push(text)
         const page = pages.some((page) => page.test(flat(text)))
         for (const access of yield* accesses(sql, text, bound)) {
-          if (walks(access, page)) walked.push(`${JSON.stringify(access)} of ${flat(text)}`)
+          if (walks(access, page, ofOne.test(flat(text)))) walked.push(`${JSON.stringify(access)} of ${flat(text)}`)
         }
       }
       expect(walked).toEqual([])
@@ -294,7 +297,9 @@ describe('the check of the plans', () => {
     expect(read(`SEARCH timer USING INDEX ${key} (name=?)`)).toEqual([true])
     expect(read(`SEARCH timer USING INDEX ${key} (name=? AND id>?)`)).toEqual([true])
     expect(read(`SEARCH timer USING INDEX ${key} (name=? AND id=?)`)).toEqual([false])
-    expect(read('SEARCH timer USING COVERING INDEX effecttea_entity_keys_due (name=? AND due<?)')).toEqual([false])
+    const timed = 'SEARCH timer USING COVERING INDEX effecttea_entity_keys_due (name=? AND due<?)'
+    expect(read(timed)).toEqual([false])
+    expect(ofSqlite('', [timed]).map((access) => walks(access, false, true))).toEqual([true])
     const plan = (rest: Node) => ofPostgres({ 'Node Type': 'Limit', Plans: [rest] }).map((access) => walks(access, false))
     const by = (condition: string) =>
       plan({ 'Node Type': 'Index Scan', 'Index Name': 'effecttea_entity_keys_pkey', 'Index Cond': condition })

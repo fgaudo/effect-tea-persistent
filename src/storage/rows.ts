@@ -45,10 +45,6 @@ export const workOf = <T extends Types>(program: Program<T>) =>
     Schema.TaggedStruct('Timer', { at: Schema.DateTimeUtcFromMillis, message: program.schemas.internal }),
   ]) as unknown as Schema.Codec<Written<T>, Json>
 
-/** The reason a reply carries: null for a bare `reject`. */
-export const reasonOf = <Reason>(rejection: Schema.Codec<Reason, Json>) =>
-  Schema.NullOr(rejection) as unknown as Schema.Codec<Reason | null, Json>
-
 /** A suspension's `on`: which event the defect happened on. Its cause is rendered, not stored as a value. */
 export const Suspended = Schema.Union([
   Schema.TaggedStruct('Message', {}),

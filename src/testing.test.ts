@@ -12,7 +12,8 @@ import * as Schema from 'effect/Schema'
 import { TestClock } from 'effect/testing'
 import { order, type Sender as OrderSender, type State as OrderState } from './fixtures/order.ts'
 import { type Json, type Migration, noWork, operation, type Program } from './program.ts'
-import { program as declareProgram, reject as rejectStep } from './program.ts'
+import { program as declareProgram, reject as rejectStep, rejectWith } from './program.ts'
+import { rehearse } from './rehearse.ts'
 import { type MigrationCase, migrationViolations, projectionViolations } from './testing.ts'
 
 describe('migrationViolations', () => {
@@ -227,5 +228,38 @@ describe('projectionViolations reads the projection as a caller does', () => {
     expect(() => check({ x: -0 }, [{ message: { _tag: 'Act' }, sender: null }], at)).toThrow(
       'the projection encodes to what JSON does not hold',
     )
+  })
+})
+
+describe('migrationViolations of a reason', () => {
+  const door = (migrations: ReadonlyArray<Migration>) =>
+    declareProgram({
+      state: Schema.Struct({ shut: Schema.Boolean }),
+      flags: Schema.Null,
+      inbound: Schema.TaggedStruct('Knock', {}),
+      rejection: Schema.String,
+      projection: Schema.Boolean,
+    })({
+      name: 'Door',
+      init: () => ({ shut: true }),
+      update: () => () => rejectWith('shut'),
+      project: ({ shut }) => shut,
+      migrations,
+    })
+  const reasonless = door([{ rejection: () => null }])
+
+  test('a stored reason that a migration reads as null is given to a retry as no reason', () =>
+    Effect.runPromise(rehearse.together(DateTime.makeUnsafe(0), (world) => Effect.gen(function*() {
+      const shut = yield* world.create(door([]), 'd')
+      const knock = shut.send({ _tag: 'Knock' }, { requestId: 'k' })
+      expect(yield* knock).toEqual({ _tag: 'Rejected', reason: 'shut' })
+      yield* world.deploy(reasonless)
+      expect(yield* knock).toEqual({ _tag: 'Rejected', reason: null })
+    }))))
+
+  // The storage reads a reason by the program's schema or null, as the test above shows.
+  test('a case of a reason read as null breaks nothing, since a retry reads it', () => {
+    const recorded: MigrationCase = { from: 1, of: 'rejection', written: 'shut', read: null }
+    expect(migrationViolations(reasonless, [recorded])).toEqual([])
   })
 })

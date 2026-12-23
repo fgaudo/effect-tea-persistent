@@ -143,8 +143,9 @@ interface Acts<T extends Types> {
     (pending: Pending, message: T['internal']): Effect.Effect<'Delivered' | 'Dropped'>
   }
   /**
-   * Time moves to the timer's time, never back, and the timers of the world due by then fire in the order of their
-   * times, this one last. It is `Dropped` when the timer is not under way by its turn. Given a key, it is the timer
+   * Time moves to the timer's time, never back, and the timers of the world due before it fire first, in the order of
+   * their times. The act ends as this one fires, so another one due at the same time may be left to the next act that
+   * moves the time. It is `Dropped` when the timer is not under way by its turn. Given a key, it is the timer
    * under way under the key's.
    */
   readonly fire: {
@@ -325,7 +326,7 @@ const makeWorld = (
 
   // The programs by name, in the order the world deployed them, and their deployments in the process that runs.
   const programs = new Map<string, Program<any>>()
-  const deployments = new Map<string, Deployment<any>>()
+  let deployments = new Map<string, Deployment<any>>()
   // The suspensions the steps since the last act committed, which the act fails with.
   const fallen: Array<EntitySuspended> = []
   // The request ids the test named, which a drawn one never is.
@@ -375,25 +376,31 @@ const makeWorld = (
 
   /** What each entity passed over died of. */
   const deaths = () => [...deployments.values()].flatMap((d) => [...d.passed.values()])
-  /** Fails with what an entity passed over died of, where it is none of `before`, as a deploy of the runtime does. */
+  /** Fails with what each entity passed over died of, where it is none of `before`, as a deploy of the runtime does. */
   const died = (before: ReadonlyArray<Cause.Cause<never>>) =>
     Effect.suspend(() => {
-      const death = deaths().find((one) => !before.includes(one))
-      return death === undefined ? Effect.void : Effect.failCause(death)
+      const [first, ...others] = deaths().filter((one) => !before.includes(one))
+      return first === undefined ? Effect.void : Effect.failCause(others.reduce((all, one) => Cause.combine(all, one), first))
     })
 
-  const restart: Effect.Effect<void> = Effect.gen(function*() {
-    yield* Process.halt(process)
-    process = making()
-    deployments.clear()
+  // A run may restart the world, by a service of its runner, and the restart then interrupts the fiber it runs on. So no
+  // interruption divides it. The new process takes the place of the older one in one synchronous act, once every
+  // program is deployed in it, since a reading that waits holds no act's lock and may be asked for meanwhile.
+  const restart: Effect.Effect<void> = Effect.uninterruptible(Effect.gen(function*() {
+    const next = making()
+    const made = new Map<string, Deployment<any>>()
     for (const program of programs.values()) {
-      deployments.set(program.name, yield* Process.deployed(process, program, false))
+      made.set(program.name, yield* Process.deployed(next, program, false))
     }
+    const older = process
+    process = next
+    deployments = made
+    yield* Process.halt(older)
     // The new process steps the entities that hold an operation, as a launch's deploy does. Any other entity is
     // activated at its next transaction, by a test's act or a timer's time.
     for (const d of deployments.values()) yield* Process.owing(process, d)
     yield* died([])
-  })
+  }))
 
   /**
    * Fires the timers of the world due by `until`, in the order of their times, and moves the time to `until`. The
@@ -432,7 +439,10 @@ const makeWorld = (
             return stopped
           })
           if (again !== undefined) return yield* Effect.die(again)
-          if (stopped) return 'Delivered' as const
+          if (stopped) {
+            yield* died(before)
+            return 'Delivered' as const
+          }
           if (done === null) continue
           if (done.fired > 0 || done.more) any = true
           if (done.ready > 0) ready = true
@@ -614,7 +624,8 @@ const makeWorld = (
                   : `the world runs no program '${receiver}', which 'world.deploy' deploys`,
               ),
             ),
-            Effect.never,
+            // The run awaits the end of its runner, whose send may stand in a region no interruption reaches.
+            Effect.interruptible(Effect.never),
           )
         // The death of the process interrupts the run, as it interrupts a fiber of the runtime.
         const killed = Effect.andThen(

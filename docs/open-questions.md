@@ -34,6 +34,10 @@ No question waits for the owner.
   - whether a launch dies where any schema of the database but the first holds `effecttea_migrations`, and what that
     costs an operator who keeps a copy of the tables in another schema;
   - a test of `src/storage.test.ts` on PGlite of the case.
+- **Two owners that make the indexes of one program at once.** `createTables(programs)` shares the gate's lock, and two
+  sessions of PostgreSQL that run `CREATE INDEX IF NOT EXISTS` for one name may leave one of them failed. Two launches
+  are ordered by their number. It would be decided by:
+  - a test of `src/postgres.test.ts` on a server, of two calls with an index missing.
 - **A connection of a pool whose `search_path` is another.** `onFirstSchema` reads one connection, and `Migrator` runs
   its transaction on the connection the pool gives it next. A connection whose `search_path` a `SET` of a session or
   a pooler changed is not seen by the check. The tests of `src/postgres.test.ts` set the `search_path` of the role,
@@ -161,6 +165,27 @@ No question waits for the owner.
   it. A page by the time would read 256 timers alone, but an entity whose timers catch up would hold back the later
   ones. It would be decided by:
   - a program with that many timers late at once, and what the pages add to the time its timers take to fire.
+- **One entity's queue holds back the timers of a program.** The waker waits for the owner of each entity in turn. With
+  5,000 sends at once to one entity whose timer was due, the timer of another entity rang 0.8 s late on SQLite and
+  11.4 s late on PGlite. The design promises only that timers that catch up, and restarts, hold back no other timer. It
+  would be decided by:
+  - a program that bursts so on one entity, or a round that passes over an entity whose owner is held, at no cost in
+    fibers.
+- **`settled` where the database fails for a while.** It dies of the bare `SqlError` of its own reading, where the
+  waker reads again after `retry`. It would be decided by:
+  - whether a test that breaks the database wants `settled` to wait for its return, or to be told.
+- **A sweep on PostgreSQL with no statistics.** `expire` read every reply past its time for each batch of 256: 100,000
+  replies on one entity took 8 s on PGlite, and 1 s after `ANALYZE`. A server's autovacuum gathers statistics by
+  itself. It would be decided by:
+  - a measure on a server, right after a burst of replies and before its autovacuum.
+- **A resumption of an entity with thousands of messages.** It handles the whole mailbox in one transaction, and each
+  message computes the work again: the machine alone took 2 s for 1,000 messages, each of an operation under way. It
+  would be decided by:
+  - a program that holds so many operations in one entity, which the guide could advise against.
+- **An answer read before the lock.** `send` and `create` of `src/process.ts` read the kept answer of an operation
+  before their step. A commit that a server still ends once its connection has dropped may keep a `NotFound` after that
+  reading, and the run is then given `Accepted` where another creator came between. It would be decided by:
+  - a test on a server that drops a connection during its commit.
 - **A suspension told to another act of a rehearsal.** `fallen` of `src/rehearse.ts` is one list for the world. A run
   forked by a test may suspend a receiver while an act of another fiber ends, and that act may fail with it. The
   drawn worlds meet it, and `onRehearsal` of `src/runtime.test_hosts.ts` calls again an act that failed so. It would be
@@ -184,6 +209,14 @@ No question waits for the owner.
   operation. The activation makes the message and `update` does not handle it, as [`design.md`](design.md) says, so an
   entity that `check` passes may suspend at its deploy. It would be decided by:
   - whether `check` steps that message too, or its comment and the guide's page for an operator say that it does not.
+- **An entity that a run creates, in a rehearsal.** `world.create` gives the `Member` of an entity it creates, and dies on
+  one stored already. So no call gives the `Member` of an entity that a runner or a handle created, and its operations
+  cannot be run or answered. It would be decided by:
+  - a scenario whose operation creates an entity that works, and the name of the call that finds it.
+- **The length of a request id behind a prefix.** `RequestId` takes what a handle takes, and its comment advises the
+  caller's identity before the id. The two together may pass 256 bytes, which is then the caller's defect and no bad
+  request. [`examples/parcel`](../examples/parcel) bounds the caller's part by itself. It would be decided by:
+  - whether the comment says so, or a schema takes the prefix.
 - **`fire` of a timer no longer under way.** Its doc comment says that time moves to the timer's time and that the
   others due by then fire. For a timer that left the state before the call, `fire` of `src/rehearse.ts` is `Dropped`
   and moves no time. It would be decided by:

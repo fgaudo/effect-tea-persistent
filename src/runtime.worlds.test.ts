@@ -1,15 +1,17 @@
 /**
- * The worlds of `runtime.test_worlds.ts` that showed a bug once, played on the runtime over SQLite, on a rehearsal and
- * on the runtime over PostgreSQL. `bun run test:worlds` draws worlds by itself, and prints each one it finds. While a
- * drawn world finds an open bug, no drawn world is played here.
+ * The worlds of `runtime.test_worlds.ts`: those that showed a bug once, and worlds drawn anew at each run. Each one is
+ * played on the runtime over SQLite, on a rehearsal and on the runtime over PostgreSQL, and most drawn ones on the first
+ * two alone, which are faster. A drawn world that fails is printed as `scripts/worlds.ts` plays it again, and that
+ * script draws many more.
  *
  * A world of an open bug is declared by `open`, and the fix of the bug declares it by `kept`. A world is never declared
  * by the seed of an order that shows a bug, since a change of the runtime moves every order a seed gives.
  */
 import { afterAll, expect, test } from 'bun:test'
+import fc from 'fast-check'
 import type { HostName } from './runtime.test_hosts.ts'
 import { Player } from './runtime.test_player.ts'
-import { first, type World } from './runtime.test_worlds.ts'
+import { drawn, first, type World } from './runtime.test_worlds.ts'
 
 const hosts: ReadonlyArray<HostName> = ['sqlite', 'rehearsal', 'pg']
 
@@ -27,6 +29,36 @@ const kept = (name: string, world: World) =>
 const open = (name: string, world: World) =>
   test.failing(name, async () => expect(await player.play(world, hosts).catch(() => [])).toEqual([]), 60_000)
 
+const all = Bun.env['SCHEDULES'] === 'all'
+
+/** How many processes play the drawn worlds of a test at once. */
+const lanes = 4
+
+/** Plays `runs` drawn worlds on `on`, dealt among the lanes. */
+const playedDrawn = (runs: number, on: ReadonlyArray<HostName>) =>
+  Promise.all(Array.from({ length: lanes }, async () => {
+    const own = new Player()
+    try {
+      await fc.assert(
+        fc.asyncProperty(drawn, async (world) => {
+          const faults = await own.play(world, on)
+          if (faults.length === 0) return
+          const kinds = faults.map(({ kind, detail }) => `${kind}\n${detail}`).join('\n')
+          throw new Error(`${kinds}\nbun run test:worlds --world='${JSON.stringify(world)}'`)
+        }),
+        { numRuns: Math.ceil(runs / lanes), includeErrorInReport: true },
+      )
+    } finally {
+      own.stop()
+    }
+  }))
+
+test('a drawn world keeps the promises of the design, on the runtime over SQLite as on a rehearsal', () =>
+  playedDrawn(all ? 4_000 : 240, ['sqlite', 'rehearsal']), all ? 900_000 : 60_000)
+
+test('a drawn world keeps the promises of the design, on the runtime over PostgreSQL as over SQLite', () =>
+  playedDrawn(all ? 600 : 24, ['sqlite', 'pg']), all ? 900_000 : 60_000)
+
 /** A caller's message that starts an operation, which says `words` to the entity `to`. */
 const errand = (slot: 'once' | 'often', to: 0 | 1 | 2, words: ReadonlyArray<'Hear' | 'Refuse' | 'Break' | 'Pair'>, guarded = false) =>
   ({ _tag: 'Errand', slot, to, words, guarded }) as const
@@ -38,7 +70,7 @@ const release = (then: 'End' | 'Again' | 'Break' | 'Die' | 'DieBare' = 'End') =>
 
 const lastDate = 8_640_000_000_000_000
 
-// Every act, message and word is in it, so a player that plays nothing, or a host that does not answer, fails here.
+// Every act, message and word is in it but those of the next world, so a player that plays nothing, or a host that does not answer, fails here.
 const everyAct: World = [
   { act: 'Send', to: 0, say: errand('often', 2, ['Hear', 'Refuse']) },
   { act: 'Send', to: 2, say: errand('once', 0, ['Hear', 'Break'], true) },
@@ -61,7 +93,7 @@ const everyAct: World = [
   release('Die'),
   { act: 'Send', to: 0, say: { _tag: 'Break' } },
   { act: 'Send', to: 0, say: { _tag: 'Refuse', reason: 'no' } },
-  { act: 'Deploy', program: 0, version: { mended: true, shift: 2, unread: false } },
+  { act: 'Deploy', program: 0, version: { ...first, mended: true, shift: 2 } },
   { act: 'Resume', on: 0 },
   { act: 'Send', to: 1, say: { _tag: 'Hear' } },
   { act: 'Deploy', program: 1, version: { ...first, unread: true } },
@@ -72,6 +104,37 @@ const everyAct: World = [
   { act: 'Lossy', commits: ['committed'], acts: [{ act: 'Send', to: 1, say: { _tag: 'Hear' } }, { act: 'Retry', pick: 0 }] },
 ]
 kept('a world of every act keeps the promises of the design, alike on every host', everyAct)
+
+kept('a world of droppable runs, a request sent otherwise, launches beside a process and an idle version', [
+  { act: 'Send', to: 0, say: { _tag: 'Watch' } },
+  { act: 'Send', to: 0, say: { _tag: 'Stop', slot: 'loose' } },
+  { act: 'Reuse', pick: 1, say: { _tag: 'Watch' } },
+  { act: 'Send', to: 0, say: { _tag: 'Watch' } },
+  { act: 'Send', to: 0, say: errand('often', 2, ['Hear']) },
+  { act: 'Wait', on: 0, beyond: 0 },
+  { act: 'Restart', beside: true },
+  { act: 'Send', to: 0, say: { _tag: 'Stop', slot: 'often' } },
+  { act: 'Deploy', program: 0, version: { ...first, shift: 1, idle: true }, beside: true },
+  { act: 'Deploy', program: 0, version: { ...first, shift: 1 } },
+  { act: 'Resume', on: 0 },
+  release(),
+  release(),
+  release(),
+])
+
+// Bugs 132 and 133.
+kept('a world where the commit of a step that drops a droppable run is given as failed', [
+  { act: 'Send', to: 0, say: { _tag: 'Watch' } },
+  { act: 'Lossy', commits: ['committed'], acts: [{ act: 'Send', to: 0, say: { _tag: 'Stop', slot: 'loose' } }] },
+])
+
+// Bug 128.
+kept('a world where an entity is resumed while an at-most-once run is under way', [
+  { act: 'Send', to: 0, say: errand('once', 0, []) },
+  { act: 'Send', to: 0, say: { _tag: 'Watch' } },
+  { act: 'Release', pick: 0, then: 'Die' },
+  { act: 'Resume', on: 0 },
+])
 
 // It says that a world is played in an order at all. `bun run test:orders` searches the orders.
 test('a world of every act keeps the promises of the design in the orders of some seeds', async () => {

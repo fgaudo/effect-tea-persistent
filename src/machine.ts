@@ -772,8 +772,12 @@ export const isSame = <T extends Types>(
   next: Piece<T['operation'], T['internal']> | undefined,
 ) => next !== undefined && encodeWork(program, key, previous).text === encodeWork(program, key, next).text
 
-const isQueued = <T extends Types>(stored: Stored<T>, key: Key, incarnation: number) =>
-  stored.mailbox.some((envelope) => keyText(envelope.key) === keyText(key) && envelope.incarnation === incarnation)
+/** The run of the work under the key of `text` in `incarnation`, as a set of runs names it. */
+const runText = (text: string, incarnation: number) => `${text}@${incarnation}`
+
+/** The runs whose message waits in the mailbox, read once, since a suspended entity may hold thousands of each. */
+const queuedOf = <T extends Types>(stored: Stored<T>): ReadonlySet<string> =>
+  new Set(stored.mailbox.map(({ key, incarnation }) => runText(keyText(key), incarnation)))
 
 /**
  * The runs of operations a process holds of an entity, by key and incarnation: each run it started whose end no
@@ -789,11 +793,12 @@ export type Runs = ReadonlyArray<Readonly<{ key: Key; incarnation: number }>>
  * the run yet, is then dropped.
  */
 export const heldBy = <T extends Types>(stored: Stored<T>, runs: Runs): Machine<T> => {
-  const held = new Set(runs.map(({ key, incarnation }) => `${keyText(key)}@${incarnation}`))
+  const held = new Set(runs.map(({ key, incarnation }) => runText(keyText(key), incarnation)))
+  const queued = queuedOf(stored)
   const running: Record<string, Running> = {}
-  for (const [text, { key, incarnation, work }] of Object.entries(stored.keys)) {
-    if (isQueued(stored, key, incarnation)) continue
-    if (isTimer(work) ? stored.suspension === null : held.has(`${text}@${incarnation}`)) {
+  for (const [text, { incarnation, work }] of Object.entries(stored.keys)) {
+    if (queued.has(runText(text, incarnation))) continue
+    if (isTimer(work) ? stored.suspension === null : held.has(runText(text, incarnation))) {
       running[text] = { kind: kindOf(work), incarnation }
     }
   }
@@ -872,8 +877,9 @@ const activate = <T extends Types>(
     const running: Record<string, Running> = {}
     const mailbox = [...stored.mailbox]
     const outputs: Array<Output<T>> = []
+    const queued = queuedOf(stored)
     for (const [text, { key, incarnation, work }] of Object.entries(stored.keys)) {
-      if (isQueued(stored, key, incarnation)) continue
+      if (queued.has(runText(text, incarnation))) continue
       const runner = isTimer(work) ? null : runnerOf(program, work)
       const started = incarnation === machine.stored.keys[text]?.incarnation
       const kept = machine.running[text]
@@ -1312,17 +1318,18 @@ export const step = <T extends Types>(program: Program<T>, machine: Machine<T>, 
  * whether the entity is activated, and a runtime decides nothing. A process that has not activated the entity
  * activates it, as after a crash, by the program it runs: when it is another than the one before, a deploy. So does
  * a process that holds the entity where a piece of its work neither runs nor has its message in the mailbox, since
- * no step would end that work: another process stored it, or a commit that was given as failed. The activation
- * keeps the operations the process runs and starts the rest, so an operation that runs is neither run twice nor
- * given `unknown`. A suspended entity starts nothing.
+ * no step would end that work: a commit that was given as failed stored it. The activation keeps the operations the
+ * process runs and starts the rest. A process that has activated the entity holds each run it started, so an operation
+ * it does not hold never ran, and none is given `unknown`. A suspended entity starts nothing.
  */
 export const meet = <T extends Types>(program: Program<T>, stored: Stored<T>, runs: Runs | null): Transition<T> => {
   const machine = heldBy(stored, runs ?? [])
-  const whole = Object.entries(stored.keys).every(([text, { key, incarnation }]) =>
-    Object.hasOwn(machine.running, text) || isQueued(stored, key, incarnation)
+  const queued = queuedOf(stored)
+  const whole = Object.entries(stored.keys).every(([text, { incarnation }]) =>
+    Object.hasOwn(machine.running, text) || queued.has(runText(text, incarnation))
   )
   if (runs !== null && whole) return { machine, outputs: [], written: null }
-  const moved = activate(program, machine, true, { _tag: 'Activation' })
+  const moved = activate(program, machine, runs === null, { _tag: 'Activation' })
   return {
     ...moved,
     written: moved.machine.stored === stored ? null : writes(program, stored, moved.machine.stored, null, null),

@@ -289,8 +289,7 @@ these calls too, each from the handle of one program:
 | `expire` | Deletes the callers' replies past the `keep` of the deploy. Under `keep: 'forever'` it deletes none of them. | [The first page](README.md) |
 | `reindex` | Writes the read model again, after a deploy that added or changed an index. | [Schemas that change](schemas.md#how-a-stored-row-is-read) |
 
-A step that stores a reply deletes its own entity's replies past their time, so `expire` frees the rows of the
-entities that answer no message. The sweep is an option of `launch`. `sweep: { millis: 60_000 }` sweeps every
+Nothing else deletes the callers' replies. The sweep is an option of `launch`. `sweep: { millis: 60_000 }` sweeps every
 minute, and `sweep: 'none'` runs no sweep. An operator who wants the sweep's load at a quiet hour launches so, and
 calls `expire` then, which gives how many rows it deleted:
 
@@ -301,9 +300,8 @@ const bikes = yield* runtime.deploy(bike, { keep: { millis: 60_000 } })
 expect(yield* bikes.expire).toBe(1)
 ```
 
-The option moves the sweep, and not every deletion. A step still deletes its own entity's replies past their time,
-and a step that ends an operation deletes the replies kept for that operation's requests. No option defers either,
-and each touches the rows of one entity's requests alone.
+The option moves the sweep, and not every deletion. A step that ends an operation still deletes the replies kept for
+that operation's requests, which are few.
 
 A sweep that fails logs a warning, and the next one runs at the next
 interval. A sweep frees rows in the database, and SQLite gives no room back to the volume, so the file stops

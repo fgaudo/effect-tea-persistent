@@ -901,16 +901,11 @@ describe('the machine', () => {
             expect(met).toEqual({ machine: { stored: after.stored, running: kept }, outputs: [], written: null })
             continue
           }
-          const { mailbox, ...stored } = met.machine.stored
-          const { mailbox: previous, ...was } = after.stored
-          expect(stored).toEqual(was)
-          const atMostOnce = runnerOf(deployed, after.stored.keys[text]!.work as T['operation'])?.delivery === 'AtMostOnce'
-          const unknown = { _tag: 'Internal', ...lost, message: { _tag: 'Unknown', key: lost.key.name } }
-          expect<ReadonlyArray<unknown>>(mailbox).toEqual(atMostOnce ? [...previous, unknown] : [...previous])
-          expect(met.machine.running).toEqual(atMostOnce ? kept : after.running)
-          // No operation the process runs is started again, and none is given `unknown`.
+          expect(met.machine.stored).toEqual(after.stored)
+          expect(met.machine.running).toEqual(after.running)
+          // No operation the process runs is started again, and none is given `unknown`, an at-most-once one neither.
           const acted = met.outputs.filter((output) => output._tag === 'Started' || output._tag === 'Recorded')
-          expect(acted).toMatchObject([{ _tag: atMostOnce ? 'Recorded' : 'Started', ...lost }])
+          expect(acted).toMatchObject([{ _tag: 'Started', ...lost }])
         }
       }
     }))

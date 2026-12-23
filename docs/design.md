@@ -99,7 +99,7 @@ apply is rejected. A bare `reject` has the reason null, so a reason that is not 
   retries for, the longest of several. It has no default, since any would grow the tables or apply a late retry again,
   in silence. A retry stepped after that time is a new request, applied again. Its step reads the time once it holds the
   entity's lock. No least `keep` is imposed, since a lock may be waited for longer than any. A `keep` of 0 stores no
-  reply, and `'forever'` keeps it. A step that stores a reply deletes its entity's replies past their time.
+  reply, and `'forever'` keeps it. [The sweep](#the-sweep) deletes the replies past their time, and no step does.
 - **The sender is no part of the request.** It is given with each call, reaches `update` as `meta.from`, and a caller's
   is never stored. The boundary authenticates the caller and gives its identity, which the runtime trusts. No schema a
   browser shares holds a sender, so a caller cannot forge one. What a sender may do is domain, so a sender that may not
@@ -237,9 +237,10 @@ The runtime writes JSON through the program's schemas in its own tables, each ro
 - **What JSON holds.** A schema whose encoded side is no JSON does not compile: a time is
   `Schema.DateTimeUtcFromMillis`. A value that encodes to `NaN`, `Infinity` or an array with a hole cannot be stored,
   and is a defect. Inbound messages and flags are used as given, and are their caller's defect where they do not encode.
-- **What is stored comes back the same.** A step decodes what it encoded of the state, new work, its own work's
-  message, a reason and the projection, and goes on with that value, so `-0` is `0` at once, as after a crash. A value
-  its schema does not decode back, as a date past the last one, or that comes back with another JSON, is a defect.
+- **What is stored comes back the same.** A step decodes what it encoded of the state, new work, its own work's message,
+  a reason and the projection, and goes on with that value, as after a crash: `-0` is `0`, and a field its schema lacks
+  is gone. A value its schema does not decode back, as a date past the last one, or that comes back with another JSON,
+  is a defect.
 - **U+0000 is held**, since a column of JSON is text on both dialects, and an operation may complete with a text its
   program does not control. An application that reads the tables as `jsonb` refuses U+0000 in its own schemas.
 
@@ -325,8 +326,9 @@ integer under 2^53, and 0 gives the counts alone. The failures of each kind come
   mailbox until it is empty or the entity is suspended, and commits. The time is read after the lock.
 - **Activation** reads the stored work, computes `work(state)`, compares them, starts the operations and arms the
   timers. It happens in an entity's first transaction of the process, which remembers the last 10,000 entities it
-  stepped. It happens too where the process runs no fiber of an operation stored, and it then keeps the operations
-  the process runs, so one that runs is neither run twice nor given `unknown`.
+  stepped. It happens too where a commit given as failed stored an operation the process never started. It then keeps
+  the operations the process runs and starts the rest, so none is run twice or given `unknown`. Where that commit was
+  the entity's first in the process, the operation reads as one a crash interrupted.
 - **A message** is handled in the transaction that records it: `meta.at`, `update`, the checks of `work`, `project`
   and the indexes, the write, the answer, and the work whose keys changed. An inbound message is never queued, and a
   burst waits for the lock. A suspended entity queues its completions behind the message it died on.
@@ -355,10 +357,10 @@ A defect is what the program does: what one of its functions or schemas throws, 
 Anything else thrown while an event is applied is the runtime's: the event rolls back, and the call [fails](#databases).
 
 **A defect on an inbound message fails its request alone.** It is `update` dying on the message, a next state that
-`work`, `project`, an index or a schema dies on, or a step that drops an operation under way. Nothing is stored, and
-the entity runs on. The sender is given the defect: a caller's `send` dies, and an operation's `send` dies, which
-suspends its sender unless its runner handles the defect. A retry after a fix is applied. The entity is not suspended, since a caller's message is stored
-nowhere, so the entity holds nothing to die on again, and one caller must not stop every other caller and timer.
+`work`, `project`, an index or a schema dies on, or a step that drops an operation under way. Nothing is stored, and the
+entity runs on. The sender's `send` dies of the defect, which suspends an entity that sent it unless its runner handles
+the defect. A retry after a fix is applied. The entity is not suspended, since a caller's message is stored nowhere, so
+the entity holds nothing to die on again, and one caller must not stop every other caller and timer.
 
 **A defect in the entity's own work suspends the entity.** It is a defect on an internal message, in an operation, or
 in a new program activating the stored state. Its message cannot be given back to anyone, and would kill the entity
@@ -499,8 +501,8 @@ On one database, of SQLite or PostgreSQL, which holds the mailbox, the states an
 transaction. `launch` gives a runtime, and `deploy(program, { keep })` a handle: `create`, `send`, `read`, `readAfter`,
 `query`, `reindex` and `expire`, and `suspended`, `inspect` and `resume` for an operator. The operations run with the
 services of the deploy ([`src/runtime.ts`](../src/runtime.ts)). `runtime.settled` ends once no operation runs in the
-process, no stored timer is due, save one the waker passed over, and no step is owed, or once a newer launch has stopped
-the process. So a test waits for it.
+process, no stored timer is due, save one the waker passed over, and no step is owed, or once a newer launch or the
+closing has stopped the process. So a test waits for it.
 
 **A database has one runtime: the newest launch holds it.** Two runtimes would start each other's operations, and an
 older version would suspend an entity whose operation a newer one started. So a launch raises a number the database
@@ -529,13 +531,12 @@ SQLite needs no server, and gives a rehearsal its own database in milliseconds. 
   open transaction they run at its level, so a caller that needs one snapshot begins at `REPEATABLE READ`. The
   migrations run at the role's level, since `Migrator` locks before it reads.
 - **A call that writes or waits is a defect within a transaction of the runtime's client**, a runner's `send`,
-  `createTables` and `readAfter` included. What it stores would commit with the caller's transaction, or not at all,
+  `createTables`, `settled` and `readAfter` included. What it stores would commit with the caller's transaction, or not at all,
   after the process acted on it, and its wait would hold the connection that a step needs.
 - **Failures.** A transaction that fails in the database, as a deadlock, is tried again after the launch's `retry`, by
   whoever owns it: a sender, an operation's fiber at its end, or the waker. Each is logged as a warning. A commit given
   as failed may have committed, and its event tried again is ignored. The process acts on nothing of such a commit, so
-  the waker owes the entity a step with no event, which acts on what was stored. A closing leaves it to the next
-  process.
+  the waker owes the entity a step with no event, on what was stored. A closing leaves it to the next process.
 - **A caller's call is not tried again**, since only the boundary knows how long its caller waits. It fails with
   `Unavailable` where the failure passes, and dies of any other, as a full disk. A failure passes where the same call
   may succeed later with nobody's help. It is one Effect's `SqlError` calls retryable, as a dropped connection, a
@@ -556,8 +557,7 @@ SQLite needs no server, and gives a rehearsal its own database in milliseconds. 
 A deployment's waker, sweep and operations stop when the runtime's scope closes. A deploy registers the program and
 starts its waker and its sweep in one region no interruption divides. It then waits for the waker, which restarts the
 entities a crash interrupted. So a deploy whose caller gives up leaves the program deployed whole and its entities
-restarted, or not deployed. A process deploys a
-name once, so a new version, a fix included, is deployed by a new process.
+restarted, or not deployed. A process deploys a name once, so a new version, a fix included, needs a new process.
 
 **A planned stop** is the closing of a runtime launched with `drain: { millis }`. The timers and the sweeps stop
 first. The closing then waits, up to `millis`, for the at-most-once operations under way and for those their steps
@@ -728,12 +728,12 @@ once. A crossing orders two fibers on one connection, and `runtime.pool.test.ts`
 
 The machine's properties ([`src/machine.test.ts`](../src/machine.test.ts)) check that what an event writes takes the
 rows before it to the rows after it, and the storage's tests that it writes them. The histories of
-[`src/machine.test_histories.ts`](../src/machine.test_histories.ts) are played on the machine, a rehearsal and the
-runtime. The worlds of [`src/runtime.test_worlds.ts`](../src/runtime.test_worlds.ts) hold three entities of two programs
-that send to each other. The runtime over SQLite, the runtime over PostgreSQL and a rehearsal must show a caller and a
-runner the same after each act, until acts forked at once whose order may change what they do, or a commit given as
-failed. The promises are checked after every act. `bun run test:orders` plays worlds in orders of the fibers that a seed
-decides, and checks the promises alone. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts) kills a process at
-each line of [what survives a crash](#what-survives-a-crash), by a `probe`, and
+[`src/machine.test_histories.ts`](../src/machine.test_histories.ts) play one entity on the machine. The worlds of
+[`src/runtime.test_worlds.ts`](../src/runtime.test_worlds.ts) hold three entities of two programs that send to each
+other, and `bun test` draws some at each run. The runtime over SQLite, the runtime over PostgreSQL and a rehearsal must
+show a caller and a runner the same after each act, until acts forked at once whose order may change what they do, or a
+commit given as failed. The promises are checked after every act. `bun run test:orders` plays worlds in orders of the
+fibers that a seed decides, and checks the promises alone. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts)
+kills a process at each line of [what survives a crash](#what-survives-a-crash), by a `probe`, and
 [one](../src/runtime.interruption.test.ts) interrupts a `send`, a `create` and a `deploy` at each of their yields in
 turn, and runs each actor of [Who may act, and when](#who-may-act-and-when) at each yield of a step.

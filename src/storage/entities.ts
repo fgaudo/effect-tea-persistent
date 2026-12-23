@@ -7,11 +7,11 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import * as Machine from '../machine.ts'
-import type { Address, Key, Request, Types } from '../program.ts'
+import { type Address, type Key, reasonOn, type Request, type Types } from '../program.ts'
 import type { Storage, Writer } from '../storage.ts'
 import type { Held } from './held.ts'
 import { rowOf } from './projections.ts'
-import { batch, type Guard, keyOfRow, keyRow, reasonOf, Rows, unguarded } from './rows.ts'
+import { batch, type Guard, keyOfRow, keyRow, Rows, unguarded } from './rows.ts'
 
 /**
  * A suspended entity, as an operator sees it: what it died on, the cause as it was rendered when the entity
@@ -74,7 +74,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
   const { lockingTheConditionSkipping } = held
   const { state, internal, request, reason, suspended } = held.codecs
   const row = rowOf(held)
-  const encodeReason = Schema.encodeSync(reasonOf(program.schemas.rejection))
+  const encodeReason = Schema.encodeSync(reasonOn(program.schemas.rejection))
 
   /** The condition that the work `asker` names has ended: its key holds no longer the incarnation that asked. */
   const endedWork = (asker: Readonly<Record<'name' | 'id' | 'key' | 'parameter' | 'incarnation', unknown>>) =>
@@ -389,10 +389,6 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
           ON CONFLICT (name, id, sender_name, sender_id, sender_key, sender_parameter, sender_incarnation, request)
           DO NOTHING
         `
-      }
-      // A step that answers a caller takes its entity's replies past their time with it.
-      if (written.replies.length > 0) {
-        yield* sql`DELETE FROM effecttea_replies WHERE name = ${name} AND id = ${id} AND until IS NOT NULL AND until <= ${at}`
       }
       // The row of the outbox takes its `step` from the entity's row, which the step wrote first.
       if (outbox && written.published !== null) {

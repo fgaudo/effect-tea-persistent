@@ -13,35 +13,36 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-The hunt of 2026-12-22 opened 24 bugs, a day after no bug was open. The owner then asked what the bugs share. A reading
-of the 46 bugs numbered since the restart found six causes, so each step takes out a cause, and a bug is fixed where its
-cause goes. Five causes are out, and no bug is open. One process of `src/process.ts` under the runtime and a rehearsal
-took out two: that the process was written twice, and that a step had no one owner in it. One gate of the storage took
-out that each entrance chose its guards by hand. One function of `src/machine.ts`, `admitted`, took out that what enters
-was not held against what the database gives back. `src/storage.plans.test.ts`, which reads the plan of every statement
-of the storage, took out the rest of the fifth: that a loop had no bound, and a statement no plan. The cause left is
-that **each check verifies a list, and the bugs stood outside the lists.** The histories play one entity, its acts one
-after another, on a toy that holds integers and strings. The bugs are two of one thing at once, a feature met by a
-deploy, a restart or a suspension, a value at its end, and a size. effect-tea said the same of its own hunt of that day,
-in its commit `580e661`. The worlds of `src/runtime.test_worlds.ts` answer the first three.
+The hunt of 2026-12-22 opened 24 bugs, whose six causes steps 54 to 60 took out. The hunt of 2026-12-23, by a reviewer
+for each of six areas, measured it. It found 16 bugs, 159 to 174, none of High severity, and each is fixed. Four of
+them, 165 to 168, share a seventh cause, which is not out: **a wait and the facts it waits for are kept apart by hand.**
+A fact of the process changes and the signal of its readers is not told, or a check reads two facts at two moments and
+takes them for one. The others are the older causes where no check looked: what is written twice (162, 163), an act cut
+halfway (161), a guard left out (159, 164, 173), a loop or a statement with no bound (170 to 172, 174), and a list that
+left a case out (160, 169).
 
 A step that fixes bugs is done when their tests are each a `test` in the file of the tests of what they fix, their
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. The runtime and the storage have about as many lines as their budget allows, so a step
-looks first for what it can take out. The next number is 62.
+looks first for what it can take out. The next number is 64.
 
-- **Step 61. A second hunt, as the measure.** (Opus 5.5 · high) It depends on no step. A hunt as that of
-  2026-12-22 reads the six areas again, with a reviewer for each, and each reviewer keeps the programs it writes as
-  tests. The step is done when the hunt finds no bug in `src/machine.ts`, `src/process.ts`, `src/runtime.ts` and
-  `src/rehearse.ts`. A bug it finds there names its cause, among the six the first hunt found or a seventh, and the step
-  that takes the cause out comes before any feature.
-
-  The drawn worlds join `bun test`, in the place of the histories of one entity on the runtime and on a rehearsal, which
-  two mutations name. The worlds found 10 bugs of the first hunt, and lack the form of the others, where the reviewers
-  look first: a chain of thousands of operations (136), a runner's own transaction (137), a timer that arms itself again
-  from the time before (139), a host's clock that stands still (140), a deploy given up (141), a program not deployed
-  (149), a call of a process whose launch is behind (152), the names of indexes (153, 154), the plan of a statement
-  (155) and the options of a client (156).
+- **Step 62. A fact of the process tells its readers by construction.** (Opus 5.6 · high) It depends on no step. The
+  facts are `operations`, `owed`, `restarts`, `passed` and `phase` of `src/process.ts`, each a plain field that any line
+  may change, beside three signals told by hand: `changed`, `resumed` and `stopped`. The readers are `settled`, a drain
+  and `restarted`.
+  - A lead: each fact is changed by one function that tells its signal, or lies in a `TxRef` that its readers read in
+    the one `Effect.tx` they wait in, which is what a signal is already made of. The step weighs what either costs a
+    step, with `spikes/runtime-cost.test.ts`.
+  - `settled` also reads the timers due in the database, which no signal tells. It holds two looks together today by
+    `runs`, the count of the runs started. The step keeps that rule or finds a simpler one.
+  - It is done when no line outside those functions changes a fact, as a test of `src/form.test.ts` checks, the tests
+    of `src/runtime.settled.test.ts` pass, and the process has no more lines than today.
+- **Step 63. A third hunt, over four files.** (Opus 5.6 · high) It depends on step 62. A reviewer for each of
+  `src/machine.ts`, `src/process.ts` with `src/runtime.ts`, and `src/rehearse.ts` reads as those of 2026-12-23 did. It
+  begins from what they did not do: a pool of PostgreSQL, whose statements take time. Before its fix `settled` ended
+  early in 15 rounds of 20 with 1 ms added to each statement, and in none of 100 with none added. The step is done when
+  the hunt finds no bug above Low. The criterion of step 61 was no bug at all, and a bug that takes a yield at one
+  instruction is no reason to hold the features back.
 
 ## Later
 
@@ -87,7 +88,7 @@ once what it waits for holds. Several machines is parked too, though it was neve
     process becomes no holder. Cluster's layer is a fourth entry, `./cluster`, so that one machine imports no
     module marked unstable.
   - **It is two steps.** The first builds the shards, the fence and the claim with no Cluster. It is done when two
-    runtimes pass the histories of `src/machine.test_histories.ts` with a runner killed and a shard moved during
+    runtimes pass the worlds of `src/runtime.test_worlds.ts` with a runner killed and a shard moved during
     them, by a layer of the test's that moves a shard at a word, on two connections of the CI's server. The second
     is Cluster's layer, with a spike of each fact of `cluster.md` it rests on.
   - **What a rolling deploy needs** was step 27: a newer launch refuses the older process. On 2026-12-20 Cluster has

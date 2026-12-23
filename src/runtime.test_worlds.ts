@@ -3,10 +3,10 @@
  * is played on a `Host`: the runtime over a database, or a rehearsal. After each act the player looks at every entity.
  * It checks the promises a caller and a runner are given, and keeps what they saw, which every host must show alike.
  *
- * A history of `machine.test_histories.ts` plays one entity, its acts one after another, on integers and strings. A
- * world adds what two entities do to each other, acts forked at once, readings that wait, a `reindex`, a deploy that
- * moves a timer or reads nothing of what is stored, commits given as failed, and values drawn from the schemas, with
- * dates and nulls at their ends.
+ * A history of `machine.test_histories.ts` plays one entity on the machine, its acts one after another, on integers and
+ * strings. A world adds what two entities do to each other, acts forked at once, readings that wait, a `reindex`, a
+ * deploy that moves a timer or reads nothing of what is stored, a launch beside the process that runs, commits given as
+ * failed, and values drawn from the schemas, with dates and nulls at their ends.
  */
 import * as Arbitrary from 'effect/Arbitrary'
 import * as Cause from 'effect/Cause'
@@ -37,7 +37,7 @@ import {
   type TypesOf,
 } from './program.ts'
 import { Unanswered } from './rehearse.ts'
-import { type Handle, Unavailable } from './runtime.ts'
+import { type Handle, Replaced, Unavailable } from './runtime.ts'
 
 /** The unit of a world's time. The times a world draws are whole ticks, and so is the runtime's retry. */
 export const tick = 1_000
@@ -55,11 +55,12 @@ const names = ['Left', 'Right'] as const
 
 /**
  * A version of a program. An unmended one dies on `Break`, a caller's or a run's. `shift` moves the timer by as many
- * ticks. An unread one has a migration that dies on every state stored.
+ * ticks, and changes the droppable operation. An unread one has a migration that dies on every state stored. An idle
+ * one derives no `often` operation, so a deploy of it drops the one under way.
  */
-export type Version = Readonly<{ mended: boolean; shift: number; unread: boolean }>
+export type Version = Readonly<{ mended: boolean; shift: number; unread: boolean; idle: boolean }>
 
-export const first: Version = { mended: false, shift: 0, unread: false }
+export const first: Version = { mended: false, shift: 0, unread: false, idle: false }
 
 /** The keys an operation is held under: `once` runs at most once, and `often` again after a crash. */
 const Slot = Schema.Literals(['once', 'often'])
@@ -83,6 +84,10 @@ const Errand = Schema.Struct({
 })
 type Errand = typeof Errand.Type
 
+/** A droppable operation, which sends nothing. A version of another `shift` changes it, and so starts another run. */
+const Watch = Schema.Struct({ by: Schema.String, slot: Schema.Literal('loose'), gen: Schema.Int, shift: Schema.Int })
+type Watch = typeof Watch.Type
+
 const When = Schema.DateTimeUtcFromMillis
 const Reason = Schema.OptionFromNullOr(Schema.String)
 const Value = Schema.Struct({ when: Schema.NullOr(When), text: Reason, size: Schema.NullOr(Schema.Finite) })
@@ -96,6 +101,9 @@ const Inbound = Schema.TaggedUnion({
   Alarm: { nonce, at: When },
   Postpone: { nonce },
   Errand: { nonce, slot: Slot, to: Errand.fields.to, words: Errand.fields.words, guarded: Schema.Boolean },
+  Watch: { nonce },
+  /** Drops the work of a slot, which is a defect for any but the droppable one. */
+  Stop: { nonce, slot: Schema.Literals([...slots, 'loose']) },
   Refuse: { nonce, reason: Reason },
   Break: { nonce },
 })
@@ -109,6 +117,7 @@ const Internal = Schema.TaggedUnion({
     then: Schema.Literals(['End', 'Again', 'Break']),
   },
   Unknown: { slot: Slot, gen: Schema.Int },
+  Watched: { gen: Schema.Int, shift: Schema.Int },
   Rang: {},
 })
 type Internal = typeof Internal.Type
@@ -121,35 +130,41 @@ const State = Schema.Struct({
   value: Schema.NullOr(Value),
   alarm: Schema.NullOr(When),
   errands: Schema.Struct({ once: Schema.NullOr(Errand), often: Schema.NullOr(Errand) }),
-  gens: Schema.Struct({ once: Schema.Int, often: Schema.Int }),
+  /** The run of the droppable operation, by its `gen`. */
+  watch: Schema.NullOr(Schema.Int),
+  gens: Schema.Struct({ once: Schema.Int, often: Schema.Int, loose: Schema.Int }),
 })
 type State = typeof State.Type
 const Projection = Schema.toEncoded(State)
 const projected = Schema.encodeSync(State)
 
 /** A run, as its runner, the stage and the state name it. */
-const runOf = ({ by, slot, gen }: Pick<Errand, 'by' | 'slot' | 'gen'>) => `${by}/${slot}/${gen}`
+export const runOf = ({ by, slot, gen, shift }: Readonly<{ by: string; slot: string; gen: number; shift?: number }>) =>
+  `${by}/${slot}${shift ?? ''}/${gen}`
 
 const later = (at: DateTime.Utc, ticks: number) => DateTime.addDuration(at, ticks * tick)
 
 /** When the timer of an alarm is due at a version, in milliseconds, which its index holds too. */
 const indexed = (alarm: number | null, shift: number) => alarm === null ? null : alarm + shift * tick
 
-export type Runner = (errand: Errand) => Effect.Effect<Internal, never, Entities>
+export type Runners = Readonly<{
+  run: (errand: Errand) => Effect.Effect<Internal, never, Entities>
+  watch: (watch: Watch) => Effect.Effect<Internal>
+}>
 
-/** The program `which` at `version`, whose operations `run` runs. Both programs are alike but for their names. */
-export const programOf = (which: Which, { mended, shift, unread }: Version, run: Runner) =>
+/** The program `which` at `version`, whose operations `runners` run. Both programs are alike but for their names. */
+export const programOf = (which: Which, { mended, shift, unread, idle }: Version, { run, watch }: Runners) =>
   program({
     state: State,
     flags: Schema.String,
     inbound: Inbound,
     internal: Internal,
-    operation: Schema.TaggedUnion({ Once: Errand.fields, Often: Errand.fields }),
+    operation: Schema.TaggedUnion({ Once: Errand.fields, Often: Errand.fields, Loose: Watch.fields }),
     rejection: Reason,
     projection: Projection,
   })({
     name: names[which] as string,
-    keys: ['alarm', 'once', 'often'],
+    keys: ['alarm', 'once', 'often', 'loose'],
     init: (me) => ({
       me,
       applied: [],
@@ -157,7 +172,8 @@ export const programOf = (which: Which, { mended, shift, unread }: Version, run:
       value: null,
       alarm: null,
       errands: { once: null, often: null },
-      gens: { once: 0, often: 0 },
+      watch: null,
+      gens: { once: 0, often: 0, loose: 0 },
     }),
     update: (message, { at }) => (state): State | Rejected<Option.Option<string>> => {
       const taking = (next: Partial<State>): State =>
@@ -185,12 +201,25 @@ export const programOf = (which: Which, { mended, shift, unread }: Version, run:
           const gen = state.gens[slot] + 1
           return taking(errands(slot, { by: state.me, slot, gen, to, words, guarded }, gen))
         }
+        case 'Watch': {
+          if (state.watch !== null) return reject
+          const gen = state.gens.loose + 1
+          return taking({ watch: gen, gens: { ...state.gens, loose: gen } })
+        }
+        case 'Stop':
+          if (message.slot === 'loose') return state.watch === null ? reject : taking({ watch: null })
+          return state.errands[message.slot] === null ? reject : taking(errands(message.slot, null))
         case 'Refuse':
           return rejectWith(message.reason)
         case 'Break':
           return mended ? taking({}) : defect('broken')
         case 'Rang':
           return taking({ alarm: null, seen: told(`rang at ${DateTime.toEpochMillis(at)}`) })
+        case 'Watched': {
+          const run = `loose${message.shift}/${message.gen}`
+          if (state.watch !== message.gen || message.shift !== shift) return taking({ seen: told(`stale ${run}`) })
+          return taking({ watch: null, seen: told(`${run} watched`) })
+        }
         case 'Unknown':
         case 'Done': {
           const { slot, gen } = message
@@ -204,14 +233,16 @@ export const programOf = (which: Which, { mended, shift, unread }: Version, run:
         }
       }
     },
-    work: ({ alarm, errands: { once, often } }) => ({
+    work: ({ me, alarm, watch, errands: { once, often } }) => ({
       ...(alarm === null ? {} : { alarm: timer(later(alarm, shift), { _tag: 'Rang' } as const) }),
       ...(once === null ? {} : { once: { _tag: 'Once', ...once } as const }),
-      ...(often === null ? {} : { often: { _tag: 'Often', ...often } as const }),
+      ...(often === null || idle ? {} : { often: { _tag: 'Often', ...often } as const }),
+      ...(watch === null ? {} : { loose: { _tag: 'Loose', by: me, slot: 'loose', gen: watch, shift } as const }),
     }),
     operations: {
       Once: operation.atMostOnce(run, ({ slot, gen }): Internal => ({ _tag: 'Unknown', slot, gen })),
       Often: operation.atLeastOnce(run),
+      Loose: operation.droppable(watch),
     },
     project: (state) => projected(state),
     // An index of the version, so that a deploy leaves rows that a `reindex` writes again.
@@ -249,6 +280,8 @@ export type Forked =
   | Readonly<{ act: 'Send'; to: Member; say: Said }>
   /** Sends again an earlier send's message, under its request id. */
   | Readonly<{ act: 'Retry'; pick: number }>
+  /** Sends another message under the request id of an earlier send. */
+  | Readonly<{ act: 'Reuse'; pick: number; say: Said }>
   /** Waits for the reading past the step the entity is at, and `beyond` more. */
   | Readonly<{ act: 'Wait'; on: Member; beyond: number }>
   /** Lets a run that waits say its next word, or end by `then` once it has said them all. */
@@ -267,8 +300,12 @@ export type Act =
    */
   | Readonly<{ act: 'Lossy'; commits: ReadonlyArray<Lost>; acts: ReadonlyArray<Forked> }>
   | Readonly<{ act: 'Advance'; ticks: number }>
-  | Readonly<{ act: 'Restart' }>
-  | Readonly<{ act: 'Deploy'; program: Which; version: Version }>
+  /**
+   * The process dies, and another one runs, of a new version in a `Deploy`. With `beside`, the new one is launched
+   * while the older one runs, which is refused at its next step.
+   */
+  | Readonly<{ act: 'Restart'; beside?: boolean }>
+  | Readonly<{ act: 'Deploy'; program: Which; version: Version; beside?: boolean }>
   | Readonly<{ act: 'Resume'; on: Member }>
 
 export type World = ReadonlyArray<Act>
@@ -315,6 +352,11 @@ const say: fc.Arbitrary<Said> = fc.oneof(
       guarded: fc.boolean(),
     }),
   },
+  { weight: 3, arbitrary: fc.constant<Said>({ _tag: 'Watch' }) },
+  {
+    weight: 3,
+    arbitrary: fc.constantFrom('loose', 'loose', 'loose', 'loose', ...slots).map((slot): Said => ({ _tag: 'Stop', slot })),
+  },
   { weight: 1, arbitrary: valuesOf(Reason, [null, '']).map((reason): Said => ({ _tag: 'Refuse', reason })) },
   { weight: 1, arbitrary: fc.constant<Said>({ _tag: 'Break' }) },
 )
@@ -322,6 +364,7 @@ const say: fc.Arbitrary<Said> = fc.oneof(
 const forked: fc.Arbitrary<Forked> = fc.oneof(
   { weight: 7, arbitrary: fc.record({ act: fc.constant('Send' as const), to: member, say }) },
   { weight: 2, arbitrary: fc.record({ act: fc.constant('Retry' as const), pick }) },
+  { weight: 1, arbitrary: fc.record({ act: fc.constant('Reuse' as const), pick, say }) },
   { weight: 3, arbitrary: fc.record({ act: fc.constant('Wait' as const), on: member, beyond: fc.nat({ max: 2 }) }) },
   {
     weight: 6,
@@ -338,7 +381,10 @@ const version: fc.Arbitrary<Version> = fc.record({
   mended: fc.boolean(),
   shift: fc.nat({ max: 5 }),
   unread: fc.constantFrom(false, false, false, true),
+  idle: fc.constantFrom(false, false, false, true),
 })
+
+const beside = fc.constantFrom(false, false, true)
 
 const atOnce = fc.array(forked, { minLength: 2, maxLength: 3 })
 
@@ -354,8 +400,8 @@ const act: fc.Arbitrary<Act> = fc.oneof(
     }),
   },
   { weight: 3, arbitrary: fc.record({ act: fc.constant('Advance' as const), ticks: fc.integer({ min: 1, max: 12 }) }) },
-  { weight: 1, arbitrary: fc.record({ act: fc.constant('Restart' as const) }) },
-  { weight: 2, arbitrary: fc.record({ act: fc.constant('Deploy' as const), program: which, version }) },
+  { weight: 1, arbitrary: fc.record({ act: fc.constant('Restart' as const), beside }) },
+  { weight: 2, arbitrary: fc.record({ act: fc.constant('Deploy' as const), program: which, version, beside }) },
   { weight: 2, arbitrary: fc.record({ act: fc.constant('Resume' as const), on: member }) },
 )
 
@@ -375,7 +421,8 @@ const commute = (acts: ReadonlyArray<Forked>): boolean => {
   for (const one of changing) {
     if (one.act !== 'Send') return false
     const { _tag } = one.say
-    const what = _tag === 'Note' || _tag === 'Postpone' ? 'value' : _tag === 'Alarm' || _tag === 'Errand' ? 'work' : null
+    const working = _tag === 'Alarm' || _tag === 'Errand' || _tag === 'Watch' || _tag === 'Stop'
+    const what = _tag === 'Note' || _tag === 'Postpone' ? 'value' : working ? 'work' : null
     if (what === null) continue
     if (written.has(`${one.to} ${what}`)) return false
     written.add(`${one.to} ${what}`)
@@ -412,10 +459,13 @@ export const makeStage = () => {
   const waiting = new Set<Readonly<{ run: string; at: number; life: number; past: Deferred.Deferred<void> }>>()
   /** The run of each call of a runner, in order. */
   const begun: Array<string> = []
-  const runner: Runner = (errand) =>
+  /** Runs what `body` gives as the runner of `run`, which waits at each place `body` says it has reached. */
+  const staged = <R>(
+    run: string,
+    body: (reached: (at: number) => Effect.Effect<void>) => Effect.Effect<Internal, never, R>,
+  ): Effect.Effect<Internal, never, R> =>
     Effect.suspend(() => {
       const { life } = stage
-      const run = runOf(errand)
       begun.push(run)
       let place = 0
       const reached = (at: number): Effect.Effect<void> =>
@@ -429,7 +479,24 @@ export const makeStage = () => {
             reached(at),
           )
         })
-      const said = Effect.gen(function*() {
+      return Effect.onError(body(reached), (cause) =>
+        Effect.sync(() => {
+          // The runtime sends again by itself to a receiver with no reply, so that run has not died.
+          const died = !Cause.hasInterrupts(cause) && !(Cause.squash(cause) instanceof Unanswered)
+          if (died && life === stage.life) passed.set(run, place)
+        }))
+    })
+  /** How `run` ends once it is let past its last place: it dies, or gives `then`. */
+  const ended = (run: string): Effect.Effect<Exclude<Then, 'Die' | 'DieBare'>> =>
+    Effect.suspend(() => {
+      const then = ends.get(run) ?? 'End'
+      if (then === 'Die') return Effect.die(new Error('the run died'))
+      return then === 'DieBare' ? Effect.die(Object.create(null)) : Effect.succeed(then)
+    })
+  const runners: Runners = {
+    run: (errand) => {
+      const run = runOf(errand)
+      return staged(run, (reached) => Effect.gen(function*() {
         const replies: Array<string> = []
         const receiver = members[errand.to]
         for (const [at, word] of errand.words.entries()) {
@@ -455,25 +522,24 @@ export const makeStage = () => {
           replies.push(reply._tag)
         }
         yield* reached(errand.words.length)
-        const then = ends.get(run) ?? 'End'
-        if (then === 'Die') return yield* Effect.die(new Error('the run died'))
-        if (then === 'DieBare') return yield* Effect.die(Object.create(null))
-        return { _tag: 'Done', slot: errand.slot, gen: errand.gen, replies, then } as const
-      })
-      return Effect.onError(said, (cause) =>
-        Effect.sync(() => {
-          // The runtime sends again by itself to a receiver with no reply, so that run has not died.
-          const died = !Cause.hasInterrupts(cause) && !(Cause.squash(cause) instanceof Unanswered)
-          if (died && life === stage.life) passed.set(run, place)
-        }))
-    })
+        return { _tag: 'Done', slot: errand.slot, gen: errand.gen, replies, then: yield* ended(run) } as const
+      }))
+    },
+    watch: (watch) => {
+      const run = runOf(watch)
+      return staged(run, (reached) =>
+        Effect.as(Effect.andThen(reached(0), ended(run)), { _tag: 'Watched', gen: watch.gen, shift: watch.shift } as const))
+    },
+  }
   const stage = {
     life: 0,
     begun: begun as ReadonlyArray<string>,
-    runner,
+    runners,
     /** The runs that wait in the process that runs, each with the word it is at. One listed twice is called twice. */
     waiting: (): ReadonlyArray<string> =>
       [...waiting].filter(({ life }) => life === stage.life).map(({ run, at }) => `${run}@${at}`).sort(),
+    /** The runs that wait in a process launched before the one that runs. */
+    outlived: (): ReadonlyArray<string> => [...waiting].filter(({ life }) => life !== stage.life).map(({ run }) => run),
     /** Lets one of the runs that wait past, in whichever process, and gives it. */
     release: (pick: number, then: Then): string => {
       const runs = stage.waiting()
@@ -494,8 +560,16 @@ export type Stage = ReturnType<typeof makeStage>
 export interface Host {
   readonly name: string
   readonly handle: (program: Which) => Handle<T>
-  /** The process dies, and a new one runs both programs at the versions given, of which `deployed` is new. */
-  readonly restart: (versions: readonly [Version, Version], deployed: Which | null) => Effect.Effect<void>
+  /**
+   * The process dies, and a new one runs both programs at the versions given, of which `deployed` is new. With
+   * `beside`, the new one is launched before, and the older one is refused at its next step. A rehearsal has one
+   * process, which dies either way.
+   */
+  readonly restart: (
+    versions: readonly [Version, Version],
+    deployed: Which | null,
+    beside: boolean,
+  ) => Effect.Effect<void>
   readonly advance: (ticks: number) => Effect.Effect<void>
   /** Has the next commits given as failed, each once it did what it is told. A rehearsal loses none. */
   readonly losing: (commits: ReadonlyArray<Lost>) => Effect.Effect<void>
@@ -522,9 +596,13 @@ export type Played = Readonly<{ faults: ReadonlyArray<Fault>; looks: ReadonlyArr
 
 type Request = {
   readonly to: Member
-  readonly nonce: string
-  readonly message: Inbound
+  /** Each message sent under it, the first one first. */
+  readonly messages: Array<Inbound>
   reply: string | null
+  /** The nonce of the message that `reply` answered, or null where another one may have been applied. */
+  taken: string | null
+  /** How many calls of it are under way. */
+  calls: number
   /** Whether a commit given as failed answered it, so that it may be applied with no reply known. */
   unsure: boolean
 }
@@ -532,12 +610,15 @@ type Request = {
 type Shown = Readonly<{ step: number; projection: Json }>
 type Waiting = { readonly on: Member; readonly after: number; readonly life: number; status: 'waits' | 'cut' | Shown }
 
+/** Whether a call failed since a newer launch holds the database, as an older process beside one is told. */
+export const isReplaced = (thrown: unknown) => thrown instanceof Unavailable && thrown.cause instanceof Replaced
+
 const messageOf = Schema.decodeUnknownSync(Inbound)
 
 /**
  * What the cause of a suspension says where a world gave it: a message that an unmended version dies on, a state that
- * an unread one does not read, the death of a run, with a text or with none, or a timer that a version moves past the
- * last date.
+ * an unread one does not read, the death of a run, with a text or with none, a timer that a version moves past the
+ * last date, or an operation that an idle version drops.
  */
 const causes = [
   'broken',
@@ -545,6 +626,7 @@ const causes = [
   'the run died',
   'a value that no text shows',
   'past the last date of a DateTime',
+  "the program dropped the operation under 'often'",
 ]
 
 const same = (one: Json, other: Json) => JSON.stringify(ordered(one)) === JSON.stringify(ordered(other))
@@ -580,8 +662,13 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
       const { mended, shift } = versions[members[to].program]
       return (message._tag === 'Break' && !mended) || (message._tag === 'Postpone' && noted[to]!.latest + noted[to]!.moves * tick > lastDate) ||
         (message._tag === 'Alarm' && DateTime.toEpochMillis(message.at) + shift * tick > lastDate) ||
-        (message._tag === 'Refuse' && Option.isNone(message.reason))
+        (message._tag === 'Refuse' && Option.isNone(message.reason)) || drops(to, message)
     }
+
+    /** Whether `message` drops an operation under way that is not droppable, which no version may apply. */
+    const drops = (to: Member, message: Inbound): boolean =>
+      message._tag === 'Stop' && message.slot !== 'loose' &&
+      !(message.slot === 'often' && versions[members[to].program].idle)
 
     /**
      * What `call` is answered, or `Failed` where it dies, which breaks a promise unless `may` says it may. `may` is asked
@@ -600,18 +687,36 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
         return 'Failed'
       })
 
-    const asked = (request: Request, requestId: string) => {
+    /** Notes the dates that `message` may leave in the state of `to`. */
+    const dated = (to: Member, message: Inbound) => {
+      const held = noted[to]!
+      if (message._tag === 'Postpone') held.moves++
+      if (message._tag === 'Note' && message.value.when !== null) {
+        held.latest = Math.max(held.latest, DateTime.toEpochMillis(message.value.when))
+      }
+    }
+
+    const asked = (request: Request, requestId: string, message: Inbound) => {
       const { program, id } = members[request.to]
-      const call = host.handle(program).send(id, request.message, { requestId })
-      const may = () => refusable(request.to, request.message)
+      const call = host.handle(program).send(id, message, { requestId })
+      const may = () => refusable(request.to, message)
+      dated(request.to, message)
+      request.calls++
       return Effect.map(answered('a send', call, (answer) => JSON.stringify(answer), may), (answer) => {
         met.add(request.to)
+        const alone = request.calls-- === 1
         if (answer === 'Unavailable') request.unsure = true
         if (answer === 'Unavailable' || answer === 'Failed' || answer === '{"_tag":"Suspended"}') return answer
         if (request.reply !== null && request.reply !== answer) {
           fault('a retry is answered otherwise', `${request.reply}, then ${answer}`)
         }
-        request.reply ??= answer
+        if (request.reply === null) {
+          request.reply = answer
+          if (alone && !request.unsure) request.taken = message.nonce
+          if (answer === '{"_tag":"Accepted"}' && request.taken !== null && drops(request.to, message)) {
+            fault('a step drops an operation under way', message)
+          }
+        }
         return answer
       })
     }
@@ -627,7 +732,7 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
         yield* Effect.forkScoped(Effect.exit(Effect.onExit(handle.readAfter(id, waiting.after), (exit) =>
           Effect.sync(() => {
             if (Exit.isSuccess(exit)) waiting.status = exit.value
-            else if (Cause.hasInterruptsOnly(exit.cause)) waiting.status = 'cut'
+            else if (Cause.hasInterruptsOnly(exit.cause) || isReplaced(Cause.squash(exit.cause))) waiting.status = 'cut'
             else fault(`a reading dies: ${textOf(Cause.squash(exit.cause))}`, id)
           }))))
         return 'waits'
@@ -639,23 +744,20 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
           case 'Send': {
             if (unread(act.to)) return Effect.succeed('unread')
             const at = sent++
-            const nonce = `n${at}`
-            const request: Request = { to: act.to, nonce, message: messageOf({ ...act.say, nonce }), reply: null, unsure: false }
+            const message = messageOf({ ...act.say, nonce: `n${at}` })
+            const request: Request = { to: act.to, messages: [message], reply: null, taken: null, calls: 0, unsure: false }
             requests[at] = request
-            const { message } = request
-            const held = noted[act.to]!
-            if (message._tag === 'Postpone') held.moves++
-            if (message._tag === 'Note' && message.value.when !== null) {
-              held.latest = Math.max(held.latest, DateTime.toEpochMillis(message.value.when))
-            }
-            return asked(request, `q${at}`)
+            return asked(request, `q${at}`, message)
           }
-          case 'Retry': {
+          case 'Retry':
+          case 'Reuse': {
             const at = sent === 0 ? 0 : act.pick % sent
             const request = requests[at]
-            return request === undefined || unread(request.to)
-              ? Effect.succeed('nothing to send again')
-              : asked(request, `q${at}`)
+            if (request === undefined || unread(request.to)) return Effect.succeed('nothing to send again')
+            if (act.act === 'Retry') return asked(request, `q${at}`, request.messages[0]!)
+            const message = messageOf({ ...act.say, nonce: `n${at}+${request.messages.length}` })
+            request.messages.push(message)
+            return asked(request, `q${at}`, message)
           }
           case 'Wait':
             return unread(act.on) ? Effect.succeed('unread') : waited(act.on, act.beyond)
@@ -695,13 +797,13 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
           case 'Restart':
             stage.life++
             met.clear()
-            return Effect.as(host.restart(versions, null), 'restarted')
+            return Effect.as(host.restart(versions, null, act.beside === true), 'restarted')
           case 'Deploy':
             versions[act.program] = act.version
             stage.life++
             met.clear()
             reindexed.delete(act.program)
-            return Effect.as(host.restart(versions, act.program), 'deployed')
+            return Effect.as(host.restart(versions, act.program, act.beside === true), 'deployed')
           case 'Resume': {
             if (unread(act.on)) return Effect.succeed('unread')
             const { program, id } = members[act.on]
@@ -767,8 +869,8 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
         }
       }
       for (const { message } of found.mailbox) {
-        if (message._tag !== 'Done') continue
-        const run = runOf({ by: id, slot: message.slot, gen: message.gen })
+        if (message._tag !== 'Done' && message._tag !== 'Watched') continue
+        const run = runOf(message._tag === 'Done' ? { by: id, ...message } : { by: id, slot: 'loose', ...message })
         if (host.dropped.has(run)) fault('a completion told as dropped is kept', run)
       }
       if (found.suspension !== null) {
@@ -777,6 +879,12 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
         return
       }
       const running = stage.waiting()
+      const held = found.work.flatMap(({ work }) => isTimer(work) ? [] : [runOf(work)])
+      for (const one of running) {
+        if (one.startsWith(`${id}/`) && !held.some((run) => one.startsWith(`${run}@`))) {
+          fault('a run goes on that the state does not hold', one)
+        }
+      }
       for (const { work } of found.work) {
         if (isTimer(work)) {
           const at = DateTime.toEpochMillis(work.at)
@@ -788,7 +896,7 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
           fault('a run is called twice at once', runOf(work))
         }
         // A run whose receiver is suspended waits for its reply.
-        if (all[work.to]?.found.suspension) continue
+        if (work._tag !== 'Loose' && all[work.to]?.found.suspension) continue
         if (!running.some((one) => one.startsWith(`${runOf(work)}@`))) {
           fault('the state holds an operation that does not run', runOf(work))
         }
@@ -822,17 +930,22 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
       if (alike) looks.push({ answers, running: stage.waiting(), entities: all.map(shownOf) })
     }
 
-    // A message accepted is applied once, whatever sent it again.
+    // Of the messages sent under one request, the one that was answered first is applied, once, where it was accepted.
     for (const [on, one] of (yield* Effect.forEach(everyMember, read)).entries()) {
       if (one === null) continue
       const { applied, seen } = one.state
       if (new Set(applied).size < applied.length) fault('a message is applied twice', applied)
       for (const request of requests) {
         if (request?.to !== on) continue
+        const nonces = request.messages.map(({ nonce }) => nonce)
+        const taken = nonces.filter((nonce) => applied.includes(nonce))
+        if (taken.length > 1) fault('two messages of one request are applied', taken)
         if (request.reply === null && request.unsure) continue
         const accepted = request.reply === '{"_tag":"Accepted"}'
-        if (accepted === applied.includes(request.nonce)) continue
-        fault(accepted ? 'a message accepted is not applied' : 'a message not accepted is applied', request.nonce)
+        if (!accepted && taken.length > 0) fault('a message not accepted is applied', taken)
+        if (accepted && !(request.taken === null ? taken.length > 0 : taken.includes(request.taken))) {
+          fault('a message accepted is not applied', nonces)
+        }
       }
       for (const told of seen) if (told.startsWith('stale')) fault('an answer of an earlier run is delivered', told)
     }
@@ -851,7 +964,7 @@ const partsApart = (one: Json, two: Json): string => {
   const told = (state: Json) => (field(state, 'seen') ?? []) as ReadonlyArray<string>
   const kinds = [one, two].flatMap((state, at) => told(state).filter((what) => !told(at === 0 ? two : one).includes(what)))
     .map((what) => what.replace(/\w+\/\d+ |[ ].*/g, ''))
-  const fields = ['applied', 'value', 'alarm', 'errands'].filter((name) => !same(field(one, name), field(two, name)))
+  const fields = ['applied', 'value', 'alarm', 'errands', 'watch'].filter((name) => !same(field(one, name), field(two, name)))
   return [...new Set([...kinds, ...fields])].sort().join(' and ')
 }
 

@@ -10,6 +10,7 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Match from 'effect/Match'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import fc from 'fast-check'
 import {
@@ -746,9 +747,10 @@ test('the work under a key with a parameter is a list of pairs typed by its sche
   })
   const mistyped = declare({
     ...pieces,
-    // @ts-expect-error a parameter of the key's schema, a string, not a number
-    work: () => ({ charge: [[7, charge]] }),
+    // @ts-expect-error a parameter of the key's schema, a string, not a number. A pair is typed where the state is read
+    work: (_) => ({ charge: [[7, charge]] }),
   })
+  const typed = declare({ ...pieces, work: (_) => ({ charge: [['a', charge]] }) })
   const undeclared = declare({
     ...pieces,
     // @ts-expect-error a parameter's schema encodes to what JSON holds, as every schema of a program does
@@ -766,7 +768,7 @@ test('the work under a key with a parameter is a list of pairs typed by its sche
     // @ts-expect-error the parameter is the schema's type
     rehearsal.pending('charge', 7),
   ]
-  expect([lines, piece, list, mistyped, undeclared, pending]).toHaveLength(6)
+  expect([lines, piece, list, mistyped, typed, undeclared, pending]).toHaveLength(7)
 })
 
 // A list may hold a name twice, which the record a program holds cannot.
@@ -820,6 +822,81 @@ test('an answer and a creation have schemas for a program\'s reasons, and a bare
     reason: null,
   })
   expect(() => Schema.decodeUnknownSync(Creation())({ _tag: 'Suspended' })).toThrow()
+})
+
+// Without null first, a browser reads a bare rejection as the reason that the program's schema decodes null to.
+test('a bare rejection crosses as null, where the schema of the reasons reads null as a reason', () => {
+  const Reason = Schema.OptionFromNullOr(Schema.String)
+  const bare = { _tag: 'Rejected', reason: null } as const
+  const late = { _tag: 'Rejected', reason: Option.some('late') } as const
+  for (const each of [bare, late]) {
+    expect(Schema.decodeUnknownSync(Answer(Reason))(Schema.encodeSync(Answer(Reason))(each))).toEqual(each)
+    expect(Schema.decodeUnknownSync(Creation(Reason))(Schema.encodeSync(Creation(Reason))(each))).toEqual(each)
+  }
+})
+
+test('work under a key does not compile where the program declares no key', () => {
+  const Due = Schema.TaggedStruct('Due', {})
+  const declare = program({
+    state: Schema.Struct({ n: Schema.Int }),
+    flags: Schema.Null,
+    inbound: Schema.Never,
+    internal: Due,
+    projection: Schema.Null,
+  })
+  const pieces = {
+    name: 'Keyless',
+    init: () => ({ n: 0 }),
+    update: () => (state: { readonly n: number }) => state,
+    project: () => null,
+  } as const
+  const idle = declare({ ...pieces, work: () => noWork })
+  const forgotten = declare({
+    ...pieces,
+    // @ts-expect-error the program declares no key
+    work: () => ({ due: timer(DateTime.makeUnsafe(0), { _tag: 'Due' }) }),
+  })
+  expect([idle, forgotten]).toHaveLength(2)
+})
+
+test('a misspelt piece or schema does not compile', () => {
+  const schemas = {
+    state: Schema.Struct({ n: Schema.Int }),
+    flags: Schema.Null,
+    inbound: Schema.Never,
+    projection: Schema.Null,
+  }
+  const pieces = { name: 'Typos', init: () => ({ n: 0 }), project: () => null } as const
+  const declare = program(schemas)
+  // @ts-expect-error the piece is `migrations`, and a program without it is of version 1
+  const migration = declare({ ...pieces, migration: [{}] })
+  // @ts-expect-error the piece is `indexes`
+  const index = declare({ ...pieces, index: {} })
+  // @ts-expect-error the schema is `rejection`
+  const rejections = program({ ...schemas, rejections: Schema.String })
+  expect([migration, index, rejections]).toHaveLength(3)
+})
+
+test('a program made by a function of a schema types what its callers send', () => {
+  const box = <P extends Json>(payload: Schema.Codec<P, Json>) =>
+    program({
+      state: Schema.Struct({ held: Schema.Array(payload) }),
+      flags: Schema.Null,
+      inbound: Schema.TaggedStruct('Put', { payload }),
+      projection: Schema.Int,
+    })({
+      name: 'Box',
+      init: () => ({ held: [] }),
+      update: (message) => (state) => ({ held: [...state.held, message.payload] }),
+      project: ({ held }) => held.length,
+    })
+  const texts = box(Schema.String)
+  const calls = (handle: Handle<TypesOf<typeof texts>>) => [
+    handle.send('b', { _tag: 'Put', payload: 'a' }, { requestId: 'r' }),
+    // @ts-expect-error the payload is the schema's, a string
+    handle.send('b', { _tag: 'Put', payload: 1 }, { requestId: 'r' }),
+  ]
+  expect([texts, calls]).toHaveLength(2)
 })
 
 test('an id and a request id decode only what a handle takes from a caller', () => {

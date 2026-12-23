@@ -13,7 +13,7 @@ import * as Queue from 'effect/Queue'
 import * as Scope from 'effect/Scope'
 import { SqlClient } from 'effect/sql'
 import { type Address, type Entities, type Program, type Types } from './program.ts'
-import { createTables, raise } from './storage.ts'
+import { createTables, outside, raise } from './storage.ts'
 import * as Process from './process.ts'
 import { type Handle, type Keep, keptFor, type Point } from './process.ts'
 
@@ -79,7 +79,7 @@ export interface Runtime {
   ) => Effect.Effect<Handle<T>, never, Exclude<T['services'], Entities>>
   /**
    * Ends once no operation runs in this process, no stored timer is due, save one the waker passed over, and the waker
-   * owes no entity a step. It ends too once a newer launch has stopped this process.
+   * owes no entity a step. It ends too once a newer launch or the closing of its scope has stopped this process.
    */
   readonly settled: Effect.Effect<void>
 }
@@ -218,17 +218,19 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
       }) as Effect.Effect<Handle<T>, never, Exclude<T['services'], Entities>>
 
     const quiet = Effect.gen(function*() {
-      // What is owed and due there is the newer launch's.
-      if (p.phase === 'Replaced') return Option.some(undefined)
+      // What is owed and due there is the newer launch's, or the next process's.
+      if (p.phase === 'Replaced' || p.phase === 'Closed') return Option.some(undefined)
+      const { runs } = p
       if (p.operations.size > 0) return Option.none()
       const now = DateTime.toEpochMillis(yield* DateTime.now)
       for (const d of p.deployments.values()) {
-        if (d.restarts === null || d.owed.size > 0) return Option.none()
         if ((yield* Process.dueOf(d, now)).ready.length > 0) return Option.none()
       }
-      return Option.some(undefined)
+      // A fire that commits beside those readings leaves nothing due, and may leave a run or a step owed.
+      const owes = [...p.deployments.values()].some((d) => d.restarts === null || d.owed.size > 0)
+      return owes || p.runs !== runs ? Option.none() : Option.some(undefined)
     })
-    return { deploy, settled: Process.awaiting([p.changed], quiet) }
+    return { deploy, settled: outside(sql, Process.awaiting([p.changed], quiet)) }
   })
 
 /**

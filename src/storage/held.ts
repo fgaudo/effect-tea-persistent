@@ -13,11 +13,12 @@ import {
   migrationOf,
   type Piece,
   type Program,
+  reasonOn,
   timer,
   type Types,
   versionOf,
 } from '../program.ts'
-import { type Guard, json, reasonOf, Suspended, unguarded, workOf } from './rows.ts'
+import { type Guard, json, Suspended, unguarded, workOf } from './rows.ts'
 import { dialectOf, transaction } from './tables.ts'
 
 /** What the storage of one program holds, as `heldOf` makes it. */
@@ -31,7 +32,7 @@ export const heldOf = <T extends Types>(program: Program<T>, given: SqlClient.Sq
   const internal = json(program.schemas.internal)
   const request = json(Machine.RequestCodec)
   const work = json(workOf(program))
-  const reason = json(reasonOf(program.schemas.rejection))
+  const reason = json(reasonOn(program.schemas.rejection))
   const suspended = json(Suspended)
   const projection = json(program.schemas.projection)
   const name = program.name

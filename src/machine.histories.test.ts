@@ -110,7 +110,7 @@ const onMachine = (): Target => {
   /**
    * The process dies, and a new one deploys `version`, or the version deployed. The new process steps the entity
    * where it holds an operation and is not suspended, as a deploy does, and where the creator retries its creation
-   * after a new version, as the other targets do. Any other entity meets the process at its next transaction.
+   * after a new version. Any other entity meets the process at its next transaction.
    */
   const restart = (version: Version | null) => {
     held = null
@@ -137,8 +137,10 @@ const onMachine = (): Target => {
         throw new Error(`${requestId} was not answered`)
       }),
     // The process acts on nothing of the step whose commit was given as failed, and its waker steps the entity again.
+    // It has met the entity before. Otherwise it could not tell what the step started from what a crash interrupted.
     lose: (requestId, message) =>
       Effect.sync(() => {
+        if (held === null) transact(() => [])
         receive(requestId, message, false)
         transact(() => [])
       }),
@@ -179,8 +181,6 @@ const onMachine = (): Target => {
         now = DateTime.max(now, until)
       }),
     restart: (version) => Effect.sync(() => restart(version)),
-    // For an entity, a newer launch is a crash of the older process.
-    launch: (version) => Effect.sync(() => restart(version)),
     resume: (version) =>
       Effect.sync(() => {
         if (version !== null) restart(version)

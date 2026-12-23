@@ -17,7 +17,8 @@
  * resumption or a restart does first. It is an alarm, since a change of the runtime moves every order a seed gives. So
  * an order that shows a bug becomes a test that a gate decides, and never a test by its seed.
  *
- * A world that shows a bug joins `src/runtime.worlds.test.ts`, as a `test.failing` while the bug is open.
+ * `bun test` draws fewer worlds, in `src/runtime.worlds.test.ts`. A world that shows a bug joins that file, as a
+ * `test.failing` while the bug is open.
  */
 import fc from 'fast-check'
 import { availableParallelism } from 'node:os'
