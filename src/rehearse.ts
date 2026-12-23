@@ -14,6 +14,7 @@ import * as DateTime from 'effect/DateTime'
 import * as Deferred from 'effect/Deferred'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Scope from 'effect/Scope'
@@ -259,8 +260,10 @@ export interface World {
 /** What a library's test watches of a world: each run a committed step started. */
 export type Watch = Readonly<{ started?: (entity: Address, pending: Pending) => void }>
 
-/** What a world hears of its processes: each run a committed step started, and each entity one suspended. */
-type Hooks = { started: (entity: Address, pending: Pending) => void; suspended: (entity: Address, cause: unknown) => void }
+/** What a world hears of its processes: each run a committed step started, and each entity that fell. */
+type Hooks = { started: (entity: Address, pending: Pending) => void; fell: Process.Process['fell'] }
+
+const isSame = (one: Address, other: Address) => one.name === other.name && one.id === other.id
 
 /** A program's own deaths, with the reason the runtime gives them. */
 const invariant = (reason: string) => Effect.die(new InvariantDefect({ reason }))
@@ -324,11 +327,8 @@ const makeWorld = (
   }
   const timed = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provideService(effect, Clock.Clock, clock)
 
-  // The programs by name, in the order the world deployed them, and their deployments in the process that runs.
-  const programs = new Map<string, Program<any>>()
-  let deployments = new Map<string, Deployment<any>>()
-  // The suspensions the steps since the last act committed, which the act fails with.
-  const fallen: Array<EntitySuspended> = []
+  // The entities that fell since the last act: each that a step suspended, and each that a round passed over.
+  const fallen: Array<Readonly<{ entity: Address; cause: Cause.Cause<never> }>> = []
   // The request ids the test named, which a drawn one never is.
   const named = new Set<string>()
   let requests = 0
@@ -336,37 +336,37 @@ const makeWorld = (
   let forged = 0
 
   hooks.started = (entity, pending) => watch.started?.(entity, pending)
-  hooks.suspended = (entity, cause) => void fallen.push(new EntitySuspended(entity, cause))
+  hooks.fell = (entity, fall) =>
+    void fallen.push({ entity, cause: fall._tag === 'Passed' ? fall.cause : Cause.die(new EntitySuspended(entity, fall.cause)) })
   let process = making()
 
   /** The deployment of `program`, which the act that names it deploys where the world does not run it yet. */
   const deployedAs = <T extends Types>(program: Program<T>): Effect.Effect<Deployment<T>> =>
     Effect.suspend(() => {
-      const held = deployments.get(program.name)
-      if (held !== undefined) return Effect.succeed(held as Deployment<T>)
-      return Effect.tap(Process.deployed(process, program, false), (d) =>
-        Effect.sync(() => {
-          programs.set(program.name, program)
-          deployments.set(program.name, d)
-        }))
+      const held = process.deployments.get(program.name)
+      return held === undefined ? Process.deployed(process, program, false) : Effect.succeed(held as Deployment<T>)
     })
 
   const lock = Semaphore.makeUnsafe(1)
   /**
-   * One act of the test, under the lock, with the test's time. A step that suspended an entity fails it, before
-   * what the act itself gave.
+   * One act of the test, under the lock, with the test's time. Each entity that fell fails it, whichever act it is, and
+   * the act's own failure comes after them, save one that says again that such an entity is suspended.
    */
   const act = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
     lock.withPermit(timed(Effect.flatMap(Effect.exit(effect), (exit) => {
-      const first = fallen[0]
-      fallen.length = 0
-      return first === undefined ? exit : Effect.die(first)
+      const fell = fallen.splice(0)
+      if (fell.length === 0) return exit
+      const own = Exit.isFailure(exit) ? exit.cause : Cause.empty
+      const thrown = Cause.squash(own)
+      const again = thrown instanceof EntitySuspended && fell.some(({ entity }) => isSame(entity, thrown.entity))
+      const causes = fell.map(({ cause }): Cause.Cause<E> => cause)
+      return Effect.failCause([...causes, again ? Cause.empty : own].reduce((all, one) => Cause.combine(all, one)))
     })))
 
   /** Drops the suspensions of `address` the act would fail with, once an operator resumed it. */
   const forgive = (address: Address) =>
     Effect.sync(() => {
-      const others = fallen.filter(({ entity }) => entity.name !== address.name || entity.id !== address.id)
+      const others = fallen.filter(({ entity }) => !isSame(entity, address))
       fallen.splice(0, fallen.length, ...others)
     })
 
@@ -374,33 +374,22 @@ const makeWorld = (
     Effect.map(d.storage.load(id), (stored) =>
       stored === null ? null : Machine.heldBy(stored, Process.runsOf(process, { name: d.program.name, id })))
 
-  /** What each entity passed over died of. */
-  const deaths = () => [...deployments.values()].flatMap((d) => [...d.passed.values()])
-  /** Fails with what each entity passed over died of, where it is none of `before`, as a deploy of the runtime does. */
-  const died = (before: ReadonlyArray<Cause.Cause<never>>) =>
-    Effect.suspend(() => {
-      const [first, ...others] = deaths().filter((one) => !before.includes(one))
-      return first === undefined ? Effect.void : Effect.failCause(others.reduce((all, one) => Cause.combine(all, one), first))
-    })
-
   // A run may restart the world, by a service of its runner, and the restart then interrupts the fiber it runs on. So no
   // interruption divides it. The new process takes the place of the older one in one synchronous act, once every
   // program is deployed in it, since a reading that waits holds no act's lock and may be asked for meanwhile.
-  const restart: Effect.Effect<void> = Effect.uninterruptible(Effect.gen(function*() {
-    const next = making()
-    const made = new Map<string, Deployment<any>>()
-    for (const program of programs.values()) {
-      made.set(program.name, yield* Process.deployed(next, program, false))
-    }
-    const older = process
-    process = next
-    deployments = made
-    yield* Process.halt(older)
-    // The new process steps the entities that hold an operation, as a launch's deploy does. Any other entity is
-    // activated at its next transaction, by a test's act or a timer's time.
-    for (const d of deployments.values()) yield* Process.owing(process, d)
-    yield* died([])
-  }))
+  const restart = (deployed?: Program<any>): Effect.Effect<void> =>
+    Effect.uninterruptible(Effect.gen(function*() {
+      const next = making()
+      for (const { program } of process.deployments.values()) {
+        yield* Process.deployed(next, program.name === deployed?.name ? deployed : program, false)
+      }
+      const older = process
+      process = next
+      yield* Process.halt(older)
+      // The new process steps the entities that hold an operation, as a launch's deploy does. Any other entity is
+      // activated at its next transaction, by a test's act or a timer's time.
+      for (const d of process.deployments.values()) yield* Process.owing(process, d)
+    }))
 
   /**
    * Fires the timers of the world due by `until`, in the order of their times, and moves the time to `until`. The
@@ -412,7 +401,6 @@ const makeWorld = (
   const fireBy = (until: number, stop?: Readonly<{ entity: Address; pending: Pending }>) =>
     Effect.gen(function*() {
       const fired = new Map<string, DateTime.Utc>()
-      const before = deaths()
       // A round that read an entity as due and fired nothing of it is taken once more: its step may have armed the
       // timer anew, later, as a new version does.
       let idle = false
@@ -422,7 +410,7 @@ const makeWorld = (
         let next: number | null = null
         let again: string | undefined
         let stopped = false
-        for (const d of [...deployments.values()]) {
+        for (const d of [...process.deployments.values()]) {
           const done = yield* Process.round(process, d, (id, timer) => {
             const which = JSON.stringify([d.program.name, id, Machine.keyText(timer.key)])
             const last = fired.get(which)
@@ -439,10 +427,7 @@ const makeWorld = (
             return stopped
           })
           if (again !== undefined) return yield* Effect.die(again)
-          if (stopped) {
-            yield* died(before)
-            return 'Delivered' as const
-          }
+          if (stopped) return 'Delivered' as const
           if (done === null) continue
           if (done.fired > 0 || done.more) any = true
           if (done.ready > 0) ready = true
@@ -455,8 +440,6 @@ const makeWorld = (
         idle = false
         if (next === null || next > until) {
           now = Math.max(now, until)
-          // An entity whose step died was passed over, and fails the act once time has passed.
-          yield* died(before)
           return 'Dropped' as const
         }
         now = next
@@ -490,7 +473,7 @@ const makeWorld = (
 
   const memberOf = <T extends Types>(address: Address): Member<T> => {
     const { id } = address
-    const d = () => deployments.get(address.name) as Deployment<T>
+    const d = () => process.deployments.get(address.name) as Deployment<T>
     const program = () => d().program
     const machine = Effect.suspend(() =>
       Effect.flatMap(machineOf(d(), id), (found) =>
@@ -619,7 +602,7 @@ const makeWorld = (
             Deferred.die(
               unanswered,
               new Unanswered(
-                deployments.has(receiver)
+                process.deployments.has(receiver)
                   ? `a receiver of ${receiver} has no reply yet`
                   : `the world runs no program '${receiver}', which 'world.deploy' deploys`,
               ),
@@ -644,7 +627,7 @@ const makeWorld = (
           began !== process
             ? Effect.interrupt
             : options?.crash === true && event._tag === 'Complete'
-            ? restart
+            ? restart()
             : complete(pending, event)))
       })
 
@@ -725,7 +708,7 @@ const makeWorld = (
    * makes a new process. A request id the handle is given is one the test named, which a drawn one never is.
    */
   const handleOf = <T extends Types>(program: Program<T>, keep: number | undefined): Handle<T> => {
-    const now = () => Process.handleOf(process, deployments.get(program.name) as Deployment<T>, keep)
+    const now = () => Process.handleOf(process, process.deployments.get(program.name) as Deployment<T>, keep)
     const naming = (requestId: string) => Effect.sync(() => void named.add(requestId))
     return {
       create: (id, request) =>
@@ -769,14 +752,13 @@ const makeWorld = (
         }
         return memberOf({ name: program.name, id })
       })),
-    restart: act(restart),
+    restart: act(restart()),
     advance: (duration) => act(advance(duration)),
     deploy: (program) =>
       act(Effect.suspend(() => {
-        if (!deployments.has(program.name)) return Effect.asVoid(deployedAs(program))
+        if (!process.deployments.has(program.name)) return Effect.asVoid(deployedAs(program))
         checkProgram(program)
-        programs.set(program.name, program)
-        return restart
+        return restart(program)
       })),
   }
 }
@@ -800,7 +782,7 @@ const inWorld = <A, E, R>(
       (scope) =>
         Effect.flatMap(Layer.buildWithScope(memory, scope), (context) => {
           const sql = Context.get(context, SqlClient.SqlClient)
-          const hooks: Hooks = { started: () => {}, suspended: () => {} }
+          const hooks: Hooks = { started: () => {}, fell: () => {} }
           // A process of a rehearsal takes no number. Its world holds a database of its own, and kills the process
           // before it makes the next. It queues no job: a test is told of each run a step started, and runs it.
           const making = () =>
@@ -814,7 +796,7 @@ const inWorld = <A, E, R>(
                 const { key, incarnation, idempotencyKey, operation } = job.started
                 hooks.started({ name: job.d.program.name, id: job.id }, { key, incarnation, idempotencyKey, work: operation })
               },
-              suspended: (entity, cause) => hooks.suspended(entity, cause),
+              fell: (entity, fall) => hooks.fell(entity, fall),
               stop: () => {},
             })
           return Effect.andThen(

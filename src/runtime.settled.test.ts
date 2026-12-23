@@ -11,12 +11,15 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Option from 'effect/Option'
+import * as Scheduler from 'effect/Scheduler'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError, Statement } from 'effect/sql'
 import { Entities, InvariantDefect, operation, program, timer } from './program.ts'
 import { counted, counter } from './runtime.test_counter.ts'
+import * as Process from './process.ts'
 import { launch, launchProbed, type Point } from './runtime.ts'
+import { createTables } from './storage.ts'
 import { client } from './storage.test_databases.ts'
 
 const keep = 'forever' as const
@@ -219,4 +222,77 @@ test('settled within a transaction of the client is refused, as every call that 
     yield* counters.send('c', { _tag: 'Go' }, { requestId: 'go' })
     const exit = yield* within(300, Effect.exit(sql.withTransaction(runtime.settled)))
     expect(exit !== undefined && Exit.isFailure(exit) && Cause.squash(exit.cause)).toBeInstanceOf(InvariantDefect)
+  })))
+
+// Each look of `settled` has a caller's step commit beside it. The step changes what is stored, and no fact of the
+// process.
+test('settled ends though a caller’s step that starts nothing commits beside each of its looks', () =>
+  run(Effect.gen(function*() {
+    const runtime = yield* launch({ sweep: 'none' })
+    const counters = yield* runtime.deploy(counter(() => Effect.never), { keep })
+    yield* counters.create('c', { requestId: 'create' })
+    let looks = 0
+    const beside: Statement.Transformer = (statement) =>
+      Effect.suspend(() =>
+        statement.compile()[0].includes('due <=')
+          ? Effect.as(Effect.orDie(counters.send('c', { _tag: 'Touch' }, { requestId: `${looks++}` })), statement).pipe(
+            Effect.provideService(Statement.CurrentTransformer, Effect.succeed),
+          )
+          : Effect.succeed(statement)
+      )
+    const settling = Effect.provideService(Effect.as(runtime.settled, 'ended'), Statement.CurrentTransformer, beside)
+    expect([yield* within(500, settling), looks]).toEqual(['ended', 1])
+  })))
+
+// The scheduler of the send holds its fiber as the step's act leaves the run to start, so before the act's signal. The
+// look of `settled` found nothing running before that act, and finds nothing due after it.
+test('settled waits for a run that a step started beside its look, before the step has told its signals', () =>
+  run(Effect.gen(function*() {
+    const started = yield* Deferred.make<void>()
+    const waiting: Array<() => void> = []
+    let holding = false
+    const real = new Scheduler.MixedScheduler()
+    const gate: Scheduler.Scheduler = {
+      executionMode: 'async',
+      shouldYield: (fiber) => holding || real.shouldYield(fiber),
+      makeDispatcher: () => {
+        const dispatcher = real.makeDispatcher()
+        return {
+          scheduleTask: (task, priority) => holding ? void waiting.push(task) : dispatcher.scheduleTask(task, priority),
+          flush: () => dispatcher.flush(),
+        }
+      },
+    }
+    yield* createTables([])
+    const process = Process.make({
+      sql: yield* SqlClient.SqlClient,
+      launch: Infinity,
+      retry: 1,
+      probe: () => Effect.void,
+      perform: () => {
+        holding = true
+        Deferred.doneUnsafe(started, Effect.void)
+      },
+      fell: () => {},
+      stop: () => {},
+    })
+    const deployment = yield* Process.deployed(process, counter(() => Effect.never), false)
+    yield* Process.owing(process, deployment)
+    const counters = Process.handleOf(process, deployment, undefined)
+    yield* counters.create('c', { requestId: 'create' })
+    let first = true
+    const beside: Statement.Transformer = (statement) =>
+      Effect.suspend(() => {
+        if (!first) return Effect.succeed(statement)
+        first = false
+        const going = counters.send('c', { _tag: 'Go' }, { requestId: 'go' }).pipe(
+          Effect.provideService(Statement.CurrentTransformer, Effect.succeed),
+          Effect.provideService(Scheduler.Scheduler, gate),
+        )
+        return Effect.as(Effect.andThen(Effect.forkDetach(going), Deferred.await(started)), statement)
+      })
+    const settling = Effect.provideService(Effect.as(Process.settled(process), 'ended'), Statement.CurrentTransformer, beside)
+    expect([yield* within(100, settling), waiting.length]).toEqual([undefined, 1])
+    holding = false
+    for (const task of waiting) task()
   })))

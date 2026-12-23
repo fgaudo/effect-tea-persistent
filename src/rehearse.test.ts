@@ -2103,6 +2103,33 @@ describe("the order of two entities' timers due at one time", () => {
     })
   })
 
+  // The run's request suspends the receiver, and leaves the run with no reply. Each is told, and the suspension first.
+  test('a run whose request suspends its receiver fails with the suspension, and with the reply it has not', async () => {
+    type Inventory = typeof inventory extends Program<infer T> ? T : never
+    const unreadable: Program<Inventory> = { ...inventory, project: () => defect('the inventory cannot be read') }
+    const read: Array<unknown> = []
+    await Effect.runPromise(rehearse.together(placedAt, Effect.fnUntraced(function*(world: World) {
+      const seats = yield* world.create(inventory, 'concert-1', { capacity: 4 })
+      const held = yield* world.create(booking, 'booking-1', { customer: 'ada', event: 'concert-1', seats: 2 })
+      yield* world.deploy(unreadable)
+      const thrown = (exit: Exit.Exit<unknown, unknown>) =>
+        Exit.isFailure(exit) ? exit.cause.reasons.map((one) => (Cause.isDieReason(one) ? one.defect : one)) : []
+      read.push(...thrown(yield* Effect.exit(held.run('hold'))))
+      // A send to the entity that the same act suspended says the suspension again, which is told once.
+      yield* world.deploy(inventory)
+      yield* seats.resume
+      yield* world.deploy(unreadable)
+      const from = { name: 'Elsewhere', id: 'e' }
+      const request = { _tag: 'HoldRequested', seats: 1 } as const
+      read.push(...thrown(yield* Effect.exit(seats.sendFrom(request, from))))
+    })))
+    expect(read.map((one) => (one instanceof Error ? one.message : one))).toEqual([
+      expect.stringContaining("Inventory 'concert-1' is suspended"),
+      'a receiver of Inventory has no reply yet',
+      expect.stringContaining("Inventory 'concert-1' is suspended"),
+    ])
+  })
+
   // A receiver suspended has no reply, so a run that sends to it fails with no step, and its operation stays under
   // way, as the runtime leaves an operation answered `Suspended` waiting for the receiver's resumption.
   test('a run whose receiver is suspended leaves its operation under way', async () => {

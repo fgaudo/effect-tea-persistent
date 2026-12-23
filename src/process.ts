@@ -230,13 +230,63 @@ export const moved = (taken: Mark): Effect.Effect<void> =>
     (told) => told.includes(true) ? Effect.void : Effect.txRetry,
   ))
 
-/** What `check` gives once it gives a value, checked again each time one of `signals` is told. */
-export const awaiting = <A>(signals: ReadonlyArray<Signal>, check: Effect.Effect<Option.Option<A>>): Effect.Effect<A> =>
+/** What `check` gives once it gives a value, checked again once one of `signals` is told, or once `wait` ends. */
+export const awaiting = <A>(
+  signals: ReadonlyArray<Signal>,
+  check: Effect.Effect<Option.Option<A>>,
+  wait: (taken: Mark) => Effect.Effect<void> = moved,
+): Effect.Effect<A> =>
   Effect.flatMap(mark(...signals), (taken) =>
     Effect.flatMap(check, (found) =>
       Option.isSome(found)
         ? Effect.succeed(found.value)
-        : Effect.flatMap(moved(taken), () => awaiting(signals, check))))
+        : Effect.flatMap(wait(taken), () => awaiting(signals, check, wait))))
+
+/**
+ * The wait of every call. It is refused within a transaction of the client, whose connection the step it waits for may
+ * need. Once the process has stopped it gives what `stopped` says, in the place of a check that the stop made fail too.
+ * It stands in its caller's region: made interruptible, it would lose the send of a finalizer.
+ */
+export const until = <A>(
+  p: Process,
+  signals: ReadonlyArray<Signal>,
+  check: Effect.Effect<Option.Option<A>>,
+  stopped: (phase: 'Closed' | 'Replaced') => Effect.Effect<A>,
+  wait?: (taken: Mark) => Effect.Effect<void>,
+): Effect.Effect<A> => {
+  const unlessStopped = (otherwise: Effect.Effect<Option.Option<A>>) =>
+    Effect.suspend(() => p.phase === 'Closed' || p.phase === 'Replaced' ? Effect.asSome(stopped(p.phase)) : otherwise)
+  const checked = Effect.catchCause(check, (cause) => unlessStopped(Effect.failCause(cause)))
+  return outside(p.sql, awaiting([p.stopped, ...signals], unlessStopped(checked), wait))
+}
+
+/** A record of facts as `change` alone may write it. */
+type Open<X> = {
+  -readonly [K in keyof X]: X[K] extends ReadonlyMap<infer N, infer V>
+    ? Map<N, V extends ReadonlyMap<infer M, infer W> ? Map<M, W> : V>
+    : X[K]
+}
+
+/**
+ * Changes facts of the process in one synchronous act, and then tells the fibers that wait on them. It alone gives
+ * `open`, by which a fact is written, so no fact changes in silence, and an act that opens none tells no one.
+ */
+const change = (
+  p: Process,
+  act: (open: <X extends Process | Deployment<any>>(of: X) => Open<X>) => void,
+): Effect.Effect<void> =>
+  Effect.uninterruptible(Effect.suspend(() => {
+    const { changes, phase, deployments: { size } } = p
+    act((of) => {
+      ;(p as Open<Process>).changes++
+      return of as unknown as Open<typeof of>
+    })
+    if (p.changes === changes) return Effect.void
+    return tell(p.changed).pipe(
+      Effect.andThen(p.phase === phase || p.phase === 'Closing' ? Effect.void : tell(p.stopped)),
+      Effect.andThen(p.deployments.size === size ? Effect.void : tell(p.resumed)),
+    )
+  }))
 
 export interface Deployment<T extends Types> {
   readonly program: Program<T>
@@ -253,16 +303,16 @@ export interface Deployment<T extends Types> {
   /** What the rounds fired and read as due since the one that read the first page. */
   pass: { fired: number; ready: number }
   /** The entities whose step or fire died, as on a row no migration reads, each with what it died of. */
-  readonly passed: Map<string, Cause.Cause<never>>
+  readonly passed: ReadonlyMap<string, Cause.Cause<never>>
   /**
    * The entities a round owes a step: those whose step's commit was given as failed, which may have stored a run to
    * start or to stop, and those the deploy read as holding an operation. One leaves at its next commit, whoever
    * began the step, since the entity's owner orders its steps. Each has the time from which a round takes the step,
    * in milliseconds, which is `retry` after a step that failed in the database.
    */
-  readonly owed: Map<string, number>
+  readonly owed: ReadonlyMap<string, number>
   /** The entities the deploy read as holding an operation, or null until a round has read them. */
-  restarts: ReadonlyArray<string> | null
+  readonly restarts: ReadonlySet<string> | null
 }
 
 /**
@@ -297,6 +347,11 @@ type Entity = {
   holders: number
 }
 
+/** How an entity fell: a committed step suspended it, or a round passed it over, as its step or its fire died. */
+export type Fall =
+  | Readonly<{ _tag: 'Suspended'; cause: unknown }>
+  | Readonly<{ _tag: 'Passed'; cause: Cause.Cause<never> }>
+
 export interface Process {
   readonly sql: SqlClient.SqlClient
   /** The number the launch raised the database's to. A step that reads a higher one is a newer launch's to do. */
@@ -308,16 +363,16 @@ export interface Process {
    * act may drop a run after its job to start, so a host starts a run that the process still holds.
    */
   readonly perform: (job: Job) => void
-  /** Hears that a committed step suspended the entity with `cause`. */
-  readonly suspended: (entity: Address, cause: unknown) => void
+  /** Hears that an entity fell, in the act that makes it a fact of the process. */
+  readonly fell: (entity: Address, fall: Fall) => void
   /** Interrupts the fibers of the process, and waits for none: the fiber that calls it may be one of them. */
   readonly stop: () => void
   // The types of each deployment are those of its program, which a map by name cannot say.
-  readonly deployments: Map<string, Deployment<any>>
+  readonly deployments: ReadonlyMap<string, Deployment<any>>
   /** The runs of operations this process holds, by entity and by run. */
-  readonly operations: Map<string, Map<string, Held>>
-  /** How many runs the steps have started, by which a check that waits tells that none began meanwhile. */
-  runs: number
+  readonly operations: ReadonlyMap<string, ReadonlyMap<string, Held>>
+  /** How many facts `change` opened. It rises in the act itself, before any signal, for a check that takes time. */
+  readonly changes: number
   /**
    * The entities this process activated, the most recently stepped last, at most `remembered` of them. A set keeps
    * the order of its additions, which is all the bound needs: Effect's `Cache` computes its values by an effect.
@@ -325,7 +380,10 @@ export interface Process {
   readonly activated: Set<string>
   /** The owner and the signal of each entity that a step or a reading holds, and of no other. */
   readonly entities: Map<string, Entity>
-  /** Told as an operation or a round ends, and as a step owed is taken: what `settled`, a drain and a deploy wait on. */
+  /**
+   * Told by `change` as a fact changes, and as a round ends, which may have fired what was due in the database. It is
+   * what `settled`, a drain and a deploy wait on.
+   */
   readonly changed: Signal
   /** Told when an entity is resumed or a program deployed: what a sender's retry waits on. */
   readonly resumed: Signal
@@ -335,17 +393,17 @@ export interface Process {
    * `Closing` from the start of the closing, which refuses a deploy. `Closed` refuses a step and a wait too.
    * `Replaced` refuses a deploy and a wait, from the step that read the number of a newer launch.
    */
-  phase: 'Running' | 'Closing' | 'Closed' | 'Replaced'
+  readonly phase: 'Running' | 'Closing' | 'Closed' | 'Replaced'
 }
 
 /** A process with no deployment. */
 export const make = (
-  given: Pick<Process, 'sql' | 'launch' | 'retry' | 'probe' | 'perform' | 'suspended' | 'stop'>,
+  given: Pick<Process, 'sql' | 'launch' | 'retry' | 'probe' | 'perform' | 'fell' | 'stop'>,
 ): Process => ({
   ...given,
   deployments: new Map(),
   operations: new Map(),
-  runs: 0,
+  changes: 0,
   activated: new Set(),
   entities: new Map(),
   changed: signal(),
@@ -370,9 +428,9 @@ export const runsOf = (p: Process, entity: Address) => [...(p.operations.get(add
 export const holds = (p: Process, entity: Address, run: Held) => runOf(p, entity, run.key, run.incarnation) === run
 
 /** Forgets a run that the process holds of `entity`, as its owner alone may. */
-const release = (p: Process, entity: Address, held: Held) => {
-  const runs = p.operations.get(addressOf(entity))
-  if (runs?.delete(under(held.key, held.incarnation)) === true && runs.size === 0) p.operations.delete(addressOf(entity))
+const release = ({ operations }: Open<Process>, address: string, held: Held) => {
+  const runs = operations.get(address)
+  if (runs?.delete(under(held.key, held.incarnation)) === true && runs.size === 0) operations.delete(address)
 }
 
 /** Remembers that the process activated the entity, and forgets the one stepped least recently past the bound. */
@@ -536,54 +594,56 @@ const owned = <T extends Types, A>(
     // The caller of a commit given as failed may never step the entity again, so a round owes it a step.
     const lost = Effect.suspend(() => {
       if (!reached) return Effect.void
-      d.owed.set(id, 0)
-      return tell(d.poked)
+      return Effect.andThen(change(p, (open) => void open(d).owed.set(id, 0)), tell(d.poked))
     })
     // What the process does for what the transaction stored is one synchronous act, so that no other fiber changes
     // the process between a check and the change it guards. It starts and stops no fiber: its host does.
-    const acted = (): Effect.Effect<void> => {
+    const acted = Effect.suspend(() => {
       // The work of a process replaced is the newer launch's, which reads what is stored.
       if (p.phase === 'Replaced') return Effect.void
       remember(p, address)
-      // The ends the transaction stepped are stored, so the process forgets their runs.
-      for (const [run, given] of ended) {
-        run.outputs = given
-        release(p, entity, run)
-      }
-      const told: Array<Signal> = []
-      for (const output of outputs) {
-        if (output._tag === 'Started') {
-          const delivery = runnerOf(d.program, output.operation)?.delivery
-          const run: Held = { key: output.key, incarnation: output.incarnation, delivery, fiber: null, end: null, outputs: null }
-          const holding = p.operations.get(address) ?? new Map<string, Held>()
-          p.operations.set(address, holding.set(under(run.key, run.incarnation), run))
-          p.runs++
-          p.perform({ _tag: 'Start', d, id, started: output, run })
-        } else if (output._tag === 'Suspended') p.suspended(entity, output.cause)
-        else if (output._tag === 'Armed') {
-          const at = DateTime.toEpochMillis(output.timer.at)
-          if ((d.next === null || at < d.next) && !told.includes(d.poked)) told.push(d.poked)
+      const told = new Set<Signal>()
+      const act = change(p, (open) => {
+        // The ends the transaction stepped are stored, so the process forgets their runs.
+        for (const [run, given] of ended) {
+          run.outputs = given
+          release(open(p), address, run)
         }
-      }
-      // A run that no key stored holds stops, whoever dropped it, as read under the lock. The machine lets a program
-      // drop the run of a droppable operation alone.
-      for (const run of runsOf(p, entity)) {
-        if (stored !== null && Machine.holds(stored, run.key, run.incarnation)) continue
-        release(p, entity, run)
-        // A run with no fiber yet has no end to tell of, so its drop tells what waits for the operations.
-        if (run.fiber !== null) p.perform({ _tag: 'Stop', fiber: run.fiber })
-        else told.push(p.changed)
-      }
-      // A sender that was answered `Suspended` sends again once an entity leaves its suspension.
-      if (woken) told.push(p.resumed)
-      // The readings that wait read again once a step has committed another projection. A commit given as failed
-      // told none, and this step took the owner after it, so what it stored is there to read.
-      if (d.owed.delete(id)) told.push(mine.published, p.changed)
-      else if (published) told.push(mine.published)
-      return Effect.forEach(told, tell, { discard: true })
-    }
+        for (const output of outputs) {
+          if (output._tag === 'Started') {
+            const delivery = runnerOf(d.program, output.operation)?.delivery
+            const run: Held = { key: output.key, incarnation: output.incarnation, delivery, fiber: null, end: null, outputs: null }
+            const { operations } = open(p)
+            const holding = operations.get(address) ?? new Map<string, Held>()
+            operations.set(address, holding.set(under(run.key, run.incarnation), run))
+            p.perform({ _tag: 'Start', d, id, started: output, run })
+          } else if (output._tag === 'Suspended') p.fell(entity, output)
+          else if (output._tag === 'Armed') {
+            const at = DateTime.toEpochMillis(output.timer.at)
+            if (d.next === null || at < d.next) told.add(d.poked)
+          }
+        }
+        // A run that no key stored holds stops, whoever dropped it, as read under the lock. The machine lets a program
+        // drop the run of a droppable operation alone.
+        for (const run of runsOf(p, entity)) {
+          if (stored !== null && Machine.holds(stored, run.key, run.incarnation)) continue
+          release(open(p), address, run)
+          if (run.fiber !== null) p.perform({ _tag: 'Stop', fiber: run.fiber })
+        }
+        // A sender that was answered `Suspended` sends again once an entity leaves its suspension.
+        if (woken) told.add(p.resumed)
+        // The readings that wait read again once a step has committed another projection. A commit given as failed
+        // told none, and this step took the owner after it, so what it stored is there to read.
+        if (d.owed.has(id)) {
+          open(d).owed.delete(id)
+          published = true
+        }
+        if (published) told.add(mine.published)
+      })
+      return Effect.andThen(act, Effect.forEach(told, tell, { discard: true }))
+    })
     const committed = Effect.tap(writing(p, d, id, stepped), p.probe('AfterCommit', entity))
-    return Effect.flatMap(Effect.onError(committed, () => lost), (result) => Effect.as(acted(), result))
+    return Effect.flatMap(Effect.onError(committed, () => lost), (result) => Effect.as(acted, result))
   })
 
 /**
@@ -659,7 +719,7 @@ export const life = <T extends Types>(
   const ended = (event: Machine.Event<T>): Effect.Effect<void> =>
     Effect.catchCauseIf(Effect.asVoid(finish(p, d, id, run, event)), failedInDatabase, (cause) =>
       Effect.andThen(retried(cause), Effect.sleep(`${p.retry} millis`)).pipe(Effect.andThen(() => ended(event))))
-  return Effect.flatMap(ran(d.program, started, sending), ended).pipe(Effect.ensuring(tell(p.changed)))
+  return Effect.flatMap(ran(d.program, started, sending), ended)
 }
 
 /** Whether `cause` is a statement or a commit that failed, which the storage gives as a defect of `SqlError`. */
@@ -683,24 +743,23 @@ const retried = (cause: Cause.Cause<never>, what = 'a transaction') =>
  */
 const awaited = <T extends Types>(p: Process, d: Deployment<T>, id: string, after: number): Effect.Effect<Reading<T>> =>
   held(p, d, id, (entity) =>
-    awaiting(
-      [entity.published, p.stopped],
-      Effect.suspend(() => {
-        if (p.phase === 'Closed') return Effect.interrupt
-        if (p.phase === 'Replaced') return Effect.die(new Replaced())
-        return Effect.map(d.storage.projected(id), (read) =>
-          read !== null && read.step > after ? Option.some(read) : Option.none())
-      }),
+    until(
+      p,
+      [entity.published],
+      Effect.map(d.storage.projected(id), (read) =>
+        read !== null && read.step > after ? Option.some(read) : Option.none()),
+      (phase) => phase === 'Closed' ? Effect.interrupt : Effect.die(new Replaced()),
     ))
 
 /**
- * Stops the process: it refuses every step and every reading that waits from then on, and ends each reading that
- * waits. It is what the closing of the runtime's scope does, and the kill of a rehearsal's process.
+ * Moves the process to `phase`. Any but `Closing` stops it: the process refuses every step and every wait from then on,
+ * and ends each wait. It is what the closing of the runtime's scope does, and the kill of a rehearsal's process.
  */
-export const halt = (p: Process, phase: 'Closed' | 'Replaced' = 'Closed'): Effect.Effect<void> =>
-  Effect.suspend(() => {
-    p.phase = phase
-    return Effect.andThen(tell(p.stopped), tell(p.changed))
+export const halt = (p: Process, phase: 'Closing' | 'Closed' | 'Replaced' = 'Closed'): Effect.Effect<void> =>
+  change(p, (open) => {
+    // A process replaced forgets its runs, which are the newer launch's.
+    if (phase === 'Replaced') open(p).operations.clear()
+    open(p).phase = phase
   })
 
 /**
@@ -713,7 +772,6 @@ const replaced = (p: Process): Effect.Effect<never> =>
   Effect.uninterruptible(Effect.suspend(() => {
     if (p.phase === 'Closed') return Effect.die(new Replaced())
     const told = p.phase === 'Replaced' ? Effect.void : Effect.logError(new Replaced().message)
-    p.operations.clear()
     return halt(p, 'Replaced').pipe(
       Effect.andThen(told),
       Effect.andThen(Effect.suspend(() => (p.stop(), Effect.die(new Replaced())))),
@@ -854,18 +912,20 @@ export const entitiesOf = (
     program: Receiver<any>,
     attempt: (d: Deployment<any>) => Effect.Effect<A | null>,
   ): Effect.Effect<A> =>
-    // The mark is taken before the attempt, so that a resumption between the answer and the wait ends the wait.
-    outside(p.sql, Effect.flatMap(mark(p.resumed), (taken) => {
-      const d = p.deployments.get(program.name)
-      // A commit that failed may have committed, and the attempt sent again is then given the reply it stored.
-      const attempted = d === undefined
-        ? Effect.succeed(null)
-        : Effect.catchCauseIf(attempt(d), failedInDatabase, (cause) => Effect.as(retried(cause), null))
-      return Effect.flatMap(attempted, (answer) =>
-        answer !== null
-          ? Effect.succeed(answer)
-          : Effect.flatMap(wait(program.name, taken), () => answered(program, attempt)))
-    }))
+    until(
+      p,
+      [p.resumed],
+      Effect.suspend((): Effect.Effect<Option.Option<A>> => {
+        const d = p.deployments.get(program.name)
+        if (d === undefined) return Effect.succeedNone
+        // A commit that failed may have committed, and the attempt sent again is then given the reply it stored.
+        return Effect.catchCauseIf(attempt(d), failedInDatabase, (cause) => Effect.as(retried(cause), null)).pipe(
+          Effect.map((answer) => answer === null ? Option.none() : Option.some(answer)),
+        )
+      }),
+      () => Effect.interrupt,
+      (taken) => wait(program.name, taken),
+    )
   return Entities.of({
     send: <T extends Types>(program: Receiver<T>, id: string, message: T['inbound'], name: string) =>
       Effect.flatMap(requested('sent', program.name, id, name), (request) =>
@@ -925,14 +985,19 @@ const guarded = <T extends Types, A>(
   effect.pipe(
     Effect.catchCauseIf(failedInDatabase, (cause) =>
       Effect.flatMap(Effect.andThen(retried(cause), DateTime.now), (now) =>
-        Effect.sync(() => void d.owed.set(id, DateTime.toEpochMillis(now) + p.retry)))),
+        Effect.as(change(p, (open) => void open(d).owed.set(id, DateTime.toEpochMillis(now) + p.retry)), undefined))),
     // A process replaced stops, and passes no entity over. No test holds the guard of an interruption: the region
     // is uninterruptible, and the closing waits for it.
     Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause) && !(Cause.squash(cause) instanceof Replaced), (cause) => {
-      d.passed.set(id, cause)
-      // The commit the step was owed for may have stored what a reading waits for, and no step comes to tell it.
-      const waited = d.owed.delete(id) ? p.entities.get(addressOf({ name: d.program.name, id })) : undefined
-      return (waited === undefined ? Effect.void : tell(waited.published)).pipe(
+      const entity: Address = { name: d.program.name, id }
+      // The step may be owed for a commit that stored what a reading waits for, and no other step comes to tell it.
+      const waited = p.entities.get(addressOf(entity))
+      return change(p, (open) => {
+        open(d).passed.set(id, cause)
+        open(d).owed.delete(id)
+        p.fell(entity, { _tag: 'Passed', cause })
+      }).pipe(
+        Effect.andThen(waited === undefined ? Effect.void : tell(waited.published)),
         Effect.andThen(Effect.logError(`${what} of ${d.program.name} '${id}' died; it waits for a deploy`, cause)),
         Effect.as(undefined),
       )
@@ -953,8 +1018,10 @@ export const owing = <T extends Types>(p: Process, d: Deployment<T>, most = Infi
         (cause) => Effect.as(retried(cause, 'a reading of the operations to restart'), null),
       )
       if (found === null) return false
-      for (const id of found) d.owed.set(id, 0)
-      d.restarts = found
+      yield* change(p, (open) => {
+        for (const id of found) open(d).owed.set(id, 0)
+        open(d).restarts = new Set(found)
+      })
     }
     const now = DateTime.toEpochMillis(yield* DateTime.now)
     let taken = 0
@@ -1024,18 +1091,40 @@ export const round = <T extends Types>(
  * of what it died of, and in a process that stopped.
  */
 export const restarted = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<void> =>
-  awaiting(
+  until(
+    p,
     [p.changed],
     Effect.suspend((): Effect.Effect<Option.Option<void>> => {
-      if (p.phase === 'Replaced') return Effect.die(new Replaced())
-      if (p.phase === 'Closed') return defect(`the runtime has closed, and restarts no entity of '${d.program.name}'`)
       if (d.restarts === null) return Effect.succeedNone
-      for (const id of d.restarts) {
-        const died = d.passed.get(id)
-        if (died !== undefined) return Effect.failCause(died)
-      }
-      return Effect.succeed(d.restarts.some((id) => d.owed.has(id)) ? Option.none() : Option.some(undefined))
+      for (const [id, died] of d.passed) if (d.restarts.has(id)) return Effect.failCause(died)
+      for (const id of d.owed.keys()) if (d.restarts.has(id)) return Effect.succeedNone
+      return Effect.succeed(Option.some(undefined))
     }),
+    (phase) =>
+      phase === 'Replaced'
+        ? Effect.die(new Replaced())
+        : defect(`the runtime has closed, and restarts no entity of '${d.program.name}'`),
+  )
+
+/**
+ * Ends once no operation runs, no stored timer is due, save one passed over, and no step is owed. A process that stopped
+ * has nothing left to do. It reads the timers in the database, so it counts what it found only where no fact of the
+ * process changed since it began to look.
+ */
+export const settled = (p: Process): Effect.Effect<void> =>
+  until(
+    p,
+    [p.changed],
+    Effect.gen(function*() {
+      const { changes } = p
+      if (p.operations.size > 0) return Option.none()
+      const now = DateTime.toEpochMillis(yield* DateTime.now)
+      for (const d of p.deployments.values()) {
+        if (d.restarts === null || d.owed.size > 0 || (yield* dueOf(d, now)).ready.length > 0) return Option.none()
+      }
+      return p.changes === changes ? Option.some(undefined) : Option.none()
+    }),
+    () => Effect.void,
   )
 
 /**
@@ -1144,9 +1233,10 @@ export const deployed = <T extends Types>(
     return yield* Effect.suspend(() => {
       if (p.phase !== 'Running') return defect(`the runtime closes, and does not deploy '${program.name}'`)
       if (p.deployments.has(program.name)) return defect(`the program '${program.name}' is deployed already`)
-      p.deployments.set(program.name, d)
-      start(d)
-      return Effect.as(tell(p.resumed), d)
+      return Effect.as(change(p, (open) => {
+        open(p).deployments.set(program.name, d)
+        start(d)
+      }), d)
     })
   })
 
@@ -1170,7 +1260,7 @@ export const handleOf = <T extends Types>(p: Process, d: Deployment<T>, keep: nu
         id,
         null,
         Effect.suspend(() => {
-          if (Number.isSafeInteger(step) && step >= 0) return outside(p.sql, awaited(p, d, id, step))
+          if (Number.isSafeInteger(step) && step >= 0) return awaited(p, d, id, step)
           return defect(`the reading is after ${String(step)}, which is no non-negative integer`)
         }),
       )),

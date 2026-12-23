@@ -15,52 +15,22 @@ come first, since no feature is built while more than ten bugs are open.
 
 The hunts of 2026-12-22 and 2026-12-23 opened 40 bugs, 135 to 174, and each is fixed. The owner then asked which classes
 of bugs the project can make impossible. Steps 54 to 60 took out six causes of the first hunt. A reading of the 16 bugs of
-the second one found five more, with a prototype of the remedies and a review of it by another Opus. Four are left, since
-the drawn worlds now play every call of the public surface.
+the second one found five more, with a prototype of the remedies and a review of it by another Opus. The drawn worlds now
+play every call of the public surface, and `until` and `change` of `src/process.ts` took out two more. Two are left.
 
-1. **Each wait chooses its protections by hand**: the signals that end it, the refusal of a transaction of the client, and
-   what it gives once the process has stopped. Bugs 162, 166 to 168 and 173 come from it, and so does bug 175, which is
-   162 again on the other host. Step 62.
-2. **A rehearsal keeps copies of what its process holds**, and each act looks by hand for what died. Bugs 164 and 165, and
-   150 and 151 before them. Step 62.
-3. **Null is both no reason and a reason.** Bugs 157, 159, 163 and 176. Step 65.
-4. **A cost grows with a size no test varies.** Bugs 170 to 172, and 155 before them. No construction is known, so a
+1. **Null is both no reason and a reason.** Bugs 157, 159, 163 and 176. Step 65.
+2. **A cost grows with a size no test varies.** Bugs 170 to 172, and 155 before them. No construction is known, so a
    measure holds it. Step 66. Bugs 139 and 174 are of a loop's fairness, which it does not show.
 
 Bugs 160, 161 and 169 share no cause with another. A commit given as failed leaves the process ignorant of what it stored,
 which bugs 138 and 169 come from. No step takes that out: the entity is owed a step, and the tests of
-`src/runtime.waits.test.ts` hold what a first design of step 62 lost of it.
+`src/runtime.waits.test.ts` hold what a first design of `until` and `change` lost of it.
 
 A step that fixes bugs is done when their tests are each a `test` in the file of the tests of what they fix, their
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. The runtime and the storage have about as many lines as their budget allows, so a step
 looks first for what it can take out. The next number is 67.
 
-- **Step 62. One wait, and one writer of the facts, under both hosts.** (Opus 5.6 · high) It depends on no step. Bug 175.
-  [`spikes/step-62.patch`](../spikes/step-62.patch) is a prototype on `38dd007`, which the step applies, reads and removes.
-  It passed `bun test` but for the texts of the mutations, and the worlds and the orders of a minute each.
-  - **`until` is the wait of every call**: `settled`, a deploy's, `readAfter` and a send with no reply. It refuses a
-    transaction of the client, and ends as the process stops with what its caller must say, as an argument the types
-    require. It leaves the caller's region as it is. A wait made interruptible inside a region closed to interruption
-    loses the send of a finalizer, and what an acquisition took is never released.
-  - **`change` alone writes the facts that fibers wait on**, which have read-only types, and tells their signals. So a fact
-    of the memory that changes in silence does not compile. `published`, `poked` and the end of a suspension speak of the
-    database, and the act on a commit still tells them by hand.
-  - **`settled` counts what it found only where no fact changed since it began to look**, in the place of `p.runs`. It
-    still reads the timers in the database. A first prototype kept the earliest timer in memory for it, and broke the
-    waker in four ways: a tool of the tests is no reason for the waker to keep one more fact.
-  - **A world of a rehearsal holds its process alone**, without its own maps of programs and deployments. The process tells
-    its host of an entity suspended or passed over by one hook, and `act` fails with whatever fell during it. Where the act
-    itself failed too, it gives both causes, which the prototype does not.
-  - The prototype tells `changed` after every step, which costs 4% of a step. The step tells it only where a fact
-    changed, so that callers' steps that start nothing do not hold `settled` back.
-  - The drawn worlds hold `settled` to its promises. On the code before the fixes, at `90f16a7`, they find that it ends
-    too soon, that it waits for ever once a caller's step takes the step owed, and that it outlives its process. They
-    play no `settled` in a transaction of the client, and no commit given as failed during a launch. So a deploy that
-    waits for ever shows in the tests of `src/runtime.settled.test.ts` alone.
-  - The budget rises by about 55 lines, and the rehearsal loses 22. It is done when bug 175 is fixed, the tests of
-    `src/runtime.settled.test.ts` and `src/runtime.waits.test.ts` pass unchanged, and `Fibers and locks` of `design.md`
-    names the two functions.
 - **Step 65. Null is no reason, by the types.** (Opus 5.6 · medium) It depends on no step. Bug 176. The `rejection` schema
   of a program refuses one whose encoded side holds null, as `Schema.OptionFromNullOr` does, by `Exclude<Json, null>`. The
   check of `replied` in `src/machine.ts` goes. A migration of `rejection` is given no null and may give one, which says that
@@ -74,10 +44,13 @@ looks first for what it can take out. The next number is 67.
   gave 9.5 times for bug 170 and 3.0 for bug 171, and 2.8 and 1.1 at `38dd007`. A resumption grows as the square of the
   messages that wait, as an open question says, and is no cell. A test of `src/form.test.ts` refuses a list spread into the
   arguments of a call in `src/`, which was bug 172.
-- **Step 63. A third hunt, over four files.** (Opus 5.6 · high) It depends on steps 62, 65 and 66. A reviewer for each of
+- **Step 63. A third hunt, over four files.** (Opus 5.6 · high) It depends on steps 65 and 66. A reviewer for each of
   `src/machine.ts`, `src/process.ts` with `src/runtime.ts`, and `src/rehearse.ts` reads as those of 2026-12-23 did. It
   begins from what they did not do: a pool of PostgreSQL, whose statements take time. Before its fix `settled` ended
-  early in 15 rounds of 20 with 1 ms added to each statement, and in none of 100 with none added. The step is done when
+  early in 15 rounds of 20 with 1 ms added to each statement, and in none of 100 with none added. The drawn worlds play
+  no `settled` in a transaction of the client, and no commit given as failed during a launch. The prototype of `until`
+  and `change` passed every test and world, and ended `settled` too soon where a fiber yielded between a fact and its
+  signal. So a reviewer looks for each pair of a write and a signal that a yield may divide. The step is done when
   the hunt finds no bug above Low, and none of a class that a step above took out. The criterion of step 61 was no bug at
   all, and a bug that takes a yield at one instruction is no reason to hold the features back.
 

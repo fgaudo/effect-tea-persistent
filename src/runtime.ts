@@ -13,7 +13,7 @@ import * as Queue from 'effect/Queue'
 import * as Scope from 'effect/Scope'
 import { SqlClient } from 'effect/sql'
 import { type Address, type Entities, type Program, type Types } from './program.ts'
-import { createTables, outside, raise } from './storage.ts'
+import { createTables, raise } from './storage.ts'
 import * as Process from './process.ts'
 import { type Handle, type Keep, keptFor, type Point } from './process.ts'
 
@@ -147,7 +147,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
       retry,
       probe: options.probe ?? (() => Effect.void),
       perform: (job) => void Queue.offerUnsafe(jobs, job),
-      suspended: () => {},
+      fell: () => {},
       stop: () => sets.forEach((set) => [...set].forEach((fiber) => fiber.interruptUnsafe())),
     })
     // A send with no reply is sent again after `retry`, or sooner once an entity is resumed or a program deployed.
@@ -157,7 +157,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
     // what already runs and what it starts. A reading that waits runs on its caller's fiber, which `halt` interrupts.
     yield* Effect.addFinalizer((exit) =>
       Effect.gen(function*() {
-        p.phase = 'Closing'
+        yield* Process.halt(p, 'Closing')
         yield* Scope.close(clocks, exit)
         if (drain > 0) yield* Effect.timeoutOption(Process.awaiting([p.changed], drained), `${drain} millis`)
         yield* Process.halt(p)
@@ -217,20 +217,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
         return Process.handleOf(p, d, keep)
       }) as Effect.Effect<Handle<T>, never, Exclude<T['services'], Entities>>
 
-    const quiet = Effect.gen(function*() {
-      // What is owed and due there is the newer launch's, or the next process's.
-      if (p.phase === 'Replaced' || p.phase === 'Closed') return Option.some(undefined)
-      const { runs } = p
-      if (p.operations.size > 0) return Option.none()
-      const now = DateTime.toEpochMillis(yield* DateTime.now)
-      for (const d of p.deployments.values()) {
-        if ((yield* Process.dueOf(d, now)).ready.length > 0) return Option.none()
-      }
-      // A fire that commits beside those readings leaves nothing due, and may leave a run or a step owed.
-      const owes = [...p.deployments.values()].some((d) => d.restarts === null || d.owed.size > 0)
-      return owes || p.runs !== runs ? Option.none() : Option.some(undefined)
-    })
-    return { deploy, settled: outside(sql, Process.awaiting([p.changed], quiet)) }
+    return { deploy, settled: Process.settled(p) }
   })
 
 /**

@@ -1,7 +1,7 @@
 /**
  * What the waits of the process keep for a timer, a send and a reading: a timer that a commit given as failed stored, or
  * that is armed beside a retry, rings at its time, a send in a region its runner closed to interruption is made to its
- * end, and a reading that waits reads nothing until a step commits. A first design of step 62 of the roadmap broke each,
+ * end, and a reading that waits reads nothing until a step commits. A first design of `until` and `change` broke each,
  * and no test told it. Each runs on both dialects and on the test's clock.
  */
 import { expect, test } from 'bun:test'

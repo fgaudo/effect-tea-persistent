@@ -1198,7 +1198,7 @@ export class Entities extends Context.Service<Entities, {
  * the operation and `name`, which names it among those the operation makes. So a restarted
  * operation sends the same requests, and gets the stored replies, and the `NotFound` the run before it was given. One that sends twice under the same name to the
  * same entity dies. While the receiver is suspended, it waits, and it sends again when the receiver's transaction fails in the
- * database.
+ * database. The stop of the process interrupts it, in a region closed to interruption too.
  */
 export const send = <T extends Types>(
   program: Receiver<T>,

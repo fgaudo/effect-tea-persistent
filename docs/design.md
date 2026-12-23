@@ -199,6 +199,7 @@ An operation sends to another entity with `send(receiver, id, message, name)`, a
 - **A receiver that cannot answer is waited for.** A suspended receiver is waited for until its resumption, and a
   program not deployed until its deploy. The run sends again every `retry` of the launch, 50 ms by default, and
   sooner where the resumption or the deploy is in its own process. A receiver's transaction that fails is sent again.
+  The stop of the process interrupts a send in whatever region it stands, and is given to no runner as a defect.
 - **A receiver's defect is the run's.** The run dies of it, and its entity suspends, unless its runner handles the defect.
 
 A receiver is named by its program or by a reference, `reference<typeof inventory>('Inventory')`, which an
@@ -464,6 +465,7 @@ deploys. Each act holds the world's lock, so acts from two fibers step one after
 - **A request** with a request id keeps its reply for ever, so a retry gets it across restarts.
 - **A suspension** fails the act that caused it with `EntitySuspended`, and so does a send to a suspended entity. An
   `answer` or a `run` whose end the suspension keeps for the resumption fails alike, since nothing dropped that end.
+  An act that fails by itself too gives both causes.
 - **The programs** a world runs are those its test names, by `create`, `handle` or `deploy`, since the runtime deploys
   nothing by itself. A run that sends to any other program has no reply, as one that sends to a suspended entity. The
   run then fails, its runner is told nothing, and its operation stays under way, where the runtime would send again.
@@ -673,14 +675,25 @@ after `retry`, since a drain waits for that end once the waker has stopped.
 **A wait takes its mark before it checks**, so that what changes between the check and the wait ends the wait. A signal
 is a count in a `TxRef`, and a mark is its counts as taken. `Effect.tx` wakes a fiber that waits by a task of the
 scheduler, where a `Deferred` resumes its waiter on the stack of the fiber that completes it, inside that fiber's step.
-A sender's wait, a reading's, a drain's, a deploy's, `settled`'s and the waker's sleep are this one wait. A reading
-holds its entity's signal and nothing of the database while it waits, and the stop of the process ends it.
+A drain and the waker's sleep wait so, and so does every call.
+
+**`until` is the wait of every call**: a send, a reading, a deploy and `settled`. It refuses a transaction of the client.
+Each call must say what it gives once the process has stopped, and `until` gives that in the place of a check that the
+stop made fail. A send ends interrupted, a reading interrupted or refused, a deploy dies, and `settled` just ends. The
+wait stands in its caller's region, since one made interruptible would lose the send of a finalizer. A reading holds its
+entity's signal while it waits, and nothing of the database.
+
+**`change` alone writes the facts that fibers wait on**, and tells `changed` after them. Their types are read-only to all
+other code, so a fact that changes in silence does not compile. `change` also counts the facts it writes, in the act
+itself, since its fiber may yield before the signal. `settled` reads the database between two looks at the facts, so it
+ends only where that count did not move. What a commit stored is no fact of the memory: the act on the commit tells by
+hand of a projection, of an earlier timer and of a resumption.
 
 **The process has two hosts, the runtime of [`src/runtime.ts`](../src/runtime.ts) and a rehearsal, and a host decides
 only when.** Both take from the process a round of the waker, the run of an operation and the step of its end. The
 runtime takes a round at each time its clock gives, and forks a life for each job. A rehearsal takes a round where the
 test moves the time, and a life where the test runs an operation. A send with no reply waits for `retry` or a resumption
-in the runtime. In a rehearsal it ends the run beside its runner, so a runner that handles defects is told of none.
+in the runtime, and ends the run in a rehearsal.
 
 **A round** takes a share of the steps owed, reads a page of the entities with a timer due, and fires one timer of each.
 So the restarts of a deploy hold back no timer, an entity whose timers catch up holds back no other, and the next round

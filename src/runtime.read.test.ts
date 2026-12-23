@@ -306,7 +306,7 @@ test('a reading interrupted as it waits leaves nothing in the process, and anoth
       retry: 1,
       probe: () => Effect.void,
       perform: () => {},
-      suspended: () => {},
+      fell: () => {},
       stop: () => {},
     })
     const notes = Process.handleOf(process, yield* Process.deployed(process, first, false), undefined)
