@@ -1,5 +1,5 @@
 /**
- * What a step rests on when its volume fills, at `@effect/sql-sqlite-bun` 4.2.1 on a file in WAL mode. A volume that
+ * What a step rests on when its volume fills, at `@effect/sql-sqlite-bun` 4.2.2 on a file in WAL mode. A volume that
  * fills makes SQLite fail the statement with `SQLITE_FULL` and end the transaction on its own. A statement run after
  * that would run outside any transaction, and commit alone. Since Effect 4.2.0 such a statement fails with a
  * `SqlError` instead (`transactionEnded` in `effect/sql/SqlClient.ts`), as the first test sees.

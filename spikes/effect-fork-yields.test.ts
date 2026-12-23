@@ -1,5 +1,5 @@
 /**
- * What the library relies on in a fork, at `effect` 4.2.1: a fiber yields to the others once it has run as many steps
+ * What the library relies on in a fork, at `effect` 4.2.2: a fiber yields to the others once it has run as many steps
  * as `Scheduler.MaxOpsBeforeYield` gives it, wherever that count falls. So a fiber forked by `forkIn` may run to its
  * end, finalizers included, before the step that forked it goes on: under some budgets it has, and under 2048 it has
  * not. The JSDoc of `forkIn` promises that the fork returns before the new fiber runs, and no turn after it. The

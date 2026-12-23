@@ -3,7 +3,6 @@
  * the tests of what it fixes.
  */
 import { expect, test } from 'bun:test'
-import * as Cause from 'effect/Cause'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -11,10 +10,9 @@ import * as Logger from 'effect/Logger'
 import * as Schema from 'effect/Schema'
 import { SqlClient, Statement } from 'effect/sql'
 import { index, noWork, operation, program, send, timer } from './program.ts'
-import { launch, Unavailable } from './runtime.ts'
+import { launch } from './runtime.ts'
 import { createTables } from './storage.ts'
 import { client, session } from './storage.test_databases.ts'
-import { droppedBy } from './storage.test_wire.ts'
 
 const keep = 'forever' as const
 
@@ -44,31 +42,6 @@ test.failing('SQLite compares a number as it reads the number of a row, off its 
     expect(found?.id).toBe('a')
     expect(doubles).toEqual([])
   })).pipe(Effect.provide(client('sqlite')))))
-
-// 200. The driver marks the connection as ended, and the next statement fails with no code and no retry.
-test.failing('a reading fails with Unavailable where the session ended between two statements of its transaction', () => {
-  let armed = false
-  const layer = droppedBy((text) => {
-    if (!armed || !text.includes('SELECT 1 AS held')) return undefined
-    armed = false
-    return { code: '57P01', answered: true }
-  })
-  return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const sql = yield* SqlClient.SqlClient
-    const places = yield* (yield* launch()).deploy(place, { keep })
-    yield* places.create('a', { flags: 1, requestId: 'create' })
-    armed = true
-    let failed: unknown
-    yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
-      yield* sql`SELECT 1 AS held`
-      yield* Effect.sleep(30)
-      const read = yield* Effect.exit(places.read('a'))
-      if (Exit.isFailure(read)) failed = Cause.squash(read.cause)
-    })))
-    expect(armed).toBe(false)
-    expect(failed).toBeInstanceOf(Unavailable)
-  })).pipe(Effect.provide(layer)))
-}, 30_000)
 
 /** Dies on the first ring of its bell. */
 const shop = program({

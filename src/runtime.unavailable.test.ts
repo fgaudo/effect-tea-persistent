@@ -90,6 +90,30 @@ test('a server that ends the session, or refuses a new one for now, gives Unavai
   }
 }, 60_000)
 
+test('a reading fails with Unavailable where the session ended between two statements of its transaction', () => {
+  let armed = false
+  const layer = droppedBy((text) => {
+    if (!armed || !text.includes('SELECT 1 AS held')) return undefined
+    armed = false
+    return { code: '57P01', answered: true }
+  })
+  return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const counters = yield* (yield* launch()).deploy(counter, { keep: 'forever' })
+    yield* counters.create('c', { requestId: 'creation' })
+    armed = true
+    let read: unknown
+    yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
+      yield* sql`SELECT 1 AS held`
+      // The driver reads the end of the session, which follows the answer, before the next statement.
+      yield* Effect.sleep(30)
+      read = thrown(yield* Effect.exit(counters.read('c')))
+    })))
+    expect(armed).toBe(false)
+    expect(read).toBe('Unavailable')
+  })).pipe(Effect.provide(layer)))
+}, 30_000)
+
 test('a server whose disk is full, or that refuses the password, gives a defect', async () => {
   expect((await dropping([['COMMIT', { code: '53100' }]])).ends[0]).toBe('a defect of the database')
   expect((await dropping([['COMMIT', 'Unsent'], ['startup', { code: '28P01' }]])).ends)

@@ -13,9 +13,10 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-The hunts of 2026-12-22 and 2026-12-23 found 24, 16, 12 and 14 bugs. The last 14, 189 to 202 of [`bugs.md`](bugs.md),
-are open: one is High and four are Medium. More than ten bugs are open, so no feature is built. A second reading of the
-14, on 2026-12-23, found that each but 202 belongs to a class, and that each class had bugs before.
+The hunts of 2026-12-22 and 2026-12-23 found 24, 16, 12 and 14 bugs. Of the last 14, 189 to 202, the 13 of
+[`bugs.md`](bugs.md) are open: one is High and four are Medium. More than ten bugs are open, so no feature is built. A
+second reading of the 14, on 2026-12-23, found that each but 202 belongs to a class, and that each class had bugs
+before.
 
 | Class | Bugs | Before | What closes it | What stays open |
 | ----- | ---- | ------ | -------------- | --------------- |
@@ -23,7 +24,7 @@ are open: one is High and four are Medium. More than ten bugs are open, so no fe
 | An end is written by each way to end | 194, 199 | 162, 175, 180 | A phase only rises, one place cuts a run, and the end of a rehearsal stops its process | Nothing known |
 | A wait is right only beside a quiet process | 192 | 166, 167, 179, 187 | Each wait asks its own question, and a test runs each beside work that never pauses | A wait added later needs its line in that test |
 | One value has two readings | 193, 197, 198 | 142, 143, 153, 154, 157, 159, 163, 176 | One parser reads a number, a type refuses a null reason, and a projection that is not its own JSON is a defect | An index that an older SQLite wrote |
-| A failure crosses a border and loses what it says | 196, 200 | 144, 185, 186, 188 | The machine lets out the program's own defect, and Effect 4.2.2 mends 200 | `reindex` and `check` need the private error |
+| A failure crosses a border and loses what it says | 196, 200 | 144, 185, 186, 188 | The machine lets out the program's own defect. Effect 4.2.2 mended 200 | `reindex` and `check` need the private error |
 | A write lacks a guard that the gate gives | 191 | 137, 152, 156 | No process exists without the number of a launch | The migrations and `raise` make and move what the gate reads, and `createTables(programs)` passes it with no number |
 | None: a table is made outside the transaction of its migrations | 202 | | The migrations run in one transaction of ours | Nothing known |
 
@@ -41,10 +42,6 @@ entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run ty
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` has one line
 left, so a step cuts there before it adds. The next number is 83.
 
-- **Step 78. Effect moves to 4.2.2.** (Opus 5.6 · medium) It depends on no step. Bug 200.
-  - 4.2.2 mends [Effect-TS/effect#11709](https://github.com/Effect-TS/effect/issues/11709): a statement of an ended
-    session fails with the error that ended it, which `passes` of `src/storage/tables.ts` knows.
-  - It is a move as `AGENTS.md` says. Where a spike fails on it, it moves to Later, and step 77 goes on without it.
 - **Step 74. A drain asks its own question, and a phase only rises.** (Opus 5.6 · high) It depends on no step. Bugs 192
   and 199.
   - `drained` of `src/process.ts` looks for an at-most-once run, waits for the steps under way to act, and looks again.
@@ -191,4 +188,5 @@ once what it waits for holds. Several machines is parked too, though it was neve
   and typechecks it. The project runs a rehearsal on Node too, at a version that has `node:sqlite` without a flag,
   since `./testing` imports the optional peer `@effect/sql-sqlite-node`. The owner chose on 2026-12-13 to declare
   `effect` as a peer at `~4.2.1`, over a caret, for the same unstable modules, so the range is read again then.
+  It starts at 4.2.2 or later, which mends bug 200.
 - **The spans and the metrics.** They wait for the release.

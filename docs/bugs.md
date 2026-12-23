@@ -79,11 +79,6 @@ that wrote them here ran each again. The number of a bug stands above its test, 
   writes the phase whatever it was. For as long as the drain, a commit that answers late is acted on, and `readAfter`
   waits where it should fail. Step 74 fixes it. The test is `a process a newer launch stopped stays stopped as its scope
   closes, and acts on no commit`.
-- **200. A session of PostgreSQL that ends between two statements gives a defect.** The next statement fails with an
-  error of Effect that has no code and is not retryable, so `passes` of `src/storage/tables.ts` does not know it. It is
-  seen in a transaction that the caller holds open. It is
-  [Effect-TS/effect#11709](https://github.com/Effect-TS/effect/issues/11709), mended in 4.2.2. Step 78 fixes it. The
-  test is `a reading fails with Unavailable where the session ended between two statements of its transaction`.
 - **201. `effecttea_waiting` keeps a row for each run that ended, while its receiver is suspended.** A step and a sweep
   delete what an ended run left in `effecttea_replies` and `effecttea_answers`, and not there. A runner that bounds its
   wait and tries again adds a row at each try. Step 75 fixes it. The test is `the waits of runs that ended leave the

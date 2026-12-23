@@ -1,5 +1,5 @@
 /**
- * What the runtime asks of `effect` 4.2.1 to act in one synchronous step after a commit. `FiberSet.runtime`, marked
+ * What the runtime asks of `effect` 4.2.2 to act in one synchronous step after a commit. `FiberSet.runtime`, marked
  * stable, gives a function that forks with the context it captured, whatever fiber calls it, and adds the fiber to
  * the set. The JSDoc of `Effect.runFork` says that such a fiber starts at once and runs on the caller's stack until it
  * suspends, yields or ends, and starts interruptible. The closing of the set's scope interrupts the fibers of the set,

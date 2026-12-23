@@ -1,8 +1,8 @@
-# What lies behind steps 73 to 76, 78 and 80
+# What lies behind steps 73 to 76 and 80
 
-The steps are under Next of the [roadmap](../docs/roadmap.md), and fix bugs 189 to 202. This file holds what a step does
-not say: the designs dropped, what was chosen, the measures, and what nobody checked. A step reads the lines of its
-number, and its section.
+The steps are under Next of the [roadmap](../docs/roadmap.md), and fix bugs 189 to 202, but for 200, which is mended.
+This file holds what a step does not say: the designs dropped, what was chosen, the measures, and what nobody checked. A
+step reads the lines of its number, and its section.
 
 Five rounds of review read the plan and its prototype on 2026-12-23. The last found no grave fault, and the owner then
 let the steps begin. Git keeps the table of the rounds and the brief of the reviewer, in this file at `ccde438`.
@@ -98,7 +98,6 @@ last column names the round by whose end the design was dropped. Where it says `
 | 76 | The check of a message inside the machine's step, for 195 | A message that does not encode was answered `NotFound` or `Suspended`, by what the entity held | The test `flags that do not encode are the caller's defect, at an entity that exists too` | 1 or 2 |
 | 76 | `shownOf` that gives out the program's defect, as the other three, for 196 | `reindex` and `check` tell a program's death by the private error. Seven of their tests fail | Run | 1 or 2 |
 | 76 | `Projection extends Shown` alone, for 198 | A `Schema.Class` compiled, which `main` refuses. `read` gave an instance with its getters, and the outbox its JSON | `src/runtime.regressions.projection.test.ts` | 3 |
-| 78 | The words `already ended` read in the message of an error, for 200 | SQLite gives the same words after a full disk, which does not pass | `spikes/sqlite-full-volume.test.ts` | 1 or 2 |
 | 80 | A restart that makes the next process before it halts the older one | A late send met the gate, and a reading that waits was given `Unavailable`, in 519 of 3,000 orders | `src/runtime.regressions.orders.test.ts` | 1 |
 | 80 | A `readAfter` that takes the lock of the acts to choose its process | A reading asked during a restart is interrupted without it, as one asked just before. With it, one order in 3,000 waited for ever on Effect 4.2.2, perhaps by the fault of the test that the fifth round found | The same test, on 4.2.2 | 3 |
 | 80 | A test of the orders whose reading waits before the restart is asked | It passed on both versions, and hid that the lock did nothing | Run | 3 |
@@ -163,19 +162,6 @@ PGlite has one session, so what two sessions do to each other shows on a server 
 machine: the packages of PostgreSQL unpacked in a folder, `initdb`, and `pg_ctl` with a port of `127.0.0.1` and
 `fsync=off`. `POSTGRES_URL` then names it, as `CONTRIBUTING.md` says. The files run in groups at once, each group on a
 cluster of its own, since a test reads the locks of the whole server. Four groups take about 70 s.
-
-## Step 78: Effect 4.2.2
-
-- `isTransaction` of `@effect/sql-pg` gave false for a dead session, and `SqlClient` then failed the statement with an
-  `UnknownError` whose cause is undefined. [#11994](https://github.com/Effect-TS/effect/pull/11994) lets the driver give
-  the error that ended the session.
-- The packages `effect`, `sql-pg`, `sql-pglite` and `sql-sqlite-bun` of 4.2.2 were put in a copy of `node_modules`, with
-  the other three at 4.2.1. The test of bug 200 passed with no change of ours, on PGlite and on a server. So did the
-  suite on a server and the spikes, on the last form of the prototype.
-- All six packages have 4.2.2 on npm. It also mends two faults of a pool: a connection lost for ever by an interruption,
-  and reservations that wait.
-- The set `passing` of `src/storage/tables.ts` stays. 4.2.2 classifies `57P01`, `57P02`, `57P03`, `57P05`, `25P03`,
-  `25P04`, `53200` and `53300` as before, as an `UnknownError`.
 
 ## Step 74: the drain and the phases
 
