@@ -12,6 +12,7 @@ import {
   type IdempotencyKey,
   type Json,
   key,
+  type Migration,
   noWork,
   operation,
   program,
@@ -208,4 +209,37 @@ test('an operation under way whose schema gains a field with a default passes th
     }))
     expect(given).toHaveLength(2)
     expect(given[1]).toBe(given[0]!)
+  })))
+
+/** Rejects each message with a reason, which `migrations` read. */
+const refusing = (migrations: ReadonlyArray<Migration>) =>
+  program({
+    state: Schema.Struct({}),
+    flags: Schema.Null,
+    inbound: Schema.TaggedStruct('Ask', {}),
+    projection: Schema.Null,
+    rejection: Schema.Struct({ code: Schema.String }),
+  })({
+    name: 'Refusing',
+    keys: [],
+    init: () => ({}),
+    update: () => () => rejectWith({ code: 'full' }),
+    project: () => null,
+    migrations,
+  })
+
+// Bug 176 of docs/bugs.md.
+test.failing('a reason that a version drops is given to no migration after it', () =>
+  run(Effect.gen(function*() {
+    const drops: Migration = { rejection: () => null }
+    const renames: Migration = { rejection: (json) => ({ code: (json as Readonly<{ code: string }>).code.toUpperCase() }) }
+    const asked = (migrations: ReadonlyArray<Migration>) =>
+      Effect.scoped(Effect.gen(function*() {
+        const handle = yield* (yield* launch({ sweep: 'none' })).deploy(refusing(migrations), { keep: 'forever' })
+        yield* handle.create('r', { requestId: 'create' })
+        return yield* handle.send('r', { _tag: 'Ask' }, { requestId: 'ask' })
+      }))
+    expect(yield* asked([])).toEqual({ _tag: 'Rejected', reason: { code: 'full' } })
+    expect(yield* asked([drops])).toEqual({ _tag: 'Rejected', reason: null })
+    expect(yield* asked([drops, renames])).toEqual({ _tag: 'Rejected', reason: null })
   })))

@@ -22,7 +22,7 @@ import { SqlClient, SqlError, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { check } from './check.ts'
 import { first as firstToy, type Runner, type T, toy } from './machine.test_histories.ts'
-import { InvariantDefect, program, reject, timer } from './program.ts'
+import { create, InvariantDefect, noWork, operation, program, reject, timer } from './program.ts'
 import {
   type Handle,
   type Keep,
@@ -722,6 +722,49 @@ test('a drain that is no non-negative integer of milliseconds is the launcher’
     }
     yield* Effect.scoped(launch({ drain: { millis: 0 } }))
   })))
+
+/** Creates a note as it acquires a resource, a region no interruption reaches. It tells `told` of a defect it is given. */
+const acquiring = (told: Array<unknown>) => program({
+  state: Schema.Struct({ noted: Schema.Boolean }),
+  flags: Schema.Null,
+  inbound: Schema.TaggedStruct('Touch', {}),
+  internal: Schema.TaggedStruct('Noted', {}),
+  operation: Schema.TaggedStruct('Note', {}),
+  projection: Schema.Boolean,
+})({
+  name: 'Acquiring',
+  keys: ['note'],
+  init: () => ({ noted: false }),
+  update: (message) => (state) => (message._tag === 'Touch' ? state : { noted: true }),
+  work: ({ noted }) => (noted ? noWork : { note: { _tag: 'Note' } as const }),
+  operations: {
+    Note: operation(() =>
+      Effect.acquireUseRelease(
+        Effect.catchDefect(create(first, 'n', 'note'), (defect) => Effect.sync(() => void told.push(defect))),
+        () => Effect.succeed({ _tag: 'Noted' } as const),
+        () => Effect.void,
+      )),
+  },
+  project: ({ noted }) => noted,
+})
+
+// Bug 175 of docs/bugs.md.
+test.failing('the closing of the scope ends over an operation that acquires by a send to a program not deployed', () =>
+  run(Effect.gen(function*() {
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch({ sweep: 'none' }), Scope.Scope, scope)
+    const told: Array<unknown> = []
+    const handle = yield* runtime.deploy(acquiring(told), { keep: 'forever' })
+    yield* handle.create('a', { requestId: 'create' })
+    yield* quiet
+    const closing = yield* Effect.forkDetach(Scope.close(scope, Exit.void))
+    yield* quiet
+    yield* TestClock.adjust('1 minute')
+    yield* quiet
+    expect(closing.pollUnsafe()).toBeDefined()
+    // The end of the process is no defect of the receiver's, which a runner may handle.
+    expect(told).toEqual([])
+  })), 60_000)
 
 // The step claims the run it starts before its commit, and `settled` looks while the commit waits. The commit then
 // fails, and the run leaves with no fiber to end, so only the transaction can tell `settled` to look again.
