@@ -529,7 +529,7 @@ index 7ab5703..32a0ad8 100644
  ) =>
  <
 diff --git a/src/rehearse.test.ts b/src/rehearse.test.ts
-index 2a0e14e..294bd90 100644
+index 2a0e14e..89f0f9f 100644
 --- a/src/rehearse.test.ts
 +++ b/src/rehearse.test.ts
 @@ -1563,7 +1563,7 @@ describe('time that passes', () => {
@@ -537,7 +537,7 @@ index 2a0e14e..294bd90 100644
      expect(failure(looping)).toBe(
        "the timer under 'a' of Meter 'rehearsal' fires again at 2026-10-30T11:00:00.000Z, due at " +
 -        "2026-10-30T11:00:00.000Z, no later than its last firing's 2026-10-30T11:00:00.000Z, and time would never pass",
-+        "2026-10-30T11:00:00.000Z, after 1000 firings due no later, and time would never pass",
++        "2026-10-30T11:00:00.000Z, after 1000 timers armed due no later, and time would never pass",
      )
    })
  
@@ -546,7 +546,7 @@ index 2a0e14e..294bd90 100644
      expect(failure(looping)).toBe(
        "the timer under 'a' of Meter 'rehearsal' fires again at 2026-10-30T11:00:00.000Z, due at " +
 -        "2026-10-30T11:00:00.000Z, no later than its last firing's 2026-10-30T11:00:00.000Z, and time would never pass",
-+        "2026-10-30T11:00:00.000Z, after 1000 firings due no later, and time would never pass",
++        "2026-10-30T11:00:00.000Z, after 1000 timers armed due no later, and time would never pass",
      )
    })
  
@@ -589,7 +589,7 @@ index 2a0e14e..294bd90 100644
  })
  
 diff --git a/src/rehearse.ts b/src/rehearse.ts
-index 47e1c5d..d75ff0e 100644
+index 47e1c5d..0cb8a22 100644
 --- a/src/rehearse.ts
 +++ b/src/rehearse.ts
 @@ -14,7 +14,9 @@ import * as Deferred from 'effect/Deferred'
@@ -610,8 +610,8 @@ index 47e1c5d..d75ff0e 100644
 -   * the one it last fired with, or the test fails. A defect suspends its entity alone, and fails the act once time
 -   * has passed.
 +   * comes first by the JSON of its name and its parameter fires first, as in the runtime.
-+   * The test fails where a timer fires twice in one state, with no message accepted between, or where an entity's
-+   * timers fire 1,000 times with no later due time: the runtime would go on for ever. A defect suspends its entity
++   * The test fails where a timer fires twice in one state, with no message accepted between, or where an entity arms
++   * 1,000 timers due no later than one that fired: the runtime would go on for ever. A defect suspends its entity
 +   * alone, and fails the act once time has passed.
     */
    readonly advance: (duration: Duration.Input) => Effect.Effect<void>
@@ -620,13 +620,13 @@ index 47e1c5d..d75ff0e 100644
  
  const millisOf = DateTime.toEpochMillis
  
-+/** How many timers of an entity fire, each due no later than one before, until the rehearsal says that they never end. */
-+const mostFirings = 1_000
++/** How many timers an entity arms, each due no later than one that fired, until the rehearsal says that they never end. */
++const mostArmed = 1_000
 +
  /** A rehearsal starts at a whole millisecond, as `advance` moves by whole milliseconds. */
  const startsAt = (at: DateTime.Utc): Effect.Effect<void> =>
    Effect.suspend(() =>
-@@ -288,43 +294,83 @@ const outcome = (pending: Pending, outputs: ReadonlyArray<Machine.Output<Types>>
+@@ -288,43 +294,88 @@ const outcome = (pending: Pending, outputs: ReadonlyArray<Machine.Output<Types>>
   * entity shares. Nothing happens by itself. Each act of the test is one at a time, under a lock, so that a scenario
   * that acts from two fibers steps as the runtime would, one transaction after another.
   */
@@ -642,8 +642,9 @@ index 47e1c5d..d75ff0e 100644
    let fallen: Array<Readonly<{ entity: Address; cause: Cause.Cause<never> }>> = []
 +  // Whether a step since the last act said that the time would never pass.
 +  let loops = false
-+  // By entity, the latest due time that a timer of it fired with, and the states in which its timers fired from then on.
-+  const firings = new Map<string, Readonly<{ due: number; since: Set<string> }>>()
++  // By entity, the latest due time that a timer of it fired with. From then on, the states in which its timers fired, and
++  // how many timers it armed due no later.
++  const firings = new Map<string, { due: number; since: Set<string>; armed: number }>()
 +  const unknown = new Set<string>()
    // The request ids the test named, which a drawn one never is.
    const named = new Set<string>()
@@ -657,13 +658,17 @@ index 47e1c5d..d75ff0e 100644
 +  /**
 +   * Why the runtime would go round `outputs` without end, or undefined. A program is pure, and its state alone says when
 +   * a timer is due. So a timer that fires twice in one state, with no message accepted between, goes on firing for as
-+   * long as its operations answer alike, whatever the time. States that never come back end at `mostFirings`.
++   * long as its operations answer alike, whatever the time. States that never come back end at `mostArmed`.
 +   */
 +  const looped = (entity: Address, program: Program<any>, outputs: ReadonlyArray<Machine.Output<any>>): string | undefined => {
 +    const which = addressText(entity)
 +    for (const output of outputs) {
 +      if (output._tag === 'Recorded' && output.unknown === true) unknown.add(which + Machine.runText(output))
 +      if (output._tag === 'Replied' && output.reply._tag === 'Accepted') firings.delete(which)
++      if (output._tag === 'Armed') {
++        const last = firings.get(which)
++        if (last !== undefined && millisOf(output.timer.at) <= last.due) last.armed++
++      }
 +      if (output._tag !== 'Delivered') continue
 +      const { key, work, before, next } = output
 +      if (!isTimer(work)) {
@@ -674,17 +679,17 @@ index 47e1c5d..d75ff0e 100644
 +      const due = millisOf(work.at)
 +      let last = firings.get(which)
 +      // A due time later than every one before is no loop, as of a timer that catches up.
-+      if (last === undefined || due > last.due) firings.set(which, last = { due, since: new Set() })
++      if (last === undefined || due > last.due) firings.set(which, last = { due, since: new Set(), armed: 0 })
 +      const state = JSON.stringify(Schema.encodeUnknownSync(program.schemas.state)(before))
 +      const met = last.since.has(state)
-+      if (!met && last.since.size < mostFirings) {
++      if (!met && last.armed < mostArmed) {
 +        last.since.add(state)
 +        continue
 +      }
 +      const why = met
 +        ? 'in a state it fired in before, and time would never pass: if it is due at the time of a step, move the time ' +
 +          'between the two'
-+        : `after ${mostFirings} firings due no later, and time would never pass`
++        : `after ${mostArmed} timers armed due no later, and time would never pass`
 +      return `the timer under '${Machine.shownKey(key)}' of ${entity.name} '${entity.id}' fires again at ` +
 +        `${DateTime.formatIso(DateTime.makeUnsafe(now))}, due at ${DateTime.formatIso(work.at)}, ${why}`
 +    }
@@ -730,7 +735,7 @@ index 47e1c5d..d75ff0e 100644
  
    /** The deployment of `program`, which the act that names it deploys where the world does not run it yet. */
    const deployedAs = <T extends Types>(program: Program<T>): Effect.Effect<Deployment<T>> =>
-@@ -341,6 +387,7 @@ const makeWorld = (
+@@ -341,6 +392,7 @@ const makeWorld = (
    const act = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
      lock.withPermit(Effect.flatMap(Effect.exit(effect), (exit) => {
        const fell = fallen.splice(0)
@@ -738,7 +743,7 @@ index 47e1c5d..d75ff0e 100644
        if (fell.length === 0) return exit
        const own = Exit.isFailure(exit) ? exit.cause : Cause.empty
        const thrown = Cause.squash(own)
-@@ -365,13 +412,14 @@ const makeWorld = (
+@@ -365,13 +417,14 @@ const makeWorld = (
    // program is deployed in it, since a reading that waits holds no act's lock and may be asked for meanwhile.
    const restart = (deployed?: Program<any>): Effect.Effect<void> =>
      Effect.uninterruptible(Effect.gen(function*() {
@@ -757,7 +762,7 @@ index 47e1c5d..d75ff0e 100644
        // The new process steps the entities that hold an operation, as a launch's deploy does. Any other entity is
        // activated at its next transaction, by a test's act or a timer's time.
        for (const d of process.deployments.values()) yield* Process.owing(process, d)
-@@ -380,13 +428,11 @@ const makeWorld = (
+@@ -380,13 +433,11 @@ const makeWorld = (
    /**
     * Fires the timers of the world due by `until`, in the order of their times, and moves the time to `until`. The
     * timers due by the time reached fire at it, by rounds of the process, as the waker takes them: one timer of each
@@ -773,7 +778,7 @@ index 47e1c5d..d75ff0e 100644
        // A round that read an entity as due and fired nothing of it is taken once more: its step may have armed the
        // timer anew, later, as a new version does.
        let idle = false
-@@ -394,23 +440,12 @@ const makeWorld = (
+@@ -394,23 +445,12 @@ const makeWorld = (
          let any = false
          let ready = false
          let next: number | null = null
@@ -800,7 +805,7 @@ index 47e1c5d..d75ff0e 100644
            if (done === null) continue
            if (done.fired > 0 || done.more) any = true
            if (done.ready > 0) ready = true
-@@ -421,12 +456,8 @@ const makeWorld = (
+@@ -421,12 +461,8 @@ const makeWorld = (
            continue
          }
          idle = false
@@ -815,7 +820,7 @@ index 47e1c5d..d75ff0e 100644
        }
      })
  
-@@ -499,7 +530,6 @@ const makeWorld = (
+@@ -499,7 +535,6 @@ const makeWorld = (
      const complete = (pending: Pending, event: Machine.Event<T>) =>
        Effect.gen(function*() {
          const { key, incarnation } = pending
@@ -823,7 +828,7 @@ index 47e1c5d..d75ff0e 100644
          const run = Process.runOf(process, address, key, incarnation)
          // A run the process does not hold has ended, or never began: the entity is stepped, and the end is dropped.
          const outputs = (yield* Process.finish(process, d(), id, run, event)) ?? []
-@@ -514,19 +544,6 @@ const makeWorld = (
+@@ -514,19 +549,6 @@ const makeWorld = (
              return yield* Effect.die(new EntitySuspended(address, found.suspension.cause))
            }
          }
@@ -843,7 +848,7 @@ index 47e1c5d..d75ff0e 100644
          return delivered
        })
  
-@@ -570,20 +587,29 @@ const makeWorld = (
+@@ -570,20 +592,29 @@ const makeWorld = (
          // `Unanswered`, where the runtime would send again: no step records it, and its runner is told of nothing.
          const unanswered = Deferred.makeUnsafe<never>()
          const life: Process.Life = { over: false }
@@ -878,7 +883,7 @@ index 47e1c5d..d75ff0e 100644
          // The end is an act too, so that a suspension a send of the run made fails this run, and no later act.
          return yield* act(Effect.flatMap(exit, (event): Effect.Effect<'Delivered' | 'Dropped' | void> =>
            began !== process
-@@ -691,8 +717,9 @@ const makeWorld = (
+@@ -691,8 +722,9 @@ const makeWorld = (
      }
    }
  
@@ -889,7 +894,7 @@ index 47e1c5d..d75ff0e 100644
      handle: (program, options) =>
        act(Effect.flatMap(Effect.sync(() => keptFor(options.keep)), (keep) =>
          Effect.as(ownDeployment(program), handleOf(program, keep)))),
-@@ -724,6 +751,13 @@ const makeWorld = (
+@@ -724,6 +756,13 @@ const makeWorld = (
          return restart(program)
        })),
    }
@@ -903,7 +908,7 @@ index 47e1c5d..d75ff0e 100644
  }
  
  /** A database of SQLite in memory for one rehearsal, which ends with it. */
-@@ -736,7 +770,7 @@ const memory = Layer.orDie(SqliteClient.layer({ filename: ':memory:' }))
+@@ -736,7 +775,7 @@ const memory = Layer.orDie(SqliteClient.layer({ filename: ':memory:' }))
  const inWorld = <A, E, R>(
    at: DateTime.Utc,
    watch: Watch,
@@ -912,7 +917,7 @@ index 47e1c5d..d75ff0e 100644
  ) =>
    Effect.andThen(
      startsAt(at),
-@@ -747,7 +781,7 @@ const inWorld = <A, E, R>(
+@@ -747,7 +786,7 @@ const inWorld = <A, E, R>(
            const sql = Context.get(context, SqlClient.SqlClient)
            return Effect.andThen(
              Effect.provideService(createTables([]), SqlClient.SqlClient, sql),
@@ -1209,13 +1214,13 @@ index 0000000..1749e5b
 +})
 diff --git a/src/runtime.regressions.chosen.test.ts b/src/runtime.regressions.chosen.test.ts
 new file mode 100644
-index 0000000..7352135
+index 0000000..35d6252
 --- /dev/null
 +++ b/src/runtime.regressions.chosen.test.ts
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,140 @@
 +/**
-+ * What the strict rules of a rehearsal choose, for step 73 of the roadmap. The first program is correct and refused, and
-+ * the second loops and passes. The design must say so.
++ * What the strict rules of a rehearsal choose, for step 73 of the roadmap. The first two programs are correct and
++ * refused, and the third loops and passes. The design must say so.
 + */
 +import { expect, test } from 'bun:test'
 +import * as Cause from 'effect/Cause'
@@ -1265,6 +1270,40 @@ index 0000000..7352135
 +    expect(failure(yield* emptied(true))).toBe('passed')
 +  })))
 +
++/** A payment tried again behind a timer whose due time stands. The runtime tries again at once, until one is taken. */
++const retried = program({
++  state: Schema.Struct({ step: Schema.Literals(['wait', 'pay', 'paid']), start: Schema.DateTimeUtcFromMillis }),
++  flags: Schema.Null,
++  inbound: Schema.Never,
++  internal: Schema.TaggedUnion({ Due: {}, Failed: {}, Paid: {} }),
++  operation: Schema.TaggedStruct('Pay', {}),
++  projection: Schema.String,
++})({
++  name: 'Retried',
++  keys: ['pay', 'start'],
++  init: (_, at) => ({ step: 'wait' as const, start: DateTime.add(at, { milliseconds: 5 }) }),
++  update: ({ _tag }) => (state) =>
++    ({ ...state, step: _tag === 'Due' ? 'pay' as const : _tag === 'Paid' ? 'paid' as const : 'wait' as const }),
++  work: ({ step, start }) =>
++    step === 'paid' ? noWork
++    : step === 'pay' ? { pay: { _tag: 'Pay' } as const }
++    : { start: timer(start, { _tag: 'Due' } as const) },
++  operations: { Pay: operation(() => Effect.succeed({ _tag: 'Paid' } as const)) },
++  project: ({ step }) => step,
++})
++
++test('a payment tried again at a due time that stands is refused, though its next answer would end it', () =>
++  Effect.runPromise(Effect.gen(function*() {
++    const exit = yield* Effect.exit(rehearse(retried, { at }, (one) =>
++      Effect.gen(function*() {
++        for (const _tag of ['Failed', 'Paid'] as const) {
++          yield* one.advance('1 hour')
++          yield* one.answer('pay', { _tag })
++        }
++      })))
++    expect(failure(exit)).toContain('in a state it fired in before')
++  })))
++
 +/** Two operations that take turns: each ends with the other, at once and for ever. */
 +const turns = program({
 +  state: Schema.Struct({ ping: Schema.Boolean }),
@@ -1309,7 +1348,7 @@ index 0000000..7352135
 +    project: ({ attempt }) => attempt,
 +  })
 +
-+test('a chain of new parameters at one time ends by itself, or fails the test past 1,000 firings', () =>
++test('a chain of new parameters at one time ends by itself, or fails the test past 1,000 timers armed', () =>
 +  Effect.runPromise(Effect.gen(function*() {
 +    yield* rehearse(attempts(1000), { at }, (one) =>
 +      Effect.gen(function*() {
@@ -1317,7 +1356,7 @@ index 0000000..7352135
 +        expect(yield* one.projection).toBe(1000)
 +      }))
 +    const endless = yield* Effect.exit(rehearse(attempts(Infinity), { at }, (one) => one.advance(1)))
-+    expect(failure(endless)).toContain('after 1000 firings due no later, and time would never pass')
++    expect(failure(endless)).toContain('after 1000 timers armed due no later, and time would never pass')
 +  })), 20_000)
 diff --git a/src/runtime.regressions.close.test.ts b/src/runtime.regressions.close.test.ts
 new file mode 100644
@@ -1686,20 +1725,20 @@ index 0000000..c92c79d
 +}, 30_000)
 diff --git a/src/runtime.regressions.migrate.test.ts b/src/runtime.regressions.migrate.test.ts
 new file mode 100644
-index 0000000..7fcfbc0
+index 0000000..13a75f2
 --- /dev/null
 +++ b/src/runtime.regressions.migrate.test.ts
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,44 @@
 +/**
-+ * What a launch says to a role that may make no table on PostgreSQL. For step 75 of the roadmap. A role is the whole
-+ * server's, so `runtime.regressions.launches.test.ts` holds the same on one.
++ * What a launch says where PostgreSQL refuses the tables, to a role that may make none and to any other. For step 75 of
++ * the roadmap. A role is the whole server's, so `runtime.regressions.launches.test.ts` holds the same on one.
 + */
 +import { expect, test } from 'bun:test'
 +import * as Cause from 'effect/Cause'
 +import * as Effect from 'effect/Effect'
 +import * as Exit from 'effect/Exit'
 +import * as Logger from 'effect/Logger'
-+import { SqlClient } from 'effect/sql'
++import { SqlClient, SqlError } from 'effect/sql'
 +import { launch } from './runtime.ts'
 +import { createTables } from './storage.ts'
 +import { server, session } from './storage.test_databases.ts'
@@ -1725,6 +1764,15 @@ index 0000000..7fcfbc0
 +test.skipIf(server !== undefined)('a launch by a role that may make no table is served, where its owner made them', async () => {
 +  expect(await launched(createTables([]))).toBe('launched')
 +}, 30_000)
++
++test('a launch gives the reason of the server that refuses the table of the migrations', () =>
++  Effect.runPromise(Effect.gen(function*() {
++    const sql = yield* SqlClient.SqlClient
++    yield* sql.unsafe("CREATE TYPE effecttea_migrations AS ENUM ('a')")
++    const exit = yield* Effect.exit(Effect.scoped(launch()))
++    const thrown = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
++    expect(SqlError.isSqlError(thrown) && String(thrown.reason.cause)).toContain('type "effecttea_migrations" already exists')
++  }).pipe(Effect.provide([session, Logger.layer([])]), Effect.orDie)), 30_000)
 diff --git a/src/runtime.regressions.orders.test.ts b/src/runtime.regressions.orders.test.ts
 new file mode 100644
 index 0000000..b4583d8
@@ -2557,10 +2605,10 @@ index 0000000..819e698
 +    }))))
 diff --git a/src/runtime.regressions.timers.test.ts b/src/runtime.regressions.timers.test.ts
 new file mode 100644
-index 0000000..16b57f4
+index 0000000..cd6150e
 --- /dev/null
 +++ b/src/runtime.regressions.timers.test.ts
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,176 @@
 +/**
 + * A timer that fires twice in one state, with no message accepted between, fires for ever. The fourth review found the
 + * first three tests and the last one failing on an earlier rule, which read the due times. For step 73 of the roadmap.
@@ -2572,7 +2620,7 @@ index 0000000..16b57f4
 +import * as Exit from 'effect/Exit'
 +import * as Logger from 'effect/Logger'
 +import * as Schema from 'effect/Schema'
-+import { operation, program, type Program, reject, timer } from './program.ts'
++import { key, operation, program, type Program, reject, timer } from './program.ts'
 +import { type Rehearsal, rehearse } from './rehearse.ts'
 +import { launch } from './runtime.ts'
 +import { client } from './storage.test_databases.ts'
@@ -2701,6 +2749,42 @@ index 0000000..16b57f4
 +    expect((yield* digests.read('a'))?.projection).toBe(2)
 +  })).pipe(Effect.provide([client('sqlite'), Logger.layer([])])))
 +})
++
++test('a timer armed at the time of another, once an hour for 1,001 hours, is no loop', () =>
++  Effect.runPromise(rehearse(digest, { at }, (one) =>
++    Effect.gen(function*() {
++      yield* one.advance(100)
++      yield* one.advance('1001 hours')
++      expect(yield* one.projection).toBe(1_003)
++    }))), 60_000)
++
++/** Subscriptions that all renew at one time, each by a timer of its own, which is then armed for an hour later. */
++const subscriptions = program({
++  state: Schema.Struct({ renewals: Schema.Array(Schema.DateTimeUtcFromMillis), renewed: Schema.Int }),
++  flags: Schema.Null,
++  inbound: Schema.Never,
++  internal: Schema.TaggedStruct('Renew', { one: Schema.Int }),
++  projection: Schema.Int,
++})({
++  name: 'Subscriptions',
++  keys: [key('renew', Schema.Int)],
++  init: (_, at) => ({ renewals: Array.from({ length: 1_001 }, () => DateTime.add(at, { milliseconds: 5 })), renewed: 0 }),
++  update: ({ one }) => ({ renewals, renewed }) => ({
++    renewals: renewals.map((at, i) => (i === one ? DateTime.add(at, { hours: 1 }) : at)),
++    renewed: renewed + 1,
++  }),
++  work: ({ renewals }) => ({
++    renew: renewals.map((at, one) => [one, timer(at, { _tag: 'Renew', one } as const)] as const),
++  }),
++  project: ({ renewed }) => renewed,
++})
++
++test('more than 1,000 timers armed for one time all fire, each armed again for later, and none is a loop', () =>
++  Effect.runPromise(rehearse(subscriptions, { at }, (one) =>
++    Effect.gen(function*() {
++      yield* one.advance(5)
++      expect(yield* one.projection).toBe(1_001)
++    }))), 60_000)
 diff --git a/src/runtime.settled.test.ts b/src/runtime.settled.test.ts
 index 9ef2234..931a514 100644
 --- a/src/runtime.settled.test.ts
@@ -2946,7 +3030,7 @@ index fc1b7ae..13bed38 100644
    key: decoder(Schema.Struct({
      key: Schema.String,
 diff --git a/src/storage/tables.ts b/src/storage/tables.ts
-index 7f5ae4c..cbc395e 100644
+index 7f5ae4c..17c04f8 100644
 --- a/src/storage/tables.ts
 +++ b/src/storage/tables.ts
 @@ -47,12 +47,13 @@ export const outside = <A, E, R>(sql: SqlClient.SqlClient, effect: Effect.Effect
@@ -2967,7 +3051,7 @@ index 7f5ae4c..cbc395e 100644
  }
  
  /**
-@@ -139,29 +140,38 @@ export const passes = (thrown: unknown): boolean =>
+@@ -139,15 +140,27 @@ export const passes = (thrown: unknown): boolean =>
   */
  export const migrate: Effect.Effect<void, never, SqlClient.SqlClient> = Effect.gen(function*() {
    const sql = yield* client
@@ -2975,55 +3059,33 @@ index 7f5ae4c..cbc395e 100644
 -  // `Migrator` looks for its table in every schema of the `search_path`. The guard dies where a schema further on
 -  // holds it, so the table found unnamed is the first schema's. A name with the schema would be split at its dots.
 -  if (dialect === 'pg') yield* onFirstSchema(sql)
-   const migrated = Migrator.make({})({ loader: Migrator.fromRecord(migrations), table: 'effecttea_migrations' })
+-  const migrated = Migrator.make({})({ loader: Migrator.fromRecord(migrations), table: 'effecttea_migrations' })
 -  const begun = dialect === 'sqlite'
 -    ? Effect.provideService(migrated, SqlClient.BeginTransaction, 'BEGIN IMMEDIATE')
 -    : migrated
 -  yield* Effect.provideService(begun, SqlClient.SqlClient, sql)
++  // `Migrator` looks for its table again once the server refused to make it. In a transaction that has failed, that
++  // look would fail too and hide the server's reason, so each write of `Migrator` is a savepoint.
++  const transformWrites = <A, E, R>(write: Effect.Effect<A, E, R>) =>
++    Effect.mapError(sql.withTransaction(write), (error) =>
++      !SqlError.isSqlError(error) || error.reason._tag !== 'AuthorizationError' ? error : defect(
++        `the tables are not made, and the client's role may not make them: the owner of the schema makes them with ` +
++          `createTables`,
++      )) as Effect.Effect<A, E, R>
++  const migrated = Migrator.make({ transformWrites })({
++    loader: Migrator.fromRecord(migrations),
++    table: 'effecttea_migrations',
++  })
 +  yield* transaction(sql, Effect.gen(function*() {
 +    // `Migrator` makes its table before its own transaction, which is a savepoint in this one. So a launch that dies
 +    // leaves nothing, and two launches wait here for each other.
 +    if (dialectOf(sql) === 'pg') {
 +      yield* sql`SELECT pg_advisory_xact_lock(hashtext('effecttea_migrations')::bigint)`
-+      const { first, holder, makes } = yield* onFirstSchema(sql)
-+      // `Migrator` would look for its table again once the server refused to make it, in a transaction that has failed.
-+      if (holder === null && !makes) {
-+        defect(
-+          `the tables are not made, and the role may make none in the first schema of its search_path ` +
-+            `(${first ?? 'none exists'}): the owner of the schema makes them with createTables`,
-+        )
-+      }
++      yield* onFirstSchema(sql)
 +    }
 +    yield* Effect.provideService(migrated, SqlClient.SqlClient, sql)
 +  }))
  }).pipe(Effect.orDie)
- 
- /**
-  * Dies on PostgreSQL where `effecttea_migrations` is found in a schema further on the `search_path` than the first
-- * that exists. The tables are then in that schema, and a launch would make a set of empty tables in the first.
-+ * that exists. The tables are then in that schema, and a launch would make a set of empty tables in the first. It gives
-+ * both schemas, and whether the role may make a table in the first.
-  */
- const onFirstSchema = (sql: SqlClient.SqlClient) =>
-   Effect.gen(function*() {
--    const [found] = yield* sql<{ first: string | null; holder: string | null }>`
--      SELECT current_schema() AS first,
-+    const [found] = yield* sql<{ first: string | null; holder: string | null; makes: boolean | null }>`
-+      SELECT current_schema() AS first, has_schema_privilege(current_schema()::text, 'CREATE') AS makes,
-         (SELECT nspname FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
-          WHERE pg_class.oid = to_regclass('effecttea_migrations')) AS holder
-     `
--    const { first, holder } = found!
-+    const { first, holder, makes } = found!
-     if (holder !== null && holder !== first) {
-       defect(
-         `the tables are in the schema '${holder}', and the search_path names '${first}' before it, where a launch ` +
-@@ -169,6 +179,7 @@ const onFirstSchema = (sql: SqlClient.SqlClient) =>
-           `the tables into '${first}'`,
-       )
-     }
-+    return { first, holder, makes: makes === true }
-   })
  
  /**
 diff --git a/src/testing.ts b/src/testing.ts

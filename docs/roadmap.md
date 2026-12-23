@@ -24,7 +24,7 @@ are open: one is High and four are Medium. More than ten bugs are open, so no fe
 | A wait is right only beside a quiet process | 192 | 166, 167, 179, 187 | Each wait asks its own question, and a test runs each beside work that never pauses | A wait added later needs its line in that test |
 | One value has two readings | 193, 197, 198 | 142, 143, 153, 154, 157, 159, 163, 176 | One parser reads a number, a type refuses a null reason, and a projection that is not its own JSON is a defect | An index that an older SQLite wrote |
 | A failure crosses a border and loses what it says | 196, 200 | 144, 185, 186, 188 | The machine lets out the program's own defect, and Effect 4.2.2 mends 200 | `reindex` and `check` need the private error |
-| A write lacks a guard that the gate gives | 191 | 137, 152, 156 | No process exists without the number of a launch | `raise` moves what the gate reads, and `createTables(programs)` passes it with no number |
+| A write lacks a guard that the gate gives | 191 | 137, 152, 156 | No process exists without the number of a launch | The migrations and `raise` make and move what the gate reads, and `createTables(programs)` passes it with no number |
 | None: a table is made outside the transaction of its migrations | 202 | | The migrations run in one transaction of ours | Nothing known |
 
 Two of the 14, 192 and 196, are regressions of fixes that joined two things which look alike and ask different
@@ -39,10 +39,8 @@ entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run ty
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` has one line
 left, so a step cuts there before it adds. The next number is 83.
 
-- **Step 81. The plan is reviewed until a review finds nothing.** (Opus 5.6 · xhigh) It waits for the owner, who asks
-  for each round, and every step below depends on it.
-  - A round goes as [`spikes/fourth-hunt.md`](../spikes/fourth-hunt.md) says, and changes no file of `src/`. The step is
-    done when a review finds nothing that changes the plan or the prototype, and the owner says so. Then 82 is next.
+- **Step 81. The plan is reviewed until a review finds nothing.** (Opus 5.6 · xhigh) Every step below depends on it. A
+  round goes as [`spikes/fourth-hunt.md`](../spikes/fourth-hunt.md) says. The step is done when the owner says so.
 - **Step 82. The job of PostgreSQL passes again.** (Opus 5.6 · high) It depends on step 81.
   - The job `postgres` of `ci.yml` last passed on 2026-12-22, and each step since left it to the push. On a server,
     `main` fails ten tests and never ends one, each over what a commit changed. The patch mends the eleven.
@@ -77,25 +75,27 @@ left, so a step cuts there before it adds. The next number is 83.
     world holds its strict rules there, whichever act took the step. `stepped` and `passed` take the place of `fell`:
     the second tells of an entity that a round passes over, which no committed step does.
   - A timer fails the test where it fires twice in one state, compared as it is stored, with no message accepted between.
-    A program is pure, so the timer would fire for ever, whatever the time. The world forgets at a restart or a deploy.
-    An entity whose timers fire 1,000 times with no later due time fails too, so that an endless chain ends.
+    A program is pure, so the timer fires on for as long as its operations answer alike. The world forgets at a restart
+    or a deploy. An entity that arms 1,000 timers due no later than one that fired fails too, so that a chain ends.
   - An operation fails the test only where the step of its own end returns it. The machine says so: `Delivered` holds
     the work of the next state. An `unknown` is no end. The world remembers its run, which a suspension may keep.
   - A key whose second deadline is earlier than its first now passes, which a test refuses today. A queue that a timer
     empties at the time of each step fails by choice, since an operation takes no time in a rehearsal.
-  - The design names that queue, and the loops that a rehearsal misses: one through a message, one whose operation counts
-    its tries, and two operations that take turns. The open question on a chain of keys closes.
+  - The design names what a rehearsal refuses by choice: that queue, a retry whose due time stands, and the 1,000 timers.
+    It names the loops that a rehearsal misses: one through a message, one whose operation counts its tries, and two
+    operations that take turns. The open question on a chain of keys closes.
 - **Step 75. The storage has one transaction, one list and one parser.** (Opus 5.6 · high) It depends on step 81. Bugs
   193, 201 and 202.
   - 202: `migrate` opens the transaction, takes an advisory lock on PostgreSQL, checks the schema and runs `Migrator`
     in it, whose own transaction is then a savepoint. So a launch that dies leaves nothing, and a test of
-    `src/storage.test.ts` expects no `effecttea_migrations`. A role that may not make the tables is told so first. The
+    `src/storage.test.ts` expects no `effecttea_migrations`. Each write of `Migrator` is a savepoint, so that a refusal
+    keeps the server's reason, and a role that may not make the tables is told of `createTables`. The
     design's sentence on the level of the migrations changes, and so does the open question on a pool's `search_path`.
   - `transaction` says by name how a write begins, and a snapshot on PostgreSQL. A reading of SQLite begins as its client
     does. Today a `BeginTransaction` that the application sets reaches the runtime's writes.
   - 201: the sweep takes the waits of runs that ended, by one list of the tables that hold a row for a run. The list
     says which of them the step that ends the run deletes too, and the waits are not among them. A test finds every
-    table with a `sender_incarnation` in the list. Under `sweep: 'none'` they stay until an `expire`. The design's
+    table with a `sender_incarnation` in the list. Under `sweep: 'none'` they stay until the resumption or an `expire`. The design's
     section The sweep and the operator's page say so.
   - 193: a query binds the digits of a number, and `json_extract` reads them as it reads a row's, by a spike. SQLite
     3.46.1 misreads some digits, and 3.53.0 wrote the reading anew. So an index of the older one is stale under the

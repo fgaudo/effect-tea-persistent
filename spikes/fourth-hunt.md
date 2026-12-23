@@ -12,9 +12,10 @@ the last of steps 73 to 76, 80 and 82 removes this file and the patch.
 
 ## Where the proposal stands
 
-- Four rounds are done, on 2026-12-23, and each found faults. What the fourth found is mended, and **no review has read
-  the proposal since**. So the next act is a fifth review of it as it stands.
-- The rule on timers of step 73 fell in the fourth round too, and was replaced rather than mended.
+- Five rounds are done, on 2026-12-23. The fifth found no grave fault, and what it found is mended. The owner had said
+  that the steps begin once a round finds nothing grave.
+- The rule on timers of step 73 fell in the first four rounds, and was replaced in the fourth. It held in the fifth, but
+  for its bound.
 - Bugs 189 to 202 are open, each with its `test.failing`.
 
 ## How a round goes
@@ -34,7 +35,7 @@ the proposal alone.
 
 3. **Give the proposal to a new agent**, with the brief below. It gets neither the conversation nor the reports before
    it. The owner names its model and effort. The owner's table names Fable 5.2 at `high` for the review of a hard design,
-   as the third was. For the fourth the owner chose an Opus 5.6 at `xhigh` in its place.
+   as the third was. The owner chose an Opus 5.6 in its place for the fourth, at `xhigh`, and for the fifth, at `high`.
 4. **Run each of its tests again**, on both copies, before believing it. A test that fails on both is the reviewer's own
    mistake, as one was in the first round. A finding that was only read is read again in the code.
 5. **Mend the plan and the prototype.** Before a mend, read [What was tried and dropped](#what-was-tried-and-dropped). A
@@ -111,13 +112,11 @@ The words in angle brackets are filled in.
 | 3, by the session | Opus 5.6 · xhigh | Two mutations outlive the prototype, by the phase that `drained` read. The lock of `readAfter` did nothing, and made a test wait for ever on Effect 4.2.2. No test held how a write of SQLite begins, nor what `keyOf` throws | Both the phase and the lock are gone. Two tests are new |
 | 4, 2026-12-23 | Opus 5.6 · xhigh | The program of bug 189 passes once the time moves, which the defect told the test to do. A rejected message hides the loop. A correct program of two timers due at one time is refused, on `main` too. In a world, a send that a runner's fiber left waits for ever, where it waited before the end. Step 78 could wait in a state that the roadmap does not have. The design has one line left, not two. **Of the four faults of the prototype, the first two lay in mends of the rounds before**, and `main` has the other two | The rule on timers reads the state, and no due time. The rest mended |
 | 4, by the session | Opus 5.6 | On a server, eleven tests of `main` fail or never end, and the job of the CI has not passed since 2026-12-22. A test of the patch made one role twice. The plan said of a reading of SQLite what the prototype does not do | Step 82 is new. The rest mended |
+| 5, 2026-12-23 | Opus 5.6 · high | A launch loses the server's reason where the table of the migrations is refused to a role that may make tables. An entity with more than 1,000 timers armed for one time is refused, though none is a loop. The plan says that a timer fires for ever whatever its operations answer, and names one refusal by choice of three. The class of 191 leaves out the migrations. A wait leaves at a resumption too. **The two faults of the prototype lay in mends of the rounds before** | All mended |
+| 5, by the session | Opus 5.6 | The look at the role and the savepoint did one job. No test held that a later due time begins the count of the timers anew | The look at the role is gone. A test is new |
 
 ### Where to look next
 
-- **The rule on timers of step 73 is new**, and no review has read it. The rule before it fell in all four rounds. The new
-  one rests on one claim: a timer that fires twice in one state, with no message accepted between, fires for ever. So
-  look for a correct program that comes back to a state once the time has moved.
-- **The mended tests of step 82**: whether each still holds the rule that its name says.
 - **What was only read**: that a drain needs no count, that no path needs a phase which `halt` refuses, and that a state
   gives the order of its timers, so that the rule needs no key beside it.
 - **What was never run**: PostgreSQL 17, which the CI has, and `@effect/platform-bun`, `@effect/platform-node-shared` and
@@ -139,6 +138,7 @@ last column names the round by whose end the design was dropped. Where it says `
 | 73 | A rule on timers that reads the due time of each key's last firing, and forgets it as the time moves | Bug 189 passed once the time moved. The rule guessed a loop from what fired, and each correct program found gave it one more case | `src/runtime.regressions.timers.test.ts` | 4 |
 | 73 | The same rule, which keeps the states as the time moves | It closes the first fault, and is a fourth mend of one guess. It still refuses two timers due at one time | The same file | 4 |
 | 73 | A bound on what fires at one time, counted anew as the time moves | It refuses a timer that catches up on 1,000 periods at one time. The count now begins anew at a later due time | Read | 4 |
+| 73 | A bound on what fires, each due no later than one before | It refuses 1,001 timers armed for one time, which each fire once. The bound now counts what is armed, since a chain without end arms a timer at each turn | `src/runtime.regressions.timers.test.ts` | 5 |
 | 73 | The key beside the state that a timer fired in | A state gives the order of its timers, so the same one fires first | Read | 4 |
 | 74 | One form for `settled` and the drain: two looks, and no count of the facts | `settled` ended while a chain of work went on | `src/runtime.regressions.settled.test.ts` | 1 |
 | 74 | A drain that waits by `until` | `until` refuses a transaction of the client. A scope closed within one died before `halt`, and the operations ran on for ever | `src/runtime.regressions.close.test.ts` | 1 |
@@ -147,7 +147,8 @@ last column names the round by whose end the design was dropped. Where it says `
 | 74 | The test of bug 199 cut down to the time of the closing | The test of `main` passes whole | Run | 3 |
 | 75 | A `DROP TABLE` after a launch that died, for 202 | A launch beside it may have recorded its migrations and not committed them. The drop waits for that commit, and takes the table | Read | 1 or 2 |
 | 75 | The table of `Migrator` named with its schema, for 202 | `Migrator` splits a name at its dots, and a schema may hold one | Read | 1 or 2 |
-| 75 | `Migrator` in our transaction, with no look at the role first | It looks for its table again once the server refused to make it, in a transaction that has failed, and the refusal is lost | `src/runtime.regressions.migrate.test.ts` | 3 |
+| 75 | `Migrator` in our transaction, with no savepoint around what it writes | It looks for its table again once the server refused to make it, in a transaction that has failed, and the refusal is lost | `src/runtime.regressions.migrate.test.ts` | 3 |
+| 75 | A look at the role before `Migrator` runs in our transaction | It covers one refusal of several. Where a type held the name, or the role was read-only, the server's reason was still lost | `src/runtime.regressions.migrate.test.ts` | 5 |
 | 75 | A deletion of the waits by the step that ends the run, for 201 | It needs an index by the sender, costs each operation a statement, and may lock two rows in the order opposite to a resumption's | Read | 1 |
 | 75 | The waits as rows of `effecttea_answers`, for 201 | It takes out a table, but the listing then needs an index of its own and the name of the request apart from its JSON | Read | 1 or 2 |
 | 75 | A sweep that reads a wait by the schema of the listing | That schema refuses the incarnation of a `sendFrom`, which is below 1 | `src/runtime.regressions.sweep.test.ts` | 3 |
@@ -169,9 +170,10 @@ last column names the round by whose end the design was dropped. Where it says `
 
 - A queue that a timer empties is refused in a rehearsal, for step 73, and so is a long poll. The section of the step says
   why.
-- A payment or a poll whose timer never moves is refused, whatever time passes: it is the program of bug 189. An `answer`
-  that returns the same operation is refused alike.
-- An entity whose timers fire 1,000 times with no later due time is refused, though it might end. They take about a
+- A payment or a poll whose timer never moves is refused, whatever time passes: it is the program of bug 189. It is
+  refused too where its next answer would end it, or where `update` gives up by `meta.at`. An `answer` that returns the
+  same operation is refused alike.
+- An entity that arms 1,000 timers due no later than one that fired is refused, though it might end. They take about a
   second, so the test hears of it within its own time.
 - A send that a runner's fiber left, and that has no reply, fails no act of the test, since its run has ended.
 - A reading of SQLite begins as its client does. `BEGIN IMMEDIATE` would fail on a client that only reads.
@@ -208,6 +210,10 @@ last column names the round by whose end the design was dropped. Where it says `
   wait beside a drain. `expire` beside 200 senders that never pause. A run in a region that no interruption reaches, with
   a reply, with none, and with a restart. Each line of the new rule on timers, taken out.
 - **Round 4, read.** The classes of the table, and the joins of step 79.
+- **Round 5, run.** The three files of step 82 alone on `main`, and each rule they hold, taken out. Runs that a timeout, a
+  restart, a crash or a region with no interruption cuts, and a runner that restarts the world. A sweep of 3,000 waits
+  behind 20,000 live ones. Fifteen forms of a projection's schema. 963 worlds and 5,014 orders.
+- **Round 5, read.** A drain beside steps that store an at-most-once operation as it ends. The joins of step 79.
 
 ## A server of PostgreSQL
 
@@ -243,13 +249,13 @@ once the scope has closed is told in no log` fails now and then, on `main` too. 
 | `src/runtime.regressions.restart.test.ts` | The same beside a run that sends, and a fiber that a runner leaves behind | 80 |
 | `src/runtime.regressions.rehearse.test.ts` | Six correct programs that an early rule failed, and three of them on the runtime. A timer that a crash sends back, and one that fires 1,200 times | 73 |
 | `src/runtime.regressions.rule.test.ts` | Four more, which the second review found | 73 |
-| `src/runtime.regressions.chosen.test.ts` | What the rule refuses by choice, a loop that it misses, and a chain that it ends | 73 |
-| `src/runtime.regressions.timers.test.ts` | Bug 189 where the time moves, and where a message is rejected. Two timers that arm each other for ever, and two that end | 73 |
+| `src/runtime.regressions.chosen.test.ts` | The queue and the payment that the rule refuses by choice, a loop that it misses, and a chain that it ends | 73 |
+| `src/runtime.regressions.timers.test.ts` | Bug 189 where the time moves, and where a message is rejected. Two timers that arm each other for ever, and two that end. 1,001 timers armed for one time, and one armed once an hour for 1,001 hours | 73 |
 | `src/runtime.regressions.merged.test.ts` | A message that starts an operation again, in the transaction that steps its end | 73 |
 | `src/runtime.regressions.ended.test.ts` | A send of a fiber left behind, once the rehearsal has ended. It fails on `main` | 80 |
 | `src/runtime.regressions.left.test.ts` | A send that a runner's fiber left, at the end, at a restart and at a deploy. It fails on `main` | 80 |
 | `src/runtime.regressions.sweep.test.ts` | A sweep over the wait of a `sendFrom`. It fails on `main`, which sweeps no wait | 75 |
-| `src/runtime.regressions.migrate.test.ts` | A launch by a role that may make no table. It fails on `main`, whose error names no remedy | 75 |
+| `src/runtime.regressions.migrate.test.ts` | A launch by a role that may make no table, which fails on `main`, whose error names no remedy. The reason of a server that refuses the table | 75 |
 | `src/runtime.regressions.launches.test.ts` | Launches at once, on a server alone. Two of its tests fail on `main` | 75 |
 | `src/storage/regressions.begin.test.ts` | A write where the caller's transactions begin by `BEGIN`. It fails on `main` | 75 |
 | `src/runtime.regressions.projection.test.ts` | Two projections that a type cannot refuse, and a class that it does. It fails on `main` | 76 |
@@ -317,15 +323,16 @@ the choice of the older rule on timers, and the list in `src/form.test.ts` of wh
 ## Step 73: the rule on what comes back the same
 
 The rule, as a user is told it: a timer may not fire twice in one state, unless its entity accepted a message between. An
-entity's timers may not fire 1,000 times with no later due time. The step of an operation's own end may not return the
+entity may not arm 1,000 timers due no later than one that fired. The step of an operation's own end may not return the
 operation.
 
 **Why the state.** A program is pure, and its state alone says when a timer is due. So a state that comes back brings its
 timer back, already due, and the round begins again for as long as the operations answer alike. The rules before this one
 guessed the same from due times. They needed a case for each correct program found, and fell in four rounds.
 
-**Why a bound beside it.** A state that counts never comes back, and `advance` would never return. A timer due later than
-every one before begins the count anew, so a timer that catches up is never refused.
+**Why a bound beside it.** A state that counts never comes back, and `advance` would never return. The bound counts what
+is armed, since many timers may be due at one time, and only a chain without end arms one at each turn. A timer due later
+than every one before begins the count anew.
 
 Each part of the rule stands for a program that is judged wrong without it:
 
@@ -336,12 +343,14 @@ Each part of the rule stands for a program that is judged wrong without it:
 | A rejected message clears nothing | Bug 189, beside a message that its entity rejects |
 | Time that passes clears nothing | Bug 189, where the test moves the time before the payment ends |
 | A restart or a deploy clears | A check at most once, whose `unknown` sends the entity back to its timer |
-| A later due time begins the count anew | A timer that fires 1,200 times |
+| A timer armed for later does not count | 1,001 subscriptions that renew at one time, each for an hour later |
+| A later due time begins the count anew | A timer armed at the time of another, once an hour for 1,001 hours |
 | An `unknown` is no end | An at-most-once operation that is started again after a restart |
 | The world remembers an `unknown` past its step | The same, where the first version dies on the `unknown` and a fix resumes it |
 | Only the step of the end counts | Two ends that a suspension kept, stepped by one `resume`. An end and then a message that starts the operation again, stepped by one transaction |
 
-- **Refused by choice.** A queue that a timer empties, with the next take due at `meta.at`, and a long poll built alike.
+- **Refused by choice, as the design must say.** A payment tried again behind a timer whose due time stands, whatever its
+  next answer. A queue that a timer empties, with the next take due at `meta.at`, and a long poll built alike.
   The time stands in a rehearsal, so the state comes back. In the runtime the take lasts, and the state is another. The
   test moves the time between two takes, and the defect says so. Bug 189 still fails then, since its due time stands.
 - **Missed, as the design must say.** A loop through an operation whose state counts its tries, one through a message, as
@@ -357,9 +366,10 @@ Each part of the rule stands for a program that is judged wrong without it:
 - **202, the lock.** Two launches that make one table at once end with a unique violation on PostgreSQL, which ends the
   transaction. So the advisory lock comes first. Its key is `hashtext('effecttea_migrations')`, since the key of the gate
   is the id of a table that is not made yet.
-- **202, the role.** `Migrator` looks for its table again once the server refused to make it. In our transaction that
-  look fails too, with `current transaction is aborted`, and the refusal is lost. So `onFirstSchema` reads whether the
-  role may make a table, and a launch that needs one and may not dies by naming `createTables`.
+- **202, the refusal.** `Migrator` looks for its table again once the server refused to make it. In our transaction that
+  look fails too, with `current transaction is aborted`, and the server's reason is lost. So each write of `Migrator` is a
+  savepoint, by its option `transformWrites`. A refusal to the role is told by naming `createTables`, as the refusal of an
+  index is, and any other keeps the server's reason.
 - **201, the key of a wait.** `Rows.waiting` asks for an incarnation of at least 0, and a `sendFrom` draws one below. A
   listing joins the keys first and never reads such a row, but the sweep does. So the sweep has a schema of the key.
 - **The beginning of a write.** `BeginTransaction` is a reference of the caller's context, so an application that sets it
@@ -378,12 +388,12 @@ Each part of the rule stands for a program that is judged wrong without it:
 
 ## What was checked, and what was not
 
-- On the last form of the prototype: the suite, the examples, 1,282 drawn worlds, 5,172 orders of the fibers and the 208
-  mutations, with no fault but those above. Of the rule on timers and the wait of a world, 13 lines were taken out in
-  turn, and a test failed for each.
+- On the last form of the prototype: the suite, the examples, 963 drawn worlds, 5,014 orders of the fibers and the 208
+  mutations, with no fault but those above. The fourth round took out 13 lines of the rule on timers and of the wait of a
+  world, in turn, and the fifth the six it wrote or moved. A test failed for each.
 - One search of orders said that a process hangs, while the mutations and the spikes ran beside it. From the same seed, in
   as many processes, 5,172 worlds showed nothing, and neither did the world it printed, in 40 orders.
-- On a server of PostgreSQL: the same suite, on Effect 4.2.1 and on 4.2.2. On `main` too, with the tests of step 82
+- On a server of PostgreSQL: the same suite, on Effect 4.2.1. The form before the fifth round ran on 4.2.2 too. On `main` too, with the tests of step 82
   mended, every test passes but the one on a log that fails now and then.
 - Not checked: SQLite 3.46.1 beside the whole library.
 - Read, and not tested: no path needs a phase that `halt` now refuses.
