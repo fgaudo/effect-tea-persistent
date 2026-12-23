@@ -54,7 +54,7 @@ const ranked: Program<T> = {
     sender: Schema.Null,
     projection: Schema.String,
   },
-  init: () => ({ last: 'start' }),
+  init: () => ({ last: 'null' }),
   update: (message) => () => ({ last: message }),
   work: () => noWork,
   operations: { Ask: operation(() => Effect.succeed('asked')) },

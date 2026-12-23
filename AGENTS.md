@@ -153,10 +153,10 @@ its third agent or fails its third review, or when every open step waits for the
 - The workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the checks on Linux on every push and pull
   request: `bun audit`, `bun run typecheck`, `bun run links`, and the audit and the build of the site. It runs
   `bun test` in four jobs, each with `--shard`, and jobs of their own run `bun run test:spikes`, `bun run test:orders`
-  and `bun run test:postgres` on a container of PostgreSQL. A test of `src/form.test.ts` checks that the jobs run
-  every shard and every script. A change of the storage or of a statement passes the job of PostgreSQL once the owner
-  pushes `main`, since PGlite hides what a pool does. Where no `POSTGRES_URL` names a server, the step's report says
-  that the job is owed at the push. Run by hand, it also runs `bun run test:release`, and every case on the server.
+  and `bun run test:postgres` on a container of PostgreSQL, since PGlite hides what a pool does. Run by hand, it also
+  runs `bun run test:release`, and every case on the server. `src/form.test.ts` checks that every shard and script runs.
+- A change of the storage or of the runtime runs `bun run test:postgres`, or its report says that the job is owed at
+  the push. The session after a push reads the jobs of `main` by `gh run list`, and first mends any that did not pass.
 
 ## The documents
 

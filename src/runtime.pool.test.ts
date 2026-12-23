@@ -1,8 +1,8 @@
 /**
  * Transactions of the runtime of `runtime.ts` that overlap on a pool of PostgreSQL. Only a server holds them:
  * SQLite and PGlite run one transaction at a time. So each test runs where `POSTGRES_URL` names a server, and is
- * skipped elsewhere. A test holds one transaction at its commit by the probe, and reads `pg_locks` to know that
- * another waits for a lock.
+ * skipped elsewhere. A test holds one transaction at its commit by the probe. It reads `pg_locks` to know that
+ * another transaction waits for a lock. It waits by `quietBeside(1)` to know that no other transaction is under way.
  */
 import { expect, test } from 'bun:test'
 import * as Context from 'effect/Context'
@@ -20,7 +20,7 @@ import { first, type T, toy } from './machine.test_histories.ts'
 import { type Address, operation, type Program, send, type Types } from './program.ts'
 import { server } from './storage.test_databases.ts'
 import { type Handle, launchProbed, type Point, type Probed, Replaced, Unavailable } from './runtime.ts'
-import { clientOf, fixed, quiet, quietly } from './runtime.test_shared.ts'
+import { clientOf, fixed, quiet, quietBeside, quietly } from './runtime.test_shared.ts'
 
 const onServer = test.skipIf(server === undefined)
 
@@ -133,7 +133,6 @@ onServer('a launch waits for a step under way of the older process, and a step b
 
 onServer('a step of an entity waits for another step of the entity, and reads what that step wrote', () =>
   run(Effect.gen(function*() {
-    const sql = yield* SqlClient.SqlClient
     const { held, release, state, probe } = gate('e')
     const { handle, die } = yield* toyOn({ probe })
     yield* handle.create('e', { requestId: 'creation' })
@@ -143,7 +142,8 @@ onServer('a step of an entity waits for another step of the entity, and reads wh
     const one = yield* Effect.forkChild(stop('n1'))
     yield* Deferred.await(held)
     const two = yield* Effect.forkChild(stop('n2'))
-    yield* someoneWaits(sql)
+    // The second step waits for the entity's owner in the process, so it holds no connection and no lock shows it.
+    yield* quietBeside(1)
     expect(two.pollUnsafe()).toBeUndefined()
     yield* Deferred.succeed(release, undefined)
     expect(yield* Fiber.join(one)).toEqual({ _tag: 'Accepted' })
@@ -178,14 +178,14 @@ onServer('a send whose session the server ends is given Unavailable, and its ret
 
 onServer('a creation waits for another creation of the entity, and finds the entity it made', () =>
   run(Effect.gen(function*() {
-    const sql = yield* SqlClient.SqlClient
     const { held, release, state, probe } = gate('e')
     const { handle, die } = yield* toyOn({ probe })
     state.armed = true
     const one = yield* Effect.forkChild(handle.create('e', { requestId: 'c1' }))
     yield* Deferred.await(held)
     const two = yield* Effect.forkChild(handle.create('e', { requestId: 'c2' }))
-    yield* someoneWaits(sql)
+    // The second creation waits for the entity's owner in the process, as a step does.
+    yield* quietBeside(1)
     expect(two.pollUnsafe()).toBeUndefined()
     yield* Deferred.succeed(release, undefined)
     expect(yield* Fiber.join(one)).toEqual({ _tag: 'Created' })
@@ -257,29 +257,25 @@ onServer('a hold whose transaction of the inventory a deadlock ends sends again 
 
 type Hold = Readonly<{ event: string; seats: number }>
 
-type Unsold = 'SoldOut' | 'SalesClosed' | 'NoSuchEvent'
-
 /**
- * The booking with a hold that acts at most once, and sends once `go` is done. A process that finds the hold with no
- * fiber records it `unknown`, which ends its work, as a second runtime on the database finds the first's hold.
+ * The booking whose hold ends at once, and leaves a fiber that sends once `go` is done. So the step of the receiver and
+ * the step that ends the hold are in no order. In one process, only such a fiber sends once the work of its run ends.
  */
-const unsure = (go: Deferred.Deferred<void>): typeof booking => ({
+const leaving = (go: Deferred.Deferred<void>): typeof booking => ({
   ...booking,
   operations: {
     ...booking.operations,
-    Hold: operation.atMostOnce(
-      (op: Hold) =>
-        Effect.gen(function*() {
-          yield* Deferred.await(go)
-          const reply = yield* send(inventory, op.event, { _tag: 'HoldRequested', seats: op.seats }, 'hold')
-          return reply._tag === 'Accepted'
-            ? { _tag: 'SeatsHeld' } as const
-            : { _tag: 'SeatsUnavailable', reason: 'NoSuchEvent' as Unsold } as const
-        }),
-      () => ({ _tag: 'SeatsUnavailable', reason: 'SalesClosed' as Unsold }) as const,
+    Hold: operation((op: Hold) =>
+      Effect.as(
+        Effect.forkDetach(Effect.andThen(
+          Deferred.await(go),
+          send(inventory, op.event, { _tag: 'HoldRequested', seats: op.seats }, 'hold'),
+        ), { startImmediately: true }),
+        { _tag: 'SeatsUnavailable', reason: 'SalesClosed' } as const,
+      )
     ),
   },
-})
+}) as unknown as typeof booking
 
 const Left = Schema.Array(Schema.Struct({ remaining: Schema.Number }))
 
@@ -291,7 +287,7 @@ const leftBy = (sql: SqlClient.SqlClient, table: 'effecttea_replies' | 'effectte
   )).pipe(Effect.map((rows) => rows[0]?.remaining ?? 0))
 
 /**
- * The hold of the first process sends to the inventory `event`, while the second process ends the hold's work. The
+ * A fiber that the hold of `b1` left sends to the inventory `event`, while the step that ends the hold runs. The
  * receiver stores the reply, or for an inventory not stored the answer `NotFound`, and reads whether the asker's work
  * holds. The asker's step deletes the rows of the work it ends. Where `first` is the receiver, its step is held at
  * its commit while the asker's step runs, and the asker's step is held otherwise. Neither step waits for the other,
@@ -301,45 +297,44 @@ const overlapping = (event: 'gig' | 'none', first: 'receiver' | 'asker') =>
   run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const go = Deferred.makeUnsafe<void>()
-    const program = unsure(go)
     const receiving = gate(event)
     const asking = gate('b1')
-    const processOf = (options: Probed) =>
-      Effect.gen(function*() {
-        const scope = yield* Scope.make()
-        const runtime = yield* Effect.provideService(launchProbed(options), Scope.Scope, scope)
-        const deploy = <P extends Types>(deployed: Program<P>) =>
-          Effect.provideService(runtime.deploy(deployed, { keep: 'forever' }), Scope.Scope, scope)
-        return { deploy, die: Scope.close(scope, Exit.void) }
+    const ending = Deferred.makeUnsafe<void>()
+    let steps = 0
+    // The second step of `b1` ends its hold. It begins once the receiver's step is held, where that one is first.
+    const probe: NonNullable<Probed['probe']> = (point, entity) =>
+      Effect.suspend(() => {
+        if (entity.id !== 'b1') return receiving.probe(point, entity)
+        if (point === 'BeforeCommit' && ++steps === 1) asking.state.armed = first === 'asker'
+        else if (point === 'Recorded' && first === 'receiver') return Deferred.await(ending)
+        else return asking.probe(point, entity)
+        return Effect.void
       })
-    const one = yield* processOf({ probe: receiving.probe })
-    const inventories = yield* one.deploy(inventory)
-    const bookings = yield* one.deploy(program)
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launchProbed({ probe }), Scope.Scope, scope)
+    const deploy = <P extends Types>(deployed: Program<P>) =>
+      Effect.provideService(runtime.deploy(deployed, { keep: 'forever' }), Scope.Scope, scope)
+    const inventories = yield* deploy(inventory)
+    const bookings = yield* deploy(leaving(go))
     yield* inventories.create('gig', { flags: { capacity: 10 }, requestId: 'c-gig', sender: organizer })
+    yield* quiet
+    receiving.state.armed = first === 'receiver'
     yield* bookings.create('b1', {
       flags: { customer: 'ann', event, seats: 3 },
       requestId: 'c-b1',
       sender: { _tag: 'Customer', id: 'ann' },
     })
-    yield* quiet
-    // The second process restarts the hold of `b1` as it deploys the booking, which records it `unknown`.
-    const two = yield* processOf({ probe: asking.probe })
-    yield* two.deploy(inventory)
     if (first === 'receiver') {
-      receiving.state.armed = true
       yield* Deferred.succeed(go, undefined)
       yield* Deferred.await(receiving.held)
-      yield* two.deploy(program)
+      yield* Deferred.succeed(ending, undefined)
+      yield* quietBeside(1)
       yield* Deferred.succeed(receiving.release, undefined)
     } else {
-      asking.state.armed = true
-      const deployed = yield* Effect.forkChild(two.deploy(program))
       yield* Deferred.await(asking.held)
       yield* Deferred.succeed(go, undefined)
-      // The first process's step of `b1` that records the reply waits for the second's, once the receiver committed.
-      yield* someoneWaits(sql)
+      yield* quietBeside(1)
       yield* Deferred.succeed(asking.release, undefined)
-      yield* Fiber.join(deployed)
     }
     yield* quiet
     const table = event === 'gig' ? 'effecttea_replies' : 'effecttea_answers'
@@ -349,8 +344,7 @@ const overlapping = (event: 'gig' | 'none', first: 'receiver' | 'asker') =>
     // program deployed does.
     yield* inventories.expire
     const found = { status, left, after: yield* leftBy(sql, table) }
-    yield* two.die
-    yield* one.die
+    yield* Scope.close(scope, Exit.void)
     return found
   }))
 

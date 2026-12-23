@@ -1,4 +1,4 @@
-# What lies behind steps 73 to 76, 78, 80 and 82
+# What lies behind steps 73 to 76, 78 and 80
 
 The steps are under Next of the [roadmap](../docs/roadmap.md), and fix bugs 189 to 202. This file holds what a step does
 not say: the designs dropped, what was chosen, the measures, and what nobody checked. A step reads the lines of its
@@ -10,10 +10,10 @@ let the steps begin. Git keeps the table of the rounds and the brief of the revi
 ## The patches
 
 A step has a patch of its own in [`fourth-hunt/`](fourth-hunt), named by its number. Each applies on the one before, in
-the order 82, 74, 80, 73, 75, 76, which is the order of the roadmap:
+the order 74, 80, 73, 75, 76, which is the order of the roadmap:
 
 ```bash
-git apply spikes/fourth-hunt/82.patch
+git apply spikes/fourth-hunt/74.patch
 ```
 
 The fifth round ran `bun run typecheck` and the suite at each patch of the series, on SQLite and PGlite and on a server. A
@@ -63,9 +63,9 @@ The new files of tests, by patch:
 | `src/runtime.regressions.projection.test.ts` | Two projections that a type cannot refuse, and a class that it does. It fails on `main` | 76 |
 | `src/runtime.regressions.checks.test.ts` | What `keyOf` throws. It fails on `main` | 76 |
 
-The patches also change tests that are on `main`: those of step 82, and for step 73 three of `src/rehearse.test.ts` that
-hold the words or the choice of the older rule on timers. Step 80 adds a line to the list in `src/form.test.ts` of what a
-rehearsal takes from the process.
+The patches also change tests that are on `main`. For step 73 they are three of `src/rehearse.test.ts`, which hold the
+words or the choice of the older rule on timers. Step 80 adds a line to the list in `src/form.test.ts` of what a rehearsal
+takes from the process.
 
 ## What was tried and dropped
 
@@ -107,8 +107,6 @@ last column names the round by whose end the design was dropped. Where it says `
 | 80 | The signal raced with the host's wait inside the process, for both hosts | A run that a world cuts must be interrupted in its wait, and a send of a finalizer in the runtime must not | Read | 4 |
 | 80 | A fiber raced beside the runner only to hear of the interruption | It rests on the order in which `raceFirst` interrupts its fibers | Read | 1 or 2 |
 | 80 | A runner forked with no `startImmediately` | A restart always came first, and `of an at-most-once operation does not call its runner once unknown was told` held nothing | Run | 1 or 2 |
-| 82 | A test that waits once by `quietBeside(1)` for a step to reach its commit | A step holds its connection from its beginning, so the wait may end before the commit. The test waits again until it does | Read | 4 |
-| 82 | A second launch, for the test of a reply that is left to the sweep | The newer launch refuses the older process, whose step never comes. A fiber that a runner left overlaps the two steps in one process | Run | 4 |
 
 ## Chosen so, and no fault
 
@@ -165,20 +163,6 @@ PGlite has one session, so what two sessions do to each other shows on a server 
 machine: the packages of PostgreSQL unpacked in a folder, `initdb`, and `pg_ctl` with a port of `127.0.0.1` and
 `fsync=off`. `POSTGRES_URL` then names it, as `CONTRIBUTING.md` says. The files run in groups at once, each group on a
 cluster of its own, since a test reads the locks of the whole server. Four groups take about 70 s.
-
-## Step 82: the job of PostgreSQL
-
-- **The job.** `postgres` of `ci.yml` failed on the push of 2026-12-22 at 18:25 UTC, and each run since was cancelled at
-  15 minutes. The commits say that the job is owed at the push, and none says that a session read it after.
-- **Four tests of `src/postgres.test.ts`** deploy `ranked`, whose index parses the projection as JSON since `353d34a`. A
-  new entity projects `start`, which is no JSON, so each creation dies. The patch begins at `null`.
-- **One test of `src/runtime.test.ts`** never ends, since `8b17b9a`: `a send given up while it waits for the step before it
-  ends at once`. It waits by `Effect.yieldNow`, which `quietly` runs in a microtask, so the network has no turn.
-- **Two tests of `src/runtime.pool.test.ts`** wait for a step that waits for a lock of the database. Two steps of one
-  entity wait for its owner in the process since `8b17b9a`, and no lock shows it.
-- **Four more** overlap the step of a receiver and that of the asker, by a second runtime. Since `0639f67` the second
-  launch refuses the first, so the steps never meet. In one process they still meet, by a fiber that a runner left.
-- **The time.** The files of the job take some 4 minutes here, one after the other, and the CI has slower machines.
 
 ## Step 78: Effect 4.2.2
 

@@ -42,7 +42,7 @@ import { type Handle, type Keep, launch, launchProbed, type Point } from './runt
 import { batch, dialectOf } from './storage.ts'
 import { onEach } from './storage.test_databases.ts'
 import { counter } from './runtime.test_counter.ts'
-import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
+import { clientOf, dialects, quiet, quietBeside, quietly } from './runtime.test_shared.ts'
 
 /**
  * A process on the client: its runtime with the toy deployed under `keep`, the runs its runner was given, and how it
@@ -371,7 +371,9 @@ test('a send given up while it waits for the step before it ends at once, and it
     yield* handle.create('e', { requestId: 'creation' })
     held.next = true
     const one = yield* Effect.forkChild(handle.send('e', { _tag: 'Refuse', nonce: 'one' }, { requestId: 'one' }))
-    while (held.next) yield* Effect.yieldNow
+    // A step holds its connection before it reaches its commit, so one wait may end too early. A server answers on the
+    // network, which a loop of `Effect.yieldNow` alone would never let in.
+    while (held.next) yield* quietBeside(1)
     const two = yield* Effect.forkChild(handle.send('e', { _tag: 'Start', key: 'd', nonce: 'two' }, { requestId: 'two' }))
     yield* Effect.yieldNow
     const given = yield* Effect.forkChild(Fiber.interrupt(two))
