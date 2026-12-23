@@ -26,27 +26,28 @@ are open: one is High and four are Medium. More than ten bugs are open, so no fe
 | A failure crosses a border and loses what it says | 196, 200 | 144, 185, 186, 188 | The machine lets out the program's own defect, and Effect 4.2.2 mends 200 | `reindex` and `check` need the private error |
 | A write lacks a guard that the gate gives | 191, 202 | 137, 152, 156 | No process exists without the number of a launch, and the migrations run in one transaction | `raise` moves what the gate reads, and `createTables(programs)` passes it with no number |
 
-The plans before this one joined twins two by two, so the next twin was missed. Two of the 14, 192 and 196, are
-regressions of such a fix. Each joined two things that look alike and ask different questions. So a step joins only what
-asks one question.
+Two of the 14, 192 and 196, are regressions of fixes that joined two things which look alike and ask different
+questions. So a step joins only what asks one question.
 
-`spikes/fourth-hunt.patch` holds a prototype of steps 73 to 76 and 80. A step first reads its section of
-[`spikes/fourth-hunt.md`](../spikes/fourth-hunt.md): how to apply the patch, what then fails, what was tried and
-dropped, and what nobody checked. Two reviews found regressions in earlier forms of it, whose tests are in the patch. A
-step moves the tests of its lines to the file of what they hold. The patch lacks the mutations, the documents, and the
-new tests that the steps name. The last of those steps removes both files.
+**This plan is a proposal under review, and nothing of it is built.** `spikes/fourth-hunt.patch` holds a prototype of
+steps 73 to 76 and 80, and `spikes/fourth-hunt.md` what lies behind it. Each of them reads its section there first, and
+moves the tests of its lines from the patch to the file of what they hold. The last of them removes both files.
 
 A step that fixes bugs is done when their tests are each a `test` in the file of the tests of what they fix, their
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` has two lines
-left, so a step cuts there before it adds. The next number is 81.
+left, so a step cuts there before it adds. The next number is 82.
 
-- **Step 78. Effect moves to 4.2.2.** (Opus 5.6 · medium) It depends on no step. Bug 200.
+- **Step 81. The plan is reviewed until a review finds nothing.** (Opus 5.6 · xhigh) It waits for the owner, who asks
+  for each round, and every step below depends on it.
+  - A round goes as [`spikes/fourth-hunt.md`](../spikes/fourth-hunt.md) says, and changes no file of `src/`. The step is
+    done when a review finds nothing that changes the plan or the prototype, and the owner says so. Then 78 is next.
+- **Step 78. Effect moves to 4.2.2.** (Opus 5.6 · medium) It depends on step 81. Bug 200.
   - [Effect-TS/effect#11709](https://github.com/Effect-TS/effect/issues/11709) is bug 200, and 4.2.2 mends it. A
     statement of an ended session fails with the error that ended it, which `passes` of `src/storage/tables.ts` knows.
   - 4.2.2 also mends two faults of a pool: a connection lost for ever by an interruption, and reservations that wait.
   - It is a move as `AGENTS.md` says. Where a spike fails on it, this step alone waits for the next release.
-- **Step 74. A drain asks its own question, and a phase only rises.** (Opus 5.6 · high) It depends on no step. Bugs 192
+- **Step 74. A drain asks its own question, and a phase only rises.** (Opus 5.6 · high) It depends on step 81. Bugs 192
   and 199.
   - `drained` of `src/process.ts` looks for an at-most-once run, waits for the steps under way to act, and looks again.
     It compares no count of the facts. `settled` goes on comparing it from its first look until those steps have acted.
@@ -82,7 +83,7 @@ left, so a step cuts there before it adds. The next number is 81.
     time in a rehearsal, so nothing tells it from bug 189. The design and the defect say to move the time in between.
   - The design names the loops that a rehearsal misses: through an operation whose state counts its tries, through two
     entities, two operations that take turns, and a chain of new parameters, an open question.
-- **Step 75. The storage has one transaction, one list and one parser.** (Opus 5.6 · high) It depends on no step. Bugs
+- **Step 75. The storage has one transaction, one list and one parser.** (Opus 5.6 · high) It depends on step 81. Bugs
   193, 201 and 202.
   - 202: `migrate` opens the transaction, takes an advisory lock on PostgreSQL, checks the schema and runs `Migrator` in
     it, whose own transaction is then a savepoint. So a launch that dies leaves nothing, and the test at `leaves no
@@ -98,7 +99,7 @@ left, so a step cuts there before it adds. The next number is 81.
   - 193: a query binds the digits of a number, and `json_extract` reads them as it reads a row's. A spike holds that the
     two are read alike. SQLite 3.46.1 misreads some digits, and 3.53.0 wrote the reading anew. So an index of the older
     one is stale under the newer one, and the guide tells an operator to run `REINDEX` after such a move.
-- **Step 76. The checks of a program see what the runtime sees.** (Opus 5.6 · high) It depends on no step. Bugs 195,
+- **Step 76. The checks of a program see what the runtime sees.** (Opus 5.6 · high) It depends on step 81. Bugs 195,
   196, 197 and 198.
   - 195: `offered` of `src/machine.ts` checks what a caller gives, for `send`, `create` and `candidate`, before anything
     is read. So a message that does not encode is a defect whatever the entity holds.

@@ -1,23 +1,120 @@
-# What lies behind steps 73 to 80
+# The proposal for bugs 189 to 202, under review
 
-The [roadmap](../docs/roadmap.md) says what each step does. This file holds what the sessions of 2026-12-23 found on the
-way and the roadmap has no room for: how to use the prototype, what was tried and dropped, the measures, and what nobody
-checked. A session that takes one of the steps reads its section here. The step that removes
-[`fourth-hunt.patch`](fourth-hunt.patch) removes this file too.
+This file is where the proposal is worked on, until a review finds no fault in it. The proposal has three parts, which
+change together:
 
-## Where the work stands
+- the plan, under Next of the [roadmap](../docs/roadmap.md);
+- the prototype, [`fourth-hunt.patch`](fourth-hunt.patch);
+- this file: the rounds of review, the designs tried and dropped, the measures, and what nobody checked.
 
-- Nothing of `src/` has changed. Bugs 189 to 202 are open, each with its `test.failing`.
-- The plan is reviewed twice, by an Opus at `xhigh` and by another at `high`. What they found is in the plan, in the
-  patch and here.
-- The next step is 78. Then come 74, 80 and 73, in that order, since they change the same functions. 75 and 76 depend on
-  nothing. 79 and 77 come last.
-- The issue of [`upstream.md`](../docs/upstream.md) waits for the owner's approval. No session posts it.
+Nothing of `src/` changes before the owner says that the plan is settled. The steps then read their sections here, and
+the last of steps 73 to 76 and 80 removes this file and the patch.
+
+## Where the proposal stands
+
+- Two rounds are done, on 2026-12-23, and each found faults. What the second found is mended, and **no review has read
+  the proposal since**. So the next act is a third review of it as it stands.
+- Bugs 189 to 202 are open, each with its `test.failing`.
+- The issue of [`upstream.md`](../docs/upstream.md) is apart from the rounds, and waits for the owner's approval. No
+  session posts it.
+
+## How a round goes
+
+The session that runs the round is an Opus at `xhigh`. It writes in the folder of its scratchpad and in the three parts of
+the proposal alone.
+
+1. **Read** the plan, this file, `AGENTS.md`, and what the owner wants changed. A change the owner asks for comes before
+   the review.
+2. **Make two copies.** One holds the prototype, and one is `main`:
+
+   ```bash
+   git clone -q --local . "$SCRATCH/proto" && git clone -q --local . "$SCRATCH/main"
+   for copy in proto main; do ln -s "$PWD/node_modules" "$SCRATCH/$copy/node_modules"; done
+   (cd "$SCRATCH/proto" && git apply spikes/fourth-hunt.patch)
+   ```
+
+3. **Give the proposal to a new agent**, with the brief below. It gets neither the conversation nor the reports before
+   it. The owner names its model and effort. The first two were an Opus at `xhigh` and an Opus at `high`, and the owner's
+   table names Fable 5.2 at `high` for the review of a hard design.
+4. **Run each of its tests again**, on both copies, before believing it. A test that fails on both is the reviewer's own
+   mistake, as one was in the first round. A finding that was only read is read again in the code.
+5. **Mend the plan and the prototype.** A fault that a test shows leaves that test in the patch, as
+   `src/runtime.regressions.<subject>.test.ts`. A design that falls is written in its section here, with its reason.
+6. **Check the prototype whole**: the suite in groups at once, the examples, `bun run test:worlds` and
+   `bun run test:orders`. What fails is the list of `How to use the prototype`, and nothing else.
+7. **Write the round** in the table below, and the patch anew:
+
+   ```bash
+   (cd "$SCRATCH/proto" && git add -N src && git diff -- src) > spikes/fourth-hunt.patch
+   ```
+
+8. **Commit** the three parts, with `bun run links` and `bun test src/form.test.ts` passing. Tell the owner what the
+   review found, and whether it was more than details.
+
+**The proposal is settled** when a review finds nothing that changes the plan or the prototype. A remark of taste changes
+nothing. A round that mended anything is followed by another, since both rounds so far found faults in what was mended.
+
+### The brief of the reviewer
+
+The words in angle brackets are filled in.
+
+> You review a proposal before any of it is built. Look for violated constraints, missing cases and wrong premises, each
+> with a concrete failure scenario. You did not write it. What it says was tested or reviewed is a claim, not a result.
+> Do not praise it, and do not summarize it back.
+>
+> The project is `<repository>`, a TypeScript library on Effect for long-lived entities stored in SQLite or PostgreSQL.
+> Read `AGENTS.md` first, for the values in their order, the rules and the budgets. Then read `docs/bugs.md`, the section
+> Next of `docs/roadmap.md`, which is the plan under review, and `docs/design.md`, the specification. Then read the code:
+> `src/process.ts`, `src/rehearse.ts`, `src/machine.ts`, `src/runtime.ts`, `src/testing.ts`, `src/program.ts`,
+> `src/storage.ts` and `src/storage/`. The prototype is `spikes/fourth-hunt.patch`, applied in `<proto>`. `<main>` is the
+> code of today. **Do not open `spikes/fourth-hunt.md` before your findings are written.** Then read it, and take out
+> what it answers.
+>
+> Copy `<proto>` and `<main>` to folders of your own, and work there. Their `node_modules` is a link to the project's, so
+> never write through it. Change no file of the project, commit nothing, and post nothing.
+>
+> Judge: (1) what is right on `main` and wrong with the prototype, by tests you write and run on both; (2) each remedy, and
+> whether a simpler one closes the same bug; (3) the classes of the table: a bug in the wrong one, a class that is only a
+> label, and one more place where its cause still stands and that the last column does not name; (4) what is written twice
+> in `src/`, and a join that would be wrong; (5) the plan as a document: whether a session that knows the repository alone
+> could do each step, the order, the model and effort, and any sentence that is false or that `docs/design.md` denies.
+>
+> Keep each command under a minute, with files of tests in groups at once. `src/runtime.interruption.test.ts` takes 80 s
+> and `src/runtime.worlds.test.ts` 45 s, on `main` too. Say what you could not check.
+>
+> Report at most 12 findings, by severity. For each: the step and the claim it breaks, the order of events and the wrong
+> outcome, whether you ran it on both copies, with the file and its output, or only read it, and the smallest change that
+> answers it. Leave out what is only taste. Then say what you attacked and could not break, and whether the proposal
+> stands as it is.
+
+### The rounds so far
+
+| Round | Reviewer | What it found | What became of it |
+| ----- | -------- | ------------- | ----------------- |
+| 1, 2026-12-23 | Opus 5.6 · xhigh | `settled` ends while a chain of work goes on. The rule on timers fails correct programs, and the one on operations fires on an `unknown` and past the next `Delivered`. A restart gives `Unavailable` to a reading. A closing within a transaction stops halfway. The type does not close bug 198. A fiber left behind sends no more. The test on private errors cannot hold for `shownOf`. The hook stands before the act. Loops that a rehearsal misses | All mended, or said in the plan. The deletion of the waits went to the sweep alone, for a deadlock that was only read |
+| 2, 2026-12-23 | Opus 5.6 · high | The rule on timers fails four more programs: a bigint, a `Map`, an `unknown` kept by a suspension, and two products that touch one index. A queue is refused without a word. Step 75 hid a change of the design. Two tests that must change were not named. 191 was in the wrong class. Step 73 held two pieces of work | All mended. The queue is refused by choice. The replies and answers left to the sweep are an open question. Step 80 was cut out of 73 |
+
+### Where to look next
+
+- **The rule of step 73 fell in both rounds**, on ten programs. It is the weakest part. The next round may ask whether a
+  simpler rule, or one of the two leads of its section, is worth more than a third patch of it.
+- **What was only read**: that a drain needs no count, that no path needs a phase which `halt` refuses, and the lock order
+  of `migrate` on a server.
+- **What was never run**: the prototype on Effect 4.2.2, `bun run mutations` on it, and every pool of PostgreSQL.
+- **What has no prototype**: the joins of step 79, the sentences of `docs/design.md`, and the spikes that steps name.
+
+### Attacked, and held so far
+
+`migrate` by three clients of one SQLite file at once, and by a role that only reads and writes rows. The sweep of 600
+waits on both dialects, and beside 100 senders. A run on its own fiber within an uninterruptible region, with a restart,
+with no reply, and with a child that never ends. The types of a projection with brands, optional keys, defaults, records,
+recursive and generic schemas. A query by `NaN` or `Infinity`. The joins that step 79 lists, by reading.
 
 ## How to use the prototype
 
 `git apply spikes/fourth-hunt.patch` applies it at the commit that last changed it. It holds steps 73 to 76 and 80
-together. A step takes its own functions out of it, and reads the rest as what comes later. On a clean clone these fail,
+together. Once the plan is settled, a step takes its own functions out of it. The patch lacks the mutations, the
+documents, and the new tests that the steps name. On a clean clone these fail,
 and nothing else does:
 
 - The tests of bugs 189 to 196, 199, 201 and 202, as `test.failing` that pass.
