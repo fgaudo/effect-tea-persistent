@@ -1,0 +1,251 @@
+diff --git a/src/machine.ts b/src/machine.ts
+index e9bcbf7..bb64619 100644
+--- a/src/machine.ts
++++ b/src/machine.ts
+@@ -11,8 +11,8 @@ import * as Records from 'effect/Record'
+ import * as Schema from 'effect/Schema'
+ import { createHash } from 'node:crypto'
+ import {
+-  type Admitted,
+   canonical,
++  type Admitted,
+   type Creation,
+   type Piece,
+   encode,
+@@ -33,6 +33,7 @@ import {
+   KeyCodec,
+   ordered,
+   type Origin,
++  originOf,
+   type Program,
+   reasonOf,
+   type Reply,
+@@ -41,6 +42,7 @@ import {
+   type Runner,
+   runnerOf,
+   type Scalar,
++  textOf,
+   timer,
+   type Timer,
+   type Types,
+@@ -82,6 +84,16 @@ const defectOf = (thrown: unknown): unknown => {
+ const encodeBy = <A>(codec: Schema.Codec<A, Json>, value: A, what: string): Json =>
+   byProgram(() => encode(codec, value, what))
+ 
++/**
++ * A value's JSON with the fields of each object in order, and its text, which the machine compares it by. A value nested
++ * deeper than the stack holds is the program's defect, as one its schema refuses.
++ */
++const compared = (json: Json): Encoded =>
++  byProgram(() => {
++    const held = ordered(json)
++    return { json: held, text: JSON.stringify(held) }
++  })
++
+ /** The schema of each key's parameter, or null for a key without one, by its name. */
+ const declaredKeys = <T extends Types>(program: Program<T>) =>
+   program.keys as unknown as Readonly<Record<string, Schema.Codec<unknown, Json> | null>>
+@@ -93,9 +105,9 @@ const declaredKeys = <T extends Types>(program: Program<T>) =>
+  */
+ const keyBy = (name: string, schema: Schema.Codec<unknown, Json> | null, parameter: unknown): Key => {
+   if (schema === null) return { name }
+-  const encoded = ordered(encodeBy(schema, parameter, `parameter of the key '${name}'`))
++  const { json: encoded, text } = compared(encodeBy(schema, parameter, `parameter of the key '${name}'`))
+   // The storage keys the rows of the work by the parameter's JSON, and an index of PostgreSQL bounds a key.
+-  if (!fits(JSON.stringify(encoded), keyedBytes)) {
++  if (!fits(text, keyedBytes)) {
+     broken(`the parameter of the key '${name}' encodes to more than ${keyedBytes} bytes of UTF-8`)
+   }
+   return { name, parameter: encoded }
+@@ -252,7 +264,7 @@ const encodeWork = <T extends Types>(
+       message: encodeOnce(schemas.internal, work.message as T['internal'], `message of the timer under '${key}'`),
+     }
+     : { _tag: 'Operation', operation: encodeOnce(schemas.operation, work, `operation under '${key}'`) }
+-  const encoded = { json, text: canonical(json) }
++  const encoded = { json, text: compared(json).text }
+   held.set(work, encoded)
+   return encoded
+ }
+@@ -317,7 +329,7 @@ export const shownOf = <T extends Types>(
+       broken(`the index '${name}' is a string a database does not hold`)
+     }
+   }
+-  const row = { projection: json, indexes, text: canonical(json) }
++  const row = { projection: json, indexes, text: compared(json).text }
+   held.set(state, row)
+   return row
+ }
+@@ -911,6 +923,39 @@ export type Start<T extends Types> =
+   /** The flags do not encode, or `init`, `work`, `project` or an index died on the first state: nothing is stored. */
+   | Readonly<{ _tag: 'Defect'; cause: unknown }>
+ 
++/** The entity `id` as it begins in `state`, which a program gives: the state admitted, with its first work. */
++const beginning = <T extends Types>(
++  program: Program<T>,
++  id: string,
++  given: T['state'],
++  creation: Request,
++): Stored<T> => {
++  const state = admitted(program.schemas.state, given, 'state').value
++  const work = renew(program, { keys: {}, incarnations: 0 }, {}, checkedWork(program, state))
++  return { name: program.name, id, state, ...work, mailbox: [], creation, suspension: null }
++}
++
++/**
++ * An entity in the state `given`, as the storage gives it back, and what a caller's message does to it, which stores
++ * nothing. The answer is that of the step the runtime would take, with its checks of the work, the projection and the
++ * indexes the message leaves. A state no entity could hold throws, as one `work` or `project` dies on.
++ */
++export const candidate = <T extends Types>(program: Program<T>, given: T['state'], at: DateTime.Utc) => {
++  const request: Request = { _tag: 'Caller', id: 'candidate' }
++  const stored = beginning(program, 'candidate', given, request)
++  const { machine } = activate(program, { stored, running: {} }, false, { _tag: 'Activation' })
++  return {
++    state: stored.state,
++    answer: (message: T['inbound'], sender: T['sender']) => {
++      const from = originOf<T['sender']>(request, sender)
++      const { outputs } = receive(program, machine, { _tag: 'Receive', request, from, message, reply: null, at })
++      const answer = outputs.find((output) => output._tag === 'Failed' || output._tag === 'Replied')
++      if (answer === undefined) throw new Error('the step of a message gave no answer to it')
++      return answer._tag === 'Failed' ? answer : answer.reply
++    },
++  }
++}
++
+ /**
+  * Creates the entity `id` from its flags, answers the request `Created`, and activates it. An `init` that rejects the
+  * flags creates nothing.
+@@ -922,8 +967,7 @@ export const start = <T extends Types>(
+   at: DateTime.Utc,
+   request: Request,
+ ): Start<T> => {
+-  let state: T['state']
+-  let held: Pick<Stored<T>, 'keys' | 'incarnations'>
++  let stored: Stored<T>
+   try {
+     // `init` is given the flags its schema takes, and no others: flags that do not encode are a defect, and
+     // nothing is stored.
+@@ -932,20 +976,10 @@ export const start = <T extends Types>(
+     if (isRejected(first)) {
+       return { _tag: 'Rejected', reply: { _tag: 'Rejected', reason: replied(program, first) } }
+     }
+-    state = admitted(program.schemas.state, first, 'state').value
+-    held = renew(program, { keys: {}, incarnations: 0 }, {}, checkedWork(program, state))
++    stored = beginning(program, id, first, request)
+   } catch (thrown) {
+     return { _tag: 'Defect', cause: defectOf(thrown) }
+   }
+-  const stored: Stored<T> = {
+-    name: program.name,
+-    id,
+-    state,
+-    ...held,
+-    mailbox: [],
+-    creation: request,
+-    suspension: null,
+-  }
+   const created: Machine<T> = { stored, running: {} }
+   const { machine, outputs } = activate(program, created, false, { _tag: 'Activation' })
+   const reply: Output<T> = { _tag: 'CreationReplied', request, reply: { _tag: 'Created' } }
+@@ -1146,19 +1180,6 @@ const resume = <T extends Types>(program: Program<T>, machine: Machine<T>): Move
+ const died = <T extends Types>(machine: Machine<T>, suspension: Suspension): Moved<T> =>
+   machine.stored.suspension === null ? suspend(machine, suspension) : { machine, outputs: [] }
+ 
+-/**
+- * A value thrown, as text. `String` throws on an object with no prototype, as the `groups` of a match, and on one whose
+- * own text throws. `format` of `effect/Formatter` shows any value, but it walks the whole of it, and a cause may hold a
+- * client or a response.
+- */
+-const textOf = (cause: unknown): string => {
+-  try {
+-    return cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause)
+-  } catch {
+-    return 'a value that no text shows'
+-  }
+-}
+-
+ /**
+  * A defect's cause as an operator reads it: a suspension stores this, not the value. The cause holds
+  * the program's data wherever `defect` or an error of a schema cites it, so it is made text every database holds:
+diff --git a/src/program.ts b/src/program.ts
+index 1904eb0..df97f9a 100644
+--- a/src/program.ts
++++ b/src/program.ts
+@@ -114,9 +114,22 @@ const madeOnce = <F>(held: WeakMap<object, F>, codec: object, make: () => F): F
+   return made
+ }
+ 
++/**
++ * A value thrown, as text. `String` throws on an object with no prototype, as the `groups` of a match, and on one whose
++ * own text throws. `format` of `effect/Formatter` shows any value, but it walks the whole of it, and a cause may hold a
++ * client or a response.
++ */
++export const textOf = (cause: unknown): string => {
++  try {
++    return cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause)
++  } catch {
++    return 'a value that no text shows'
++  }
++}
++
+ /** Why a schema refused a value, as a reason holds it: the first line of what it threw. */
+ export const refusalOf = (cause: unknown): string =>
+-  (cause instanceof Error ? cause.message.split('\n')[0] : undefined) ?? String(cause)
++  (cause instanceof Error ? cause.message.split('\n')[0] : undefined) ?? textOf(cause)
+ 
+ /**
+  * A value encoded by its schema, as a runtime writes it: one the schema refuses, or that encodes to what JSON
+diff --git a/src/testing.ts b/src/testing.ts
+index c22043d..d054156 100644
+--- a/src/testing.ts
++++ b/src/testing.ts
+@@ -2,8 +2,8 @@ import type * as DateTime from 'effect/DateTime'
+ import * as Effect from 'effect/Effect'
+ import * as Equal from 'effect/Equal'
+ import * as Schema from 'effect/Schema'
++import * as Machine from './machine.ts'
+ import {
+-  isRejected,
+   type Json,
+   type Migrated,
+   migrated,
+@@ -38,9 +38,13 @@ export type Candidate<T extends Types> = Readonly<{ message: T['inbound']; sende
+ /**
+  * How a projection breaks its agreement with `update` in a state:
+  * - `Rejected`: it allows a message that `update` rejects, so a caller who acts on what it reads is refused;
+- * - `Missing`: `update` accepts a message that it does not allow, so no caller learns that it may.
++ * - `Missing`: `update` accepts a message that it does not allow, so no caller learns that it may;
++ * - `Failed`: the step of a message dies, allowed or not, so a caller that sends it is given a defect. `update` throws on
++ *   it, say, or the next state drops an operation under way.
+  */
+-export type ProjectionViolation<T extends Types> = Readonly<{ _tag: 'Rejected' | 'Missing' } & Candidate<T>>
++export type ProjectionViolation<T extends Types> =
++  | Readonly<{ _tag: 'Rejected' | 'Missing' } & Candidate<T>>
++  | Readonly<{ _tag: 'Failed'; reason: string } & Candidate<T>>
+ 
+ /**
+  * Checks `program.project(state)` against `update` in `state`, both ways, as effect-tea's `dispatchViolations`
+@@ -59,7 +63,8 @@ export const projectionViolations = <T extends Types>(program: Program<T>, allow
+   candidates: Iterable<Candidate<T>>,
+   at: DateTime.Utc,
+ ): ReadonlyArray<ProjectionViolation<T>> => {
+-  const projection = readBack(program.schemas.projection, program.project(state), 'projection').value
++  const entity = Machine.candidate(program, state, at)
++  const projection = readBack(program.schemas.projection, program.project(entity.state), 'projection').value
+   const violations: Array<ProjectionViolation<T>> = []
+   for (const { message, sender } of candidates) {
+     // `Allows` has a predicate for some tags of `T['inbound']`, which TypeScript cannot index by a tag it holds.
+@@ -70,9 +75,10 @@ export const projectionViolations = <T extends Types>(program: Program<T>, allow
+     if (!Object.hasOwn(held, tag)) continue
+     const allowed = held[tag] as Allowed
+     const shown = allowed(projection, message, sender)
+-    const accepted = !isRejected(program.update(message, { at, from: { _tag: 'Caller', sender } })(state))
+-    if (shown && !accepted) violations.push({ _tag: 'Rejected', message, sender })
+-    if (!shown && accepted) violations.push({ _tag: 'Missing', message, sender })
++    const answer = entity.answer(message, sender)
++    if (answer._tag === 'Failed') violations.push({ _tag: 'Failed', reason: refusalOf(answer.cause), message, sender })
++    if (shown && answer._tag === 'Rejected') violations.push({ _tag: 'Rejected', message, sender })
++    if (!shown && answer._tag === 'Accepted') violations.push({ _tag: 'Missing', message, sender })
+   }
+   return violations
+ }
