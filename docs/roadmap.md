@@ -17,7 +17,8 @@ The third hunt, of 2026-12-23, read `src/machine.ts`, `src/process.ts` with `src
 hunts of 2026-12-22 and 2026-12-23 before it found 24 and 16 bugs, all fixed. This one found 12, 177 to 188 of
 [`bugs.md`](bugs.md), of which one is High and four are Medium. The machine and the process hold five of them, one above
 Low. The rehearsal and the checks of a program hold the others. The owner asked for a plan that closes their classes, by
-construction where it can be, and that joins the parts that do one job apart.
+construction where it can be, and that joins the parts that do one job apart. The owner approved steps 67 to 72 on
+2026-12-23.
 
 | Class | Bugs | What closes it | How |
 | ----- | ---- | -------------- | --- |
