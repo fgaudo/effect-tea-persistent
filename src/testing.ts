@@ -1,16 +1,14 @@
 import type * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Equal from 'effect/Equal'
-import * as Schema from 'effect/Schema'
 import * as Machine from './machine.ts'
 import {
   type Json,
   type Migrated,
   migrated,
-  migrationOf,
   type Program,
   readBack,
-  reasonOn,
+  readFrom,
   refusalOf,
   type Types,
   versionOf,
@@ -130,8 +128,7 @@ export const migrationViolations = <T extends Types>(
     try {
       const got = migrated(migrations[from - 1], of, written)
       if (!Equal.equals(got, read)) violations.push({ _tag: 'Changed', example, got })
-      const schema = of === 'rejection' ? reasonOn(program.schemas.rejection) : program.schemas[of]
-      Schema.decodeSync(schema as Schema.Codec<unknown, Json>)(migrationOf(program, of, from)(written))
+      readFrom(program, of, from, written)
     } catch (cause) {
       violations.push({ _tag: 'Failed', example, reason: refusalOf(cause) })
     }

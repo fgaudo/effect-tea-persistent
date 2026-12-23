@@ -6,7 +6,7 @@ import * as Effect from 'effect/Effect'
 import type { Statement } from 'effect/sql'
 import { createHash } from 'node:crypto'
 import * as Machine from '../machine.ts'
-import { declaredIndexes, defect, isHeld, type Json, type Scalar, type Types } from '../program.ts'
+import { declaredIndexes, defect, isHeld, type Json, readFrom, type Scalar, type Types } from '../program.ts'
 import type { Storage, Writer } from '../storage.ts'
 import type { Held } from './held.ts'
 import { batch, Rows } from './rows.ts'
@@ -99,18 +99,22 @@ const indexName = (whole: string) => {
 }
 
 /**
+ * A finite number as the digits a row and a query hold. An integer beyond 2^53 has the exact digits of its double,
+ * since `String` writes the fewest digits that read back as it, which SQLite reads as the exact integer they spell,
+ * another number.
+ */
+const digitsOf = (value: number): string =>
+  Number.isInteger(value) && !Number.isSafeInteger(value) ? BigInt(value).toString() : String(value)
+
+/**
  * The JSON of a row's indexes, each value under its index's name and then its type, as `json_extract` reads them
- * equal to the value a query binds. An integer beyond 2^53 is written with the exact digits of its double, since
- * `JSON.stringify` writes the fewest digits that read back as it, which SQLite reads as the exact integer they
- * spell, another number.
+ * equal to the value a query binds.
  */
 const indexesText = <T extends Types>(program: Held<T>['program'], indexes: Machine.Shown['indexes']) =>
   `{${
     Object.entries(indexes).map(([index, value]) =>
       `${JSON.stringify(index)}:{"${declaredIndexes(program)[index]!.type}":${
-        typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value)
-          ? BigInt(value).toString()
-          : JSON.stringify(value)
+        typeof value === 'number' ? digitsOf(value) : JSON.stringify(value)
       }}`
     ).join(',')
   }}`
@@ -141,8 +145,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
   reads: Pick<Storage<T>, 'query' | 'projected'>
   writes: Pick<Writer<T>, 'indexed' | 'reindex'>
 }> => {
-  const { program, sql, name, dialect, rows, up, snapshot, lockingTheCondition } = held
-  const { state, projection } = held.codecs
+  const { program, sql, name, dialect, rows, read, snapshot, lockingTheCondition } = held
   const row = rowOf(held)
 
   const declared = declaredIndexes(program)
@@ -210,14 +213,13 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
   /**
    * A value as a query compares an index with it. On SQLite a boolean is stored as JSON's, which `json_extract`
    * gives as 1 or 0. On PostgreSQL the value is cast from its text, as the expression of an index reads a row of it.
-   * A number is bound by the digits a row of it holds: the exact digits of an integer beyond 2^53.
+   * A number is bound by the digits a row of it holds.
    */
   const bound = (value: Exclude<Scalar, null>): Statement.Fragment => {
     if (dialect === 'sqlite') return sql`${typeof value === 'boolean' ? (value ? 1 : 0) : value}`
     if (typeof value === 'string') return sql`CAST(${value} AS TEXT)`
     if (typeof value === 'boolean') return sql`CAST(${String(value)} AS BOOLEAN)`
-    const digits = Number.isInteger(value) && !Number.isSafeInteger(value) ? BigInt(value).toString() : String(value)
-    return sql`CAST(${digits} AS NUMERIC)`
+    return sql`CAST(${digitsOf(value)} AS NUMERIC)`
   }
 
   /** An index compared with a value. As in SQL, an index that holds no value holds of no comparison. */
@@ -327,7 +329,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
   const query = ({ after, limit, order, where = [] }: Query<T>) =>
     Effect.gen(function*() {
       const clauses = criteria(where)
-      const read = parts(after, order)
+      const ranges = parts(after, order)
       const page = (clause: Statement.Fragment, by: Statement.Fragment, left: number) =>
         rows('effecttea_projections', Rows.projection)(sql`
           SELECT id, projection, indexes, version, step FROM effecttea_projections
@@ -336,7 +338,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
       // The parts are read from one snapshot, so that a step between two of them moves no row into the page twice.
       const found = yield* snapshot(Effect.gen(function*() {
         const found: Array<Effect.Success<ReturnType<typeof page>>[number]> = []
-        for (const { clause, by } of read) {
+        for (const { clause, by } of ranges) {
           if (found.length >= limit) break
           // The rows are no arguments of one call, whose number the stack bounds.
           for (const row of yield* page(clause, by, limit - found.length)) found.push(row)
@@ -347,7 +349,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
       return found.map((held): Found<T> => ({
         id: held.id,
         step: held.step,
-        projection: projection.read(held.projection, up('projection', held.version)),
+        projection: read('projection', held.projection, held.version),
         indexes: storedIndexes(held.indexes),
       }))
     }).pipe(Effect.orDie)
@@ -372,7 +374,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
       const held = found[0]
       return held === undefined
         ? null
-        : { step: held.step, projection: projection.read(held.projection, up('projection', held.version)) }
+        : { step: held.step, projection: read('projection', held.projection, held.version) }
     }).pipe(Effect.orDie)
 
   // The page is read with its rows locked, so no step moves an entity between the state read and the row computed from
@@ -391,16 +393,16 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
         // The others are written. What the runtime throws still fails the whole call: a statement, a text that is no
         // JSON, which only a corrupted row holds, and anything `shownOf` throws that is not the program's.
         const text = JSON.parse(held.state) as Json
-        let read: T['state']
+        let state: T['state']
         try {
-          read = state.decode(up('state', held.version)(text))
+          state = readFrom(program, 'state', held.version, text)
         } catch (thrown) {
           failed.push({ id: held.id, cause: Machine.render(thrown) })
           continue
         }
         let shown: Machine.Shown
         try {
-          shown = Machine.shownOf(program, read)
+          shown = Machine.shownOf(program, state)
         } catch (thrown) {
           failed.push({ id: held.id, cause: Machine.programCause(thrown) })
           continue

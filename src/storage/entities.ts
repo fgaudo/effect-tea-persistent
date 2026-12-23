@@ -7,11 +7,11 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import * as Machine from '../machine.ts'
-import { type Address, type Key, reasonOn, type Request, type Types } from '../program.ts'
+import { type Address, decode, type Key, reasonOn, type Request, type Types } from '../program.ts'
 import type { Storage, Writer } from '../storage.ts'
 import type { Held } from './held.ts'
 import { rowOf } from './projections.ts'
-import { batch, type Guard, keyOfRow, keyRow, Rows, unguarded } from './rows.ts'
+import { batch, type Guard, keyOfRow, keyRow, Rows, suspendedOn, unguarded } from './rows.ts'
 
 /**
  * A suspended entity, as an operator sees it: what it died on, the cause as it was rendered when the entity
@@ -70,9 +70,8 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
   >
   writes: Pick<Writer<T>, 'keepAnswer' | 'write' | 'expire'>
 }> => {
-  const { program, sql, name, version, upsert, rows, up, readWork, snapshot } = held
+  const { program, sql, name, version, upsert, rows, read, readWork, snapshot } = held
   const { lockingTheConditionSkipping } = held
-  const { state, internal, request, reason, suspended } = held.codecs
   const row = rowOf(held)
   const encodeReason = Schema.encodeSync(reasonOn(program.schemas.rejection))
 
@@ -118,21 +117,21 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
         _tag: 'Internal',
         key: keyOfRow(envelope.key, envelope.parameter),
         incarnation: envelope.incarnation,
-        message: internal.read(envelope.message, up('internal', envelope.version), guard),
+        message: read('internal', envelope.message, envelope.version, guard),
       }))
       const stored = {
         name,
         id,
-        state: state.read(row.state, up('state', row.version), guard),
+        state: read('state', row.state, row.version, guard),
         keys,
         incarnations: row.incarnations,
         mailbox,
         // A request holds nothing of the program's, so no migration reads it.
-        creation: request.read(row.creation),
+        creation: decode(Machine.RequestCodec, JSON.parse(row.creation)),
         // The cause is what was rendered when the entity suspended: an operator reads it, nothing acts on it.
         suspension: row.suspended_on === null
           ? null
-          : { cause: row.suspended_cause, on: suspended.read(row.suspended_on) },
+          : { cause: row.suspended_cause, on: suspendedOn(row.suspended_on) },
       } satisfies Machine.Stored<T>
       return {
         stored,
@@ -174,7 +173,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
 
   /** The reason a stored rejection carries, read through the migrations of the version that stored it. */
   const reasonIn = (held: Readonly<{ reason: string | null; version: number }>) =>
-    held.reason === null ? null : reason.read(held.reason, up('rejection', held.version))
+    held.reason === null ? null : read('rejection', held.reason, held.version)
 
   const entities = (after: string) =>
     rows('effecttea_entities', Rows.listed)(sql`
@@ -530,7 +529,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
       FROM effecttea_entities WHERE name = ${name} AND suspended_on IS NOT NULL ORDER BY suspended_at, id
     `)
     return held.map((row): Suspended => ({
-      ...listedAs(row.id, suspended.read(row.suspended_on), row.suspended_cause, row.suspended_at),
+      ...listedAs(row.id, suspendedOn(row.suspended_on), row.suspended_cause, row.suspended_at),
       waiting: waiting.get(row.id) ?? [],
     }))
   })).pipe(Effect.orDie)

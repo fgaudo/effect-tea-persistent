@@ -1,12 +1,11 @@
 /**
- * The rows of the storage as the runtime writes them, and the codecs of the JSON they hold: what every module of the
- * storage reads a row through.
+ * The rows of the storage as the runtime writes them, and the schema of each: what every module of the storage
+ * reads a row through.
  */
-import type * as DateTime from 'effect/DateTime'
 import * as Schema from 'effect/Schema'
 import * as SchemaTransformation from 'effect/SchemaTransformation'
 import type * as Machine from '../machine.ts'
-import { type Json, type Key, KeyCodec, type Program, type Types } from '../program.ts'
+import { decode, type Json, type Key, KeyCodec } from '../program.ts'
 
 /** Runs what the program reads of a row: as it is, or, for `check`, telling what it dies on apart. */
 export type Guard = <A>(read: () => A) => A
@@ -14,43 +13,14 @@ export type Guard = <A>(read: () => A) => A
 /** What the program reads of a row, run as it is: what it throws is thrown. */
 export const unguarded: Guard = (read) => read()
 
-/**
- * A value read from JSON text through its schema: what the machine wrote, encoded by the same schema.
- */
-export const json = <A>(codec: Schema.Codec<A, Json>) => {
-  const decode = Schema.decodeSync(codec)
-  return {
-    /**
-     * `up` is how the version that wrote the text is read at the program's, and is identity for its own. The text
-     * is parsed outside `guard`, since a text that is no JSON is no row the runtime writes; the migrations and the
-     * schema are the program's, and run inside it.
-     */
-    read: (text: string, up: (json: Json) => Json = (json) => json, guard: Guard = unguarded): A => {
-      const parsed = JSON.parse(text) as Json
-      return guard(() => decode(up(parsed) as never))
-    },
-    /** JSON already parsed, at the program's version. */
-    decode: (json: Json): A => decode(json as never),
-  }
-}
-
-type Written<T extends Types> =
-  | Readonly<{ _tag: 'Operation'; operation: T['operation'] }>
-  | Readonly<{ _tag: 'Timer'; at: DateTime.Utc; message: T['internal'] }>
-
-/** The work under a key: the program's own operation, or a timer's time and message. */
-export const workOf = <T extends Types>(program: Program<T>) =>
-  Schema.Union([
-    Schema.TaggedStruct('Operation', { operation: program.schemas.operation }),
-    Schema.TaggedStruct('Timer', { at: Schema.DateTimeUtcFromMillis, message: program.schemas.internal }),
-  ]) as unknown as Schema.Codec<Written<T>, Json>
-
 /** A suspension's `on`: which event the defect happened on. Its cause is rendered, not stored as a value. */
-export const Suspended = Schema.Union([
+const Suspended = Schema.Union([
   Schema.TaggedStruct('Message', {}),
   Schema.TaggedStruct('Operation', { key: KeyCodec, incarnation: Schema.Int }),
   Schema.TaggedStruct('Activation', {}),
 ]) as unknown as Schema.Codec<Machine.Suspension['on'], Json>
+
+export const suspendedOn = (text: string) => decode(Suspended, JSON.parse(text))
 
 const safest = BigInt(Number.MAX_SAFE_INTEGER)
 

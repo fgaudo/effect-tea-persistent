@@ -808,7 +808,7 @@ const causes = [
   'the migration reads nothing',
   'the run died',
   'a value that no text shows',
-  'past the last date of a DateTime',
+  'encodes to what its schema does not decode',
   "the program dropped the operation under 'often'",
 ]
 

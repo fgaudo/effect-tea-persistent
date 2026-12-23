@@ -69,15 +69,6 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'a timer due past the last date is admitted',
-    file: machine,
-    from: 'if (Option.isNone(DateTime.make(DateTime.toEpochMillis(work.at)))) {',
-    to: 'if (false) {',
-    killedBy: [
-      ['src/machine.test.ts', 'what the program throws > a timer due past the last date of a DateTime is a defect, and one due at the last date is none'],
-    ],
-  },
-  {
     name: 'work with no tag is admitted',
     file: machine,
     from: "if (typeof tag !== 'string') broken(",
@@ -177,7 +168,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a step does not encode its new work',
     file: machine,
-    from: '  encodeWork(program, under, back)\n',
+    from: '  encodeWork(program, under, value)\n',
     to: '',
     killedBy: [
       ['src/machine.test.ts', 'what the program throws > a value nested deeper than the stack holds is a defect wherever a step stores it, at every depth'],
@@ -253,9 +244,10 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a value its schema does not decode back is admitted',
     file: program,
-    from: 'back = madeOnce(decoders, codec, () => Schema.decodeUnknownSync(codec))(json) as A',
+    from: 'back = decode(codec, json)',
     to: 'back = value',
     killedBy: [
+      ['src/machine.test.ts', 'what the program throws > a timer due past the last date of a DateTime is a defect, and one due at the last date is none'],
       ['src/machine.test.ts', 'what a runtime writes > a value its schema does not give back from its JSON is a defect wherever a step stores it'],
       ['src/machine.test.ts', 'what a runtime writes > a step goes on with what its storage gives back: a -0 it stores is 0 to whatever it calls next'],
     ],
@@ -382,11 +374,13 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'work whose message is queued starts again',
+    name: 'work whose message is queued has not ended',
     file: machine,
-    from: '      if (queued.has(runText(text, incarnation))) continue\n',
+    from: '.filter(([, run]) => !queued.has(runText(run)))',
     to: '',
     killedBy: [
+      ['src/machine.test.ts', 'the machine > a process that holds the operations under way meets the machine as its last event left it'],
+      ['src/machine.test.ts', 'the machine > an end stepped again by a process that has not forgotten its run changes nothing'],
       ['src/machine.test.ts', 'a fix > a fixed program gets the entity past the firing it died on'],
       ['src/machine.test.ts', 'a fix > a fixed program gets the entity past the completion it died on'],
     ],
@@ -394,7 +388,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a resumption starts again an operation still running',
     file: machine,
-    from: "if (started && runner !== null && kept?.kind === 'Operation' && kept.incarnation === incarnation) {",
+    from: "if (kept?.kind === 'Operation' && kept.incarnation === incarnation) {",
     to: 'if (false) {',
     killedBy: [
       ['src/machine.test.ts', 'what a suspension stops > an operation under way when the entity suspends runs to its end, and is kept at the resumption'],
@@ -736,16 +730,6 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: "running !== undefined\n",
     killedBy: [
       ['src/machine.test.ts', 'what a check of the machine refuses or keeps > the death of an operation of another incarnation suspends nothing'],
-    ],
-  },
-  {
-    name: 'a restart keeps the operations running',
-    file: machine,
-    from: "return activate(program, heldBy(machine.stored, []), true, { _tag: 'Activation' })",
-    to: "return activate(program, machine, true, { _tag: 'Activation' })",
-    killedBy: [
-      ['src/machine.test.ts', 'a new program > restarts an operation it keeps equal under the same key'],
-      ['src/machine.test.ts', 'a new program > keeps an operation that differs only by what its schema does not store'],
     ],
   },
   // The timers.
@@ -1663,28 +1647,18 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a suspended entity arms its timers',
     file: machine,
-    from: '    if (isTimer(work) ? stored.suspension === null : held.has(',
-    to: '    if (isTimer(work) ? true : held.has(',
+    from: '    if (isTimer(run.work) ? stored.suspension === null : held.has(',
+    to: '    if (isTimer(run.work) ? true : held.has(',
     killedBy: [
       ['src/runtime.test.ts', 'a timer read as due does not fire once its entity suspends before the fire'],
       ['src/machine.test.ts', 'the machine > a process that holds the operations under way meets the machine as its last event left it'],
     ],
   },
   {
-    name: 'work whose message waits in the mailbox runs for a process that holds it',
-    file: machine,
-    from: '    if (queued.has(runText(text, incarnation))) continue\n    if (isTimer(work) ?',
-    to: '    if (isTimer(work) ?',
-    killedBy: [
-      ['src/machine.test.ts', 'the machine > a process that holds the operations under way meets the machine as its last event left it'],
-      ['src/machine.test.ts', 'the machine > an end stepped again by a process that has not forgotten its run changes nothing'],
-    ],
-  },
-  {
     name: 'the mailbox is read once for each key',
     file: machine,
-    from: '    Object.hasOwn(machine.running, text) || queued.has(',
-    to: '    Object.hasOwn(machine.running, text) || queuedOf(stored).has(',
+    from: '!queued.has(runText(run))',
+    to: '!new Set(stored.mailbox.map(runText)).has(runText(run))',
     killedBy: [
       ['src/runtime.costs.test.ts', 'a send at four times the size takes no longer than its bound: the messages that wait on a suspended entity'],
     ],
@@ -1695,7 +1669,8 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: '  if (runs !== null && whole) return',
     to: '  if (whole) return',
     killedBy: [
-      ['src/machine.test.ts', 'the machine > a process that has not activated the entity activates it as a restart does, by the program it runs'],
+      ['src/machine.test.ts', 'a new program > a timer it changes is armed again, as new work'],
+      ['src/machine.test.ts', 'passivation > a restart with only timers under way arms them again, in their incarnations, and changes nothing stored'],
       ['src/runtime.talk.test.ts', 'a hold whose inventory a commit given as failed resumed sends again at the retry, and is answered'],
     ],
   },

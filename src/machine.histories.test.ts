@@ -41,8 +41,6 @@ const onMachine = (): Target => {
   // Each run the machine started, with its key and incarnation, which an answer of the run is stepped under.
   const starts: Array<Readonly<{ run: Operation; key: Machine.Run<T>['key']; incarnation: number }>> = []
 
-  const under = ({ key, incarnation }: Machine.Runs[number]) => `${Machine.keyText(key)}@${incarnation}`
-
   /**
    * What the process does once a transaction that gave `outputs` and stepped `events` has committed. A droppable run,
    * `D`, that the stored keys no longer hold stops, whoever dropped it, as the runtime stops it after a commit.
@@ -50,11 +48,11 @@ const onMachine = (): Target => {
   const commit = (outputs: ReadonlyArray<Machine.Output<T>>, events: ReadonlyArray<Machine.Event<T>>) => {
     held ??= new Map()
     // The run whose end was stepped is forgotten, and a run the transaction started again is held anew.
-    for (const event of events) if (event._tag === 'Complete' || event._tag === 'Die') held.delete(under(event))
+    for (const event of events) if (event._tag === 'Complete' || event._tag === 'Die') held.delete(Machine.runText(event))
     for (const output of outputs) {
       if (output._tag !== 'Started') continue
       starts.push({ run: output.operation, key: output.key, incarnation: output.incarnation })
-      held.set(under(output), { key: output.key, incarnation: output.incarnation, run: output.operation })
+      held.set(Machine.runText(output), { key: output.key, incarnation: output.incarnation, run: output.operation })
     }
     for (const [run, { key, incarnation, run: operation }] of held) {
       if (operation._tag === 'D' && !Machine.holds(stored, key, incarnation)) held.delete(run)

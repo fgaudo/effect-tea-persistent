@@ -109,15 +109,16 @@ export const check = <T extends Types>(
   })
 
 /**
- * The cause the activation of `stored` by `program` suspends it with, or null where it activates: the `Restart` of a
- * deploy, or the `Resume` of an operator for a suspended entity, stepped as the runtime steps them, the rows the step
- * would write included. What the runtime throws is thrown again.
+ * The cause the activation of `stored` by `program` suspends it with, or null where it activates. A process that begins
+ * meets the entity, and an operator resumes a suspended one, as the runtime steps them, the rows the step would write
+ * included. What the runtime throws is thrown again.
  */
 const activated = <T extends Types>(program: Program<T>, stored: Machine.Stored<T>): string | null => {
-  const event: Machine.Event<T> = stored.suspension === null ? { _tag: 'Restart' } : { _tag: 'Resume' }
   let moved: Machine.Transition<T>
   try {
-    moved = Machine.step(program, { stored, running: {} }, event)
+    moved = stored.suspension === null
+      ? Machine.meet(program, stored, null)
+      : Machine.step(program, { stored, running: {} }, { _tag: 'Resume' })
   } catch (thrown) {
     return Machine.programCause(thrown)
   }

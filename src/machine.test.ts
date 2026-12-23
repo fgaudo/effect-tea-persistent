@@ -311,8 +311,14 @@ const reuse = (sent: Receive, nonce: string): Receive => ({
   message: sent.message._tag === 'Refuse' ? { _tag: 'Retune', nonce } : { _tag: 'Refuse', nonce },
 })
 
+/** The death of the process, and the activation by the next one, which holds nothing. The machine has no such event. */
+type Restart = Readonly<{ _tag: 'Restart' }>
+
+const stepOf = <U extends Types>(program: Program<U>, machine: Machine.Machine<U>, event: Machine.Event<U> | Restart) =>
+  event._tag === 'Restart' ? Machine.meet(program, machine.stored, null) : Machine.step(program, machine, event)
+
 /** An event, and the version deployed to step it and what follows, if it brings one. */
-type Stepped = Readonly<{ event: Machine.Offered<T>; deploy?: Program<T> }>
+type Stepped = Readonly<{ event: Machine.Offered<T> | Restart; deploy?: Program<T> }>
 
 /**
  * Turns a command into events of the machine as it is: none when it has nothing to act on. A resumption with a fix
@@ -394,7 +400,7 @@ const toEvent = (
 }
 
 type Traced = Readonly<{
-  event: Machine.Event<T>
+  event: Machine.Event<T> | Restart
   /** The program that stepped the event. */
   program: Program<T>
   /** Whether it is another than the one that stepped the event before: the event is a deploy's. */
@@ -432,13 +438,14 @@ const store = <Reason>(
  */
 type Sent<U extends Types> =
   | Machine.Offered<U>
+  | Restart
   | Omit<Extract<Machine.Offered<U>, Readonly<{ _tag: 'Receive' }>>, 'from'>
 
 /** An offered event, given the reply stored under its request when it is a message. */
 const given = <U extends Types>(
   replies: Replies<U['rejection']>,
   offered: Sent<U>,
-): Machine.Event<U> =>
+): Machine.Event<U> | Restart =>
   offered._tag === 'Receive'
     ? {
       from: originOf(offered.request, null as U['sender']),
@@ -453,7 +460,7 @@ const given = <U extends Types>(
  * stored reply, the entity is suspended, or it fails.
  */
 const handledBy = (
-  event: Machine.Event<T>,
+  event: Machine.Event<T> | Restart,
   before: Toy,
   outputs: ReadonlyArray<Machine.Output<T>>,
 ): Readonly<{ kind: 'Inbound' | 'Internal'; message: Json }> | undefined => {
@@ -492,11 +499,11 @@ const run = (commands: ReadonlyArray<Command>, freeze = false) => {
       written: created.written,
     },
   ]
-  const apply = (offered: Machine.Offered<T>, deploy?: Program<T>) => {
+  const apply = (offered: Machine.Offered<T> | Restart, deploy?: Program<T>) => {
     const was = deployed
     deployed = deploy === undefined ? deployed : as(deploy)
     const event = given<T>(replies, freeze ? frozen(offered) : offered)
-    const { machine: after, outputs, written } = Machine.step(deployed, machine, event)
+    const { machine: after, outputs, written } = stepOf(deployed, machine, event)
     trace.push({ event, program: deployed, deployed: deployed !== was, before: machine, after, outputs, written })
     store(replies, written, Schema.decodeUnknownSync(deployed.schemas.rejection))
     machine = after
@@ -878,15 +885,6 @@ describe('the machine', () => {
       }
     }))
 
-  test('a process that has not activated the entity activates it as a restart does, by the program it runs', () =>
-    property(({ trace }) => {
-      for (const { program: deployed, after } of trace) {
-        for (const version of [deployed, retimed]) {
-          expect(Machine.meet(version, after.stored, null)).toEqual(Machine.step(version, after, { _tag: 'Restart' }))
-        }
-      }
-    }))
-
   test('a process that does not run an operation the entity holds starts it, and keeps those it runs', () =>
     property(({ trace }) => {
       for (const { program: deployed, after } of trace) {
@@ -1066,7 +1064,7 @@ const checked = (...args: Parameters<typeof tiny>): Entity => {
  * the reply the entity's steps stored under its request.
  */
 const stepped = (entity: Entity, offered: Sent<Tiny>, deploy: Program<Tiny> = entity.program) => {
-  const transition = Machine.step(deploy, entity, given<Tiny>(entity.replies, offered))
+  const transition = stepOf(deploy, entity, given<Tiny>(entity.replies, offered))
   if (transition.machine === entity && transition.written === null && deploy === entity.program) {
     return { ...transition, machine: entity }
   }
@@ -1402,7 +1400,7 @@ describe('what the program throws', () => {
     for (const at of [last + 1, -last - 1]) {
       const machine = armed(at)
       expect(reasonOfFailure(machine, handled(machine, inbound))).toBe(
-        `the timer under 'deadline' is due at ${at}, past the last date of a DateTime`,
+        "the timer under 'deadline' encodes to what its schema does not decode: Invalid DateTime input",
       )
     }
     for (const at of [last, -last]) expect(handled(armed(at), inbound).written?.keys).toMatchObject([{ due: at }])
@@ -1698,7 +1696,7 @@ describe('what a runtime writes', () => {
         const [entity, what] of [
           [started({ state: lapsing(base.state, ({ last }) => last === 'go', otherwise ? { last: 'gone' } : null) }, () => ({})), 'state'],
           [started({ operation: work }, on('go', { charge: 'operation' })), "operation under 'charge'"],
-          [started({ internal }, on('go', { deadline: 'timer' })), "message of the timer under 'deadline'"],
+          [started({ internal }, on('go', { deadline: 'timer' })), "timer under 'deadline'"],
           [started({ projection: lapsing(base.projection, (last) => last === 'go', otherwise ? 'gone' : null) }, () => ({})), 'projection'],
           [
             started({ rejection: reasons }, () => ({}), { update: () => () => rejectWith('a reason' as never) }),
@@ -3009,7 +3007,7 @@ describe('keys with a parameter', () => {
         charge: state.lines.map((line) => [{ line }, { _tag: 'Charge', line }] as const),
       }),
     } as unknown as Program<L>
-    const dropped = Machine.step(charged, machine, { _tag: 'Restart' })
+    const dropped = Machine.meet(charged, machine.stored, null)
     const cause = dropped.machine.stored.suspension?.cause
     expect(cause instanceof InvariantDefect && cause.reason)
       .toBe(`the program dropped the operation under '["charge","a"]' before its completion`)
@@ -3024,7 +3022,7 @@ describe('keys with a parameter', () => {
         ship: state.lines.map((line) => [line, timer(at, 'ship')] as const),
       }),
     } as unknown as Program<L>
-    const armed = Machine.step(shipped, machine, { _tag: 'Restart' })
+    const armed = Machine.meet(shipped, machine.stored, null)
     expect(armed.machine.stored.suspension).toBeNull()
     expect(begun(armed)).toEqual([[charge, 1], [{ name: 'ship', parameter: 'a' }, 3]])
     expect(armed.written?.gone).toEqual([ship])
@@ -3045,7 +3043,7 @@ describe('keys with a parameter', () => {
         charge: state.lines.map((line) => [{ line }, { _tag: 'Charge', line }] as const),
       }),
     } as unknown as Program<L>
-    const kept = Machine.step(typed, machine, { _tag: 'Restart' })
+    const kept = Machine.meet(typed, machine.stored, null)
     expect(kept.machine.stored.suspension).toBeNull()
     expect(begun(kept)).toEqual([[charge, 1], [ship, 2]])
     expect(kept.written).toBeNull()

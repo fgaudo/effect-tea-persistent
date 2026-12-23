@@ -1,6 +1,6 @@
 /**
  * What the storage of one program holds once its schemas are read, which the modules of the storage share: the program,
- * its client, its codecs, and the readings of what an older version wrote. `storage`, in [`storage.ts`](../storage.ts),
+ * its client, and the readings of what an older version wrote. `storage`, in [`storage.ts`](../storage.ts),
  * makes one `Held` for each program, and gives it to each module's part of the storage.
  */
 import * as Effect from 'effect/Effect'
@@ -8,17 +8,17 @@ import type * as Schema from 'effect/Schema'
 import { SqlClient } from 'effect/sql'
 import * as Machine from '../machine.ts'
 import {
+  decode,
   type Json,
   type Migrated,
   migrationOf,
   type Piece,
   type Program,
-  reasonOn,
-  timer,
+  readFrom,
   type Types,
   versionOf,
 } from '../program.ts'
-import { type Guard, json, Suspended, unguarded, workOf } from './rows.ts'
+import { type Guard, unguarded } from './rows.ts'
 import { dialectOf, transaction } from './tables.ts'
 
 /** What the storage of one program holds, as `heldOf` makes it. */
@@ -28,13 +28,6 @@ export type Held<T extends Types> = ReturnType<typeof heldOf<T>>
 export const heldOf = <T extends Types>(program: Program<T>, given: SqlClient.SqlClient) => {
   // A client that renames names would rename the storage's own columns.
   const sql = given.withoutTransforms()
-  const state = json(program.schemas.state)
-  const internal = json(program.schemas.internal)
-  const request = json(Machine.RequestCodec)
-  const work = json(workOf(program))
-  const reason = json(reasonOn(program.schemas.rejection))
-  const suspended = json(Suspended)
-  const projection = json(program.schemas.projection)
   const name = program.name
   const version = versionOf(program)
   const dialect = dialectOf(sql)
@@ -63,45 +56,28 @@ export const heldOf = <T extends Types>(program: Program<T>, given: SqlClient.Sq
           new Error(`a row of '${table}' for the program '${name}' is no row the runtime writes: ${error.message}`),
       ))
 
-  /** The reading of one kind of value written by `from`, composed once and kept. */
-  const readings = new Map<string, (json: Json) => Json>()
-  const up = (of: Migrated, from: number): (json: Json) => Json => {
-    const at = `${of}@${from}`
-    const held = readings.get(at)
-    if (held !== undefined) return held
-    // A version no migration reads throws where its reading runs, and not where it is composed, so that the
-    // throw falls inside what `check` tells apart as the program's.
-    let reading: (json: Json) => Json
-    try {
-      reading = migrationOf(program, of, from)
-    } catch (thrown) {
-      reading = () => {
-        throw thrown
-      }
-    }
-    readings.set(at, reading)
-    return reading
+  /**
+   * The value of the kind `of` that a row holds as `text`, written by the version `from`. The text is parsed outside
+   * `guard`, since a text that is no JSON is no row the runtime writes. The migrations and the schema are the
+   * program's, and run inside it, and so does the refusal of a version the program does not have.
+   */
+  const read = <K extends Migrated>(of: K, text: string, from: number, guard: Guard = unguarded) => {
+    const held = JSON.parse(text) as Json
+    return guard(() => readFrom(program, of, from, held))
   }
 
-  /** The fields of a stored value the runtime wraps; anything else is the program's own, and is left to `up`. */
-  const fields = (held: Json): Readonly<Record<string, Json>> | null =>
-    // `Array.isArray` does not narrow a readonly array out of the union, so what is left is cast.
-    typeof held === 'object' && held !== null && !Array.isArray(held)
-      ? held as Readonly<Record<string, Json>>
-      : null
-
-  /** A key's work: the wrapper is the runtime's, the operation and the timer's message are the program's. */
-  const upWork = (from: number) => (held: Json): Json => {
-    const written = fields(held)
-    if (written === null) return held
-    return written._tag === 'Timer'
-      ? { ...written, message: up('internal', from)(written.message ?? null) }
-      : { ...written, operation: up('operation', from)(written.operation ?? null) }
-  }
-
+  /** A key's work, as `read` reads a value: its wrapper is the runtime's, and what it wraps is the program's. */
   const readWork = (text: string, from: number, guard: Guard = unguarded): Piece<T['operation'], T['internal']> => {
-    const held = work.read(text, upWork(from), guard)
-    return held._tag === 'Timer' ? timer(held.at, held.message) : held.operation
+    const held = JSON.parse(text) as Readonly<Record<string, Json>>
+    const up = (of: Migrated, json: Json | undefined) => migrationOf(program, of, from)(json ?? null)
+    return guard(() =>
+      decode(
+        Machine.workCodec(program),
+        held._tag === 'Timer'
+          ? { ...held, message: up('internal', held.message) }
+          : { ...held, operation: up('operation', held.operation) },
+      )
+    )
   }
 
   /**
@@ -131,10 +107,9 @@ export const heldOf = <T extends Types>(program: Program<T>, given: SqlClient.Sq
     name,
     version,
     dialect,
-    codecs: { state, internal, request, reason, suspended, projection },
     upsert,
     rows,
-    up,
+    read,
     readWork,
     snapshot,
     lockingTheCondition,

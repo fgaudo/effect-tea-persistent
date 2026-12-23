@@ -107,12 +107,16 @@ export const canonical = (json: Json): string => JSON.stringify(ordered(json))
 const encoders = new WeakMap<object, (value: unknown) => unknown>()
 const decoders = new WeakMap<object, (json: unknown) => unknown>()
 
-/** The function `make` gives for a schema, made once for each. */
-const madeOnce = <F>(held: WeakMap<object, F>, codec: object, make: () => F): F => {
-  const made = held.get(codec) ?? make()
-  held.set(codec, made)
+/** What `make` gives for `of`, a schema, a program or a value of one, made once for each. */
+export const madeOnce = <A>(held: WeakMap<object, A>, of: object, make: () => A): A => {
+  const made = held.get(of) ?? make()
+  held.set(of, made)
   return made
 }
+
+/** The value `codec` reads from `json`, or what the schema throws. */
+export const decode = <A>(codec: Schema.Codec<A, Json>, json: Json): A =>
+  madeOnce(decoders, codec, () => Schema.decodeUnknownSync(codec))(json) as A
 
 /**
  * What was thrown, as text: `ofError` of an error, and `String` of any other value. `String` throws on an object with
@@ -162,7 +166,7 @@ export const readBack = <A>(codec: Schema.Codec<A, Json>, value: A, what: string
   const json = JSON.parse(text) as Json
   let back: A
   try {
-    back = madeOnce(decoders, codec, () => Schema.decodeUnknownSync(codec))(json) as A
+    back = decode(codec, json)
   } catch (cause) {
     throw new InvariantDefect({ reason: `the ${what} encodes to what its schema does not decode: ${refusalOf(cause)}` })
   }
@@ -240,6 +244,9 @@ export const index: {
 
 /** An entity: the name of its program and its id. */
 export type Address = Readonly<{ name: string; id: string }>
+
+/** An entity as text, by which a map or a set of entities names it. */
+export const addressText = ({ name, id }: Address): string => JSON.stringify([name, id])
 
 /**
  * A key of an entity's work, as the machine, the storage and the runtime hold it: the name the program declares,
@@ -761,6 +768,22 @@ export const migrationOf = <T extends Types>(
   }
   const steps = migrations.slice(from - 1)
   return (json) => steps.reduce((held, migration) => migrated(migration, of, held), json)
+}
+
+/**
+ * The value of the kind `of` that the version `from` wrote as `json`, read at the program's version: through the
+ * migrations, and then through the schema. A reason is null for a bare `reject`, and for one a version dropped.
+ */
+export const readFrom = <T extends Types, K extends Migrated>(
+  program: Program<T>,
+  of: K,
+  from: number,
+  json: Json,
+): T[K] | (K extends 'rejection' ? null : never) => {
+  const held = migrationOf(program, of, from)(json)
+  // The type cannot say that `of` is `rejection` here.
+  if (of === 'rejection' && held === null) return null as never
+  return decode(program.schemas[of] as unknown as Schema.Codec<T[K], Json>, held)
 }
 
 /**

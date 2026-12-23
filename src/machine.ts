@@ -6,9 +6,9 @@
  */
 import * as DateTime from 'effect/DateTime'
 import { Base64Url } from 'effect/encoding'
-import * as Option from 'effect/Option'
 import * as Records from 'effect/Record'
 import * as Schema from 'effect/Schema'
+import * as SchemaTransformation from 'effect/SchemaTransformation'
 import { createHash } from 'node:crypto'
 import {
   type Admitted,
@@ -31,6 +31,7 @@ import {
   type Json,
   type Key,
   KeyCodec,
+  madeOnce,
   ordered,
   type Origin,
   type Program,
@@ -135,7 +136,10 @@ export const keyOf = <T extends Types>(program: Program<T>, name: T['key'], para
   return keyBy(name, keys[name] ?? null, parameter)
 }
 
-/** Whether `work` is a piece of work the program can run: a timer, or an operation it gives a runner for. */
+/**
+ * Refuses what is no piece of work the program can run: a timer, or an operation it gives a runner for. `workCodec`
+ * refuses a timer at such a time too. The time is checked here first, so that the reason of the defect names it.
+ */
 const checkWork = <T extends Types>(program: Program<T>, key: string, work: unknown): void => {
   if (isTimer(work)) {
     // A time a cast lets through that is no `DateTime` would be stored as no time, and never fire.
@@ -144,10 +148,6 @@ const checkWork = <T extends Types>(program: Program<T>, key: string, work: unkn
     // are, so a time a sum of durations left between two milliseconds is a defect.
     if (!Number.isInteger(DateTime.toEpochMillis(work.at))) {
       broken(`the timer under '${key}' is due at ${DateTime.toEpochMillis(work.at)}, which is no whole millisecond`)
-    }
-    // The arithmetic of `DateTime` goes past the last date, which its schema and `DateTime.make` refuse.
-    if (Option.isNone(DateTime.make(DateTime.toEpochMillis(work.at)))) {
-      broken(`the timer under '${key}' is due at ${DateTime.toEpochMillis(work.at)}, past the last date of a DateTime`)
     }
     return
   }
@@ -207,8 +207,7 @@ const encodings = new WeakMap<object, WeakMap<object, Json>>()
 
 const keepEncoding = (codec: object, value: unknown, json: Json): Json => {
   if (typeof value !== 'object' || value === null) return json
-  const held = encodings.get(codec) ?? new WeakMap<object, Json>()
-  encodings.set(codec, held.set(value, json))
+  madeOnce(encodings, codec, () => new WeakMap<object, Json>()).set(value, json)
   return json
 }
 
@@ -236,56 +235,58 @@ const replied = <T extends Types>(program: Program<T>, rejected: Rejected<T['rej
 /** A value's JSON and the canonical text it is compared by. */
 type Encoded = Readonly<{ json: Json; text: string }>
 
-const works = new WeakMap<object, WeakMap<object, Encoded>>()
+const workCodecs = new WeakMap<object, Schema.Codec<Piece<any, any>, Json>>()
 
 /**
- * The work under a key as it is stored, by the program's schemas: an operation, or a timer's time in milliseconds
- * and its message. Kept by the work, for each program, which is never mutated.
+ * How a piece of work is stored: an operation as its schema writes it, or a timer's time in milliseconds and its
+ * message. The arithmetic of `DateTime` goes past its last date, and the schema of the time decodes no such time.
  */
+export const workCodec = <T extends Types>(
+  program: Program<T>,
+): Schema.Codec<Piece<T['operation'], T['internal']>, Json> =>
+  madeOnce(workCodecs, program, () =>
+    Schema.Union([
+      Schema.TaggedStruct('Operation', { operation: program.schemas.operation }),
+      Schema.TaggedStruct('Timer', { at: Schema.DateTimeUtcFromMillis, message: program.schemas.internal }),
+    ]).pipe(Schema.decodeTo(
+      Schema.Any,
+      SchemaTransformation.transform({
+        decode: (held) => held._tag === 'Timer' ? timer(held.at, held.message) : held.operation,
+        encode: (work: Piece<T['operation'], T['internal']>) =>
+          isTimer(work)
+            ? { _tag: 'Timer' as const, at: work.at, message: work.message }
+            : { _tag: 'Operation' as const, operation: work },
+      }),
+    )) as unknown as Schema.Codec<Piece<any, any>, Json>)
+
+/** A piece of work under a key, as the reason of a defect names it. */
+const shownWork = (under: Key, work: unknown) => `${isTimer(work) ? 'timer' : 'operation'} under '${shownKey(under)}'`
+
+const works = new WeakMap<object, WeakMap<object, Encoded>>()
+
+/** The work under a key as it is stored, kept by the work, for each program, which is never mutated. */
 const encodeWork = <T extends Types>(
   program: Program<T>,
   under: Key,
   work: Piece<T['operation'], T['internal']>,
-): Encoded => {
-  let held = works.get(program)
-  if (held === undefined) {
-    held = new WeakMap()
-    works.set(program, held)
-  }
-  const cached = held.get(work)
-  if (cached !== undefined) return cached
-  const { schemas } = program
-  const key = shownKey(under)
-  const json: Json = isTimer(work)
-    ? {
-      _tag: 'Timer',
-      at: byProgram(() => DateTime.toEpochMillis(work.at)),
-      message: encodeOnce(schemas.internal, work.message as T['internal'], `message of the timer under '${key}'`),
-    }
-    : { _tag: 'Operation', operation: encodeOnce(schemas.operation, work, `operation under '${key}'`) }
-  const encoded = { json, text: compared(json).text }
-  held.set(work, encoded)
-  return encoded
-}
+): Encoded =>
+  madeOnce(madeOnce(works, program, () => new WeakMap<object, Encoded>()), work, () => {
+    const json = encodeOnce(workCodec(program), work, shownWork(under, work))
+    return { json, text: compared(json).text }
+  })
 
 /**
- * A piece of new work, admitted: an operation, or a timer with its message. It is encoded here, where a defect is the
- * step's, since nothing else compares new work before `writes` reads it, outside the step.
+ * A piece of new work, admitted. It is encoded here, where a defect is the step's, since nothing else compares new
+ * work before `writes` reads it, outside the step.
  */
 const workAdmitted = <T extends Types>(
   program: Program<T>,
   under: Key,
   work: Piece<T['operation'], T['internal']>,
 ): Piece<T['operation'], T['internal']> => {
-  const { schemas } = program
-  const back = isTimer(work)
-    ? timer(
-      work.at,
-      admitted(schemas.internal, work.message as T['internal'], `message of the timer under '${shownKey(under)}'`).value,
-    )
-    : admitted(schemas.operation, work, `operation under '${shownKey(under)}'`).value
-  encodeWork(program, under, back)
-  return back
+  const { value } = admitted(workCodec(program), work, shownWork(under, work))
+  encodeWork(program, under, value)
+  return value
 }
 
 /** What callers read of a state, encoded, with the value of each index on it: the row a query reads. */
@@ -307,38 +308,30 @@ const shown = new WeakMap<object, WeakMap<object, ShownRow>>()
 export const shownOf = <T extends Types>(
   program: Program<T>,
   state: T['state'],
-): ShownRow => {
-  let held = shown.get(program)
-  if (held === undefined) {
-    held = new WeakMap()
-    shown.set(program, held)
-  }
-  const cached = held.get(state)
-  if (cached !== undefined) return cached
-  const projected = byProgram(() => program.project(state))
-  const { value: projection, json } = admitted(program.schemas.projection, projected, 'projection')
-  const indexes = byProgram(() => indexesOf(program, projection))
-  const declared = declaredIndexes(program)
-  for (const [name, value] of Object.entries(indexes)) {
-    const { type } = declared[name]!
-    // The types say an index holds its type, and an index that reads past an array's end is `undefined` all the
-    // same, which the storage would write as no JSON. A value of another type would be stored under the index's
-    // type, where the cast of PostgreSQL dies on it and SQLite orders it in its own way.
-    if (value !== null && typeof value !== type) {
-      broken(`the index '${name}' is neither a ${type} nor null`)
+): ShownRow =>
+  madeOnce(madeOnce(shown, program, () => new WeakMap<object, ShownRow>()), state, () => {
+    const projected = byProgram(() => program.project(state))
+    const { value: projection, json } = admitted(program.schemas.projection, projected, 'projection')
+    const indexes = byProgram(() => indexesOf(program, projection))
+    const declared = declaredIndexes(program)
+    for (const [name, value] of Object.entries(indexes)) {
+      const { type } = declared[name]!
+      // The types say an index holds its type, and an index that reads past an array's end is `undefined` all the
+      // same, which the storage would write as no JSON. A value of another type would be stored under the index's
+      // type, where the cast of PostgreSQL dies on it and SQLite orders it in its own way.
+      if (value !== null && typeof value !== type) {
+        broken(`the index '${name}' is neither a ${type} nor null`)
+      }
+      if (typeof value === 'number' && !Number.isFinite(value)) {
+        broken(`the index '${name}' is a number JSON does not hold`)
+      }
+      // The database parses the indexes, as JSON.
+      if (typeof value === 'string' && !isText(value)) {
+        broken(`the index '${name}' is a string a database does not hold`)
+      }
     }
-    if (typeof value === 'number' && !Number.isFinite(value)) {
-      broken(`the index '${name}' is a number JSON does not hold`)
-    }
-    // The database parses the indexes, as JSON.
-    if (typeof value === 'string' && !isText(value)) {
-      broken(`the index '${name}' is a string a database does not hold`)
-    }
-  }
-  const row = { projection: json, indexes, text: compared(json).text }
-  held.set(state, row)
-  return row
-}
+    return { projection: json, indexes, text: compared(json).text }
+  })
 
 /**
  * The work of an admitted state, once `work` and what callers read of the state are checked. Any of them may die, and
@@ -504,12 +497,6 @@ export type Event<T extends Types> =
   | Readonly<{ _tag: 'Handle'; at: DateTime.Utc }>
   /** An operation dies with a defect. */
   | Readonly<{ _tag: 'Die'; key: Key; incarnation: number; cause: unknown }>
-  /**
-   * The process dies, and the entity is activated again from what was stored, by the program the event is stepped
-   * by: when it is another than the one before, a deploy. A runtime cannot see its own death, so it steps no
-   * `Restart`: it gives `meet` what its process holds, and a process that holds nothing is one after a crash.
-   */
-  | Readonly<{ _tag: 'Restart' }>
   /** An operator resumes a suspended entity. A fixed program is a deploy, before the resume. */
   | Readonly<{ _tag: 'Resume' }>
 
@@ -785,12 +772,19 @@ export const isSame = <T extends Types>(
   next: Piece<T['operation'], T['internal']> | undefined,
 ) => next !== undefined && encodeWork(program, key, previous).text === encodeWork(program, key, next).text
 
-/** The run of the work under the key of `text` in `incarnation`, as a set of runs names it. */
-const runText = (text: string, incarnation: number) => `${text}@${incarnation}`
+/** The run of the work under `key` in `incarnation`, as a set or a map of an entity's runs names it. */
+export const runText = ({ key, incarnation }: Readonly<{ key: Key; incarnation: number }>): string =>
+  `${keyText(key)}@${incarnation}`
 
-/** The runs whose message waits in the mailbox, read once, since a suspended entity may hold thousands of each. */
-const queuedOf = <T extends Types>(stored: Stored<T>): ReadonlySet<string> =>
-  new Set(stored.mailbox.map(({ key, incarnation }) => runText(keyText(key), incarnation)))
+/**
+ * The stored work that has not ended, by the `keyText` of each key: the work whose message does not wait in the
+ * mailbox. All of it runs in an entity that is not suspended. The mailbox is read once, since a suspended entity may
+ * hold thousands of messages and of keys.
+ */
+const unended = <T extends Types>(stored: Stored<T>): ReadonlyArray<readonly [text: string, run: Run<T>]> => {
+  const queued = new Set(stored.mailbox.map(runText))
+  return Object.entries(stored.keys).filter(([, run]) => !queued.has(runText(run)))
+}
 
 /**
  * The runs of operations a process holds of an entity, by key and incarnation: each run it started whose end no
@@ -806,13 +800,11 @@ export type Runs = ReadonlyArray<Readonly<{ key: Key; incarnation: number }>>
  * the run yet, is then dropped.
  */
 export const heldBy = <T extends Types>(stored: Stored<T>, runs: Runs): Machine<T> => {
-  const held = new Set(runs.map(({ key, incarnation }) => runText(keyText(key), incarnation)))
-  const queued = queuedOf(stored)
+  const held = new Set(runs.map(runText))
   const running: Record<string, Running> = {}
-  for (const [text, { incarnation, work }] of Object.entries(stored.keys)) {
-    if (queued.has(runText(text, incarnation))) continue
-    if (isTimer(work) ? stored.suspension === null : held.has(runText(text, incarnation))) {
-      running[text] = { kind: kindOf(work), incarnation }
+  for (const [text, run] of unended(stored)) {
+    if (isTimer(run.work) ? stored.suspension === null : held.has(runText(run))) {
+      running[text] = { kind: kindOf(run.work), incarnation: run.incarnation }
     }
   }
   return { stored, running }
@@ -874,9 +866,6 @@ const reconcile = <T extends Types>(program: Program<T>, stored: Stored<T>): Sto
  * entity starts nothing, and keeps what runs: a deploy of a fix leaves it as it is. A defect leaves the entity as it was before the
  * event, suspended on `on`: what suspended it for a resumption, the activation otherwise. The defect is the
  * program's on the stored state, or an `unknown` that dies or is not admitted.
- *
- * A passivation is a `Restart` the runtime chooses, with an empty mailbox and only timers under way: activating
- * again arms the same timers, in the same incarnations, which the stored work holds while it is unloaded.
  */
 const activate = <T extends Types>(
   program: Program<T>,
@@ -890,14 +879,12 @@ const activate = <T extends Types>(
     const running: Record<string, Running> = {}
     const mailbox = [...stored.mailbox]
     const outputs: Array<Output<T>> = []
-    const queued = queuedOf(stored)
-    for (const [text, { key, incarnation, work }] of Object.entries(stored.keys)) {
-      if (queued.has(runText(text, incarnation))) continue
+    for (const [text, { key, incarnation, work }] of unended(stored)) {
       const runner = isTimer(work) ? null : runnerOf(program, work)
       const started = incarnation === machine.stored.keys[text]?.incarnation
       const kept = machine.running[text]
-      if (started && runner !== null && kept?.kind === 'Operation' && kept.incarnation === incarnation) {
-        // Still running since before the suspension: `reconcile` checked that the program keeps it as it was.
+      if (kept?.kind === 'Operation' && kept.incarnation === incarnation) {
+        // Still running: an incarnation names one run, and `reconcile` checked that the program keeps it as it was.
         running[text] = kept
         continue
       }
@@ -1319,8 +1306,7 @@ export const writes = <T extends Types>(
 }
 
 /**
- * One event, stepped by the program that runs the entity: the one an event of a deploy, a `Restart`, activates it
- * by, and every event after it until the next.
+ * One event, stepped by the program that runs the entity: the one `meet` activated it by, until the next deploy.
  */
 export const step = <T extends Types>(program: Program<T>, machine: Machine<T>, event: Event<T>): Transition<T> => {
   const { handled = null, answered = null, at = null, ...moved } = move(program, machine, event)
@@ -1348,10 +1334,7 @@ export const step = <T extends Types>(program: Program<T>, machine: Machine<T>, 
  */
 export const meet = <T extends Types>(program: Program<T>, stored: Stored<T>, runs: Runs | null): Transition<T> => {
   const machine = heldBy(stored, runs ?? [])
-  const queued = queuedOf(stored)
-  const whole = Object.entries(stored.keys).every(([text, { incarnation }]) =>
-    Object.hasOwn(machine.running, text) || queued.has(runText(text, incarnation))
-  )
+  const whole = unended(stored).every(([text]) => Object.hasOwn(machine.running, text))
   if (runs !== null && whole) return { machine, outputs: [], written: null }
   const moved = activate(program, machine, runs === null, { _tag: 'Activation' })
   return {
@@ -1398,10 +1381,6 @@ const move = <T extends Types>(program: Program<T>, machine: Machine<T>, event: 
       return running?.incarnation === incarnation
         ? died({ ...machine, running: others }, { cause, on: { _tag: 'Operation', key, incarnation } })
         : { machine, outputs: [] }
-    }
-    case 'Restart': {
-      // The process died, and its operations with it: the entity is held by a process that runs none.
-      return activate(program, heldBy(machine.stored, []), true, { _tag: 'Activation' })
     }
     case 'Resume':
       return resume(program, machine)

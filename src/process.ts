@@ -23,6 +23,7 @@ import * as TxRef from 'effect/TxRef'
 import * as Machine from './machine.ts'
 import {
   type Address,
+  addressText,
   type Answer,
   checkProgram,
   type Creation,
@@ -418,17 +419,12 @@ export const make = (
   phase: 'Running',
 })
 
-const addressOf = (entity: Address) => JSON.stringify([entity.name, entity.id])
-
-/** The run of the work under `key` in `incarnation`, as the process names it. */
-const under = (key: Key, incarnation: number) => `${Machine.keyText(key)}@${incarnation}`
-
 /** The run the process holds of `entity` under `key` in `incarnation`, or undefined. */
 export const runOf = (p: Process, entity: Address, key: Key, incarnation: number): Held | undefined =>
-  p.operations.get(addressOf(entity))?.get(under(key, incarnation))
+  p.operations.get(addressText(entity))?.get(Machine.runText({ key, incarnation }))
 
 /** The runs the process holds of `entity`. */
-export const runsOf = (p: Process, entity: Address) => [...(p.operations.get(addressOf(entity))?.values() ?? [])]
+export const runsOf = (p: Process, entity: Address) => [...(p.operations.get(addressText(entity))?.values() ?? [])]
 
 /** Whether the process holds `run`, and not a run started again under its name. */
 export const holds = (p: Process, entity: Address, run: Held) => runOf(p, entity, run.key, run.incarnation) === run
@@ -442,7 +438,7 @@ const owe = ({ owed }: Open<Deployment<any>>, id: string, at: number): void => {
 /** Forgets a run that the process holds of `entity`, as its owner alone may. */
 const release = ({ operations }: Open<Process>, address: string, held: Held) => {
   const runs = operations.get(address)
-  if (runs?.delete(under(held.key, held.incarnation)) === true && runs.size === 0) operations.delete(address)
+  if (runs?.delete(Machine.runText(held)) === true && runs.size === 0) operations.delete(address)
 }
 
 /** Remembers that the process activated the entity, and forgets the one stepped least recently past the bound. */
@@ -498,7 +494,7 @@ const held = <T extends Types, A>(
   id: string,
   use: (entity: Entity) => Effect.Effect<A>,
 ): Effect.Effect<A> => {
-  const address = addressOf({ name: d.program.name, id })
+  const address = addressText({ name: d.program.name, id })
   return Effect.acquireUseRelease(
     Effect.sync(() => {
       const entity = p.entities.get(address) ?? { owner: Semaphore.makeUnsafe(1), published: signal(), holders: 0 }
@@ -543,7 +539,7 @@ const owned = <T extends Types, A>(
     // An operation this step stored would run nowhere, and the next process would give `unknown` to one never run.
     if (p.phase === 'Closed') return defect('the runtime has closed, and steps no entity')
     const entity: Address = { name: d.program.name, id }
-    const address = addressOf(entity)
+    const address = addressText(entity)
     const runs = runsOf(p, entity)
     const outputs: Array<Machine.Output<T>> = []
     const ended = new Map<Held, ReadonlyArray<Machine.Output<T>>>()
@@ -627,7 +623,7 @@ const owned = <T extends Types, A>(
             const run: Held = { key: output.key, incarnation: output.incarnation, delivery, fiber: null, end: null, stuck: false, outputs: null }
             const { operations } = open(p)
             const holding = operations.get(address) ?? new Map<string, Held>()
-            operations.set(address, holding.set(under(run.key, run.incarnation), run))
+            operations.set(address, holding.set(Machine.runText(run), run))
             p.perform({ _tag: 'Start', d, id, started: output, run })
           } else if (output._tag === 'Suspended') p.fell(entity, output)
           else if (output._tag === 'Armed') {
@@ -1037,7 +1033,7 @@ const guarded = <T extends Types, A>(
   return alone(p, d, id, what, stepped, (cause) => {
     const entity: Address = { name: d.program.name, id }
     // The step may be owed for a commit that stored what a reading waits for, and no other step comes to tell it.
-    const waited = p.entities.get(addressOf(entity))
+    const waited = p.entities.get(addressText(entity))
     return Effect.andThen(
       change(p, (open) => {
         open(d).passed.set(id, cause)

@@ -847,7 +847,7 @@ const extendedTooFar = (end: 'timer' | 'state', reason: string) =>
   })))
 
 test('a timer armed past the last date of a DateTime leaves its entity answering', () =>
-  extendedTooFar('timer', 'past the last date of a DateTime'))
+  extendedTooFar('timer', "the timer under 'end' encodes to what its schema does not decode"))
 
 test('a state whose schema does not decode what it encoded leaves its entity answering', () =>
   extendedTooFar('state', 'the state encodes to what its schema does not decode'))

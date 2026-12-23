@@ -36,30 +36,19 @@ places where the cause of the bug lies.
 
 A step that fixes bugs is done when their tests are each a `test` in the file of the tests of what they fix, their
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
-and `bun run mutations` pass. The runtime and the storage have about as many lines as their budget allows, so a step
-looks first for what it can take out. The next number is 73.
+and `bun run mutations` pass. The next number is 73.
 
-- **Step 71. The parts that agree today are joined.** (Opus 5.6 · high) It depends on no step. No test shows a
-  difference in them. It is done when the commit says of each part below that it is joined, or why it stays, and the
-  histories, the worlds and `bun run mutations` pass. A part is joined where the code gets shorter.
-  - `check` steps the event `Restart`, and the runtime calls `meet`, which a property holds equal. `check` calls `meet`
-    too, and `Restart` leaves the machine if its tests get no longer.
-  - The JSON of a piece of work is written by hand in `encodeWork` and read by `workOf` of `src/storage/rows.ts`. One
-    codec serves both. `checkWork` then loses its check of the last date, where bug 142 was. `workAdmitted` encodes new
-    work inside the guard that makes defects, since `writes` reads it outside, and the codec is called there too.
-  - The name of a run, the address of an entity, the reading of a migrated value and the exact digits of a number past
-    2^53 are each written two or three times. Each gets one function.
-  - What of the stored work should run and does not is found by `heldBy`, `activate` and `meet`, each by itself. It is
-    the last, since bugs 169 and 184 lay there. `src/runtime.meets.test.ts` holds what 184 left: when `unknown` is told.
-  - These stay apart, each for a reason. The four forms of a retry differ in who lives on through a drain. A deploy and
-    the waker ask for other facts than `settled`. What SQL finds by an index the machine decides again under the lock.
-    `send` and `create` tell a defect at different moments.
-- **Step 72. A fourth hunt, as the measure.** (Opus 5.6 · high) It depends on step 71. A reviewer for each of the
+- **Step 72. A fourth hunt, as the measure.** (Opus 5.6 · high) It depends on no step. A reviewer for each of the
   three areas of the third hunt, and one for `src/storage/`, which that hunt left out. A worktree made for a subagent
   starts from `origin/main`, so each reviewer first checks out the commit of the local `main`. A reviewer begins from
   each rule of `docs/design.md`, and looks for a second place that should keep it. The step is done when the hunt finds
   no bug above Low, and none of a class the table says is closed by construction. The `unknown` of bug 184 is told, not
   closed.
+  - Step 71 joined the parts that agreed, and left these apart, each for a reason. The four forms of a retry differ in
+    who lives on through a drain. A deploy and the waker ask for other facts than `settled`. What SQL finds by an index
+    the machine decides again under the lock. `send` and `create` tell a defect at different moments. `checkWork`
+    refuses a time that `workCodec` refuses too, to name the time in its reason. A finding that such a pair differs is a
+    bug only where the reason does not cover it.
 
 ## Later
 

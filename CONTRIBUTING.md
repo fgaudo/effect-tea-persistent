@@ -102,7 +102,7 @@ flowchart TB
     entities["storage/entities.ts: entities, entity_keys, mailbox, replies,<br/>answers and waiting, the write of a step, and the outbox,<br/>one row for each step that changes what callers read"]
     projections["storage/projections.ts: projections, their indexes, and the queries"]
     held["storage/held.ts: what the storage of one program holds,<br/>which its modules share"]
-    rows["storage/rows.ts: the rows as the runtime writes them,<br/>and the codecs of their JSON"]
+    rows["storage/rows.ts: the rows as the runtime writes them,<br/>and the schema of each"]
   end
   db[(SQLite or PostgreSQL)]
   entries["the package's three entries: index.ts, the main one;<br/>index.program.ts, what declares a program;<br/>index.testing.ts, rehearse and the checks"]

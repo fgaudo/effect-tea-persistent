@@ -21,6 +21,7 @@ import { SqlClient } from 'effect/sql'
 import * as Machine from './machine.ts'
 import {
   type Address,
+  addressText,
   checkProgram,
   type Creation,
   Entities,
@@ -258,13 +259,12 @@ export interface World {
 /** What a library's test watches of a world: each run a committed step started. */
 export type Watch = Readonly<{ started?: (entity: Address, pending: Pending) => void }>
 
-const isSame = (one: Address, other: Address) => one.name === other.name && one.id === other.id
+const isSame = (one: Address, other: Address) => addressText(one) === addressText(other)
 
 type Run = Readonly<{ key: Key; incarnation: number }>
 
 /** Whether two runs are one: the same key, in the same incarnation. */
-const isRun = (one: Run, other: Run) =>
-  one.incarnation === other.incarnation && Machine.keyText(one.key) === Machine.keyText(other.key)
+const isRun = (one: Run, other: Run) => Machine.runText(one) === Machine.runText(other)
 
 /** A program's own deaths, with the reason the runtime gives them. */
 const invariant = (reason: string) => Effect.die(new InvariantDefect({ reason }))
@@ -397,7 +397,8 @@ const makeWorld = (
         let again: string | undefined
         for (const d of [...process.deployments.values()]) {
           const done = yield* Process.round(process, d, (id, timer) => {
-            const which = JSON.stringify([d.program.name, id, Machine.keyText(timer.key)])
+            const entity = { name: d.program.name, id }
+            const which = addressText(entity) + Machine.keyText(timer.key)
             const last = fired.get(which)
             if (last !== undefined && !DateTime.isGreaterThan(timer.at, last)) {
               again = `the timer under '${Machine.shownKey(timer.key)}' of ${d.program.name} '${id}' fires again at ` +
@@ -406,7 +407,7 @@ const makeWorld = (
               return true
             }
             fired.set(which, timer.at)
-            each({ name: d.program.name, id }, timer)
+            each(entity, timer)
             return false
           })
           if (again !== undefined) return yield* Effect.die(again)
