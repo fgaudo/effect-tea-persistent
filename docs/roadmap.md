@@ -30,27 +30,27 @@ are open: one is High and four are Medium. More than ten bugs are open, so no fe
 Two of the 14, 192 and 196, are regressions of fixes that joined two things which look alike and ask different
 questions. So a step joins only what asks one question.
 
-**This plan is a proposal under review, and nothing of it is built.** `spikes/fourth-hunt.patch` holds a prototype of
-steps 73 to 76, 80 and 82, and `spikes/fourth-hunt.md` what lies behind it. Each first reads its section there and the
-designs dropped for it, and moves its tests from the patch to the file of what they hold. The last removes both files.
+Five rounds of review read the plan on 2026-12-23, and the owner then let the steps begin. Steps 82, 74, 80, 73, 75 and 76
+each have a patch in [`spikes/fourth-hunt/`](../spikes/fourth-hunt), which applies on the one before.
+[`spikes/fourth-hunt.md`](../spikes/fourth-hunt.md) says what lies behind each. Such a step reads its section there and
+the designs dropped for it, applies its patch, and moves the tests of the patch to the file of what they hold. It
+deletes its patch, and the last of them deletes `spikes/fourth-hunt.md`.
 
 A step that fixes bugs is done when their tests are each a `test` in the file of the tests of what they fix, their
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` has one line
 left, so a step cuts there before it adds. The next number is 83.
 
-- **Step 81. The plan is reviewed until a review finds nothing.** (Opus 5.6 · xhigh) Every step below depends on it. A
-  round goes as [`spikes/fourth-hunt.md`](../spikes/fourth-hunt.md) says. The step is done when the owner says so.
-- **Step 82. The job of PostgreSQL passes again.** (Opus 5.6 · high) It depends on step 81.
+- **Step 82. The job of PostgreSQL passes again.** (Opus 5.6 · high) It depends on no step.
   - The job `postgres` of `ci.yml` last passed on 2026-12-22, and each step since left it to the push. On a server,
-    `main` fails ten tests and never ends one, each over what a commit changed. The patch mends the eleven.
+    `main` fails ten tests and never ends one, each over what a commit changed. Its patch mends the eleven.
   - It is done when `bun run test:postgres` passes on a server, well within the 15 minutes of the job. `AGENTS.md` then
     says who reads the job after a push, in the place of a line it has.
 - **Step 78. Effect moves to 4.2.2.** (Opus 5.6 · medium) It depends on step 82, whose job runs the driver. Bug 200.
   - 4.2.2 mends [Effect-TS/effect#11709](https://github.com/Effect-TS/effect/issues/11709): a statement of an ended
     session fails with the error that ended it, which `passes` of `src/storage/tables.ts` knows.
   - It is a move as `AGENTS.md` says. Where a spike fails on it, it moves to Later, and step 77 goes on without it.
-- **Step 74. A drain asks its own question, and a phase only rises.** (Opus 5.6 · high) It depends on step 81. Bugs 192
+- **Step 74. A drain asks its own question, and a phase only rises.** (Opus 5.6 · high) It depends on step 82. Bugs 192
   and 199.
   - `drained` of `src/process.ts` looks for an at-most-once run, waits for the steps under way to act, and looks again.
     It compares no count of the facts. `settled` goes on comparing it, since work that passes from a run to a timer
@@ -84,23 +84,23 @@ left, so a step cuts there before it adds. The next number is 83.
   - The design names what a rehearsal refuses by choice: that queue, a retry whose due time stands, and the 1,000 timers.
     It names the loops that a rehearsal misses: one through a message, one whose operation counts its tries, and two
     operations that take turns. The open question on a chain of keys closes.
-- **Step 75. The storage has one transaction, one list and one parser.** (Opus 5.6 · high) It depends on step 81. Bugs
+- **Step 75. The storage has one transaction, one list and one parser.** (Opus 5.6 · high) It depends on step 82. Bugs
   193, 201 and 202.
   - 202: `migrate` opens the transaction, takes an advisory lock on PostgreSQL, checks the schema and runs `Migrator`
     in it, whose own transaction is then a savepoint. So a launch that dies leaves nothing, and a test of
     `src/storage.test.ts` expects no `effecttea_migrations`. Each write of `Migrator` is a savepoint, so that a refusal
-    keeps the server's reason, and a role that may not make the tables is told of `createTables`. The
-    design's sentence on the level of the migrations changes, and so does the open question on a pool's `search_path`.
+    keeps the server's reason, and a role that may not make the tables is told of `createTables`. The design's sentence
+    on the level of the migrations changes, and so does the open question on a pool's `search_path`.
   - `transaction` says by name how a write begins, and a snapshot on PostgreSQL. A reading of SQLite begins as its client
     does. Today a `BeginTransaction` that the application sets reaches the runtime's writes.
   - 201: the sweep takes the waits of runs that ended, by one list of the tables that hold a row for a run. The list
     says which of them the step that ends the run deletes too, and the waits are not among them. A test finds every
-    table with a `sender_incarnation` in the list. Under `sweep: 'none'` they stay until the resumption or an `expire`. The design's
-    section The sweep and the operator's page say so.
+    table with a `sender_incarnation` in the list. Under `sweep: 'none'` they stay until the resumption or an `expire`.
+    The design's section The sweep and the operator's page say so.
   - 193: a query binds the digits of a number, and `json_extract` reads them as it reads a row's, by a spike. SQLite
     3.46.1 misreads some digits, and 3.53.0 wrote the reading anew. So an index of the older one is stale under the
     newer one, and the guide tells an operator to run `REINDEX` after such a move.
-- **Step 76. The checks of a program see what the runtime sees.** (Opus 5.6 · high) It depends on step 81. Bugs 195,
+- **Step 76. The checks of a program see what the runtime sees.** (Opus 5.6 · high) It depends on step 82. Bugs 195,
   196, 197 and 198.
   - 195: `offered` of `src/machine.ts` checks what a caller gives, for `send`, `create` and `candidate`, before anything
     is read. So a message that does not encode is a defect whatever the entity holds.

@@ -1,0 +1,287 @@
+diff --git a/scripts/mutations.ts b/scripts/mutations.ts
+index e7efb72..7b484d3 100644
+--- a/scripts/mutations.ts
++++ b/scripts/mutations.ts
+@@ -1571,7 +1571,7 @@ export const mutations: ReadonlyArray<Mutation> = [
+   {
+     name: 'settled ends while an operation runs',
+     file: process,
+-    from: '      if (isRunning(p)) return false\n',
++    from: '      if (isRunning(p)) return Option.none()\n',
+     to: '',
+     killedBy: [
+       ['src/runtime.test.ts', 'settled waits for an operation that runs, and ends once the operation has ended'],
+@@ -1580,8 +1580,8 @@ export const mutations: ReadonlyArray<Mutation> = [
+   {
+     name: 'a look waits for no step under way',
+     file: process,
+-    from: '    for (const { owner } of [...p.entities.values()]) yield* owner.withPermit(Effect.void)\n',
+-    to: '',
++    from: '({ owner }) => owner.withPermit(Effect.void)',
++    to: '() => Effect.void',
+     killedBy: [
+       ['src/runtime.settled.test.ts', 'settled waits for the run that a fire has stored, where the process has not heard of the commit'],
+       ['src/runtime.settled.test.ts', 'settled called once a reading shows what a fire left waits for the run the fire stored'],
+diff --git a/src/process.ts b/src/process.ts
+index 9ce6cbc..1763875 100644
+--- a/src/process.ts
++++ b/src/process.ts
+@@ -400,7 +400,7 @@ export interface Process {
+    * `Closing` from the start of the closing, which refuses a deploy. `Closed` refuses a step and a wait too.
+    * `Replaced` refuses a deploy and a wait, from the step that read the number of a newer launch.
+    */
+-  readonly phase: 'Running' | 'Closing' | 'Closed' | 'Replaced'
++  readonly phase: typeof phases[number]
+ }
+ 
+ /** A process with no deployment. */
+@@ -774,12 +774,16 @@ const awaited = <T extends Types>(p: Process, d: Deployment<T>, id: string, afte
+       (phase) => phase === 'Closed' ? Effect.interrupt : Effect.die(new Replaced()),
+     ))
+ 
++/** The phases of a process, in the order it goes through them. It never goes back. */
++const phases = ['Running', 'Closing', 'Replaced', 'Closed'] as const
++
+ /**
+  * Moves the process to `phase`. Any but `Closing` stops it: the process refuses every step and every wait from then on,
+  * and ends each wait. It is what the closing of the runtime's scope does, and the kill of a rehearsal's process.
+  */
+ export const halt = (p: Process, phase: 'Closing' | 'Closed' | 'Replaced' = 'Closed'): Effect.Effect<void> =>
+   change(p, (open) => {
++    if (phases.indexOf(phase) <= phases.indexOf(p.phase)) return
+     // A process that stopped holds no run: a closing leaves them to the next process, and a newer launch has its own.
+     if (phase !== 'Closing') open(p).operations.clear()
+     open(p).phase = phase
+@@ -1150,42 +1154,49 @@ export const restarted = <T extends Types>(p: Process, d: Deployment<T>): Effect
+   )
+ 
+ /**
+- * Whether `nothing` finds nothing left to do, at a look that no change of the facts divides. A step may have committed
+- * what the look found, and not acted on it yet: it holds the owner of its entity until then. So the look waits once for
+- * each owner, and not for the steps that begin after it.
++ * Ends once each step under way has acted on its commit. A step holds the owner of its entity until then, and an owner
++ * serves its waiters in order, so this waits for every owner at once, and for no step that begins later.
+  */
+-const still = (p: Process, nothing: Effect.Effect<boolean>): Effect.Effect<Option.Option<void>> =>
+-  Effect.gen(function*() {
+-    const { changes } = p
+-    if (!(yield* nothing)) return Option.none()
+-    for (const { owner } of [...p.entities.values()]) yield* owner.withPermit(Effect.void)
+-    return p.changes === changes ? Option.some(undefined) : Option.none()
++const acted = (p: Process): Effect.Effect<void> =>
++  Effect.forEach([...p.entities.values()], ({ owner }) => owner.withPermit(Effect.void), {
++    concurrency: 'unbounded',
++    discard: true,
+   })
+ 
+ /** Whether the process waits for the end of a run that `counts`. */
+ const isRunning = (p: Process, counts: (run: Held) => boolean = () => true): boolean =>
+   [...p.operations.values()].some((runs) => [...runs.values()].some((run) => !run.stuck && counts(run)))
+ 
+-/** Ends once no operation that acts at most once runs, which is what a drain waits for. */
+-export const drained = (p: Process): Effect.Effect<void> =>
+-  awaiting([p.changed], still(p, Effect.sync(() => !isRunning(p, ({ delivery }) => delivery === 'AtMostOnce'))))
++/**
++ * Ends once no operation that acts at most once runs, which is what a drain waits for. A step under way may have stored
++ * one, so it looks again once those have acted. A process that stopped holds no run, so its drain ends too. It is no
++ * call, and a closing within a transaction of the client must still stop the process, so it does not wait by `until`.
++ */
++export const drained = (p: Process): Effect.Effect<void> => {
++  const none = Effect.sync(() => !isRunning(p, ({ delivery }) => delivery === 'AtMostOnce'))
++  const looked = Effect.flatMap(none, (found) => found ? Effect.andThen(acted(p), none) : Effect.succeed(false))
++  return awaiting([p.changed], Effect.map(looked, (found) => found ? Option.some(undefined) : Option.none()))
++}
+ 
+ /**
+  * Ends once no operation runs, no stored timer is due, save one passed over, and no step is owed. A process that stopped
+- * has nothing left to do.
++ * has nothing left to do. What it asks is read at several moments, so it counts only where no fact changed from the first
++ * of them until the steps under way have acted: work that passes from an entity's run to its timer shows in neither.
+  */
+ export const settled = (p: Process): Effect.Effect<void> =>
+   until(
+     p,
+     [p.changed],
+-    still(p, Effect.gen(function*() {
+-      if (isRunning(p)) return false
++    Effect.gen(function*() {
++      const { changes } = p
++      if (isRunning(p)) return Option.none()
+       const now = DateTime.toEpochMillis(yield* p.now)
+       for (const d of p.deployments.values()) {
+-        if (d.restarts === null || d.owed.size > 0 || (yield* dueOf(d, now)).ready.length > 0) return false
++        if (d.restarts === null || d.owed.size > 0 || (yield* dueOf(d, now)).ready.length > 0) return Option.none()
+       }
+-      return true
+-    })),
++      yield* acted(p)
++      return p.changes === changes ? Option.some(undefined) : Option.none()
++    }),
+     () => Effect.void,
+   )
+ 
+diff --git a/src/runtime.busy.test.ts b/src/runtime.busy.test.ts
+new file mode 100644
+index 0000000..c1df194
+--- /dev/null
++++ b/src/runtime.busy.test.ts
+@@ -0,0 +1,31 @@
++/**
++ * The waits beside work that never pauses, for step 74 of the roadmap, which adds a send, `readAfter`, a deploy and
++ * `settled` to the drain.
++ */
++import { expect, test } from 'bun:test'
++import * as Effect from 'effect/Effect'
++import * as Exit from 'effect/Exit'
++import * as Logger from 'effect/Logger'
++import * as Scope from 'effect/Scope'
++import { launch } from './runtime.ts'
++import { counted, counter } from './runtime.test_counter.ts'
++import { client } from './storage.test_databases.ts'
++
++// PGlite has one connection, so the steps of the ten callers queue for it. In turn, the owners took over 2 s.
++test('a drain beside ten callers that never pause ends in a second', () =>
++  Effect.runPromise(Effect.gen(function*() {
++    const scope = yield* Scope.make()
++    const runtime = yield* launch({ drain: { millis: 10_000 } }).pipe(Effect.provideService(Scope.Scope, scope))
++    const counters = yield* runtime.deploy(counter(() => Effect.as(Effect.sleep(3), counted), 1_000_000), { keep: 'forever' })
++    for (let id = 0; id < 10; id++) {
++      yield* counters.create(`${id}`, { requestId: 'create' })
++      yield* counters.send(`${id}`, { _tag: 'Go' }, { requestId: 'go' })
++      let sent = 0
++      const calling = Effect.suspend(() => counters.send(`${id}`, { _tag: 'Touch' }, { requestId: `${sent++}` }))
++      yield* Effect.forkDetach(Effect.ignoreCause(Effect.forever(calling)))
++    }
++    yield* Effect.sleep(300)
++    const from = Date.now()
++    yield* Scope.close(scope, Exit.void)
++    expect(Date.now() - from).toBeLessThan(1_000)
++  }).pipe(Effect.provide([client('pg'), Logger.layer([])]))), 30_000)
+diff --git a/src/runtime.regressions.close.test.ts b/src/runtime.regressions.close.test.ts
+new file mode 100644
+index 0000000..d69dc3d
+--- /dev/null
++++ b/src/runtime.regressions.close.test.ts
+@@ -0,0 +1,30 @@
++import { expect, test } from 'bun:test'
++import * as Cause from 'effect/Cause'
++import * as Effect from 'effect/Effect'
++import * as Exit from 'effect/Exit'
++import * as Logger from 'effect/Logger'
++import * as Scope from 'effect/Scope'
++import { SqlClient } from 'effect/sql'
++import { launch } from './runtime.ts'
++import { counted, counter } from './runtime.test_counter.ts'
++import { client } from './storage.test_databases.ts'
++
++// The closing of a launch's scope by a fiber that holds a transaction of the client.
++test('a scope closed within a transaction of the client stops the operations', () =>
++  Effect.runPromise(Effect.gen(function*() {
++    const sql = yield* SqlClient.SqlClient
++    const scope = yield* Scope.make()
++    let beats = 0
++    const runtime = yield* launch({ drain: { millis: 100 } }).pipe(Effect.provideService(Scope.Scope, scope))
++    const counters = yield* runtime.deploy(
++      counter(() => Effect.as(Effect.forever(Effect.andThen(Effect.sync(() => beats++), Effect.sleep(2))), counted)),
++      { keep: 'forever' },
++    )
++    yield* counters.create('a', { requestId: 'c' })
++    yield* counters.send('a', { _tag: 'Go' }, { requestId: 'go' })
++    yield* Effect.sleep(20)
++    const closed = yield* Effect.exit(sql.withTransaction(Scope.close(scope, Exit.void)))
++    const at = beats
++    yield* Effect.sleep(50)
++    expect({ closed: Exit.isSuccess(closed) ? 'closed' : String(Cause.squash(closed.cause)), runsOn: beats > at }).toEqual({ closed: 'closed', runsOn: false })
++  }).pipe(Effect.provide([client('sqlite'), Logger.layer([])]))))
+diff --git a/src/runtime.regressions.settled.test.ts b/src/runtime.regressions.settled.test.ts
+new file mode 100644
+index 0000000..e9cba20
+--- /dev/null
++++ b/src/runtime.regressions.settled.test.ts
+@@ -0,0 +1,86 @@
++import { expect, test } from 'bun:test'
++import * as DateTime from 'effect/DateTime'
++import * as Deferred from 'effect/Deferred'
++import * as Effect from 'effect/Effect'
++import * as Fiber from 'effect/Fiber'
++import * as Logger from 'effect/Logger'
++import * as Schema from 'effect/Schema'
++import type * as Scope from 'effect/Scope'
++import { SqlClient } from 'effect/sql'
++import { noWork, operation, program, timer } from './program.ts'
++import { launchProbed } from './runtime.ts'
++import { client } from './storage.test_databases.ts'
++
++const run = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>) =>
++  Effect.runPromise(Effect.scoped(body).pipe(Effect.provide([client('sqlite'), Logger.layer([])])))
++
++/** Go -> operation First -> timer due at once -> operation Second, which never ends. Never at rest after Go. */
++const chain = program({
++  state: Schema.Struct({ at: Schema.Literals(['idle', 'first', 'wait', 'second']), due: Schema.DateTimeUtcFromMillis }),
++  flags: Schema.Null,
++  inbound: Schema.TaggedStruct('Go', {}),
++  internal: Schema.TaggedUnion({ Did: {}, Rang: {} }),
++  operation: Schema.TaggedUnion({ First: {}, Second: {} }),
++  projection: Schema.String,
++})({
++  name: 'Chain',
++  keys: ['op', 'bell'],
++  init: (_, at) => ({ at: 'idle' as const, due: at }),
++  update: (message, { at }) => (state) =>
++    message._tag === 'Go' ? { at: 'first' as const, due: at }
++    : message._tag === 'Did' ? { at: 'wait' as const, due: at }
++    : { ...state, at: 'second' as const },
++  work: ({ at, due }) =>
++    at === 'first' ? { op: { _tag: 'First' } as const }
++    : at === 'wait' ? { bell: timer(due, { _tag: 'Rang' } as const) }
++    : at === 'second' ? { op: { _tag: 'Second' } as const }
++    : noWork,
++  operations: {
++    First: operation(() => Effect.succeed({ _tag: 'Did' } as const)),
++    Second: operation(() => Effect.never as Effect.Effect<{ readonly _tag: 'Did' }>),
++  },
++  project: ({ at }) => at,
++})
++
++test('settled does not end while a chain of work goes on, beside a slow act of another entity', () =>
++  run(Effect.gen(function*() {
++    const gate = { a1: yield* Deferred.make<void>(), a3: yield* Deferred.make<void>(), b: yield* Deferred.make<void>() }
++    const hit = { a1: yield* Deferred.make<void>(), a3: yield* Deferred.make<void>(), b: yield* Deferred.make<void>() }
++    let armed = false
++    let commits = 0
++    const hold = (which: 'a1' | 'a3' | 'b') =>
++      Effect.andThen(Deferred.succeed(hit[which], undefined), Deferred.await(gate[which]))
++    const runtime = yield* launchProbed({
++      probe: (point, entity) =>
++        Effect.suspend(() => {
++          if (!armed || point !== 'AfterCommit') return Effect.void
++          if (entity.id === 'b') return hold('b')
++          commits++
++          return commits === 1 ? hold('a1') : commits === 3 ? hold('a3') : Effect.void
++        }),
++    })
++    const chains = yield* runtime.deploy(chain, { keep: 'forever' })
++    yield* chains.create('a', { requestId: 'c' })
++    yield* chains.create('b', { requestId: 'c' })
++    yield* runtime.settled
++    armed = true
++    // The step of `a` has committed its first operation, and the process has not acted on it.
++    const go = yield* Effect.forkChild(chains.send('a', { _tag: 'Go' }, { requestId: 'go' }))
++    yield* Deferred.await(hit.a1)
++    // `b` steps nothing: a request it was answered already. Its act is slow.
++    const slow = yield* Effect.forkChild(chains.create('b', { requestId: 'c' }))
++    yield* Deferred.await(hit.b)
++    const settling = yield* Effect.forkChild(runtime.settled)
++    yield* Effect.sleep(20)
++    yield* Deferred.succeed(gate.a1, undefined)
++    // The operation ran, its end armed the timer, and the timer's step has committed the second operation.
++    yield* Deferred.await(hit.a3)
++    yield* Deferred.succeed(gate.b, undefined)
++    yield* Fiber.join(slow)
++    yield* Effect.sleep(50)
++    const ended = settling.pollUnsafe() !== undefined
++    const read = yield* chains.read('a')
++    yield* Deferred.succeed(gate.a3, undefined)
++    yield* Fiber.join(go)
++    expect({ ended, state: read?.projection }).toEqual({ ended: false, state: 'second' })
++  })))

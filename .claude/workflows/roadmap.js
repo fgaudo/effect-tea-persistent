@@ -18,7 +18,7 @@ const STEPS = args && Number.isInteger(args.steps) ? args.steps : 20
 const AGENTS_OF_A_STEP = 3
 const REVIEWS_OF_A_STEP = 3
 
-const NAMES = { haiku: 'Claude Haiku 5.5', sonnet: 'Claude Sonnet 5.5', opus: 'Claude Opus 5.5', fable: 'Claude Fable 5.2' }
+const NAMES = { haiku: 'Claude Haiku 5.5', sonnet: 'Claude Sonnet 5.6', opus: 'Claude Opus 5.6', fable: 'Claude Fable 5.2' }
 
 const NEXT_FIELDS = {
   found: { type: 'boolean', description: 'Whether a step of Next can be done now' },
@@ -80,7 +80,7 @@ repository, and no memory file.`
 const FIRST_OPEN = `Read docs/roadmap.md. Take the steps under "Next" in the order of the file. The step to do is the
 first one such that every step it depends on has left the file, and that does not say it waits for the owner. A step
 that depends on a count of open bugs can be done only while docs/bugs.md lists that many at most. Give the step's
-number, its title, and the model and effort it names, as opus and high for "(Opus 5.5 · high)". List in waiting the
+number, its title, and the model and effort it names, as opus and high for "(Opus 5.6 · high)". List in waiting the
 number of each step of Next that waits for the owner. Where no step can be done, found is false.`
 
 const CLOSING = `Commit on main, as AGENTS.md says of a commit, with a line of the body for each decision. A commit
