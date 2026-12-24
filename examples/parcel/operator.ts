@@ -48,7 +48,7 @@ const reindex = Command.make('reindex', {}, () =>
     for (const { id, cause } of failed) yield* Console.log(`${id}\n${cause}\n`)
   })).pipe(Command.withDescription('List the parcels of the version before too, once, after a deploy that adds a list'))
 
-// A writable client would wait for the server's transactions, and make them wait.
+// Nothing in the script can write to the database the server holds.
 const readOnly = (filename: string) => SqliteClient.layer({ filename, readonly: true })
 
 // Run from the new version's sources, while the old version still serves. It reads the database, and writes nothing.

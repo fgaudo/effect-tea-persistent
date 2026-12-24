@@ -40,10 +40,6 @@ No question waits for the owner now.
   - whether a launch dies where any schema of the database but the first holds `effecttea_migrations`, and what that
     costs an operator who keeps a copy of the tables in another schema;
   - a test of `src/storage.test.ts` on PGlite of the case.
-- **Two owners that make the indexes of one program at once.** `createTables(programs)` shares the gate's lock, and two
-  sessions of PostgreSQL that run `CREATE INDEX IF NOT EXISTS` for one name may leave one of them failed. Two launches
-  are ordered by their number. It would be decided by:
-  - a test of `src/postgres.test.ts` on a server, of two calls with an index missing.
 - **Generated cases of a migration.** A case of a migration is recorded by hand, with the JSON a version wrote and the
   JSON the next one reads, and `src/testing.ts` checks the cases. A changed migration that keeps every recorded case
   is not seen. That a row of an older version is still read at the program's version needs no recorded reading. A

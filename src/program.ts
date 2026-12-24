@@ -671,7 +671,7 @@ export const reference = <P extends Program<any, string>>(
   Object.freeze({ name }) as unknown as Reference<TypesOf<P>, P['name']>
 
 /**
- * The types of `P`, a program or a reference to one, which `Handle`, `Rehearsal` and `Published` take:
+ * The types of `P`, a program or a reference to one, which `Handle` and `Rehearsal` take:
  * `Handle<TypesOf<typeof p>>`, and `TypesOf<typeof p>['inbound']` for its inbound messages. Any
  * other type gives `never`.
  */

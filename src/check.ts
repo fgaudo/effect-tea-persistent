@@ -49,9 +49,8 @@ export type Checked = Readonly<{
  * operations under way against the new `work`, and the `unknown` of an at-most-once operation. A suspended entity
  * is checked as a resume would activate it.
  *
- * Nothing is activated, held or written, so it runs on the database another version holds. On SQLite the client is
- * opened `readonly`, since a writable client begins each transaction with `BEGIN IMMEDIATE`, which waits for the
- * other version's steps even where it only reads. Each entity is read from
+ * Nothing is activated, held or written, so it runs on the database another version holds. On SQLite the client may be
+ * opened `readonly`. Neither client waits for the other version's steps, nor makes them wait. Each entity is read from
  * a snapshot of its own, as `inspect` reads it, and at the caller's level within a transaction the caller left
  * open. The entities are read by pages of their ids. So the check is a reading of
  * a moment: an entity created while it runs is read or not by its id, and an operation under way that ends before

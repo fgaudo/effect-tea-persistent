@@ -192,8 +192,8 @@ the main entry, reads every stored entity of the program as an activation of the
 activation in memory. It launches, holds and writes nothing, so it runs while the old version still holds the
 database. Here the fix is checked against the stored rides, and the suspended ride passes.
 
-`check` takes the database as an `SqlClient`. On SQLite the script opens the file read-only, since a transaction of a
-writable client waits for the server's, and makes the server wait:
+`check` takes the database as an `SqlClient`. On SQLite the script opens the file read-only, so that nothing in it can
+write to the database the server holds:
 
 ```ts
 const readOnly = (filename: string) => SqliteClient.layer({ filename, readonly: true })

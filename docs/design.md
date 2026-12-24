@@ -311,7 +311,7 @@ migration. A case of the table has a test, or holds by the reason its cell gives
 `check(program, { limit })` reads each stored entity as an activation would, through the new program's migrations,
 from a snapshot of the entity, and steps its activation with the machine in memory. A suspended entity is stepped as a
 `resume` would, without its message. The check launches, holds and writes nothing, so it runs beside the old version.
-On SQLite its client is opened `readonly`, since a writable client begins with `BEGIN IMMEDIATE`, which waits.
+On SQLite its client may be opened `readonly`. Neither client waits for the old version, nor makes it wait.
 
 It counts the entities checked and failed, suspended or not, and gives the first `limit` failures: `Load`, where a
 migration or a schema dies on a row, or `Activation`, where the activation suspends, with the cause. What the runtime
