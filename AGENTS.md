@@ -54,9 +54,9 @@ makes the API right.
 - A decision is not reopened without a new fact: a bug, a user's report, a change of Effect, or an argument the
   decision did not weigh. The commit that reopens it names the fact.
 - A decision the owner undoes is written beside its rule in `docs/design.md`, with the owner's reason.
-- What is the owner's is asked as one question, under "For the owner" of `docs/open-questions.md`. The question gives
-  the agent's choice first, what each answer changes for a user of the library, and whether it can be undone. The
-  step that waits for the answer says so in the roadmap, and the work goes on with the next step that does not wait.
+- What is the owner's is asked as one question, under "For the owner" of `docs/open-questions.md`, in the form
+  that section gives. The step that waits for the answer says so in the roadmap, and the work goes on with the next
+  step that does not wait.
 
 ## A run with no one to ask
 

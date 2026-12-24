@@ -213,8 +213,9 @@ while (step !== null && run.stopped === null && run.done.length + run.waiting.le
     continue
   }
 
-  // A design that Fable wrote is reviewed by Fable, and any other step by Opus, each at high.
-  const reviewer = step.model === 'fable' ? 'fable' : 'opus'
+  // A step at xhigh is a hard design, which Fable reviews, as it does a step it wrote. Opus reviews any other step.
+  // Each reviews at high.
+  const reviewer = step.model === 'fable' || step.effort === 'xhigh' ? 'fable' : 'opus'
   let review = null
   for (let round = 1; round <= REVIEWS_OF_A_STEP; round++) {
     const last = round === REVIEWS_OF_A_STEP

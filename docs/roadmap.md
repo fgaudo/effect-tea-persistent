@@ -80,7 +80,7 @@ of the runtime are at their budgets, so a step cuts there before it adds. The ne
 Step 4 took each piece out, and git keeps it at `pre-restart`. A piece comes back as a step of this file,
 once what it waits for holds. Several machines is parked too, though it was never built since the restart.
 
-- **Several machines, on Effect Cluster and PostgreSQL**, step 22. (Fable 5.2 · high) It waits for an
+- **Several machines, on Effect Cluster and PostgreSQL**, step 22. (Opus 5.6 · xhigh) It waits for an
   application that needs a second machine. The owner parked it on 2026-12-20, and chose on 2026-12-22, once step 27 was
   done, to leave it parked. The agent had advised so, since the step adds Effect Cluster as a dependency, the largest
   source of bugs before the restart, and no example needs a second machine. Step 27 built the number of a launch for

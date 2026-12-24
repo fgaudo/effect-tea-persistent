@@ -62,7 +62,7 @@ was step 32 of the roadmap, which read `2217766`.
 2. Split the places among readers, a few hundred lines of prose each: `design.md` in two halves at "Persistence", the
    README with the guide's first page, the other pages of the guide, and the doc comments of `src/program.ts` apart
    from those of the other modules the entries export from. The readers are subagents that change no file, on
-   Opus 5.5 · medium, since the session checks each gap afterwards.
+   Opus · medium, since the session checks each gap afterwards.
 3. Fill each brief's places, and list in it what is already known: the open bugs of `docs/bugs.md` and the gaps the
    roadmap names, one line each.
 
