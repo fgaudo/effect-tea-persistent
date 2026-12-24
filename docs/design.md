@@ -679,22 +679,23 @@ after `retry`, since a drain waits for that end once the waker has stopped. Wher
 reads, the log says so and no wait counts the run. The process holds the run on, since the machine starts again an
 operation that no run is held of.
 
-**A wait takes its mark before it checks**, so that what changes between the check and the wait ends the wait. A signal
-is a count in a `TxRef`, and a mark is its counts as taken. `Effect.tx` wakes a fiber that waits by a task of the
-scheduler, where a `Deferred` resumes its waiter on the stack of the fiber that completes it, inside that fiber's step.
-
 **`until` is the wait of every call**: a send, a reading, a deploy and `settled`. It refuses a transaction of the
-client. Each call must say what it gives once the process has stopped, and `until` gives that in the place of a check
-that the stop made fail. A send ends interrupted, a reading interrupted or refused, a deploy dies, and `settled` just
-ends. The wait stands in its caller's region, since one made interruptible would lose the send of a finalizer.
+client. Once the process has stopped, it gives what the call says, in the place of a check that the stop made fail: a
+send ends interrupted, a reading interrupted or refused, a deploy dies, and `settled` just ends. A drain is no call, and
+does not wait by `until`, since a scope closed within a transaction must still stop its process. Any wait marks its
+signals before it checks, so that what changes between the check and the wait ends the wait.
+
+**`settled` and a drain ask two questions**, and share one wait. A step may have committed what a look did not find, and
+not acted on it yet, so each waits for the owners of all entities at once. An owner serves its waiters in order, so no
+step that begins later is waited for. A drain then looks again for an at-most-once run, whatever else changed. The runs
+and the timers that `settled` reads are of two moments, and work that passes from a run to a timer may show at neither,
+so it ends only where no fact changed since its first look.
 
 **`change` alone writes the facts that fibers wait on**, and tells `changed` after them. Their types are read-only to
-all other code, so a fact that changes in silence does not compile. `change` also counts the facts it writes, in the act
-itself, since its fiber may yield before the signal. `settled` reads the database between two looks at the facts, so it
-ends only where that count did not move. A step may have committed what the reading found and not acted on it yet, so
-before its second look `settled` waits once for the owner of each entity, as a drain does. An owner serves its waiters
-in order, so neither waits for a step that begins later. What a commit stored is no fact of the memory: the act on the
-commit tells by hand of a projection, of an earlier timer and of a resumption.
+all other code, so a fact that changes in silence does not compile. It also counts the facts it writes, in the act
+itself, since its fiber may yield before the signal. A process goes back to no earlier phase, so one that a newer launch
+stopped acts on no commit as its scope closes. A commit's projection, timer and resumption are no facts of the memory,
+so the act on the commit tells of them by hand.
 
 **The process has two hosts, the runtime of [`src/runtime.ts`](../src/runtime.ts) and a rehearsal, and a host decides
 only when.** It gives the process the time, and takes whole jobs from it: a round, the run of an operation and the step
@@ -710,7 +711,7 @@ taken again after `retry`, behind every other step owed, and one that dies is pa
 earliest time stored, an hour at most, since a sleep counts no time while the host is suspended, and for a signal alone
 where none is stored. It then reads the clock and the due timers again, so a clock set back fires nothing early. It
 takes its mark before the round, so a timer armed while it reads wakes it. The keys' table refuses a time that is no
-integer of milliseconds within 2^53, so no row written by hand stops it. Effect splits a sleep past 2^31 − 1.
+integer of milliseconds within 2^53, so no row written by hand stops it.
 
 ### Who may act, and when
 

@@ -15,7 +15,7 @@ import * as Scheduler from 'effect/Scheduler'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError, Statement } from 'effect/sql'
-import { Entities, InvariantDefect, operation, program, timer } from './program.ts'
+import { Entities, InvariantDefect, noWork, operation, program, timer } from './program.ts'
 import { counted, counter } from './runtime.test_counter.ts'
 import * as Process from './process.ts'
 import { launch, launchProbed, type Point } from './runtime.ts'
@@ -107,6 +107,7 @@ const slowAnswers = (real: SqlClient.SqlClient, answer: Effect.Effect<void>): Sq
 
 // `settled` waits from the start. The operation of `a` ends while the waker waits for the answer to the commit that
 // fired the timer of `b`. `settled` looks then: no run is held, no timer is due any more, and nothing is owed.
+// The timer of `b` and the answer leave the host time to be slow, so that the look falls between the two.
 test('settled waits for the run that a fire has stored, where the process has not heard of the commit', () =>
   run(Effect.gen(function*() {
     const ends = yield* Deferred.make<void>()
@@ -114,7 +115,7 @@ test('settled waits for the run that a fire has stored, where the process has no
     const answer = Effect.suspend(() => {
       if (!slow) return Effect.void
       slow = false
-      return Effect.andThen(Deferred.succeed(ends, undefined), Effect.sleep(20))
+      return Effect.andThen(Deferred.succeed(ends, undefined), Effect.sleep(200))
     })
     const sql = slowAnswers(yield* SqlClient.SqlClient, answer)
     const runtime = yield* Effect.provideService(launch({ sweep: 'none' }), SqlClient.SqlClient, sql)
@@ -123,7 +124,7 @@ test('settled waits for the run that a fire has stored, where the process has no
     const relays = yield* runtime.deploy(relay(runner), { keep })
     const now = Date.now()
     yield* relays.create('a', { requestId: 'create', flags: { at: now } })
-    yield* relays.create('b', { requestId: 'create', flags: { at: now + 60 } })
+    yield* relays.create('b', { requestId: 'create', flags: { at: now + 400 } })
     yield* Effect.sleep(20)
     expect((yield* relays.read('a'))?.projection).toBe('running')
     slow = true
@@ -348,4 +349,78 @@ test('settled waits for a run that a step started beside its look, before the st
     expect([yield* within(100, settling), waiting.length]).toEqual([undefined, 1])
     holding = false
     for (const task of waiting) task()
+  })))
+
+/**
+ * `Go` starts `First`, whose end arms a timer due at once, which starts `Second`, which never ends. So the entity is at
+ * rest at no moment after `Go`.
+ */
+const chained = program({
+  state: Schema.Struct({ at: Schema.Literals(['idle', 'first', 'wait', 'second']), due: Schema.DateTimeUtcFromMillis }),
+  flags: Schema.Null,
+  inbound: Schema.TaggedStruct('Go', {}),
+  internal: Schema.TaggedUnion({ Did: {}, Rang: {} }),
+  operation: Schema.TaggedUnion({ First: {}, Second: {} }),
+  projection: Schema.String,
+})({
+  name: 'Chained',
+  keys: ['op', 'bell'],
+  init: (_, at) => ({ at: 'idle' as const, due: at }),
+  update: (message, { at }) => (state) =>
+    message._tag === 'Go' ? { at: 'first' as const, due: at }
+    : message._tag === 'Did' ? { at: 'wait' as const, due: at }
+    : { ...state, at: 'second' as const },
+  work: ({ at, due }) =>
+    at === 'first' ? { op: { _tag: 'First' } as const }
+    : at === 'wait' ? { bell: timer(due, { _tag: 'Rang' } as const) }
+    : at === 'second' ? { op: { _tag: 'Second' } as const }
+    : noWork,
+  operations: {
+    First: operation(() => Effect.succeed({ _tag: 'Did' } as const)),
+    Second: operation(() => Effect.never as Effect.Effect<{ readonly _tag: 'Did' }>),
+  },
+  project: ({ at }) => at,
+})
+
+test('settled does not end while a chain of work goes on, beside a slow act of another entity', () =>
+  run(Effect.gen(function*() {
+    const gate = { a1: yield* Deferred.make<void>(), a3: yield* Deferred.make<void>(), b: yield* Deferred.make<void>() }
+    const hit = { a1: yield* Deferred.make<void>(), a3: yield* Deferred.make<void>(), b: yield* Deferred.make<void>() }
+    let armed = false
+    let commits = 0
+    const hold = (which: 'a1' | 'a3' | 'b') =>
+      Effect.andThen(Deferred.succeed(hit[which], undefined), Deferred.await(gate[which]))
+    const runtime = yield* launchProbed({
+      probe: (point, entity) =>
+        Effect.suspend(() => {
+          if (!armed || point !== 'AfterCommit') return Effect.void
+          if (entity.id === 'b') return hold('b')
+          commits++
+          return commits === 1 ? hold('a1') : commits === 3 ? hold('a3') : Effect.void
+        }),
+    })
+    const chains = yield* runtime.deploy(chained, { keep })
+    yield* chains.create('a', { requestId: 'c' })
+    yield* chains.create('b', { requestId: 'c' })
+    yield* runtime.settled
+    armed = true
+    // The step of `a` has committed its first operation, and the process has not acted on it.
+    const go = yield* Effect.forkChild(chains.send('a', { _tag: 'Go' }, { requestId: 'go' }))
+    yield* Deferred.await(hit.a1)
+    // `b` steps nothing: a request it was answered already. Its act is slow.
+    const slow = yield* Effect.forkChild(chains.create('b', { requestId: 'c' }))
+    yield* Deferred.await(hit.b)
+    const settling = yield* Effect.forkChild(runtime.settled)
+    yield* Effect.sleep(20)
+    yield* Deferred.succeed(gate.a1, undefined)
+    // The operation ran, its end armed the timer, and the timer's step has committed the second operation.
+    yield* Deferred.await(hit.a3)
+    yield* Deferred.succeed(gate.b, undefined)
+    yield* Fiber.join(slow)
+    yield* Effect.sleep(50)
+    const ended = settling.pollUnsafe() !== undefined
+    const read = yield* chains.read('a')
+    yield* Deferred.succeed(gate.a3, undefined)
+    yield* Fiber.join(go)
+    expect({ ended, state: read?.projection }).toEqual({ ended: false, state: 'second' })
   })))

@@ -1,6 +1,6 @@
-# What lies behind steps 73 to 76 and 80
+# What lies behind steps 73, 75, 76 and 80
 
-The steps are under Next of the [roadmap](../docs/roadmap.md), and fix bugs 189 to 202, but for 200, which is mended.
+The steps are under Next of the [roadmap](../docs/roadmap.md), and fix the bugs of 189 to 202 that are still open.
 This file holds what a step does not say: the designs dropped, what was chosen, the measures, and what nobody checked. A
 step reads the lines of its number, and its section.
 
@@ -10,10 +10,10 @@ let the steps begin. Git keeps the table of the rounds and the brief of the revi
 ## The patches
 
 A step has a patch of its own in [`fourth-hunt/`](fourth-hunt), named by its number. Each applies on the one before, in
-the order 74, 80, 73, 75, 76, which is the order of the roadmap:
+the order 80, 73, 75, 76, which is the order of the roadmap:
 
 ```bash
-git apply spikes/fourth-hunt/74.patch
+git apply spikes/fourth-hunt/80.patch
 ```
 
 The fifth round ran `bun run typecheck` and the suite at each patch of the series, on SQLite and PGlite and on a server. A
@@ -37,16 +37,12 @@ patch may no longer apply once a step before it was built otherwise. Its hunks a
   longer compile. The fourth is the case `dropped` of `src/testing.test.ts`, which the step takes out.
 
 `src/runtime.interruption.test.ts` takes 80 s and `src/runtime.worlds.test.ts` 45 s, on `main` too. On a loaded host tests
-pass their time and fail, and `a run that ends once the scope has closed is told in no log` fails now and then, on `main`
-too. A search of worlds on such a host says that a process hangs. So look at the load before the failure.
+pass their time and fail. A search of worlds on such a host says that a process hangs. So look at the load before the failure.
 
 The new files of tests, by patch:
 
 | File of the patch | What it holds | Step |
 | ----------------- | ------------- | ---- |
-| `src/runtime.busy.test.ts` | A drain beside ten callers that never pause. It fails on `main` | 74 |
-| `src/runtime.regressions.settled.test.ts` | A chain of work beside a slow act, which `settled` must wait for | 74 |
-| `src/runtime.regressions.close.test.ts` | A scope closed within a transaction of the client | 74 |
 | `src/runtime.regressions.orders.test.ts` | A restart interrupts a reading that waits, in 3,000 orders of the fibers | 80 |
 | `src/runtime.regressions.restart.test.ts` | The same beside a run that sends, and a fiber that a runner leaves behind | 80 |
 | `src/runtime.regressions.rehearse.test.ts` | Six correct programs that an early rule failed, and three of them on the runtime. A timer that a crash sends back, and one that fires 1,200 times | 73 |
@@ -83,11 +79,6 @@ last column names the round by whose end the design was dropped. Where it says `
 | 73 | A bound on what fires at one time, counted anew as the time moves | It refuses a timer that catches up on 1,000 periods at one time. The count now begins anew at a later due time | Read | 4 |
 | 73 | A bound on what fires, each due no later than one before | It refuses 1,001 timers armed for one time, which each fire once. The bound now counts what is armed, since a chain without end arms a timer at each turn | `src/runtime.regressions.timers.test.ts` | 5 |
 | 73 | The key beside the state that a timer fired in | A state gives the order of its timers, so the same one fires first | Read | 4 |
-| 74 | One form for `settled` and the drain: two looks, and no count of the facts | `settled` ended while a chain of work went on | `src/runtime.regressions.settled.test.ts` | 1 |
-| 74 | A drain that waits by `until` | `until` refuses a transaction of the client. A scope closed within one died before `halt`, and the operations ran on for ever | `src/runtime.regressions.close.test.ts` | 1 |
-| 74 | A drain that waits for each owner in turn | It counts the steps that began later. Ten callers held it for over 2 s | `src/runtime.busy.test.ts` | 1 or 2 |
-| 74 | A drain that reads the phase, to end by it in a process that stopped | `halt` forgets the runs already. A process replaced could then keep its runs, or act on a commit, with no test failing | `bun run mutations` | 3 |
-| 74 | The test of bug 199 cut down to the time of the closing | The test of `main` passes whole | Run | 3 |
 | 75 | A `DROP TABLE` after a launch that died, for 202 | A launch beside it may have recorded its migrations and not committed them. The drop waits for that commit, and takes the table | Read | 1 or 2 |
 | 75 | The table of `Migrator` named with its schema, for 202 | `Migrator` splits a name at its dots, and a schema may hold one | Read | 1 or 2 |
 | 75 | `Migrator` in our transaction, with no savepoint around what it writes | It looks for its table again once the server refused to make it, in a transaction that has failed, and the refusal is lost | `src/runtime.regressions.migrate.test.ts` | 3 |
@@ -130,7 +121,6 @@ last column names the round by whose end the design was dropped. Where it says `
 - **For the operations of step 73.** The rule on states could take the ends of operations too, and catch two operations
   that take turns. It would also refuse a program whose next answer differs.
 - **For step 73.** `stepped` could be given the outputs event by event, as `owned` cuts them already.
-- **For step 74.** A drain could end before the steps under way have acted, where the process has stopped.
 
 ## Attacked, and held
 
@@ -162,21 +152,6 @@ PGlite has one session, so what two sessions do to each other shows on a server 
 machine: the packages of PostgreSQL unpacked in a folder, `initdb`, and `pg_ctl` with a port of `127.0.0.1` and
 `fsync=off`. `POSTGRES_URL` then names it, as `CONTRIBUTING.md` says. The files run in groups at once, each group on a
 cluster of its own, since a test reads the locks of the whole server. Four groups take about 70 s.
-
-## Step 74: the drain and the phases
-
-- **Why `settled` and the drain part.** The first prototype gave both one form: look, wait for the owners, look again,
-  with no count of the facts. `settled` then ended early. Its question reads three places at different moments: the runs,
-  the timers and the steps owed. A run of `a` ends and arms a timer. That timer commits a second operation, and has not
-  acted yet. Neither look sees anything. The count from the first look until the owners have acted is what tells.
-- **Why the drain needs no count.** It asks for one thing, an at-most-once run in memory. A chain of such runs always has
-  one held, by reading and not by a test.
-- **Why the owners are waited for at once.** With ten entities, ten operations that never pause and ten callers, a drain
-  on PGlite took 2.3, 3.5 and 4.6 s in turn, and 0.22, 0.20 and 0.32 s at once. Twenty callers did not end three drains
-  in 28 s in turn, and took under 0.5 s for each at once. `main` takes the whole `drain`, which is bug 192 itself.
-- **The drain of a stopped process waits for the steps under way**, whose commits it acts on nothing of. Beside a commit
-  held for 420 ms it lasted 429 ms. To end sooner it would read the phase again, and `drain` bounds it. So the test of
-  bug 199 passes as `main` has it. The second round had changed it for nothing.
 
 ## Step 80: a world launches and cuts its runs
 
@@ -266,7 +241,7 @@ Each part of the rule stands for a program that is judged wrong without it:
 - One search of orders said that a process hangs, while the mutations and the spikes ran beside it. From the same seed, in
   as many processes, 5,172 worlds showed nothing, and neither did the world it printed, in 40 orders.
 - On a server of PostgreSQL: the same suite, on Effect 4.2.1, at each patch. The form before the fifth round ran on 4.2.2
-  too. On `main`, with the tests of step 82 mended, every test passes but the one on a log that fails now and then.
+  too. On `main`, with the tests of step 82 mended, every test passes but one on a log, which step 74 mended.
 - Never run: SQLite 3.46.1 beside the whole library, PostgreSQL 17, which the CI has, and `@effect/platform-bun`,
   `@effect/platform-node-shared` and `@effect/sql-sqlite-node` at 4.2.2.
 - Read, and not tested: no path needs a phase that `halt` now refuses, a drain needs no count, and a state gives the order

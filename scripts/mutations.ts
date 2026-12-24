@@ -1333,6 +1333,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: 'return Option.some(undefined)',
     killedBy: [
       ['src/runtime.settled.test.ts', 'settled waits for the operation that a due timer starts while settled reads what is due'],
+      ['src/runtime.settled.test.ts', 'settled does not end while a chain of work goes on, beside a slow act of another entity'],
     ],
   },
   {
@@ -1571,7 +1572,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'settled ends while an operation runs',
     file: process,
-    from: '      if (isRunning(p)) return false\n',
+    from: '      if (isRunning(p)) return Option.none()\n',
     to: '',
     killedBy: [
       ['src/runtime.test.ts', 'settled waits for an operation that runs, and ends once the operation has ended'],
@@ -1580,12 +1581,48 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a look waits for no step under way',
     file: process,
-    from: '    for (const { owner } of [...p.entities.values()]) yield* owner.withPermit(Effect.void)\n',
-    to: '',
+    from: '({ owner }) => owner.withPermit(Effect.void)',
+    to: '() => Effect.void',
     killedBy: [
       ['src/runtime.settled.test.ts', 'settled waits for the run that a fire has stored, where the process has not heard of the commit'],
       ['src/runtime.settled.test.ts', 'settled called once a reading shows what a fire left waits for the run the fire stored'],
       ['src/runtime.beside.test.ts', 'a drain waits for the at-most-once operation that a step under way starts'],
+    ],
+  },
+  {
+    name: 'a look waits for the steps under way in turn',
+    file: process,
+    from: "    concurrency: 'unbounded',\n",
+    to: '',
+    killedBy: [
+      ['src/runtime.busy.test.ts', 'a drain waits for no operation that may run again, beside entities that go on starting some'],
+    ],
+  },
+  {
+    name: 'a drain ends only where no fact changed',
+    file: process,
+    from: '    if (yield* once) return Option.none()\n    yield* acted(p)\n    return (yield* once) ?',
+    to: '    const { changes } = p\n    if (yield* once) return Option.none()\n    yield* acted(p)\n    return p.changes !== changes ?',
+    killedBy: [
+      ['src/runtime.busy.test.ts', 'a drain waits for no operation that may run again, beside entities that go on starting some'],
+    ],
+  },
+  {
+    name: 'a drain does not look again once the steps under way have acted',
+    file: process,
+    from: 'return (yield* once) ? Option.none() : Option.some(undefined)',
+    to: 'return Option.some(undefined)',
+    killedBy: [
+      ['src/runtime.beside.test.ts', 'a drain waits for the at-most-once operation that a step under way starts'],
+    ],
+  },
+  {
+    name: 'a drain is refused within a transaction of the client',
+    file: process,
+    from: '    if (yield* once) return Option.none()\n',
+    to: '    yield* outside(p.sql, Effect.void)\n    if (yield* once) return Option.none()\n',
+    killedBy: [
+      ['src/runtime.beside.test.ts', 'a scope closed within a transaction of the client stops the operations'],
     ],
   },
   {
@@ -1714,6 +1751,15 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   // What a runtime that closes refuses.
+  {
+    name: 'a process that stopped goes back to a phase before',
+    file: process,
+    from: '    if (phases.indexOf(phase) <= phases.indexOf(p.phase)) return\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.beside.test.ts', 'a process a newer launch stopped stays stopped as its scope closes, and acts on no commit'],
+    ],
+  },
   {
     name: 'a closed runtime steps an entity',
     file: process,

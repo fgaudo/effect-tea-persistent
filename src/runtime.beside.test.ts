@@ -1,8 +1,10 @@
 /**
- * What `settled`, a drain, a deploy and the closing do beside other work: callers that never pause, a step under way, a
- * run whose end no step can take, and a step owed that goes on failing. The tests run on SQLite and on the host's clock.
+ * What `settled`, a drain, a deploy and the closing do beside other work: a step under way, a run whose end no step can
+ * take, a newer launch, a transaction of the client, and a step owed that goes on failing. The waits beside callers that
+ * never pause are in `runtime.busy.test.ts`. The tests run on SQLite and on the host's clock.
  */
 import { expect, test } from 'bun:test'
+import * as Cause from 'effect/Cause'
 import * as DateTime from 'effect/DateTime'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
@@ -14,7 +16,7 @@ import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError } from 'effect/sql'
 import { noWork, operation, program, timer } from './program.ts'
-import { launch, launchProbed, type Point } from './runtime.ts'
+import { launch, launchProbed, type Point, Unavailable } from './runtime.ts'
 import { counted, counter } from './runtime.test_counter.ts'
 import { client } from './storage.test_databases.ts'
 
@@ -52,29 +54,6 @@ const both = (runner: Effect.Effect<void>) =>
     operations: { Run: operation(() => Effect.as(runner, { _tag: 'Ran' } as const)) },
     project: ({ rang, ran }) => `${rang ? 'rang' : 'armed'} ${ran ? 'ran' : 'not ran'}`,
   })
-
-// Three callers send without a pause, each to an entity of its own. None of their steps starts anything.
-test('settled ends beside callers whose steps start nothing', () =>
-  run(Effect.gen(function*() {
-    // A commit takes 3 ms, as on a server, so the steps of the callers overlap.
-    const runtime = yield* launchProbed({
-      sweep: 'none',
-      probe: (point) => point === 'BeforeCommit' ? Effect.sleep(3) : Effect.void,
-    })
-    const counters = yield* runtime.deploy(counter(() => Effect.never), { keep })
-    let going = true
-    let sent = 0
-    for (const id of ['a', 'b', 'c']) {
-      yield* counters.create(id, { requestId: 'create' })
-      yield* Effect.forkChild(Effect.gen(function*() {
-        while (going) yield* counters.send(id, { _tag: 'Touch' }, { requestId: `${sent++}` })
-      }))
-    }
-    yield* Effect.sleep(20)
-    const ended = yield* within(1000, Effect.as(runtime.settled, 'ended'))
-    going = false
-    expect(ended).toBe('ended')
-  })), 10_000)
 
 // An entity holds an operation that runs and a timer. Its row becomes one no version reads, so the fire dies and
 // the waker passes the entity over. The operation still runs.
@@ -156,12 +135,13 @@ test('the end that no step could take is stepped by the next step of its entity,
 /**
  * Closes a runtime while an entity of each of two programs is at work. The closing stops the operations of a program
  * whole before those of the program deployed before it. So `late`, which runs as the operation of the second program is
- * interrupted, runs in a process that has closed, beside the first program's fibers. `first` begins the work of the
- * first program, whose operation is `runner`.
+ * interrupted, runs in a process that has closed, beside the first program's fibers. The operation of the first program
+ * is `runner`, and the scope closes once `reached` ends, as the test finds that program where it wants it.
  */
 const closingBeside = (
   runner: Effect.Effect<typeof counted>,
   probe: (point: Point, entity: { readonly name: string }) => Effect.Effect<void>,
+  reached: Effect.Effect<void>,
   late: Effect.Effect<unknown>,
 ) =>
   Effect.gen(function*() {
@@ -169,13 +149,15 @@ const closingBeside = (
     const runtime = yield* Effect.provideService(launchProbed({ sweep: 'none', probe }), Scope.Scope, scope)
     const one = yield* runtime.deploy(counter(() => runner, 1, 'One'), { keep })
     const stopped = Effect.andThen(late, Effect.sleep(50))
-    const two = yield* runtime.deploy(counter(() => Effect.onInterrupt(Effect.never, () => stopped), 1, 'Two'), { keep })
+    const running = yield* Deferred.make<void>()
+    const held = Effect.onInterrupt(Effect.andThen(Deferred.succeed(running, undefined), Effect.never), () => stopped)
+    const two = yield* runtime.deploy(counter(() => held, 1, 'Two'), { keep })
     yield* one.create('c', { requestId: 'create' })
     yield* two.create('c', { requestId: 'create' })
     yield* two.send('c', { _tag: 'Go' }, { requestId: 'go' })
-    yield* Effect.sleep(20)
+    yield* Deferred.await(running)
     const sending = yield* Effect.forkChild(Effect.exit(one.send('c', { _tag: 'Go' }, { requestId: 'go' })))
-    yield* Effect.sleep(20)
+    yield* reached
     yield* Scope.close(scope, Exit.void)
     yield* Fiber.join(sending)
   })
@@ -184,8 +166,12 @@ test('a run that ends once the scope has closed is told in no log, since the nex
   let ended = false
   const errors = await errorsOf(Effect.gen(function*() {
     const ends = yield* Deferred.make<void>()
-    const runner = Effect.as(Deferred.await(ends), counted).pipe(Effect.tap(Effect.sync(() => void (ended = true))))
-    yield* closingBeside(runner, () => Effect.void, Deferred.succeed(ends, undefined))
+    const running = yield* Deferred.make<void>()
+    const runner = Deferred.succeed(running, undefined).pipe(
+      Effect.andThen(Deferred.await(ends)),
+      Effect.andThen(Effect.sync(() => (ended = true, counted))),
+    )
+    yield* closingBeside(runner, () => Effect.void, Deferred.await(running), Deferred.succeed(ends, undefined))
   }))
   expect([ended, errors]).toEqual([true, []])
 })
@@ -193,11 +179,14 @@ test('a run that ends once the scope has closed is told in no log, since the nex
 test('a step under way as the scope closes starts no run, and leaves its operation to the next process', () =>
   run(Effect.gen(function*() {
     const commits = yield* Deferred.make<void>()
+    const committing = yield* Deferred.make<void>()
+    const holding = Effect.andThen(Deferred.succeed(committing, undefined), Deferred.await(commits))
     let begun = 0
     let steps = 0
     const probe = (point: Point, { name }: { readonly name: string }) =>
-      Effect.suspend(() => point === 'BeforeCommit' && name === 'One' && ++steps === 2 ? Deferred.await(commits) : Effect.void)
-    yield* closingBeside(Effect.sync(() => (begun++, counted)), probe, Deferred.succeed(commits, undefined))
+      Effect.suspend(() => point === 'BeforeCommit' && name === 'One' && ++steps === 2 ? holding : Effect.void)
+    const runner = Effect.sync(() => (begun++, counted))
+    yield* closingBeside(runner, probe, Deferred.await(committing), Deferred.succeed(commits, undefined))
     expect([steps, begun]).toEqual([2, 0])
     const runtime = yield* launch({ sweep: 'none' })
     const counters = yield* runtime.deploy(counter(() => Effect.sync(() => (begun++, counted)), 1, 'One'), { keep })
@@ -268,7 +257,7 @@ test('a drain does not wait for a run that ended and whose end no step can take'
     expect(Date.now() - from).toBeLessThan(1000)
   }).pipe(Effect.provide([client('sqlite'), Logger.layer([])]))), 10_000)
 
-// The step commits within the drain, and the process then holds the run it started.
+// The step commits within the drain, and the process then holds the run it started, whose mail takes a while.
 test('a drain waits for the at-most-once operation that a step under way starts', () =>
   Effect.runPromise(Effect.gen(function*() {
     const sent: Array<string> = []
@@ -283,7 +272,7 @@ test('a drain waits for the at-most-once operation that a step under way starts'
     const scope = yield* Scope.make()
     const options = { sweep: 'none', drain: { millis: 1000 }, probe } as const
     const runtime = yield* Effect.provideService(launchProbed(options), Scope.Scope, scope)
-    const handle = yield* runtime.deploy(mailer(Effect.void, sent), { keep })
+    const handle = yield* runtime.deploy(mailer(Effect.sleep(50), sent), { keep })
     yield* handle.create('m', { requestId: 'create' })
     armed = true
     const going = yield* Effect.forkChild(handle.send('m', { _tag: 'Go' }, { requestId: 'go' }))
@@ -298,6 +287,56 @@ test('a drain waits for the at-most-once operation that a step under way starts'
     }))
     expect([next, sent]).toEqual(['Sent', ['mail']])
   }).pipe(Effect.provide([client('sqlite'), Logger.layer([])]))), 10_000)
+
+// The answer to the commit of `a` comes once a newer launch has stopped the process, and its scope has begun to close.
+test('a process a newer launch stopped stays stopped as its scope closes, and acts on no commit', () =>
+  run(Effect.gen(function*() {
+    const committed = yield* Deferred.make<void>()
+    const heard = yield* Deferred.make<void>()
+    let armed = false
+    const probe = (point: Point) =>
+      Effect.suspend(() => {
+        if (point !== 'AfterCommit' || !armed) return Effect.void
+        armed = false
+        return Effect.andThen(Deferred.succeed(committed, undefined), Deferred.await(heard))
+      })
+    const scope = yield* Scope.make()
+    const older = yield* Effect.provideService(launchProbed({ drain: { millis: 1000 }, probe }), Scope.Scope, scope)
+    const mailers = yield* older.deploy(mailer(Effect.never, []), { keep })
+    for (const id of ['a', 'b']) yield* mailers.create(id, { requestId: 'create' })
+    armed = true
+    const sent = yield* Effect.forkChild(mailers.send('a', { _tag: 'Go' }, { requestId: 'go' }))
+    yield* Deferred.await(committed)
+    yield* launch()
+    yield* Effect.exit(mailers.send('b', { _tag: 'Go' }, { requestId: 'go' }))
+    const from = Date.now()
+    const closed = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+    yield* Effect.sleep(20)
+    const read = yield* within(200, Effect.exit(mailers.readAfter('b', 1_000)))
+    yield* Deferred.succeed(heard, undefined)
+    yield* Fiber.join(sent)
+    yield* Fiber.join(closed)
+    expect(read !== undefined && Exit.isFailure(read) && Cause.squash(read.cause)).toBeInstanceOf(Unavailable)
+    expect(Date.now() - from).toBeLessThan(900)
+  })), 10_000)
+
+// The fiber that closes the scope holds the one connection of the client. The operation says at each beat that it runs.
+test('a scope closed within a transaction of the client stops the operations', () =>
+  run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    let beats = 0
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch({ drain: { millis: 100 } }), Scope.Scope, scope)
+    const beating = Effect.forever(Effect.andThen(Effect.sync(() => beats++), Effect.sleep(2)))
+    const counters = yield* runtime.deploy(counter(() => beating), { keep })
+    yield* counters.create('c', { requestId: 'create' })
+    yield* counters.send('c', { _tag: 'Go' }, { requestId: 'go' })
+    yield* Effect.sleep(20)
+    yield* sql.withTransaction(Scope.close(scope, Exit.void))
+    const heard = beats
+    yield* Effect.sleep(50)
+    expect([heard > 0, beats - heard]).toEqual([true, 0])
+  })), 10_000)
 
 // One entity is owed a restart, and each try fails in the database after 5 ms. The retry is 50 ms.
 test('a step owed that fails in the database is taken again after the retry, and not at once', () =>

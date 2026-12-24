@@ -13,8 +13,8 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-The hunts of 2026-12-22 and 2026-12-23 found 24, 16, 12 and 14 bugs. Of the last 14, 189 to 202, the 13 of
-[`bugs.md`](bugs.md) are open: one is High and four are Medium. More than ten bugs are open, so no feature is built. A
+The hunts of 2026-12-22 and 2026-12-23 found 24, 16, 12 and 14 bugs. Of the last 14, 189 to 202, the 11 of
+[`bugs.md`](bugs.md) are open: one is High and three are Medium. More than ten bugs are open, so no feature is built. A
 second reading of the 14, on 2026-12-23, found that each but 202 belongs to a class, and that each class had bugs
 before.
 
@@ -22,7 +22,7 @@ before.
 | ----- | ---- | ------ | -------------- | --------------- |
 | A rule stands in one way in, and another way in lacks it | 189, 190, 195, 201 | 145 to 151, 177, 178, 181 to 183 | The rule moves to what every way passes: the act on a commit, one check of what a caller gives, the list of the sweep | A rehearsal misses the loops that step 73 names. Nothing checks the address a test gives to `sendFrom`, which leaves no behaviour undefined |
 | An end is written by each way to end | 194, 199 | 162, 175, 180 | A phase only rises, one place cuts a run, and the end of a rehearsal stops its process | Nothing known |
-| A wait is right only beside a quiet process | 192 | 166, 167, 179, 187 | Each wait asks its own question, and a test runs each beside work that never pauses | A wait added later needs its line in that test |
+| A wait is right only beside a quiet process | 192 | 166, 167, 179, 187 | Each wait asks its own question, and `src/runtime.busy.test.ts` runs each beside work that never pauses | A wait added later needs its test in that file |
 | One value has two readings | 193, 197, 198 | 142, 143, 153, 154, 157, 159, 163, 176 | One parser reads a number, a type refuses a null reason, and a projection that is not its own JSON is a defect | An index that an older SQLite wrote |
 | A failure crosses a border and loses what it says | 196, 200 | 144, 185, 186, 188 | The machine lets out the program's own defect. Effect 4.2.2 mended 200 | `reindex` and `check` need the private error |
 | A write lacks a guard that the gate gives | 191 | 137, 152, 156 | No process exists without the number of a launch | The migrations and `raise` make and move what the gate reads, and `createTables(programs)` passes it with no number |
@@ -31,30 +31,19 @@ before.
 Two of the 14, 192 and 196, are regressions of fixes that joined two things which look alike and ask different
 questions. So a step joins only what asks one question.
 
-Five rounds of review read the plan on 2026-12-23, and the owner then let the steps begin. Steps 74, 80, 73, 75 and 76
-each have a patch in [`spikes/fourth-hunt/`](../spikes/fourth-hunt), which applies on the one before.
+Five rounds of review read the plan on 2026-12-23, and the owner then let the steps begin. Steps 80, 73, 75 and 76 each
+have a patch in [`spikes/fourth-hunt/`](../spikes/fourth-hunt), which applies on the one before.
 [`spikes/fourth-hunt.md`](../spikes/fourth-hunt.md) says what lies behind each. Such a step reads its section there and
 the designs dropped for it, applies its patch, and moves the tests of the patch to the file of what they hold. It
 deletes its patch, and the last of them deletes `spikes/fourth-hunt.md`.
 
 A step that fixes bugs is done when their tests are each a `test` in the file of the tests of what they fix, their
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
-and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` has one line
+and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` has no line
 left, so a step cuts there before it adds. The next number is 83.
 
-- **Step 74. A drain asks its own question, and a phase only rises.** (Opus 5.6 · high) It depends on no step. Bugs 192
-  and 199.
-  - `drained` of `src/process.ts` looks for an at-most-once run, waits for the steps under way to act, and looks again.
-    It compares no count of the facts. `settled` goes on comparing it, since work that passes from a run to a timer
-    shows in neither of two looks.
-  - The two share only the wait for the steps under way, by every owner at once. In turn, it counts later ones.
-  - `halt` takes a phase only after the one the process is in: `Running`, `Closing`, `Replaced`, `Closed`. A process
-    that stopped holds no run, so `drained` reads no phase.
-  - `drained` waits by no `until`, since a closing within a transaction of the client would then stop halfway.
-  - A new file of tests runs each wait beside entities and callers that never pause, on both dialects, with commits that
-    take time: a send, `readAfter`, a deploy, `settled` and the drain.
-- **Step 80. A world launches and cuts its runs as the runtime does.** (Opus 5.6 · high) It depends on step 74, which
-  changes the same functions. Bugs 191 and 194.
+- **Step 80. A world launches and cuts its runs as the runtime does.** (Opus 5.6 · high) It depends on no step. Bugs
+  191 and 194.
   - `Process.make` takes the number of a launch itself, so no process exists without one, and the gate refuses the older
     process of a world. A restart halts the older process before it makes the next.
   - The end of a rehearsal halts its process too, and a send that waits in a world ends by the runtime's signals.

@@ -400,7 +400,7 @@ export interface Process {
    * `Closing` from the start of the closing, which refuses a deploy. `Closed` refuses a step and a wait too.
    * `Replaced` refuses a deploy and a wait, from the step that read the number of a newer launch.
    */
-  readonly phase: 'Running' | 'Closing' | 'Closed' | 'Replaced'
+  readonly phase: typeof phases[number]
 }
 
 /** A process with no deployment. */
@@ -775,11 +775,18 @@ const awaited = <T extends Types>(p: Process, d: Deployment<T>, id: string, afte
     ))
 
 /**
+ * The phases of a process, in the order it goes through them. It may skip one, and never goes back. Otherwise a process
+ * that a newer launch stopped would act on its commits again once its scope begins to close.
+ */
+const phases = ['Running', 'Closing', 'Replaced', 'Closed'] as const
+
+/**
  * Moves the process to `phase`. Any but `Closing` stops it: the process refuses every step and every wait from then on,
  * and ends each wait. It is what the closing of the runtime's scope does, and the kill of a rehearsal's process.
  */
 export const halt = (p: Process, phase: 'Closing' | 'Closed' | 'Replaced' = 'Closed'): Effect.Effect<void> =>
   change(p, (open) => {
+    if (phases.indexOf(phase) <= phases.indexOf(p.phase)) return
     // A process that stopped holds no run: a closing leaves them to the next process, and a newer launch has its own.
     if (phase !== 'Closing') open(p).operations.clear()
     open(p).phase = phase
@@ -1150,42 +1157,53 @@ export const restarted = <T extends Types>(p: Process, d: Deployment<T>): Effect
   )
 
 /**
- * Whether `nothing` finds nothing left to do, at a look that no change of the facts divides. A step may have committed
- * what the look found, and not acted on it yet: it holds the owner of its entity until then. So the look waits once for
- * each owner, and not for the steps that begin after it.
+ * Ends once each step under way has acted on its commit. A step holds the owner of its entity until then, and an owner
+ * serves its waiters in order, so this waits for every owner at once, and for no step that begins later.
  */
-const still = (p: Process, nothing: Effect.Effect<boolean>): Effect.Effect<Option.Option<void>> =>
-  Effect.gen(function*() {
-    const { changes } = p
-    if (!(yield* nothing)) return Option.none()
-    for (const { owner } of [...p.entities.values()]) yield* owner.withPermit(Effect.void)
-    return p.changes === changes ? Option.some(undefined) : Option.none()
+const acted = (p: Process): Effect.Effect<void> =>
+  Effect.forEach([...p.entities.values()], ({ owner }) => owner.withPermit(Effect.void), {
+    concurrency: 'unbounded',
+    discard: true,
   })
 
 /** Whether the process waits for the end of a run that `counts`. */
 const isRunning = (p: Process, counts: (run: Held) => boolean = () => true): boolean =>
   [...p.operations.values()].some((runs) => [...runs.values()].some((run) => !run.stuck && counts(run)))
 
-/** Ends once no operation that acts at most once runs, which is what a drain waits for. */
-export const drained = (p: Process): Effect.Effect<void> =>
-  awaiting([p.changed], still(p, Effect.sync(() => !isRunning(p, ({ delivery }) => delivery === 'AtMostOnce'))))
+/**
+ * Ends once no operation that acts at most once runs, which is what a drain waits for. A step under way may have stored
+ * one, so it looks again once those steps have acted. It counts no change of the facts, since the other operations go on
+ * changing them. It is no call, and does not wait by `until`: a closing within a transaction of the client, which
+ * `until` refuses, must still stop the process. A process that stopped holds no run, so its drain ends too.
+ */
+export const drained = (p: Process): Effect.Effect<void> => {
+  const once = Effect.sync(() => isRunning(p, ({ delivery }) => delivery === 'AtMostOnce'))
+  return awaiting([p.changed], Effect.gen(function*() {
+    if (yield* once) return Option.none()
+    yield* acted(p)
+    return (yield* once) ? Option.none() : Option.some(undefined)
+  }))
+}
 
 /**
  * Ends once no operation runs, no stored timer is due, save one passed over, and no step is owed. A process that stopped
- * has nothing left to do.
+ * has nothing left to do. The runs and the timers are read at two moments, and work that passes from a run to a timer
+ * between them may show at neither. So it ends only where no fact changed until the steps under way have acted.
  */
 export const settled = (p: Process): Effect.Effect<void> =>
   until(
     p,
     [p.changed],
-    still(p, Effect.gen(function*() {
-      if (isRunning(p)) return false
+    Effect.gen(function*() {
+      const { changes } = p
+      if (isRunning(p)) return Option.none()
       const now = DateTime.toEpochMillis(yield* p.now)
       for (const d of p.deployments.values()) {
-        if (d.restarts === null || d.owed.size > 0 || (yield* dueOf(d, now)).ready.length > 0) return false
+        if (d.restarts === null || d.owed.size > 0 || (yield* dueOf(d, now)).ready.length > 0) return Option.none()
       }
-      return true
-    })),
+      yield* acted(p)
+      return p.changes === changes ? Option.some(undefined) : Option.none()
+    }),
     () => Effect.void,
   )
 

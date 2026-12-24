@@ -46,11 +46,6 @@ that wrote them here ran each again. The number of a bug stands above its test, 
   holds the number `Infinity`, so the gate never refuses the older one. A step past its check of the phase commits once
   the new process has read what to restart. The operation starts at the entity's next transaction. Step 80 fixes it. The
   test is `an operation stored by a run beside a restart is under way after it, wherever a fiber yields`.
-- **192. A drain lasts its whole time with no at-most-once operation under way.** `still` of `src/process.ts` ends only
-  where no fact changed while it waited for the owners, and the start or the end of any run changes one. Three callers
-  on PGlite are enough. `9ccaf2c` brought it. Nothing is lost, and each planned stop of a busy server waits in vain. The
-  owners are also waited for in turn, so ten callers that never pause add seconds. Step 74 fixes it. The test is `a
-  drain waits for no operation that may run again, beside entities that go on starting some`.
 - **193. A query by a number misses rows on an older SQLite, and a pager may give one row for ever.** A row's number is
   read off its digits by `json_extract`, and `bound` of `src/storage/projections.ts` binds the double itself. SQLite
   3.46.1 misreads the last bit of 78 numbers in 300,000 of six decimals, such as `109.336036`. The SQLite of the pinned
@@ -75,10 +70,6 @@ that wrote them here ran each again. The number of a bug stands above its test, 
 - **198. A projection whose schema encodes to another JSON compiles.** With `Schema.NumberFromString`, `read` gives
   `1` and the outbox holds `"1"`, where the design says that they read one shape. Step 76 fixes it by a type, and the
   test then turns to a `@ts-expect-error`. The test is `a projection reads the same in the outbox and by read`.
-- **199. A process that a newer launch stopped goes back to `Closing` as its scope closes.** `halt` of `src/process.ts`
-  writes the phase whatever it was. For as long as the drain, a commit that answers late is acted on, and `readAfter`
-  waits where it should fail. Step 74 fixes it. The test is `a process a newer launch stopped stays stopped as its scope
-  closes, and acts on no commit`.
 - **201. `effecttea_waiting` keeps a row for each run that ended, while its receiver is suspended.** A step and a sweep
   delete what an ended run left in `effecttea_replies` and `effecttea_answers`, and not there. A runner that bounds its
   wait and tries again adds a row at each try. Step 75 fixes it. The test is `the waits of runs that ended leave the
