@@ -759,6 +759,10 @@ const answering = <A>(call: Effect.Effect<A>): Effect.Effect<A, Unavailable> =>
 const retried = (cause: Cause.Cause<never>, what = 'a transaction') =>
   Effect.logWarning(`${what} failed in the database; it is tried again after the retry`, cause)
 
+/** What `effect` gives, or null where it fails in the database, which is logged as `retried` says. */
+const orRetried = <A>(effect: Effect.Effect<A>, what?: string): Effect.Effect<A | null> =>
+  Effect.catchCauseIf(effect, failedInDatabase, (cause) => Effect.as(retried(cause, what), null))
+
 /**
  * `Handle.readAfter`: the reading of the entity `id` once its step is past `after`. It holds the entity's signal
  * while it waits, and nothing of the database. A process that stopped steps nothing, so its readings end.
@@ -949,9 +953,7 @@ const entitiesOf = (
         const d = p.deployments.get(program.name)
         if (d === undefined) return Effect.succeedNone
         // A commit that failed may have committed, and the attempt sent again is then given the reply it stored.
-        return Effect.catchCauseIf(attempt(d), failedInDatabase, (cause) => Effect.as(retried(cause), null)).pipe(
-          Effect.map((answer) => answer === null ? Option.none() : Option.some(answer)),
-        )
+        return Effect.map(orRetried(attempt(d)), (answer) => answer === null ? Option.none() : Option.some(answer))
       }),
       () => Effect.interrupt,
       (taken) => wait(program.name, taken),
@@ -1058,11 +1060,7 @@ const guarded = <T extends Types, A>(
 export const owing = <T extends Types>(p: Process, d: Deployment<T>, most = Infinity): Effect.Effect<boolean> =>
   Effect.gen(function*() {
     if (d.restarts === null) {
-      const found = yield* Effect.catchCauseIf(
-        d.storage.interrupted,
-        failedInDatabase,
-        (cause) => Effect.as(retried(cause, 'a reading of the operations to restart'), null),
-      )
+      const found = yield* orRetried(d.storage.interrupted, 'a reading of the operations to restart')
       if (found === null) return false
       yield* change(p, (open) => {
         for (const id of found) owe(open(d), id, 0)
@@ -1112,11 +1110,7 @@ export const round = <T extends Types>(
     // The timers fire between two shares of the restarts, and while the reading of what to restart fails.
     const left = yield* owing(p, d, share)
     const now = DateTime.toEpochMillis(yield* p.now)
-    const due = yield* Effect.catchCauseIf(
-      dueOf(d, now, d.cursor),
-      failedInDatabase,
-      (cause) => Effect.as(retried(cause, 'a reading of the due timers'), null),
-    )
+    const due = yield* orRetried(dueOf(d, now, d.cursor), 'a reading of the due timers')
     if (due === null) return null
     d.cursor = due.after
     const pass = d.pass

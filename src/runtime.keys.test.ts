@@ -10,12 +10,10 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
-import type { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { defect, InvariantDefect, key, operation, program, reject, timer } from './program.ts'
 import { launch } from './runtime.ts'
-import { clientOf, dialects, quietly } from './runtime.test_shared.ts'
-import { onEach } from './storage.test_databases.ts'
+import { onTestClock } from './runtime.test_shared.ts'
 
 const BinId = Schema.Struct({ shelf: Schema.String, slot: Schema.String })
 type BinId = typeof BinId.Type
@@ -117,18 +115,8 @@ const empty = { charge: 'None', ringing: false, rung: 0 } as const
 
 const charged = ({ id }: Charge): Effect.Effect<Charged> => Effect.succeed({ _tag: 'Charged', id, known: true })
 
-const run = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>) =>
-  onEach(dialects, (dialect) =>
-    Effect.runPromise(
-      Effect.scoped(Effect.orDie(body)).pipe(
-        Effect.provide(TestClock.layer()),
-        Effect.provide(clientOf(dialect)),
-        quietly,
-      ),
-    ))
-
 test('an operation and a timer under keys with a parameter each run for their own parameter, and reach its bin', () =>
-  run(Effect.gen(function*() {
+  onTestClock(Effect.gen(function*() {
     const runtime = yield* launch()
     const shelves = yield* runtime.deploy(shelf(charged), { keep: 'forever' })
     yield* shelves.create('s', { requestId: 'c' })
@@ -151,7 +139,7 @@ test('an operation and a timer under keys with a parameter each run for their ow
   })))
 
 test('a parameter that leaves the work with its operation under way is a defect, which stores nothing', () =>
-  run(Effect.gen(function*() {
+  onTestClock(Effect.gen(function*() {
     const runtime = yield* launch()
     const shelves = yield* runtime.deploy(shelf(() => Effect.never), { keep: 'forever' })
     yield* shelves.create('s', { requestId: 'c' })
@@ -166,7 +154,7 @@ test('a parameter that leaves the work with its operation under way is a defect,
   })))
 
 test('an at-most-once operation under a key with a parameter, which a crash interrupted, delivers its unknown to its bin', () =>
-  run(Effect.gen(function*() {
+  onTestClock(Effect.gen(function*() {
     const scope = yield* Scope.make()
     const before = yield* Effect.provideService(launch(), Scope.Scope, scope)
     const older = yield* Effect.provideService(

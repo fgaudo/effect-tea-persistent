@@ -852,6 +852,22 @@ const startWork = <T extends Types>(
     }
 
 /**
+ * Refuses `next` in place of the work of `run`, where that is an operation before its completion that `next` drops or
+ * changes. A timer has done nothing yet, and a droppable operation acts on nothing, so either may go. `by` names what
+ * computed `next`.
+ */
+const checkKept = <T extends Types>(
+  program: Program<T>,
+  by: 'program' | 'step',
+  { key, work, delivery }: Run<T>,
+  next: Piece<T['operation'], T['internal']> | undefined,
+): void => {
+  if (isTimer(work) || delivery === 'Droppable' || isSame(program, key, work, next)) return
+  const did = next === undefined || isTimer(next) ? 'dropped' : 'changed'
+  broken(`the ${by} ${did} the operation under '${shownKey(key)}' before its completion`)
+}
+
+/**
  * The work a program returns on the stored state, against the work stored with it: what is the same keeps its
  * incarnation, and anything else is new work. A program of another name, or one that changes, drops or delivers
  * otherwise an operation before its completion, is a defect, as in a step.
@@ -862,19 +878,11 @@ const reconcile = <T extends Types>(program: Program<T>, stored: Stored<T>): Sto
   }
   const work = checkedWork(program, stored.state)
   const { keys, incarnations } = renew(program, stored, workOf(stored), work)
-  for (const [text, { key, work: was, delivery }] of Object.entries(stored.keys)) {
-    // A droppable operation acts on nothing, so a new program may drop it, change it or deliver it otherwise.
-    if (isTimer(was) || delivery === 'Droppable') continue
-    const next = work[text]?.work
-    if (!isSame(program, key, was, next)) {
-      broken(
-        next === undefined || isTimer(next)
-          ? `the program dropped the operation under '${shownKey(key)}' before its completion`
-          : `the program changed the operation under '${shownKey(key)}' before its completion`,
-      )
-    }
-    if (keys[text]?.delivery !== delivery) {
-      broken(`the program changed how the operation under '${shownKey(key)}' is delivered before its completion`)
+  for (const [text, run] of Object.entries(stored.keys)) {
+    checkKept(program, 'program', run, work[text]?.work)
+    // A droppable operation acts on nothing, so a new program may deliver it otherwise too.
+    if (!isTimer(run.work) && run.delivery !== 'Droppable' && keys[text]?.delivery !== run.delivery) {
+      broken(`the program changed how the operation under '${shownKey(run.key)}' is delivered before its completion`)
     }
   }
   return { ...stored, keys, incarnations }
@@ -937,7 +945,7 @@ export type Start<T extends Types> =
    * either.
    */
   | Readonly<{ _tag: 'Rejected'; reply: Readonly<{ _tag: 'Rejected'; reason: T['rejection'] | null }> }>
-  /** The flags do not encode, or `init`, `work`, `project` or an index died on the first state: nothing is stored. */
+  /** `init`, `work`, `project` or an index died on the first state: nothing is stored. */
   | Readonly<{ _tag: 'Defect'; cause: unknown }>
 
 /**
@@ -988,8 +996,8 @@ export const candidate = <T extends Types>(program: Program<T>, given: T['state'
 }
 
 /**
- * Creates the entity `id` from its flags, answers the request `Created`, and activates it. An `init` that rejects the
- * flags creates nothing.
+ * Creates the entity `id` from its flags, which `offered` has checked, answers the request `Created`, and activates it.
+ * An `init` that rejects the flags creates nothing.
  */
 export const start = <T extends Types>(
   program: Program<T>,
@@ -1000,9 +1008,6 @@ export const start = <T extends Types>(
 ): Start<T> => {
   let stored: Stored<T>
   try {
-    // `init` is given the flags its schema takes, and no others: flags that do not encode are a defect, and
-    // nothing is stored.
-    encodeOnce(program.schemas.flags, flags, 'value of the flags')
     const first = byProgram(() => program.init(flags, at))
     if (isRejected(first)) {
       return { _tag: 'Rejected', reply: { _tag: 'Rejected', reason: replied(program, first) } }
@@ -1160,16 +1165,8 @@ const take = <T extends Types>(
       outputs.push({ _tag: 'Delivered', key, incarnation, work, before: stored.state, next: after[text]?.work })
     }
     for (const [text, { key, work }] of Object.entries(previous)) {
+      checkKept(program, 'step', stored.keys[text]!, after[text]?.work)
       if (isSame(program, key, work, after[text]?.work)) continue
-      // An operation leaves only through its completion, and does not change while it runs; a timer has done nothing yet, and a droppable operation acts on nothing.
-      if (!isTimer(work) && stored.keys[text]?.delivery !== 'Droppable') {
-        const next = after[text]?.work
-        broken(
-          next === undefined || isTimer(next)
-            ? `the step dropped the operation under '${shownKey(key)}' before its completion`
-            : `the step changed the operation under '${shownKey(key)}' before its completion`,
-        )
-      }
       // A process stops the run once the step has committed, since the stored keys no longer hold it.
       delete running[text]
     }

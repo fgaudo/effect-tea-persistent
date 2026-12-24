@@ -12,27 +12,18 @@ import * as Exit from 'effect/Exit'
 import * as Logger from 'effect/Logger'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
-import { SqlClient, SqlError, Statement } from 'effect/sql'
+import { SqlClient, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { create, noWork, operation, program, send, timer } from './program.ts'
 import { launch, launchProbed } from './runtime.ts'
 import { counted, counter } from './runtime.test_counter.ts'
-import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
-import { onEach } from './storage.test_databases.ts'
+import { dropped, onTestClock, quiet } from './runtime.test_shared.ts'
 
 const keep = 'forever' as const
 
 /** Runs `body` on a new database of each dialect, on the test's clock, in a scope of its own, and logs nothing. */
 const run = <A, E>(body: () => Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>) =>
-  onEach(dialects, (dialect) =>
-    Effect.runPromise(
-      Effect.scoped(Effect.suspend(body)).pipe(
-        Effect.provide([clientOf(dialect), TestClock.layer(), Logger.layer([])]),
-        quietly,
-      ),
-    ))
-
-const dropped = () => Effect.die(new SqlError.SqlError({ reason: new SqlError.ConnectionError({ cause: null }) }))
+  onTestClock(Effect.scoped(Effect.suspend(body)).pipe(Effect.provide(Logger.layer([]))))
 
 /** Rings `shift` after the time a message gives, and counts its rings. */
 const alarm = (shift = 0) =>
@@ -83,7 +74,7 @@ test('a timer stored by a commit given as failed rings, though the caller’s re
           Effect.suspend(() => {
             if (point !== 'AfterCommit' || !armed.commit) return Effect.void
             armed.commit = false
-            return dropped()
+            return Effect.die(dropped())
           }),
       })
       const alarms = yield* runtime.deploy(alarm(), { keep }).pipe(
@@ -127,7 +118,7 @@ test('a timer armed while the step of another entity waits for its retry rings a
       const runtime = yield* launchProbed({
         sweep: 'none',
         retry: { millis: 3_000 },
-        probe: (point, { id }) => Effect.suspend(() => fails.now && id === 'a' && point === 'BeforeCommit' ? dropped() : Effect.void),
+        probe: (point, { id }) => Effect.suspend(() => fails.now && id === 'a' && point === 'BeforeCommit' ? Effect.die(dropped()) : Effect.void),
       })
       const alarms = yield* runtime.deploy(alarm(), { keep })
       for (const id of ['a', 'b']) yield* alarms.create(id, { requestId: 'create' })
@@ -154,7 +145,7 @@ test('a waker whose reading of the restarts fails reads it once a retry, though 
         Effect.suspend(() => {
           if (!statement.compile()[0].includes('due IS NULL AND')) return Effect.succeed(statement)
           readings++
-          return dropped()
+          return Effect.die(dropped())
         })
       const runtime = yield* launchProbed({
         sweep: 'none',
@@ -162,7 +153,7 @@ test('a waker whose reading of the restarts fails reads it once a retry, though 
           Effect.suspend(() => {
             if (point !== 'AfterCommit' || lost) return Effect.void
             lost = true
-            return dropped()
+            return Effect.die(dropped())
           }),
       })
       yield* Effect.forkScoped(
@@ -188,7 +179,7 @@ test('a send that a runner makes as it gives up is made again, where the receive
           Effect.suspend(() => {
             if (!fails.now || name !== 'Target' || point !== 'BeforeCommit') return Effect.void
             fails.now = false
-            return dropped()
+            return Effect.die(dropped())
           }),
       })
       const targets = yield* runtime.deploy(target, { keep })

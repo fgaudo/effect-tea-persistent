@@ -59,6 +59,15 @@ export const keyRow = (key: Key): Readonly<{ key: string; parameter: string }> =
 export const keyOfRow = (name: string, parameter: string): Key =>
   parameter === '' ? { name } : { name, parameter: JSON.parse(parameter) as Json }
 
+/** The run of another entity's operation, as the columns of the rows kept for it hold it. */
+export const senderRow = ({ name, id, key, incarnation }: Machine.Asker) => ({
+  sender_name: name,
+  sender_id: id,
+  sender_key: key.name,
+  sender_parameter: keyRow(key).parameter,
+  sender_incarnation: incarnation,
+})
+
 /** The rows a reading gives, decoded by the schema of one: built once, for every reading of its kind. */
 const decoder = <S extends Schema.Top & { readonly DecodingServices: never }>(row: S) =>
   Schema.decodeUnknownEffect(Schema.Array(row))

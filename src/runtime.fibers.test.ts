@@ -18,22 +18,17 @@ import { SqlClient, SqlError, Statement } from 'effect/sql'
 import * as Process from './process.ts'
 import { create, Entities, operation, program, reference, timer } from './program.ts'
 import { counted, counter } from './runtime.test_counter.ts'
+import { dropped, unquiet } from './runtime.test_shared.ts'
 import { launch, launchProbed } from './runtime.ts'
 import { batch, createTables } from './storage.ts'
 import { client } from './storage.test_databases.ts'
 
 const keep = 'forever' as const
 
-/** Runs `body` on a new database of SQLite, in a scope of its own. */
-const run = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(body).pipe(Effect.provide(client('sqlite'))))
-
-const dropped = () => new SqlError.SqlError({ reason: new SqlError.ConnectionError({ cause: null }) })
-
 // One fiber starts the runs, on its own stack, so a chain of steps and runs that never wait nests nothing. A run ends
 // in a step of its own entity, which waits for the step that started it, so only a chain across entities would nest.
 test('a chain of operations that end at once goes on to its end', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const until = 8_000
     const counters = yield* (yield* launch()).deploy(counter(() => Effect.succeed(counted), until), { keep })
     yield* counters.create('c', { requestId: 'create' })
@@ -50,7 +45,7 @@ test('a chain of operations that end at once goes on to its end', () =>
   })), 60_000)
 
 test('a chain of entities that each create the next goes on to its end', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const last = 5_000
     const Link = reference<Linked>('Link')
     const link = linked((at) =>
@@ -63,7 +58,7 @@ test('a chain of entities that each create the next goes on to its end', () =>
   })), 60_000)
 
 test('a runner that throws, and gives no effect, suspends its entity, and the operations of others run on', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const runtime = yield* launch()
     const throwing = yield* runtime.deploy(
       counter(() => {
@@ -84,7 +79,7 @@ test('a runner that throws, and gives no effect, suspends its entity, and the op
 // The second step waits for the first, whose commit fails, and finds no run the first one claimed. A client whose
 // `withTransaction` fails as it is told stands for two connections of a pool.
 test('an operation runs where two commits of one request fail, and the first one is heard of first', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const real = yield* SqlClient.SqlClient
     const first = yield* Deferred.make<void>()
     const second = yield* Deferred.make<void>()
@@ -166,7 +161,7 @@ const alarm = (next: (at: number) => number | null) =>
 
 // A round fires one timer of each entity.
 test('a timer of one entity that catches up on a day holds back no timer of another', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const alarms = yield* (yield* launch()).deploy(alarm((at) => at + 1_000), { keep })
     const now = DateTime.toEpochMillis(yield* DateTime.now)
     yield* alarms.create('b', { requestId: 'create', flags: { at: now + 50 } })
@@ -177,7 +172,7 @@ test('a timer of one entity that catches up on a day holds back no timer of anot
 
 // A round reads one page of the due timers, and the next round the page after it.
 test('more entities that catch up than a page of the due timers hold back no other timer', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const now = DateTime.toEpochMillis(yield* DateTime.now)
     const alarms = yield* (yield* launch()).deploy(alarm((at) => at + 1_000), { keep })
     yield* alarms.create('z', { requestId: 'create', flags: { at: now + 2_000 } })
@@ -190,7 +185,7 @@ test('more entities that catch up than a page of the due timers hold back no oth
 
 // A sleep of the host counts no time while the host is suspended, so its length bounds how late a timer is.
 test('the waker reads the clock again within an hour, however far the next timer is', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const real = yield* Clock.Clock
     const slept: Array<number> = []
     const clock: Clock.Clock = {
@@ -214,7 +209,7 @@ test('the waker reads the clock again within an hour, however far the next timer
 
 // The restarts are steps the waker owes, so they are none of the deploy's caller to give up.
 test('a deploy given up while its restarts wait on the database runs again every operation interrupted', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const before = yield* Scope.make()
     const old = yield* Effect.flatMap(launch(), (runtime) => runtime.deploy(counter(() => Effect.never), { keep })).pipe(
       Effect.provideService(Scope.Scope, before),
@@ -248,7 +243,7 @@ test('a deploy given up while its restarts wait on the database runs again every
 
 // The transaction holds the one connection, which the step that owns the entity waits for.
 test('a call within a transaction of the client is refused while another step owns its entity and waits for the connection', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const counters = yield* (yield* launch()).deploy(counter(() => Effect.never), { keep })
     yield* counters.create('c', { requestId: 'create' })
@@ -292,7 +287,7 @@ const peer = program({
 
 // A step of one entity never waits for the owner of another, so two that send to each other close no cycle.
 test('two entities that send to each other and to themselves at once give each message once, while commits are given as failed', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     let commits = 0
     const runtime = yield* launchProbed({
       retry: { millis: 1 },
@@ -311,7 +306,7 @@ test('two entities that send to each other and to themselves at once give each m
 
 // A message to an entity that is not stored is a step of the process too, and the cheapest one.
 test('an at-most-once operation that runs while the process steps more entities than it remembers is given no unknown', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const go = yield* Deferred.make<void>()
     let ran = 0
     const once = program({
@@ -351,7 +346,7 @@ test('an at-most-once operation that runs while the process steps more entities 
 
 // What a process holds of its entities shows in no answer, so the test reads it off a process with no host.
 test('a thousand sends given up while they wait for the owner of their entity leave nothing in the process', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     yield* createTables([])
     const go = yield* Deferred.make<void>()
     const held = yield* Deferred.make<void>()

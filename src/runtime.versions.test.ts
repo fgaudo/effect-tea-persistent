@@ -15,9 +15,8 @@ import { type SqlClient, SqlError } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { type IdempotencyKey, type Index, index, type Json, type Migration, noWork, operation, program, timer } from './program.ts'
 import { launch, launchProbed, type Point, type Runtime } from './runtime.ts'
-import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
+import { onTestClock, quiet } from './runtime.test_shared.ts'
 import { batch } from './storage.ts'
-import { onEach } from './storage.test_databases.ts'
 
 const keep = 'forever' as const
 
@@ -32,13 +31,10 @@ const kept = Logger.make(({ logLevel, message }) => {
 })
 
 const run = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>) =>
-  onEach(dialects, (dialect) =>
-    Effect.runPromise(
-      Effect.scoped(Effect.orDie(Effect.suspend(() => {
-        errors.length = 0
-        return body
-      }))).pipe(Effect.provide([clientOf(dialect), TestClock.layer(), Logger.layer([kept])]), quietly),
-    ))
+  onTestClock(Effect.suspend(() => {
+    errors.length = 0
+    return Effect.scoped(body)
+  }).pipe(Effect.provide(Logger.layer([kept]))))
 
 /** The message of the defect `effect` dies with, or 'no defect'. */
 const defect = (effect: Effect.Effect<unknown, unknown>) =>

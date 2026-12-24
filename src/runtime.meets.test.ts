@@ -8,12 +8,12 @@ import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Schema from 'effect/Schema'
-import { SqlClient, SqlError } from 'effect/sql'
+import { SqlClient } from 'effect/sql'
 import * as Machine from './machine.ts'
 import { first, type T, toy } from './machine.test_histories.ts'
 import { defect, Entities, type IdempotencyKey, key, noWork, operation, program, timer } from './program.ts'
 import { type Handle, launch, launchProbed, type Point } from './runtime.ts'
-import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
+import { clientOf, dialects, failure, quiet, quietly } from './runtime.test_shared.ts'
 import { onEach } from './storage.test_databases.ts'
 
 const epoch = DateTime.makeUnsafe(0)
@@ -44,10 +44,6 @@ const letter = (sent: Array<string>) => {
   })
 }
 
-const lostConnection = new SqlError.SqlError({
-  reason: new SqlError.UnknownError({ cause: null, message: 'the connection was lost' }),
-})
-
 /**
  * A probe that gives a commit as failed: the next one where `commits.left` is 1, the one after it where it is 2, and
  * none where it is 0. It runs `before` at the end of each transaction.
@@ -57,7 +53,7 @@ const losing = (before: Effect.Effect<void> = Effect.void) => {
   const probe = (point: Point) =>
     Effect.suspend(() => {
       if (point === 'BeforeCommit') return before
-      return point === 'AfterCommit' && commits.left > 0 && --commits.left === 0 ? Effect.die(lostConnection) : Effect.void
+      return point === 'AfterCommit' && commits.left > 0 && --commits.left === 0 ? Effect.die(failure) : Effect.void
     })
   return { commits, probe }
 }

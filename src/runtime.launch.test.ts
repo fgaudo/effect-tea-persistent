@@ -18,7 +18,7 @@ import * as Logger from 'effect/Logger'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import * as Str from 'effect/String'
-import { SqlClient, SqlError, Statement } from 'effect/sql'
+import { SqlClient, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { check } from './check.ts'
 import { first as firstToy, type Runner, type T, toy } from './machine.test_histories.ts'
@@ -36,7 +36,7 @@ import {
   Unavailable,
 } from './runtime.ts'
 import { first } from './runtime.test_note.ts'
-import { clientOf, dialects, quiet, quietBeside, quietly } from './runtime.test_shared.ts'
+import { clientOf, dialects, failure, onTestClock, quiet, quietBeside, quietly } from './runtime.test_shared.ts'
 import type { Dialect } from './storage.ts'
 import { client, database, onEach, pool, server } from './storage.test_databases.ts'
 
@@ -58,19 +58,11 @@ const kept = Logger.make(({ logLevel, message, cause }) => {
 })
 
 const run = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>) =>
-  onEach(dialects, (dialect) =>
-    Effect.runPromise(
-      Effect.scoped(Effect.orDie(Effect.suspend(() => {
-        warnings.length = 0
-        errors.length = 0
-        return body
-      }))).pipe(Effect.provide([clientOf(dialect), TestClock.layer(), Logger.layer([kept])]), quietly),
-    ))
-
-/** A failure of the database, as a statement or a commit gives it. */
-const failure = new SqlError.SqlError({
-  reason: new SqlError.UnknownError({ cause: null, message: 'the statement failed' }),
-})
+  onTestClock(Effect.suspend(() => {
+    warnings.length = 0
+    errors.length = 0
+    return Effect.scoped(body)
+  }).pipe(Effect.provide(Logger.layer([kept]))))
 
 /** A probe that fails the commit of the next transaction once `armed.now` is set, and only that one. */
 const failingOnce = () => {

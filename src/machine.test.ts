@@ -1495,9 +1495,6 @@ describe('what the program throws', () => {
     )
     expect(unencoded._tag === 'Defect' && unencoded.cause instanceof InvariantDefect && unencoded.cause.reason)
       .toStartWith('the reason of the rejection does not encode')
-    // Flags that do not encode are a defect before `init` runs.
-    const flagged = Machine.start(refusing(() => reject), 'tiny', 1 as never, epoch, by('creation'))
-    expect(flagged._tag).toBe('Defect')
   })
 
   // A retry is given the reason its storage decodes from JSON, which writes `-0` as `0`.
@@ -1641,24 +1638,6 @@ describe('what a runtime writes', () => {
     } as unknown as Program<Tiny>
     const created = Machine.start(program, 'tiny', null, epoch, by('creation'))
     expect(created._tag === 'Created' && JSON.stringify(created.machine.stored.state)).toBe('{"a":2,"b":1}')
-  })
-
-  test('flags a refinement of their schema refuses never reach init, and store nothing', () => {
-    const initialized: Array<unknown> = []
-    const base = tiny((message) => message, () => ({}))
-    // A refinement is no rule of the types: flags of the right type its schema refuses.
-    const program: Program<Tiny> = {
-      ...base,
-      schemas: { ...base.schemas, flags: Schema.Null.check(Schema.makeFilter(() => 'no flags are taken')) },
-      init: (flags) => {
-        initialized.push(flags)
-        return { last: 'start' }
-      },
-    }
-    const created = Machine.start(program, 'tiny', null, epoch, by('creation'))
-    expect(created._tag === 'Defect' && created.cause instanceof InvariantDefect && created.cause.reason)
-      .toStartWith('the value of the flags does not encode')
-    expect(initialized).toEqual([])
   })
 
   test('a state its own schema refuses is a defect, and is not stored', () => {

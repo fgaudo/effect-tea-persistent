@@ -42,7 +42,7 @@ import { type Handle, type Keep, launch, launchProbed, type Point } from './runt
 import { batch, dialectOf } from './storage.ts'
 import { onEach } from './storage.test_databases.ts'
 import { counter } from './runtime.test_counter.ts'
-import { clientOf, dialects, quiet, quietBeside, quietly } from './runtime.test_shared.ts'
+import { clientOf, dialects, failure, onHostClock, quiet, quietBeside, quietly } from './runtime.test_shared.ts'
 
 /**
  * A process on the client: its runtime with the toy deployed under `keep`, the runs its runner was given, and how it
@@ -67,14 +67,11 @@ const recorded = (runs: Array<Operation>): Runner => (run) => Effect.andThen(Eff
 /** Such a process, which keeps every reply. */
 const processOn = processKeeping('forever')
 
-const run = <A>(body: Effect.Effect<A, unknown, SqlClient.SqlClient>) =>
-  onEach(dialects, (dialect) => Effect.runPromise(body.pipe(Effect.provide(clientOf(dialect)), quietly)))
-
 // Bug 113 of docs/bugs.md. On a server the waker's reading of what is due waits on the network, and the test moves
 // the clock while it waits. A waker that slept from the time it read before that reading would sleep past the timer,
 // for ever under `TestClock`. Each round races the two, and SQLite and PGlite, which answer within microtasks, pass.
 test('fires a timer whose time passes while the waker reads what is due', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       for (let round = 0; round < 20; round++) {
         const { handle, die } = yield* processOn
@@ -109,24 +106,19 @@ const late = program({
 
 // A timer whose time passed before the step that armed it is due, so the waker fires it with no time passing.
 test('fires at once a timer armed at a time that has passed', () =>
-  run(Effect.scoped(Effect.gen(function*() {
+  onHostClock(Effect.scoped(Effect.gen(function*() {
     const runtime = yield* launch()
     const handle = yield* runtime.deploy(late, { keep: 'forever' })
     yield* handle.create('l', { requestId: 'creation' })
     expect(yield* handle.readAfter('l', 1)).toMatchObject({ projection: { status: 'Fired' } })
   }))), 60_000)
 
-/** A failure of the database, as a statement or a commit gives it. */
-const failure = new SqlError.SqlError({
-  reason: new SqlError.UnknownError({ cause: null, message: 'the statement failed' }),
-})
-
 // On a pool a step of another entity may commit its timer after the waker's reading of the next time and before the
 // waker stores the time it sleeps until. The test runs that step in place of the statement, and runs the statement
 // blind to that entity, as a snapshot taken before its commit reads. The timer of `x` was stopped, so the waker
 // still holds its time, which is before the new timer of `y`.
 test('fires a timer that a step arms while the waker reads what is due', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const scope = yield* Scope.make()
       let handle: Handle<T> | undefined
@@ -166,7 +158,7 @@ test('fires a timer that a step arms while the waker reads what is due', () =>
 
 // `due` dies on a failure of the database, and the waker reads again after the retry, as it fires again.
 test('a reading of what is due that fails in the database is read again at the retry', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const scope = yield* Scope.make()
       const armed = { now: false }
@@ -198,7 +190,7 @@ test('a reading of what is due that fails in the database is read again at the r
 
 // A run that ends interrupted, though no step dropped it and its process runs, neither completed nor died.
 test('an operation that ends interrupted, which no step dropped, suspends its entity', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
     const handle = yield* Effect.provideService(
@@ -219,7 +211,7 @@ test('an operation that ends interrupted, which no step dropped, suspends its en
 // The run under `d` dies once, and suspends the entity, while the at-most-once run under `b` runs on. At the
 // resumption the process holds no run under `d`, and the activation that starts it again keeps the run under `b`.
 test('a resumption keeps the operations still running, and starts again the one that died', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const calls: Array<string> = []
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
@@ -273,7 +265,7 @@ const beside = () => {
 // while the process still holds the run. The resumption waits until the process has forgotten the run, and starts it
 // again.
 test('a resumption begun while the process still holds a dead operation waits, and starts the operation again, once', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const calls: Array<string> = []
     const killed = { b: yield* Deferred.make<void>(), d: yield* Deferred.make<void>() }
     const scope = yield* Scope.make()
@@ -317,7 +309,7 @@ test('a resumption begun while the process still holds a dead operation waits, a
 // run again, and fails in the database too. Nothing of it is stored, so the process holds the dead run again, with
 // its end, and the retry steps the death.
 test('a resumption that fails in the database leaves the death it stepped to the next transaction', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const retry = { millis: 100 }
       const calls: Array<string> = []
@@ -356,7 +348,7 @@ test('a resumption that fails in the database leaves the death it stepped to the
 
 // The wait for the step before is the caller's to give up. A step that has begun is not, as the crossings hold.
 test('a send given up while it waits for the step before it ends at once, and its message is never applied', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const scope = yield* Scope.make()
     const go = yield* Deferred.make<void>()
     const held = { next: false }
@@ -389,7 +381,7 @@ test('a send given up while it waits for the step before it ends at once, and it
 // The step that starts the droppable run under `d` commits, and a step that drops the run begins before the process
 // starts the run. The second step waits until the process has the run to start, and stops it.
 test('a step begun between the commit that starts a run and its start waits, and leaves no run that it drops', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const running: Array<string> = []
     const scope = yield* Scope.make()
     const { second, probe, answer } = beside()
@@ -421,7 +413,7 @@ test('a step begun between the commit that starts a run and its start waits, and
 
 // A deploy registers the program and starts its waker, and then restarts the entities a crash interrupted.
 test('a deploy whose restart of an interrupted entity fails in the database restarts it at the retry', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const crashed = yield* processOn
       yield* crashed.handle.create('e', { requestId: 'creation' })
@@ -459,7 +451,7 @@ test('a deploy whose restart of an interrupted entity fails in the database rest
 // The deploy starts the waker before it reads the entities a crash interrupted. So a timer that is due fires while
 // that reading fails in the database and waits for the retry, which the clock never reaches here.
 test('a deploy whose reading of the interrupted entities waits for the retry fires a due timer meanwhile', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
       const crashed = yield* processOn
@@ -506,7 +498,7 @@ test('a deploy whose reading of the interrupted entities waits for the retry fir
 
 // Nothing but the retry wakes the waker here, since no timer is stored.
 test('a deploy whose reading of the interrupted entities fails in the database reads them again at the retry', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const crashed = yield* processOn
       yield* crashed.handle.create('e', { requestId: 'creation' })
@@ -545,7 +537,7 @@ test('a completion whose step writes a long index is stepped or suspends its ent
     seed = (seed * 48_271) % 2_147_483_647
     return String.fromCharCode(97 + (seed % 26))
   }).join('')
-  return run(Effect.provide(
+  return onHostClock(Effect.provide(
     Effect.gen(function*() {
       let runs = 0
       const base = toy(first, (operation) =>
@@ -586,7 +578,7 @@ const queuedIn = (sql: SqlClient.SqlClient, id: string) =>
   )).pipe(Effect.map((rows) => rows[0]?.queued ?? 0))
 
 test('a timer read as due does not fire once its entity suspends before the fire', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
       // The fire of `e1` suspends `e2` after its commit, so the waker reads the timer of `e2` as due before the
@@ -633,7 +625,7 @@ const defect = <A, R>(effect: Effect.Effect<A, unknown, R>) =>
     Exit.isFailure(exit) ? String((Cause.squash(exit.cause) as { reason?: string }).reason) : 'no defect')
 
 test('an id or a request id that is no such value is the caller’s defect', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const { handle, die } = yield* processOn
     expect(yield* defect(handle.create('', { requestId: 'c' }))).toBe('the id is empty, and an id is not')
     expect(yield* defect(handle.send('e', { _tag: 'Refuse', nonce: 'n' }, { requestId: 'r\u0000' })))
@@ -667,7 +659,7 @@ test('an id or a request id that is no such value is the caller’s defect', () 
   })))
 
 test('a retry or a sweep that is no positive integer of milliseconds is the launcher’s defect', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const launched = Effect.scoped(launch({ retry: { millis: 0 } }))
     expect(yield* defect(launched)).toBe('the retry is {"millis":0}, which is no positive integer of millis')
     const swept = Effect.scoped(launch({ sweep: { millis: 1.5 } }))
@@ -691,7 +683,7 @@ const tally = (factor: number) =>
   })
 
 test('a query reads the read model by its indexes, and a reindex writes it again with the program deployed', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const deployed = (factor: number) =>
       Effect.gen(function*() {
         const scope = yield* Scope.make()
@@ -738,7 +730,7 @@ const breakingOn = Effect.gen(function*() {
 const breaking = { _tag: 'Start', key: 'd', nonce: 'd' } as const
 
 test('a suspended entity is listed and inspected from what is stored, and inspecting it steps nothing', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const { handle, die } = yield* breakingOn
     yield* handle.create('e', { requestId: 'creation' })
     expect(yield* handle.send('e', breaking, { requestId: 'd' })).toEqual({ _tag: 'Accepted' })
@@ -759,7 +751,7 @@ test('a suspended entity is listed and inspected from what is stored, and inspec
   })))
 
 test('a message sent to a suspended entity is answered Suspended, and nothing of it is stored', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const { handle, die } = yield* breakingOn
     yield* handle.create('e', { requestId: 'creation' })
@@ -777,7 +769,7 @@ test('a message sent to a suspended entity is answered Suspended, and nothing of
   })))
 
 test('a message the program dies on fails its request alone, and the entity runs on', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
       const { handle, die } = yield* processOn
@@ -839,7 +831,7 @@ const loan = (end: 'timer' | 'state') =>
 // The arithmetic of `DateTime` passes its last date, which no schema reads back. Stored, it would leave every later call
 // on the entity dying.
 const extendedTooFar = (end: 'timer' | 'state', reason: string) =>
-  run(Effect.scoped(Effect.gen(function*() {
+  onHostClock(Effect.scoped(Effect.gen(function*() {
     const loans = yield* (yield* launch()).deploy(loan(end), { keep: 'forever' })
     yield* loans.create('l', { requestId: 'create' })
     const extend = loans.send('l', { _tag: 'Extend', days: 100_000_000 }, { requestId: 'extend' })
@@ -855,7 +847,7 @@ test('a state whose schema does not decode what it encoded leaves its entity ans
   extendedTooFar('state', 'the state encodes to what its schema does not decode'))
 
 test('an operation that dies of a value no text shows suspends its entity', () =>
-  run(Effect.scoped(Effect.gen(function*() {
+  onHostClock(Effect.scoped(Effect.gen(function*() {
     const groups = /(?<code>\d+)/.exec('error 42')!.groups
     const counters = yield* (yield* launch()).deploy(counter(() => Effect.die(groups)), { keep: 'forever' })
     yield* counters.create('c', { requestId: 'create' })
@@ -867,7 +859,7 @@ test('an operation that dies of a value no text shows suspends its entity', () =
 // The stack may hold a depth as the schema walks the value, and not as the machine compares it. A step that threw there
 // would suspend nothing, and each later step of the entity would throw again.
 test('an operation that ends with a value nested too deep suspends its entity, at every depth', () =>
-  run(Effect.scoped(Effect.gen(function*() {
+  onHostClock(Effect.scoped(Effect.gen(function*() {
     const nested = (depth: number): Json => {
       let json: Json = 1
       for (let at = 0; at < depth; at++) json = { a: json }
@@ -909,7 +901,7 @@ const repliesKept = (sql: SqlClient.SqlClient) =>
   )).pipe(Effect.map((rows) => rows[0]?.kept ?? 0))
 
 test('a caller’s reply past its time is deleted by expire, and by the sweep at its interval', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
       const scope = yield* Scope.make()
@@ -952,7 +944,7 @@ test('reindex and expire go past one page, and count every entity and every repl
   })).pipe(Effect.provide([clientOf('sqlite'), TestClock.layer()]))), 30_000)
 
 test('a reply kept for no time is not stored, and its request sent again is applied again', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const { handle, die } = yield* processKeeping({ millis: 0 })
     yield* handle.create('e', { requestId: 'creation' })
@@ -966,7 +958,7 @@ test('a reply kept for no time is not stored, and its request sent again is appl
   })))
 
 test('a time to keep a reply that is no such value is the deployer’s defect, and leaves the name free', () =>
-  run(Effect.scoped(Effect.gen(function*() {
+  onHostClock(Effect.scoped(Effect.gen(function*() {
     const runtime = yield* launch()
     const still = toy(first, () => Effect.never)
     for (const keep of [{ millis: -1 }, { millis: 0.5 }, 'ever', null] as ReadonlyArray<unknown>) {
@@ -977,7 +969,7 @@ test('a time to keep a reply that is no such value is the deployer’s defect, a
   }))))
 
 test('a request stepped after its reply’s time to keep is a new request, and is applied again', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const { handle, die } = yield* processKeeping({ millis: 10 })
       yield* handle.create('e', { requestId: 'creation' })
@@ -1013,7 +1005,7 @@ const ledger = program({
 })
 
 test('a request under a request id that has a reply is given that reply, whatever it carries, and is not applied', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
     const ledgers = yield* Effect.provideService(runtime.deploy(ledger, { keep: 'forever' }), Scope.Scope, scope)
@@ -1033,7 +1025,7 @@ test('a request under a request id that has a reply is given that reply, whateve
   })))
 
 test('a retry of the request that created an entity is answered Created, whatever flags it carries', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
     const tallies = yield* Effect.provideService(runtime.deploy(tally(1), { keep: 'forever' }), Scope.Scope, scope)
@@ -1092,7 +1084,7 @@ const shop = program({
 })
 
 test('a creation that init rejects or dies on stores nothing, and its retry under its request id runs init again', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
       const { handle, die } = yield* processWith(shop)
@@ -1111,7 +1103,7 @@ test('a creation that init rejects or dies on stores nothing, and its retry unde
   )))
 
 test('a caller’s NotFound is not stored, and its retry once the entity is created is applied', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const { handle, die } = yield* processOn
     const message = { _tag: 'Start', key: 'b', nonce: 'n' } as const
@@ -1125,7 +1117,7 @@ test('a caller’s NotFound is not stored, and its retry once the entity is crea
   })))
 
 test('a call refused runs no statement, so it reads and stores nothing', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const { handle, die } = yield* processOn
     yield* handle.create('e', { requestId: 'creation' })
     let statements = 0
@@ -1169,7 +1161,7 @@ const gate = program({
 })
 
 test('no table holds the sender of a creation, or of a message accepted or rejected', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
@@ -1188,7 +1180,7 @@ test('no table holds the sender of a creation, or of a message accepted or rejec
   })))
 
 test('a reply kept for ever outlives expire and the sweep, after a move of the clock by a thousand years', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
       const years = 1_000 * 365 * 86_400_000
@@ -1211,7 +1203,7 @@ test('a reply kept for ever outlives expire and the sweep, after a move of the c
   )))
 
 test('a retry of a message the program died on is applied once a fix is deployed', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const broken = yield* processWith(toy(first, () => Effect.never))
     yield* broken.handle.create('e', { requestId: 'creation' })
     const message = { _tag: 'Break', nonce: 'b' } as const
@@ -1224,7 +1216,7 @@ test('a retry of a message the program died on is applied once a fix is deployed
   })))
 
 test('resume answers NotFound and NotSuspended, and Resumed with no fix, after which the entity suspends again', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const { handle, die } = yield* breakingOn
     yield* handle.create('e', { requestId: 'creation' })
     expect(yield* handle.resume('none')).toEqual({ _tag: 'NotFound' })
@@ -1239,7 +1231,7 @@ test('resume answers NotFound and NotSuspended, and Resumed with no fix, after w
   })))
 
 test('of two resumptions of one entity at once, one resumes it and the other finds it not suspended', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const broken = yield* breakingOn
     yield* broken.handle.create('e', { requestId: 'creation' })
     yield* broken.handle.send('e', breaking, { requestId: 'd' })
@@ -1255,7 +1247,7 @@ test('of two resumptions of one entity at once, one resumes it and the other fin
 
 // The clock is the test's, so that the timer under `t` rings at no time of a slow host, which would arm it anew.
 test('inspect gives the work under way the oldest first', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const { handle, die } = yield* processOn
       yield* handle.create('e', { requestId: 'creation' })
@@ -1272,7 +1264,7 @@ test('inspect gives the work under way the oldest first', () =>
 // The second process runs a version whose state is read through a migration, and whose work under `t` is an
 // operation where the first's is a timer. An activation there would start the operation, and a step does.
 test('inspect reads an entity of another process through the migrations, and activates it not', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const before = yield* processWith(toy(first, endsB))
       yield* before.handle.create('e', { requestId: 'creation' })
@@ -1300,7 +1292,7 @@ test('inspect reads an entity of another process through the migrations, and act
   )))
 
 test('a reindex ends no wait', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const before = yield* processWith(tally(1))
       yield* before.handle.create('a', { requestId: 'c', flags: { count: 1 } })
@@ -1322,7 +1314,7 @@ test('a reindex ends no wait', () =>
   )))
 
 test('Id and RequestId take what the handle takes, case for case, and a request id may be empty', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const { handle, die } = yield* processOn
     yield* handle.create('e', { requestId: 'creation' })
     // Each case is a text, whether it is an id, and whether it is a request id.
@@ -1351,7 +1343,7 @@ test('Id and RequestId take what the handle takes, case for case, and a request 
 // due, and waits. A `settled` that took its signal after its look would wait for a signal no one gives.
 // Who may act: the waker, in a wait.
 test('settled ends when the waker fires a timer while settled reads what is due', () =>
-  run(Effect.scoped(Effect.gen(function*() {
+  onHostClock(Effect.scoped(Effect.gen(function*() {
     const blocked = yield* Deferred.make<void>()
     const go = yield* Deferred.make<void>()
     const armed = { waker: false, settled: true }
@@ -1387,7 +1379,7 @@ test('settled ends when the waker fires a timer while settled reads what is due'
   }))), 60_000)
 
 test('settled ends while a timer is armed for later and no operation runs', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const { runtime, handle, die } = yield* processWith(toy(first, endsB))
       yield* handle.create('e', { requestId: 'creation' })
@@ -1403,7 +1395,7 @@ test('settled ends while a timer is armed for later and no operation runs', () =
 
 // The completion of the run under `d` waits behind the message the entity is suspended on, and its key stays stored.
 test('settled ends once a run of a suspended entity has ended, whose completion waits for the resumption', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const go = yield* Deferred.make<void>()
     const killed = yield* Deferred.make<void>()
     const { runtime, handle, die } = yield* processWith(toy(first, (ran) =>
@@ -1427,7 +1419,7 @@ test('settled ends once a run of a suspended entity has ended, whose completion 
 
 // Who may act: an operation's fiber, in a wait.
 test('settled waits for an operation that runs, and ends once the operation has ended', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const go = yield* Deferred.make<void>()
     const { runtime, handle, die } = yield* processWith(toy(first, (ran) =>
       ran.key === 'b' ? Effect.as(Deferred.await(go), { _tag: 'Done', run: ran, then: 'End' } as const) : Effect.never))
@@ -1502,7 +1494,7 @@ const restartedOnAMovingClock = (breaks: boolean) =>
 // The time is read once, after the lock. A transaction that read it again for each message of the mailbox, or for
 // what it writes, would give two times to one transaction, which no clock of the tests shows unless it moves.
 test('every message a transaction handles is given the time the transaction read', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const { at, since } = yield* restartedOnAMovingClock(false)
     expect(at.length).toBe(2)
     expect(at[0]).toBe(at[1])
@@ -1510,7 +1502,7 @@ test('every message a transaction handles is given the time the transaction read
   })))
 
 test('a transaction that suspends its entity stores the time the transaction read as the time of the suspension', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const { at, since } = yield* restartedOnAMovingClock(true)
     expect(at.length).toBe(1)
     expect(since).toBe(at[0]!)
@@ -1559,7 +1551,7 @@ const alarm = program({
 
 // The waker sleeps until the earliest time stored, and a step that arms a timer before that time pokes it.
 test('a timer armed before the time the waker sleeps until rings at its own time', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const { handle, die } = yield* processWith(alarm)
       for (const [id, at] of [['late', 1_000], ['early', 10]] as const) {
@@ -1576,8 +1568,16 @@ test('a timer armed before the time the waker sleeps until rings at its own time
   )))
 
 test('flags or a message that do not encode are the caller’s defect, whether the entity exists or not', () =>
-  run(Effect.gen(function*() {
-    const { handle, die } = yield* processWith(tally(1))
+  onHostClock(Effect.gen(function*() {
+    const reached: Array<number> = []
+    const deployed = tally(1)
+    const { handle, die } = yield* processWith({
+      ...deployed,
+      init: (flags, at) => {
+        reached.push(flags.count)
+        return deployed.init(flags, at)
+      },
+    })
     expect(yield* handle.create('a', { requestId: 'c', flags: { count: 1 } })).toEqual({ _tag: 'Created' })
     for (const id of ['a', 'missing']) {
       const created = yield* Effect.exit(handle.create(id, { requestId: 'd', flags: { count: 1.5 } }))
@@ -1585,11 +1585,13 @@ test('flags or a message that do not encode are the caller’s defect, whether t
       const sent = yield* Effect.exit(handle.send(id, { _tag: 'Add', n: 1.5 }, { requestId: 'e' }))
       expect(Exit.isFailure(sent) && Cause.hasDies(sent.cause)).toBe(true)
     }
+    expect(reached).toEqual([1])
+    expect(yield* handle.read('missing')).toBeNull()
     yield* die
   })))
 
 test('a deploy of a program the check refuses is the launcher’s defect, and deploys nothing', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
     const exit = yield* Effect.exit(Effect.provideService(runtime.deploy({ ...ledger, name: '' }, { keep: 'forever' }), Scope.Scope, scope))
@@ -1600,7 +1602,7 @@ test('a deploy of a program the check refuses is the launcher’s defect, and de
 
 // The process holds the runs a transaction stores once it has committed, and none of one that failed.
 test('a transaction that fails before its commit leaves no run held, and settled ends', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const armed = { now: true }
     const scope = yield* Scope.make()
     const probe = (point: Point) =>
@@ -1622,7 +1624,7 @@ test('a transaction that fails before its commit leaves no run held, and settled
 
 // A run goes on the stack of the hand to its first yield, before the process has its fiber.
 test('a droppable operation whose own call drops it is interrupted', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     let interrupted = 0
     let handle: Handle<T> | undefined
     const stop = Effect.suspend(() => handle!.send('e', { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop' }))
@@ -1641,7 +1643,7 @@ test('a droppable operation whose own call drops it is interrupted', () =>
   })))
 
 test('a droppable operation a step drops is interrupted', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     let interrupted = 0
     const runner: Runner = (run) =>
       run.key === 'd' ? Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++)) : Effect.never
@@ -1659,7 +1661,7 @@ test('a droppable operation a step drops is interrupted', () =>
 // The step that drops the run commits, and its commit is given as failed. The caller does not send again, so the
 // waker steps the entity once more.
 test('a droppable operation dropped by a step whose commit was given as failed stops with no other step', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     let interrupted = 0
     const armed = { now: false }
     const probe = (point: Point) =>
@@ -1706,7 +1708,7 @@ const planned = (plan: Array<'Lost' | 'Failed' | 'Dies'>) => {
 }
 
 test('an operation started by a step whose commit was given as failed runs with no other step, and settled waits', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const { armed, probe } = planned(['Lost'])
     const runs: Array<string> = []
     const runner: Runner = (run) =>
@@ -1729,7 +1731,7 @@ test('an operation started by a step whose commit was given as failed runs with 
   })))
 
 test('a step owed after a commit given as failed that fails in the database is taken again at the retry', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const { armed, probe } = planned(['Lost', 'Failed'])
       const runs: Array<string> = []
@@ -1755,7 +1757,7 @@ test('a step owed after a commit given as failed that fails in the database is t
 // The owed step commits, and a caller's step that stops the droppable run begins before the process acts on the owed
 // one. The caller's step waits, commits, and is given as failed. The waker steps the entity once more for it.
 test('a commit given as failed after it waited for the step owed to its entity is owed a step of its own', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       let interrupted = 0
       let reached = 0
@@ -1791,7 +1793,7 @@ test('a commit given as failed after it waited for the step owed to its entity i
   )))
 
 test('a step owed whose own commit is given as failed is taken again at the retry, not at once', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const { armed, probe } = planned(['Lost', 'Lost'])
       const runs: Array<string> = []
@@ -1815,7 +1817,7 @@ test('a step owed whose own commit is given as failed is taken again at the retr
   )))
 
 test('a timer due before the retry fires at its time while a step owed fails in the database', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const armed = { now: false, lost: false }
       const reason = new SqlError.UnknownError({ cause: null, message: 'the write failed' })
@@ -1858,7 +1860,7 @@ test('a timer due before the retry fires at its time while a step owed fails in 
   )))
 
 test('a step owed after a commit given as failed that dies is passed over, and settled ends', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const { armed, probe } = planned(['Lost', 'Dies'])
     const runner: Runner = (run) => Effect.succeed({ _tag: 'Done', run, then: 'End' })
     const scope = yield* Scope.make()
@@ -1893,7 +1895,7 @@ const chime = program({
 
 // The waker fires an entity's timers one transaction at a time, each due by that transaction's time.
 test('a timer due later than the time of the transaction that fires its entity is not fired', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const { handle, die } = yield* processWith(chime)
       yield* handle.create('c', { requestId: 'c' })
@@ -1909,7 +1911,7 @@ test('a timer due later than the time of the transaction that fires its entity i
 // One round fires a timer of each entity of the first page, and the next one finds the page after it empty. A waker that
 // then slept until the next timer to come would leave the second timer of each entity due.
 test('a page full of entities with two timers due has both fired, though the page after it is empty', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const { handle, die } = yield* processWith(chime)
       for (let one = 0; one < batch; one++) yield* handle.create(`c${one}`, { requestId: 'c' })
@@ -1926,7 +1928,7 @@ test('a page full of entities with two timers due has both fired, though the pag
 
 // The due timers of the first page and of the second one fail alike, so no round of the pass fires one.
 test('more entities than a page whose fires fail in the database are tried again at the retry, and not at once', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const armed = { now: false }
       let tried = 0
@@ -1955,7 +1957,7 @@ test('more entities than a page whose fires fail in the database are tried again
 
 // Each entity of the toy holds an operation, so the deploy restarts them all, `z` the last.
 test('a timer due at a deploy fires while the deploy still restarts other entities', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const crashed = yield* processOn
       const ids = [...Array.from({ length: 40 }, (_, at) => `e${at}`), 'z']

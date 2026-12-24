@@ -385,8 +385,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a new program may not drop a droppable operation',
     file: machine,
-    from: "if (isTimer(was) || delivery === 'Droppable') continue",
-    to: 'if (isTimer(was)) continue',
+    from: "if (!isTimer(run.work) && run.delivery !== 'Droppable' && keys[text]?.delivery !== run.delivery) {",
+    to: 'if (!isTimer(run.work) && keys[text]?.delivery !== run.delivery) {',
     killedBy: [
       ['src/machine.test.ts', 'a new program > a droppable operation under way may be changed or dropped by a new program'],
       ['src/machine.test.ts', 'a new program > a droppable operation a new program delivers at most once starts, since it acted on nothing'],
@@ -395,8 +395,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a new program may change an operation before its completion',
     file: machine,
-    from: '    if (!isSame(program, key, was, next)) {\n      broken(',
-    to: '    if (false) {\n      broken(',
+    from: "    checkKept(program, 'program', run, work[text]?.work)\n",
+    to: '',
     killedBy: [
       ['src/machine.test.ts', 'a new program > an entity it suspended is resumed by a program that keeps the operation'],
       ['src/machine.test.ts', 'a new program > changing or dropping an operation under way is a defect, and the entity stays as it was'],
@@ -405,7 +405,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a new program may deliver an operation otherwise before its completion',
     file: machine,
-    from: 'if (keys[text]?.delivery !== delivery) {',
+    from: "if (!isTimer(run.work) && run.delivery !== 'Droppable' && keys[text]?.delivery !== run.delivery) {",
     to: 'if (false) {',
     killedBy: [
       ['src/machine.test.ts', 'a new program > changing how an operation under way is delivered is a defect'],
@@ -494,16 +494,6 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   // A creation.
-  {
-    name: 'flags that do not encode create the entity',
-    file: machine,
-    from: "    encodeOnce(program.schemas.flags, flags, 'value of the flags')\n",
-    to: '',
-    killedBy: [
-      ['src/machine.test.ts', 'what the program throws > flags init rejects create nothing, and the creator is given the reason'],
-      ['src/machine.test.ts', 'what a runtime writes > flags a refinement of their schema refuses never reach init, and store nothing'],
-    ],
-  },
   {
     name: 'a suspension keeps the timers armed',
     file: machine,
@@ -607,8 +597,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a step may drop or change an operation before its completion',
     file: machine,
-    from: "if (!isTimer(work) && stored.keys[text]?.delivery !== 'Droppable') {",
-    to: 'if (false) {',
+    from: "      checkKept(program, 'step', stored.keys[text]!, after[text]?.work)\n",
+    to: '',
     killedBy: [
       ['src/machine.test.ts', 'the checks of a step > a step that drops an operation before its completion is a defect'],
       ['src/machine.test.ts', 'the checks of a step > a step that changes an operation before its completion is a defect'],
@@ -617,8 +607,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a step may not drop a droppable operation',
     file: machine,
-    from: "if (!isTimer(work) && stored.keys[text]?.delivery !== 'Droppable') {",
-    to: 'if (!isTimer(work)) {',
+    from: "if (isTimer(work) || delivery === 'Droppable' || isSame(",
+    to: 'if (isTimer(work) || isSame(',
     killedBy: [
       ['src/machine.test.ts', 'the checks of a step > a step may change a droppable operation, which starts again as new work'],
       ['src/machine.test.ts', 'the checks of a step > a step may drop a droppable operation, which no longer runs, and its late completion is dropped'],
@@ -1524,8 +1514,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a send that fails in the database ends the run',
     file: process,
-    from: 'return Effect.catchCauseIf(attempt(d), failedInDatabase, (cause) => Effect.as(retried(cause), null)).pipe(',
-    to: 'return attempt(d).pipe(',
+    from: 'return Effect.map(orRetried(attempt(d)), ',
+    to: 'return Effect.map(attempt(d), ',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a hold whose transaction of the inventory fails in the database sends again at the retry, unsuspended'],
     ],
@@ -1561,8 +1551,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a reading of the due timers that fails ends the waker',
     file: process,
-    from: "      (cause) => Effect.as(retried(cause, 'a reading of the due timers'), null),",
-    to: '      (cause) => Effect.die(cause),',
+    from: "orRetried(dueOf(d, now, d.cursor), 'a reading of the due timers')",
+    to: 'dueOf(d, now, d.cursor)',
     killedBy: [
       ['src/runtime.test.ts', 'a reading of what is due that fails in the database is read again at the retry'],
     ],
@@ -1674,8 +1664,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a fire that fails in the database ends the waker',
     file: process,
-    from: 'Effect.catchCauseIf(effect, failedInDatabase, (cause) =>',
-    to: 'Effect.catchCauseIf(effect, () => false, (cause) =>',
+    from: 'const stepped = Effect.catchCauseIf(effect, failedInDatabase, (cause) =>',
+    to: 'const stepped = Effect.catchCauseIf(effect, () => false, (cause) =>',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a timer whose fire fails in the database fires at the retry'],
     ],

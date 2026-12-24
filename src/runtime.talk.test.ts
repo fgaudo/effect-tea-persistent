@@ -14,7 +14,7 @@ import * as Logger from 'effect/Logger'
 import * as Schema from 'effect/Schema'
 import * as Scheduler from 'effect/Scheduler'
 import * as Scope from 'effect/Scope'
-import { SqlClient, SqlError } from 'effect/sql'
+import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { booking } from './fixtures/booking.ts'
 import { inventory } from './fixtures/inventory.ts'
@@ -34,16 +34,11 @@ import { storage } from './storage.ts'
 import { counted, counter } from './runtime.test_counter.ts'
 import { launchProbed, type Options, type Probed } from './runtime.ts'
 import { onEach } from './storage.test_databases.ts'
-import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
+import { clientOf, dialects, failure, onTestClock, quiet } from './runtime.test_shared.ts'
 
 const organizer = { _tag: 'Organizer' } as const
 const gig = { flags: { capacity: 10 }, requestId: 'c-gig', sender: organizer }
 const b1 = { flags: { customer: 'ann', event: 'gig', seats: 3 }, requestId: 'c-b1', sender: { _tag: 'Customer', id: 'ann' } } as const
-
-/** A failure of the database, as a statement or a commit gives it. */
-const failure = new SqlError.SqlError({
-  reason: new SqlError.UnknownError({ cause: null, message: 'the write failed' }),
-})
 
 /** A retry so long that a hold answered within a test was woken by something other than the clock. */
 const hour = { retry: { millis: 3_600_000 } }
@@ -60,11 +55,7 @@ const launched = (options?: Probed) =>
 /** Runs `body` on a new database of each dialect, and gives what it gave on each. */
 const run = async <A>(body: Effect.Effect<A, unknown, SqlClient.SqlClient>): Promise<Array<A>> => {
   const results: Array<A> = []
-  await onEach(dialects, async (dialect) => {
-    results.push(
-      await Effect.runPromise(body.pipe(Effect.provide([clientOf(dialect), TestClock.layer()]), quietly)),
-    )
-  })
+  await onTestClock(Effect.map(body, (result) => void results.push(result)))
   return results
 }
 

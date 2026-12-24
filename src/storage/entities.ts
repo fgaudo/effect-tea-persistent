@@ -11,7 +11,7 @@ import { type Address, decode, type Key, reasonOn, type Request, type Types } fr
 import type { Storage, Writer } from '../storage.ts'
 import type { Held } from './held.ts'
 import { rowOf } from './projections.ts'
-import { batch, type Guard, keyOfRow, keyRow, Rows, suspendedOn, unguarded } from './rows.ts'
+import { batch, type Guard, keyOfRow, keyRow, Rows, senderRow, suspendedOn, unguarded } from './rows.ts'
 
 /**
  * A suspended entity, as an operator sees it: what it died on, the cause as it was rendered when the entity
@@ -59,7 +59,7 @@ export type Due = Readonly<{
   next: number | null
 }>
 
-const sender = ['sender_name', 'sender_id', 'sender_key', 'sender_parameter', 'sender_incarnation']
+const sender = ['sender_name', 'sender_id', 'sender_key', 'sender_parameter', 'sender_incarnation'] as const
 
 /**
  * Every table that holds a row for a run of an operation, by the columns that tell its rows apart under one program. A
@@ -89,12 +89,12 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
   const row = rowOf(held)
   const encodeReason = Schema.encodeSync(reasonOn(program.schemas.rejection))
 
-  /** The condition that the work `asker` names has ended: its key holds no longer the incarnation that asked. */
-  const endedWork = (asker: Readonly<Record<'name' | 'id' | 'key' | 'parameter' | 'incarnation', unknown>>) =>
+  /** The condition that the work a row's sender names has ended: its key holds no longer the incarnation that asked. */
+  const endedWork = (asker: Readonly<Record<(typeof sender)[number], unknown>>) =>
     sql`NOT EXISTS (
       SELECT 1 FROM effecttea_entity_keys AS asking
-      WHERE asking.name = ${asker.name} AND asking.id = ${asker.id} AND asking.key = ${asker.key}
-        AND asking.parameter = ${asker.parameter} AND asking.incarnation = ${asker.incarnation}
+      WHERE asking.name = ${asker.sender_name} AND asking.id = ${asker.sender_id} AND asking.key = ${asker.sender_key}
+        AND asking.parameter = ${asker.sender_parameter} AND asking.incarnation = ${asker.sender_incarnation}
     )`
 
   /**
@@ -238,7 +238,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
     given: Machine.Unstored<T['rejection']>,
   ) =>
     Effect.gen(function*() {
-      const asking = keyRow(asked.key)
+      const asking = senderRow({ ...asked.entity, key: asked.key, incarnation: asked.incarnation })
       const request = Machine.requestKey(asked)
       yield* upsert('effecttea_answers', ['name', 'id', 'request', 'kind'], {
         name,
@@ -248,16 +248,12 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
         tag: given._tag,
         version,
         reason: given._tag === 'Rejected' && given.reason !== null ? JSON.stringify(encodeReason(given.reason)) : null,
-        sender_name: asked.entity.name,
-        sender_id: asked.entity.id,
-        sender_key: asking.key,
-        sender_parameter: asking.parameter,
-        sender_incarnation: asked.incarnation,
+        ...asking,
       })
       yield* sql`
         DELETE FROM effecttea_answers
         WHERE name = ${name} AND id = ${id} AND request = ${request} AND kind = ${kind}
-          AND ${endedWork({ ...asked.entity, ...asking, incarnation: asked.incarnation })}
+          AND ${endedWork(asking)}
       `
     }).pipe(Effect.orDie)
 
@@ -348,8 +344,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
       // its request waited for the receiver's lock. No machine holds a reply, so none is told. On a pool the asker's
       // step may run at once and miss the row, which `expire` then deletes.
       for (const reply of written.replies) {
-        const { asked } = reply
-        const asking = asked === null ? null : keyRow(asked.key)
+        const asking = reply.asked === null ? null : senderRow(reply.asked)
         yield* upsert('effecttea_replies', ['name', 'id', 'request'], {
           name,
           id,
@@ -358,27 +353,22 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
           version,
           reason: reply.reason === null ? null : JSON.stringify(reply.reason),
           until: reply.until,
-          sender_name: asked?.name ?? null,
-          sender_id: asked?.id ?? null,
-          sender_key: asking?.key ?? null,
-          sender_parameter: asking?.parameter ?? null,
-          sender_incarnation: asked?.incarnation ?? null,
+          ...asking,
         })
-        if (asked === null || asking === null) continue
+        if (asking === null) continue
         yield* sql`
           DELETE FROM effecttea_replies
           WHERE name = ${name} AND id = ${id} AND request = ${reply.request}
-            AND ${endedWork({ ...asked, ...asking })}
+            AND ${endedWork(asking)}
         `
       }
       for (const { key, incarnation } of written.ended) {
-        const ended = keyRow(key)
+        const asking = Object.entries(senderRow({ name, id, key, incarnation }))
         for (const [table, { atEnd }] of Object.entries(keptForRuns)) {
           if (!atEnd) continue
           yield* sql`
             DELETE FROM ${sql(table)}
-            WHERE sender_name = ${name} AND sender_id = ${id} AND sender_key = ${ended.key}
-              AND sender_parameter = ${ended.parameter} AND sender_incarnation = ${incarnation}
+            WHERE ${sql.and(asking.map(([column, value]) => sql`${sql(column)} = ${value}`))}
           `
         }
       }
@@ -386,21 +376,16 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
       // written.
       if (written.woken) yield* sql`DELETE FROM effecttea_waiting WHERE name = ${name} AND id = ${id}`
       for (const { asked, name: request } of written.waits) {
-        const sending = keyRow(asked.key)
         yield* sql`
           INSERT INTO effecttea_waiting ${
           sql.insert({
             name,
             id,
-            sender_name: asked.name,
-            sender_id: asked.id,
-            sender_key: sending.key,
-            sender_parameter: sending.parameter,
-            sender_incarnation: asked.incarnation,
+            ...senderRow(asked),
             request,
           })
         }
-          ON CONFLICT (name, id, sender_name, sender_id, sender_key, sender_parameter, sender_incarnation, request)
+          ON CONFLICT (name, id, ${sql.literal(sender.join(', '))}, request)
           DO NOTHING
         `
       }
@@ -434,13 +419,13 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
       return swept.reduce((sum, count) => sum + count, replies.length)
     }).pipe(Effect.orDie)
 
-  const kept = (column: string) => sql.literal(`kept.sender_${column}`)
+  const kept = (column: (typeof sender)[number]) => sql.literal(`kept.${column}`)
   const keptEnded = endedWork({
-    name: kept('name'),
-    id: kept('id'),
-    key: kept('key'),
-    parameter: kept('parameter'),
-    incarnation: kept('incarnation'),
+    sender_name: kept('sender_name'),
+    sender_id: kept('sender_id'),
+    sender_key: kept('sender_key'),
+    sender_parameter: kept('sender_parameter'),
+    sender_incarnation: kept('sender_incarnation'),
   })
 
   // The rows of `table` kept for work that has ended, which the asker's step did not delete. That step deletes no wait.

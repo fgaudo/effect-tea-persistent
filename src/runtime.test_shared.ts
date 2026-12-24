@@ -1,17 +1,20 @@
 /**
- * How a test of `runtime.ts` waits until the runtime has nothing left to do but wait for an answer or a time.
- * The test runs under `quietly`, so every fiber runs on Effect's scheduler in its `sync` mode, which runs a task in a
- * microtask. SQLite and PGlite answer within microtasks, so the runtime's work ends within them, and a task of the
- * host's timers runs once they are all done. A server of PostgreSQL answers on the network, so on a pool the wait
- * also lasts while a connection is opened or used.
+ * What the tests of `runtime.ts` share, and how one waits until the runtime has nothing left to do but wait for an
+ * answer or a time. The test runs under `quietly`, so every fiber runs on Effect's scheduler in its `sync` mode, which
+ * runs a task in a microtask. SQLite and PGlite answer within microtasks, so the runtime's work ends within them, and a
+ * task of the host's timers runs once they are all done. A server of PostgreSQL answers on the network, so on a pool
+ * the wait also lasts while a connection is opened or used.
  */
 import { PgClient } from '@effect/sql-pg'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Logger from 'effect/Logger'
 import * as Option from 'effect/Option'
 import * as Scheduler from 'effect/Scheduler'
-import type { SqlClient } from 'effect/sql'
-import { client, database, pool, server } from './storage.test_databases.ts'
+import type * as Scope from 'effect/Scope'
+import { type SqlClient, SqlError } from 'effect/sql'
+import { TestClock } from 'effect/testing'
+import { client, database, onEach, pool, server } from './storage.test_databases.ts'
 import type { Dialect } from './storage.ts'
 
 const macrotask = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
@@ -54,3 +57,30 @@ export const clientOf = (dialect: Dialect): Layer.Layer<SqlClient.SqlClient> =>
 
 /** The dialects a test of `runtime.ts` runs on. PostgreSQL is PGlite, or the server `POSTGRES_URL` names. */
 export const dialects: ReadonlyArray<Dialect> = ['sqlite', 'pg']
+
+/** A failure of the database, as a statement or a commit gives it. */
+export const failure = new SqlError.SqlError({
+  reason: new SqlError.UnknownError({ cause: null, message: 'the statement failed' }),
+})
+
+/** A connection the database dropped, which is a failure that passes. */
+export const dropped = () => new SqlError.SqlError({ reason: new SqlError.ConnectionError({ cause: null }) })
+
+/** Ends with what `effect` gives, or with undefined where it has given nothing after `millis`. */
+export const within = <A, E, R>(millis: number, effect: Effect.Effect<A, E, R>) =>
+  Effect.map(Effect.timeoutOption(effect, millis), Option.getOrUndefined)
+
+/** What a test of `runtime.ts` runs: an effect on a client, in a scope that closes as the test ends. */
+type Body<A, E> = Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>
+
+/** Runs `body` under `quietly` on a new database of each dialect of `on`, by the clock of the host. */
+export const onHostClock = <A, E>(body: Body<A, E>, on: ReadonlyArray<Dialect> = dialects) =>
+  onEach(on, (dialect) => Effect.runPromise(Effect.scoped(body).pipe(Effect.provide(clientOf(dialect)), quietly)))
+
+/** `onHostClock`, by a clock that only the test moves. */
+export const onTestClock = <A, E>(body: Body<A, E>, on?: ReadonlyArray<Dialect>) =>
+  onHostClock(Effect.scoped(body).pipe(Effect.provide(TestClock.layer())), on)
+
+/** Runs `body` on Effect's own scheduler, on a new database of each dialect of `on`, by the clock of the host. */
+export const unquiet = <A, E>(body: Body<A, E>, on: ReadonlyArray<Dialect> = ['sqlite']) =>
+  onEach(on, (dialect) => Effect.runPromise(Effect.scoped(body).pipe(Effect.provide([client(dialect), Logger.layer([])]))))

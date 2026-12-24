@@ -11,22 +11,16 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Logger from 'effect/Logger'
-import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError } from 'effect/sql'
 import { noWork, operation, program, timer } from './program.ts'
 import { launch, launchProbed, type Point, Unavailable } from './runtime.ts'
 import { counted, counter } from './runtime.test_counter.ts'
+import { unquiet, within } from './runtime.test_shared.ts'
 import { client } from './storage.test_databases.ts'
 
 const keep = 'forever' as const
-
-const run = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(body).pipe(Effect.provide([client('sqlite'), Logger.layer([])])))
-
-const within = <A, E, R>(millis: number, effect: Effect.Effect<A, E, R>) =>
-  Effect.map(Effect.timeoutOption(effect, millis), Option.getOrUndefined)
 
 /** A timer due at `at`, and beside it an operation that `Go` starts. */
 const both = (runner: Effect.Effect<void>) =>
@@ -58,7 +52,7 @@ const both = (runner: Effect.Effect<void>) =>
 // An entity holds an operation that runs and a timer. Its row becomes one no version reads, so the fire dies and
 // the waker passes the entity over. The operation still runs.
 test('settled waits for an operation that runs, though a fire of its entity died', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const ends = yield* Deferred.make<void>()
     const runtime = yield* launch({ sweep: 'none' })
@@ -73,7 +67,7 @@ test('settled waits for an operation that runs, though a fire of its entity died
 // The fire of an entity dies on a row no version reads, and the waker passes the entity over. An operator mends the
 // row, and a caller's step then starts an operation that never ends.
 test('settled waits for an operation that a caller started on an entity passed over before', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const runtime = yield* launch({ sweep: 'none' })
     const handle = yield* runtime.deploy(both(Effect.never), { keep })
@@ -113,7 +107,7 @@ test('a run whose end no step can take is told in the log, and settled ends', as
 
 // The process holds the run on, so the machine does not take its operation for one that never started.
 test('the end that no step could take is stepped by the next step of its entity, and the operation runs once', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const ends = yield* Deferred.make<void>()
     let begun = 0
@@ -177,7 +171,7 @@ test('a run that ends once the scope has closed is told in no log, since the nex
 })
 
 test('a step under way as the scope closes starts no run, and leaves its operation to the next process', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const commits = yield* Deferred.make<void>()
     const committing = yield* Deferred.make<void>()
     const holding = Effect.andThen(Deferred.succeed(committing, undefined), Deferred.await(commits))
@@ -196,7 +190,7 @@ test('a step under way as the scope closes starts no run, and leaves its operati
 
 // The step commits long after the drain's time, and holds the owner of its entity until then.
 test('a drain ends at its time, though a step under way still holds its entity', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     let slow = false
     const probe = (point: Point) => Effect.suspend(() => point === 'BeforeCommit' && slow ? Effect.sleep(1500) : Effect.void)
     const scope = yield* Scope.make()
@@ -290,7 +284,7 @@ test('a drain waits for the at-most-once operation that a step under way starts'
 
 // The answer to the commit of `a` comes once a newer launch has stopped the process, and its scope has begun to close.
 test('a process a newer launch stopped stays stopped as its scope closes, and acts on no commit', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const committed = yield* Deferred.make<void>()
     const heard = yield* Deferred.make<void>()
     let armed = false
@@ -322,7 +316,7 @@ test('a process a newer launch stopped stays stopped as its scope closes, and ac
 
 // The fiber that closes the scope holds the one connection of the client. The operation says at each beat that it runs.
 test('a scope closed within a transaction of the client stops the operations', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     let beats = 0
     const scope = yield* Scope.make()
@@ -340,7 +334,7 @@ test('a scope closed within a transaction of the client stops the operations', (
 
 // One entity is owed a restart, and each try fails in the database after 5 ms. The retry is 50 ms.
 test('a step owed that fails in the database is taken again after the retry, and not at once', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     yield* Effect.scoped(Effect.gen(function*() {
       const counters = yield* (yield* launch({ sweep: 'none' })).deploy(counter(() => Effect.never), { keep })
       yield* counters.create('e', { requestId: 'create' })
@@ -367,7 +361,7 @@ test('a step owed that fails in the database is taken again after the retry, and
 // Two entities are restarted. The restart of `a` commits and its run ends at once, and the step of that end dies
 // while the deploy still waits for the restart of `b`.
 test('a deploy does not die of the end of a run of an entity whose restart committed', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     yield* Effect.scoped(Effect.gen(function*() {
       const counters = yield* (yield* launch({ sweep: 'none' })).deploy(counter(() => Effect.never), { keep })
       for (const id of ['a', 'b']) {

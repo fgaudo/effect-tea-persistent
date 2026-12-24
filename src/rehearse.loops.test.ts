@@ -24,14 +24,11 @@ import {
   send,
   timer,
 } from './program.ts'
-import { accepted, rehearse, rejected, type Watch, watched, type World } from './rehearse.ts'
+import { accepted, rehearse, rejected, type Watch, watched } from './rehearse.ts'
+import { start, together } from './rehearse.test_shared.ts'
 import { scheduled } from './runtime.test_scheduler.ts'
 
-const start = DateTime.makeUnsafe(0)
 const plus = (milliseconds: number) => DateTime.add(start, { milliseconds })
-
-const together = <A, E>(scenario: (world: World) => Effect.Effect<A, E>) =>
-  Effect.runPromise(rehearse.together(start, (world) => Effect.asVoid(scenario(world))))
 
 /** What an act failed with, as text, or `passed`. */
 const said = (act: Effect.Effect<unknown, unknown>) =>

@@ -43,6 +43,7 @@ import {
   type TypesOf,
 } from './program.ts'
 import { accepted, EntitySuspended, type Member, rehearse, type World } from './rehearse.ts'
+import { failure, together } from './rehearse.test_shared.ts'
 
 const placedAt = DateTime.makeUnsafe('2026-10-30T10:00:00Z')
 
@@ -1288,7 +1289,6 @@ describe('a rehearsal by a key', () => {
     project: (state) => state.lines.length,
     indexes: {},
   })
-  const failure = (exit: Exit.Exit<unknown, unknown>) => Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
 
   test('answers the work under a key and its parameter, and gives null under a key that holds none', () =>
     Effect.runPromise(rehearse(
@@ -1413,7 +1413,6 @@ describe('time that passes', () => {
   })
   const tester = { _tag: 'Tester' } as const
   const hours = (count: number) => DateTime.add(placedAt, { hours: count })
-  const failure = (exit: Exit.Exit<unknown>) => Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
 
   test('handles a message after it at the time it reached', () =>
     Effect.runPromise(rehearse(
@@ -1895,7 +1894,6 @@ describe('a repeating timer that catches up', () => {
         check((yield* rehearsal.state).seen)
       }),
     )
-  const failure = (exit: Exit.Exit<unknown>) => Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
 
   // `k` fires due at 5 at the time 10, `l` moves time to 11, and only then is `k` armed at 4, which is no loop.
   test('a key armed again at an earlier due time fires once time has moved', () =>
@@ -2358,8 +2356,6 @@ describe('a retry after a deploy', () => {
 // Each scenario passes or fails as the runtime does by itself, where a rehearsal that wrote its own process did not.
 describe('a rehearsal is a host of the process the runtime runs', () => {
   const start = DateTime.makeUnsafe(0)
-  const together = <A, E>(scenario: (world: World) => Effect.Effect<A, E>) =>
-    Effect.runPromise(rehearse.together(start, scenario))
 
   /** A box that counts what is put in it. A broken one dies at each step, on a state stored too. */
   const boxed = (broken = false) =>

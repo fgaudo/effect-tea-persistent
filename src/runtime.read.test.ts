@@ -12,7 +12,7 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Scope from 'effect/Scope'
-import { SqlClient, SqlError, Statement } from 'effect/sql'
+import { SqlClient, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import * as Deferred from 'effect/Deferred'
 import { first as firstToy, toy } from './machine.test_histories.ts'
@@ -21,17 +21,10 @@ import { join } from 'node:path'
 import * as Process from './process.ts'
 import { launch, launchProbed, type Point, Replaced, Unavailable } from './runtime.ts'
 import { first } from './runtime.test_note.ts'
-import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
-import { onEach } from './storage.test_databases.ts'
+import { failure, onTestClock, quiet } from './runtime.test_shared.ts'
 import { createTables } from './storage.ts'
 
 const set = (value: string) => ({ _tag: 'Set', value }) as const
-
-const run = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>) =>
-  onEach(dialects, (dialect) =>
-    Effect.runPromise(
-      Effect.scoped(Effect.orDie(body)).pipe(Effect.provide([clientOf(dialect), TestClock.layer()]), quietly),
-    ))
 
 /** The reason of the defect `effect` dies with. */
 const defect = (effect: Effect.Effect<unknown, unknown>) =>
@@ -41,7 +34,7 @@ const defect = (effect: Effect.Effect<unknown, unknown>) =>
   })
 
 test('a reading bears the step of the last step that changed the projection, and a query bears it too', () =>
-  run(Effect.gen(function*() {
+  onTestClock(Effect.gen(function*() {
     const notes = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     expect(yield* notes.read('n')).toBeNull()
     yield* notes.create('n', { requestId: 'c' })
@@ -59,7 +52,7 @@ test('a reading bears the step of the last step that changed the projection, and
   })))
 
 test('a reading that waits is given what the next step that changes the projection leaves, as it commits', () =>
-  run(Effect.gen(function*() {
+  onTestClock(Effect.gen(function*() {
     const notes = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     yield* notes.create('n', { requestId: 'c' })
     const waiting = yield* Effect.forkChild(notes.readAfter('n', 1))
@@ -85,7 +78,7 @@ test('a reading that waits is given what the next step that changes the projecti
 // commit reads. The clock never moves, so only the step's own signal ends the wait.
 // Who may act: a caller, in a wait.
 test('a step that commits while a reading reads ends the wait the reading then begins', () =>
-  run(Effect.gen(function*() {
+  onTestClock(Effect.gen(function*() {
     const notes = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     yield* notes.create('n', { requestId: 'c' })
     const armed = { now: true }
@@ -109,7 +102,7 @@ test('a step that commits while a reading reads ends the wait the reading then b
 // Who may act: an operation's fiber, in a wait.
 // Who may act: the waker, in a wait.
 test('a reading that waits is given what the end of an operation leaves, and then what a timer that fires leaves', () =>
-  run(Effect.gen(function*() {
+  onTestClock(Effect.gen(function*() {
     const answer = yield* Deferred.make<void>()
     const entity = yield* (yield* launch()).deploy(toy(firstToy, (run) =>
       Effect.as(Deferred.await(answer), { _tag: 'Done', run, then: 'End' } as const)), { keep: 'forever' })
@@ -130,7 +123,7 @@ test('a reading that waits is given what the end of an operation leaves, and the
   })))
 
 test('a reading after no step waits for the creation of its entity', () =>
-  run(Effect.gen(function*() {
+  onTestClock(Effect.gen(function*() {
     const notes = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     const waiting = yield* Effect.forkChild(notes.readAfter('n', 0))
     yield* quiet
@@ -153,11 +146,6 @@ const countingReadings = () => {
     })
   return { counted, transformer }
 }
-
-/** A failure of the database, as a statement or a commit gives it. */
-const failure = new SqlError.SqlError({
-  reason: new SqlError.UnknownError({ cause: null, message: 'the connection was lost' }),
-})
 
 /**
  * The note `n`, created, and a reading that waits past its first step, which counts what it reads. Once `plan` holds
@@ -188,7 +176,7 @@ const losing = Effect.gen(function*() {
 // never moves, and the caller does not send again, so only the step the waker owes the entity ends the wait.
 // Who may act: the waker, in a wait.
 test('a commit given as failed ends the wait of a reading, with no other call and no move of the clock', () =>
-  run(Effect.gen(function*() {
+  onTestClock(Effect.gen(function*() {
     const { plan, notes, waiting } = yield* losing
     plan.push('Lost')
     expect(Exit.isFailure(yield* Effect.exit(notes.send('n', set('b'), { requestId: 'r' })))).toBe(true)
@@ -202,7 +190,7 @@ test('a commit given as failed ends the wait of a reading, with no other call an
   })))
 
 test('a commit given as failed that left the projection costs a reading that waits one read, and ends no wait', () =>
-  run(Effect.gen(function*() {
+  onTestClock(Effect.gen(function*() {
     const { plan, notes, waiting, counted } = yield* losing
     plan.push('Lost')
     yield* Effect.exit(notes.send('n', { _tag: 'Touch' }, { requestId: 'r' }))
@@ -215,7 +203,7 @@ test('a commit given as failed that left the projection costs a reading that wai
 
 // While the database fails, a reading woken would fail with it, so the wait ends once the owed step has committed.
 test('a step owed that fails in the database leaves the reading waiting, and ends its wait at the retry', () =>
-  run(Effect.gen(function*() {
+  onTestClock(Effect.gen(function*() {
     const { plan, notes, waiting, counted } = yield* losing
     plan.push('Lost', 'Failed')
     yield* Effect.exit(notes.send('n', set('b'), { requestId: 'r' }))
@@ -226,7 +214,7 @@ test('a step owed that fails in the database leaves the reading waiting, and end
   })))
 
 test('a step owed that dies, whose entity is passed over, ends the wait of a reading', () =>
-  run(Effect.gen(function*() {
+  onTestClock(Effect.gen(function*() {
     const { plan, notes, waiting } = yield* losing
     plan.push('Lost', 'Dies')
     yield* Effect.exit(notes.send('n', set('b'), { requestId: 'r' }))
@@ -238,7 +226,7 @@ test('a step owed that dies, whose entity is passed over, ends the wait of a rea
 // would write too.
 // Who may act: a newer launch, in a wait.
 test('a step of a newer launch ends no wait of the older process, whose own next step fails the reading', () =>
-  run(Effect.gen(function*() {
+  onTestClock(Effect.gen(function*() {
     const notes = yield* (yield* launch({ sweep: 'none' })).deploy(first, { keep: 'forever' })
     yield* notes.create('n', { requestId: 'c' })
     const others = yield* (yield* launch()).deploy(first, { keep: 'forever' })
@@ -258,7 +246,7 @@ test('a step of a newer launch ends no wait of the older process, whose own next
 // The note holds no timer and the launch sweeps nothing, so a sleep or a statement counted here would be the wait's own.
 // Who may act: a caller, in a wait.
 test('a reading that waits reads the database once and never sleeps, however long it waits', () =>
-  run(Effect.gen(function*() {
+  onTestClock(Effect.gen(function*() {
     let statements = 0
     let sleeps = 0
     const counting: Statement.Transformer = (statement) => Effect.sync(() => (statements++, statement))
@@ -299,7 +287,7 @@ test('two readings that wait past a step not reached leave the process running o
 
 // What a process holds of its readings shows in no answer, so the test reads it off a process with no host.
 test('a reading interrupted as it waits leaves nothing in the process, and another of its entity waits on', () =>
-  run(Effect.gen(function*() {
+  onTestClock(Effect.gen(function*() {
     yield* createTables([])
     const process = yield* Process.make({
       sql: yield* SqlClient.SqlClient,
@@ -330,7 +318,7 @@ test('a reading interrupted as it waits leaves nothing in the process, and anoth
 // Who may act: a caller, once closed.
 // Who may act: the closing of the scope, in a wait.
 test('the closing of the scope the runtime was launched in interrupts a reading that waits, and one begun after', () =>
-  run(Effect.gen(function*() {
+  onTestClock(Effect.gen(function*() {
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
     const notes = yield* Effect.provideService(runtime.deploy(first, { keep: 'forever' }), Scope.Scope, scope)
@@ -345,7 +333,7 @@ test('the closing of the scope the runtime was launched in interrupts a reading 
   })))
 
 test('a step to read after that is no non-negative integer, or a reading that waits within a transaction, is the caller’s defect', () =>
-  run(Effect.gen(function*() {
+  onTestClock(Effect.gen(function*() {
     const notes = yield* (yield* launch()).deploy(first, { keep: 'forever' })
     yield* notes.create('n', { requestId: 'c' })
     for (const after of [-1, 1.5, Number.NaN, 2 ** 53]) {

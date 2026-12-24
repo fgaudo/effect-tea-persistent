@@ -35,16 +35,6 @@ entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run ty
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` has no line
 left, so a step cuts there before it adds. The next number is 83.
 
-- **Step 79. The parts that agree today are joined.** (Opus 5.6 · medium) It depends on no step. No bug is
-  in them. A part is joined where the code gets shorter, and the commit says of each that it is joined, or why it stays.
-  - `reconcile` and `take` of `src/machine.ts` each say which operation a program may not drop or change. `start` checks
-    the flags that `create` has checked by `offered`.
-  - The five columns of a sender are written by hand for a reply, an answer and a wait, in `src/storage/entities.ts`.
-  - `answered`, `owing` and `round` of `src/process.ts` each turn a failure of the database into a warning and null.
-  - Four places check a non-negative integer: `given`, `asked` and `readAfter` of `src/process.ts`, and `src/check.ts`.
-    Three check a whole millisecond: `startsAt` and `advance` of `src/rehearse.ts`, and `checkWork`. Only the predicate
-    is joined, since `given` may ask for a positive one and `checkWork` refuses a time past the last date.
-  - `failure`, `run`, `within` and `together` are declared in up to 18 files of tests.
 - **Step 77. A fifth hunt, as the measure.** (Opus 5.6 · high) It depends on every step above. A reviewer for each of
   the four areas of the fourth hunt. A worktree made for a subagent starts from `origin/main`, so each reviewer first
   checks out the commit of the local `main`. A reviewer begins from each class of the table, looks for a way in that its
@@ -64,6 +54,10 @@ left, so a step cuts there before it adds. The next number is 83.
     and the waker ask for other facts than `settled`. What SQL finds by an index the machine decides again under the
     lock. `send` and `create` tell a defect at different moments. `checkWork` refuses a time that `workCodec` refuses
     too, to name the time in its reason. Such a pair that differs is a bug only where the reason does not cover it.
+    Step 79 left apart the checks of a non-negative integer and of a whole millisecond, since each is one call of
+    `Number` with a reason of its own, and a shared predicate made the code longer.
+  - Step 79 took the check of the flags out of `start` of `src/machine.ts`. `create` of `src/process.ts`, its one caller
+    outside the tests, checks them by `offered` first, as `send` checks a message.
 
 ## Later
 

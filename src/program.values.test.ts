@@ -6,7 +6,6 @@ import { expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
-import type { SqlClient } from 'effect/sql'
 import { check } from './check.ts'
 import {
   type IdempotencyKey,
@@ -23,15 +22,9 @@ import {
 } from './program.ts'
 import { rehearse } from './rehearse.ts'
 import { type Handle, launch } from './runtime.ts'
-import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
-import type { Dialect } from './storage.ts'
-import { onEach } from './storage.test_databases.ts'
+import { onHostClock, quiet } from './runtime.test_shared.ts'
 
 const at = DateTime.makeUnsafe('2026-12-23T10:00:00Z')
-
-/** Runs `effect` on a new database of each dialect. */
-const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>, on: ReadonlyArray<Dialect> = dialects) =>
-  onEach(on, (dialect) => Effect.runPromise(quietly(Effect.provide(effect, clientOf(dialect)))))
 
 /** A shelf of items by the name a caller gives, each with a timer of its own under that name. */
 const shelf = program({
@@ -57,7 +50,7 @@ const shelf = program({
 })
 
 test('an item a caller names as a property of every object, or by digits, keeps its value and its work', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const names = ['__proto__', 'constructor', '10', '2', 'b', '']
     const process = <A, E>(body: (handle: Handle<TypesOf<typeof shelf>>) => Effect.Effect<A, E>) =>
       Effect.scoped(Effect.gen(function*() {
@@ -85,7 +78,7 @@ test('an item a caller names as a property of every object, or by digits, keeps 
   })))
 
 test('a state of a Map, a Date and a bigint, written by toCodecJson, comes back the same in another process', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const State = Schema.Struct({
       total: Schema.BigInt,
       since: Schema.Date,
@@ -169,7 +162,7 @@ test('a program whose state, operation, message and reason are classes is given 
 })
 
 test('an operation under way whose schema gains a field with a default passes the check, and keeps its key at the deploy', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const given: Array<IdempotencyKey> = []
     const mails = <Mail extends { readonly _tag: 'Mail' }>(mail: Schema.Codec<Mail, Json>, made: Mail) =>
       program({
@@ -229,7 +222,7 @@ const refusing = (migrations: ReadonlyArray<Migration>) =>
   })
 
 test('a reason that a version drops is given to no migration after it', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const drops: Migration = { rejection: () => null }
     const renames: Migration = { rejection: (json) => ({ code: (json as Readonly<{ code: string }>).code.toUpperCase() }) }
     const asked = (migrations: ReadonlyArray<Migration>) =>

@@ -12,8 +12,7 @@ import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { launch } from './runtime.ts'
 import { first, note } from './runtime.test_note.ts'
-import { clientOf, dialects, quietly } from './runtime.test_shared.ts'
-import { onEach } from './storage.test_databases.ts'
+import { onHostClock } from './runtime.test_shared.ts'
 
 
 /** An integer of a row: `@effect/sql-pg` gives a `BIGINT` as a bigint, where SQLite and PGlite give a number. */
@@ -49,12 +48,8 @@ const outbox = Effect.gen(function*() {
   ])
 }).pipe(Effect.orDie)
 
-const run = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>) =>
-  onEach(dialects, (dialect) =>
-    Effect.runPromise(Effect.scoped(Effect.orDie(body)).pipe(Effect.provide(clientOf(dialect)), quietly)))
-
 test('a creation and each step that changes the projection write one row, in the order of the steps', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const runtime = yield* launch()
     const notes = yield* runtime.deploy(first, { keep: 'forever', outbox: true })
@@ -82,7 +77,7 @@ test('a creation and each step that changes the projection write one row, in the
   })))
 
 test('a deploy and a reindex write no row, and a step of a later version writes its version', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
     const notes = yield* Effect.provideService(runtime.deploy(first, { keep: 'forever', outbox: true }), Scope.Scope, scope)
@@ -109,7 +104,7 @@ test('a deploy and a reindex write no row, and a step of a later version writes 
   })))
 
 test('a program deployed without the outbox writes no row, beside one deployed with it', () =>
-  run(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const runtime = yield* launch()
     const unkept = yield* runtime.deploy(first, { keep: 'forever' })
     const kept = yield* runtime.deploy({ ...note((last) => last), name: 'Kept' }, { keep: 'forever', outbox: true })
@@ -124,7 +119,7 @@ test('a program deployed without the outbox writes no row, beside one deployed w
   })))
 
 test('expire deletes the replies past their time, and no row of the outbox', () =>
-  run(Effect.provide(
+  onHostClock(Effect.provide(
     Effect.gen(function*() {
       const runtime = yield* launch({ sweep: 'none' })
       const notes = yield* runtime.deploy(first, { keep: { millis: 10 }, outbox: true })

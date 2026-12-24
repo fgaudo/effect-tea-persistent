@@ -27,13 +27,10 @@ import {
   type TypesOf,
 } from './program.ts'
 import { accepted, EntitySuspended, type Member, rehearse, Unanswered, type World } from './rehearse.ts'
+import { failure, start, together } from './rehearse.test_shared.ts'
 import { scheduled } from './runtime.test_scheduler.ts'
 
-const start = DateTime.makeUnsafe(0)
 const minute = 60_000
-
-const together = <A, E>(scenario: (world: World) => Effect.Effect<A, E>) =>
-  Effect.runPromise(rehearse.together(start, (world) => Effect.asVoid(scenario(world))))
 
 /** `together`, whose fibers yield after `ops` operations. */
 const yielding = <A, E>(ops: number, scenario: (world: World) => Effect.Effect<A, E>) =>
@@ -48,9 +45,6 @@ const passing = (steps: number) =>
   Effect.gen(function*() {
     for (let at = 0; at < steps; at++) yield* Effect.suspend(() => Effect.void)
   })
-
-/** What an act failed with, or null for one that did not fail. */
-const failure = (exit: Exit.Exit<unknown, unknown>) => (Exit.isFailure(exit) ? Cause.squash(exit.cause) : null)
 
 /** Rings once, `due` minutes after the start, unless it is hushed, and keeps the minute it rang at. */
 const belled = (name = 'Bell', migrations: ReadonlyArray<Migration> = [], due = 5) =>

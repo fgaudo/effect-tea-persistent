@@ -14,25 +14,16 @@ import * as Option from 'effect/Option'
 import * as Scheduler from 'effect/Scheduler'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
-import { SqlClient, SqlError, Statement } from 'effect/sql'
+import { SqlClient, Statement } from 'effect/sql'
 import { Entities, InvariantDefect, noWork, operation, program, timer } from './program.ts'
 import { counted, counter } from './runtime.test_counter.ts'
+import { dropped, unquiet, within } from './runtime.test_shared.ts'
 import * as Process from './process.ts'
 import { launch, launchProbed, type Point } from './runtime.ts'
 import { createTables } from './storage.ts'
 import { client } from './storage.test_databases.ts'
 
 const keep = 'forever' as const
-
-/** Runs `body` on a new database of SQLite, in a scope of its own. */
-const run = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(body).pipe(Effect.provide(client('sqlite'))))
-
-/** Ends with what `effect` gives, or with undefined where it has given nothing after `millis`. */
-const within = <A, E, R>(millis: number, effect: Effect.Effect<A, E, R>) =>
-  Effect.map(Effect.timeoutOption(effect, millis), Option.getOrUndefined)
-
-const dropped = () => new SqlError.SqlError({ reason: new SqlError.ConnectionError({ cause: null }) })
 
 /** A timer due at the time of the flags, whose message starts an operation. */
 const relay = (runner: Effect.Effect<void>) =>
@@ -62,7 +53,7 @@ const relay = (runner: Effect.Effect<void>) =>
 // The timer is due before `settled` begins, so no moment of the call finds the process with nothing due and nothing
 // running. `settled` looks at the operations before the fire, and at the timers after it.
 test('settled waits for the operation that a due timer starts while settled reads what is due', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const blocked = yield* Deferred.make<void>()
     const go = yield* Deferred.make<void>()
     const running = yield* Deferred.make<void>()
@@ -109,7 +100,7 @@ const slowAnswers = (real: SqlClient.SqlClient, answer: Effect.Effect<void>): Sq
 // fired the timer of `b`. `settled` looks then: no run is held, no timer is due any more, and nothing is owed.
 // The timer of `b` and the answer leave the host time to be slow, so that the look falls between the two.
 test('settled waits for the run that a fire has stored, where the process has not heard of the commit', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const ends = yield* Deferred.make<void>()
     let slow = false
     const answer = Effect.suspend(() => {
@@ -134,7 +125,7 @@ test('settled waits for the run that a fire has stored, where the process has no
 
 // The same gap where a test reads what the fire left, and then calls `settled`.
 test('settled called once a reading shows what a fire left waits for the run the fire stored', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     let slow = false
     const sql = slowAnswers(yield* SqlClient.SqlClient, Effect.suspend(() => slow ? Effect.sleep(20) : Effect.void))
     const runtime = yield* Effect.provideService(launch({ sweep: 'none' }), SqlClient.SqlClient, sql)
@@ -174,7 +165,7 @@ const holdingTheWaker = Effect.gen(function*() {
 
 // The waker finds no step owed after the caller's step, and sleeps for ever, so that step alone can tell `settled`.
 test('settled ends where a caller’s step takes the step owed as the waker’s round ends', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const waker = yield* holdingTheWaker
     const plan: Array<Point> = []
     const runtime = yield* launchProbed({
@@ -206,7 +197,7 @@ test('settled ends where a caller’s step takes the step owed as the waker’s 
 // The step that takes the restart is that of a message of another program's operation, since the deploy has given no
 // handle yet. The operation runs on after it, since an operation that ends tells the deploy to look again.
 test('a deploy ends where an operation’s message takes the restart it owes as the waker’s round ends', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const target = counter(() => Effect.never, 1, 'Target')
     const before = yield* Scope.make()
     const old = yield* Effect.flatMap(launch(), (runtime) => runtime.deploy(target, { keep })).pipe(
@@ -252,7 +243,7 @@ test('a deploy ends where an operation’s message takes the restart it owes as 
 
 // The closing interrupts the run and keeps it in what the process holds, and nothing tells `settled` to look again.
 test('settled ends once the scope has closed over an operation, whether it was called before or after', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
     const counters = yield* runtime.deploy(counter(() => Effect.never), { keep })
@@ -267,7 +258,7 @@ test('settled ends once the scope has closed over an operation, whether it was c
 
 // The transaction holds the one connection, which the step that ends the operation needs.
 test('settled within a transaction of the client is refused, as every call that waits', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const runtime = yield* launch()
     const counters = yield* runtime.deploy(counter(() => Effect.as(Effect.sleep(20), counted)), { keep })
@@ -280,7 +271,7 @@ test('settled within a transaction of the client is refused, as every call that 
 // Each look of `settled` has a caller's step commit beside it. The step changes what is stored, and no fact of the
 // process.
 test('settled ends though a caller’s step that starts nothing commits beside each of its looks', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const runtime = yield* launch({ sweep: 'none' })
     const counters = yield* runtime.deploy(counter(() => Effect.never), { keep })
     yield* counters.create('c', { requestId: 'create' })
@@ -300,7 +291,7 @@ test('settled ends though a caller’s step that starts nothing commits beside e
 // The scheduler of the send holds its fiber as the step's act leaves the run to start, so before the act's signal. The
 // look of `settled` found nothing running before that act, and finds nothing due after it.
 test('settled waits for a run that a step started beside its look, before the step has told its signals', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const started = yield* Deferred.make<void>()
     const waiting: Array<() => void> = []
     let holding = false
@@ -383,7 +374,7 @@ const chained = program({
 })
 
 test('settled does not end while a chain of work goes on, beside a slow act of another entity', () =>
-  run(Effect.gen(function*() {
+  unquiet(Effect.gen(function*() {
     const gate = { a1: yield* Deferred.make<void>(), a3: yield* Deferred.make<void>(), b: yield* Deferred.make<void>() }
     const hit = { a1: yield* Deferred.make<void>(), a3: yield* Deferred.make<void>(), b: yield* Deferred.make<void>() }
     let armed = false
