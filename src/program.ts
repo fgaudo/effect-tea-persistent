@@ -744,11 +744,14 @@ export const versionOf = (program: Pick<Program<Types>, 'migrations'>): number =
 
 /**
  * What one migration reads a stored value of one kind as. Null is no reason, so a migration of `rejection` is never
- * given it: neither the null of a bare `reject`, nor the one by which a version before dropped the reason.
+ * given it: neither the null of a bare `reject`, nor the one by which a version before dropped the reason. A migration
+ * that gives what JSON does not hold, as `NaN`, dies here, since a step that wrote it again would die.
  */
 export const migrated = (migration: Migration | undefined, of: Migrated, json: Json): Json => {
   const up = migration?.[of] as ((json: Json) => Json) | undefined
-  return up === undefined || (of === 'rejection' && json === null) ? json : up(json)
+  if (up === undefined || (of === 'rejection' && json === null)) return json
+  const read = up(json)
+  return isJson(read) ? read : defect(`the migration of '${of}' gives what JSON does not hold`)
 }
 
 /**

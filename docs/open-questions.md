@@ -18,7 +18,7 @@ No question waits for the owner now.
 - **The codes of a server that starts or is full.** `passing` of `src/storage/tables.ts` holds `57P03` and `53300`,
   since Effect's driver says that neither may be retried.
   [Effect-TS/effect#12268](https://github.com/Effect-TS/effect/issues/12268) reports it for a connection that the server
-  refuses. The comment of `passing` does not cite the issue yet, and the next change of that file adds it.
+  refuses, and the comment of `passing` cites it.
   - A release of Effect that answers the issue would decide it. The two codes leave `passing` only if they may also be
     retried on a session already open, where a pooler may send them.
 - **The order of the fields of a projection.** `canonical` of `src/program.ts` sorts the fields of every object, and a

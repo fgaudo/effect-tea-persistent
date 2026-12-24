@@ -371,7 +371,8 @@ const release = Effect.gen(function*() {
 
 The server then calls `launch` and `deploy` as always, which find everything made, and make nothing. Run again,
 `createTables` makes only what is missing: what a new release of the library adds, and the indexes a new version of a
-program adds. It runs outside any transaction of its client, and dies within one. The test takes the server's role
+program adds. So it may run beside a server, or twice at once. It runs outside any transaction of its client, and dies
+within one. The test takes the server's role
 with `SET ROLE` on `@effect/sql-pglite`, a PostgreSQL in memory with one session.
 
 Under such a role, a launch before the owner has made the tables dies, and names `createTables`. **So does the deploy of a program with an index

@@ -11,6 +11,7 @@
  * decides only when a run lives, when a round of the timers is taken, and how long a send with no reply waits.
  */
 import * as Cause from 'effect/Cause'
+import * as Context from 'effect/Context'
 import * as Data from 'effect/Data'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -218,17 +219,24 @@ export type Signal = TxRef.TxRef<number>
 
 const signal = (): Signal => TxRef.makeUnsafe(0)
 
-export const tell = (told: Signal): Effect.Effect<void> => TxRef.update(told, (count) => count + 1)
+/**
+ * Runs `effect` in a transaction of its own. In an `Effect.tx` its caller holds open, what a stored step tells would be
+ * dropped as that one runs again.
+ */
+const apart = <A>(effect: Effect.Effect<A, never, Effect.Transaction>): Effect.Effect<A> =>
+  Effect.updateContext(Effect.tx(effect), (held: Context.Context<never>) => Context.omit(Effect.Transaction)(held))
+
+export const tell = (told: Signal): Effect.Effect<void> => apart(TxRef.update(told, (count) => count + 1))
 
 /** The counts of some signals, as a wait takes them before it checks. */
 export type Mark = ReadonlyArray<readonly [signal: Signal, count: number]>
 
 export const mark = (...signals: ReadonlyArray<Signal>): Effect.Effect<Mark> =>
-  Effect.tx(Effect.forEach(signals, (told) => Effect.map(TxRef.get(told), (count) => [told, count] as const)))
+  apart(Effect.forEach(signals, (told) => Effect.map(TxRef.get(told), (count) => [told, count] as const)))
 
 /** Ends once a signal of `taken` was told after the mark was taken. */
 export const moved = (taken: Mark): Effect.Effect<void> =>
-  Effect.tx(Effect.flatMap(
+  apart(Effect.flatMap(
     Effect.forEach(taken, ([told, count]) => Effect.map(TxRef.get(told), (now) => now !== count)),
     (told) => told.includes(true) ? Effect.void : Effect.txRetry,
   ))
@@ -825,12 +833,9 @@ const replaced = (p: Process): Effect.Effect<never> =>
 
 /** The last output of a transaction that `pick` reads an answer from. */
 const answerOf = <T extends Types, A>(tx: Transaction<T>, pick: (output: Machine.Output<T>) => A | undefined): A => {
-  for (let at = tx.outputs.length - 1; at >= 0; at--) {
-    const output = tx.outputs[at]
-    const answer = output === undefined ? undefined : pick(output)
-    if (answer !== undefined) return answer
-  }
-  throw new Error('the transaction of a request gave no answer to it')
+  const answer = tx.outputs.map(pick).reverse().find((picked) => picked !== undefined)
+  if (answer === undefined) throw new Error('the transaction of a request gave no answer to it')
+  return answer
 }
 
 /**
@@ -1165,10 +1170,7 @@ export const restarted = <T extends Types>(p: Process, d: Deployment<T>): Effect
  * serves its waiters in order, so this waits for every owner at once, and for no step that begins later.
  */
 const acted = (p: Process): Effect.Effect<void> =>
-  Effect.forEach([...p.entities.values()], ({ owner }) => owner.withPermit(Effect.void), {
-    concurrency: 'unbounded',
-    discard: true,
-  })
+  Effect.forEach([...p.entities.values()], ({ owner }) => owner.withPermit(Effect.void), { concurrency: 'unbounded', discard: true })
 
 /** Whether the process waits for the end of a run that `counts`. */
 const isRunning = (p: Process, counts: (run: Held) => boolean = () => true): boolean =>

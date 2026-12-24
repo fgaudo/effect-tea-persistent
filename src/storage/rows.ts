@@ -79,8 +79,6 @@ const entityRow = {
   creation: Schema.String,
   incarnations: Count,
 }
-/** The columns of a reply's row whatever its tag. */
-const replyRow = { version: Version }
 
 /**
  * The rows of each table as the runtime writes them, which a reading takes through their schema. A row that is
@@ -132,8 +130,8 @@ export const Rows = {
   })),
   /** Only a rejection carries a reason, and null for a bare `reject`. */
   reply: decoder(Schema.Union([
-    Schema.Struct({ ...replyRow, tag: Schema.Literal('Accepted'), reason: Schema.Null }),
-    Schema.Struct({ ...replyRow, tag: Schema.Literal('Rejected'), reason: Schema.NullOr(Schema.String) }),
+    Schema.Struct({ version: Version, tag: Schema.Literal('Accepted'), reason: Schema.Null }),
+    Schema.Struct({ version: Version, tag: Schema.Literal('Rejected'), reason: Schema.NullOr(Schema.String) }),
   ])),
   /** An answer an operation was given that no entity stores: a creation's `Rejected`, or `NotFound`. */
   answer: decoder(Schema.Union([

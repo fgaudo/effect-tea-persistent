@@ -536,22 +536,99 @@ describe('the migrations of createTables', () => {
       expect(yield* launches(['one', 'two', 'one', 'two'].map((path) => under(url, path)))).toEqual(times(4, null))
     }))
 
+  /** The URL of a new role that logs in and makes nothing, given the rows of every table the owner makes from then on. */
+  const reader = (url: string, sql: SqlClient.SqlClient) =>
+    Effect.gen(function*() {
+      const role = `effecttea_role_${process.pid}_${roles++}`
+      yield* Effect.acquireRelease(
+        sql.unsafe(`CREATE ROLE ${role} LOGIN PASSWORD '${role}'`),
+        () => Effect.ignore(Effect.andThen(sql.unsafe(`DROP OWNED BY ${role}`), sql.unsafe(`DROP ROLE ${role}`))),
+      )
+      yield* sql.unsafe(`ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${role}`)
+      return as(url, role)
+    })
+
   for (const made of [false, true]) {
     const tables = made ? 'the owner made are served' : 'nobody made are told of createTables'
     onServer(`launches at once by a role that only reads and writes rows, on tables ${tables}`, (url, sql) =>
       Effect.gen(function*() {
+        const limited = yield* reader(url, sql)
         if (made) yield* on(sql)(createTables([]))
-        const role = `effecttea_role_${process.pid}_${roles++}`
-        yield* Effect.acquireRelease(
-          sql.unsafe(`CREATE ROLE ${role} LOGIN PASSWORD '${role}'`),
-          () => Effect.ignore(Effect.andThen(sql.unsafe(`DROP OWNED BY ${role}`), sql.unsafe(`DROP ROLE ${role}`))),
-        )
-        yield* sql.unsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${role}`)
-        const told = yield* launches(times(5, as(url, role)))
+        const told = yield* launches(times(5, limited))
         if (made) expect(told).toEqual(times(5, null))
         else for (const one of told) expect(one).toContain('the owner of the schema makes them with createTables')
       }))
   }
+
+  // `Migrator` looks for its table again once the server refused to make it. The refusal was told before that look.
+  onServer('a launch by a role that only reads and writes rows finds the tables the owner makes as it looks', (url, sql) =>
+    Effect.gen(function*() {
+      const limited = yield* connect(yield* reader(url, sql))
+      let made = 0
+      // The owner's `createTables` commits between the look of `Migrator` for its table and its attempt to make it.
+      const beside: Statement.Transformer = (statement) =>
+        Effect.gen(function*() {
+          if (made === 0 && /CREATE TABLE "?effecttea_migrations/.test(statement.compile()[0])) {
+            made++
+            yield* on(sql)(createTables([])).pipe(Effect.provideService(Statement.CurrentTransformer, undefined))
+          }
+          return statement
+        })
+      const exit = yield* Effect.exit(Effect.scoped(on(limited)(launch())).pipe(
+        Effect.provideService(Statement.CurrentTransformer, beside),
+      ))
+      expect(made).toBe(1)
+      expect(Exit.isSuccess(exit) ? 'launched' : String(Cause.squash(exit.cause))).toBe('launched')
+    }))
+
+  // `pg_dump` takes `ACCESS SHARE` on every table and holds it until the dump ends. `Migrator` locks its table against
+  // every reader before it looks for a migration to run, so the launch waited for the dump.
+  onServer('a launch and a deploy on tables that are made do not wait for a reader of the database, as pg_dump', (url, sql) =>
+    Effect.gen(function*() {
+      yield* on(sql)(createTables([ranked]))
+      const backup = yield* connect(url)
+      const held = yield* Deferred.make<void>()
+      const dump = yield* Effect.forkChild(backup.withTransaction(Effect.gen(function*() {
+        const tables = yield* backup<{ name: string }>`
+          SELECT relname AS name FROM pg_class WHERE relkind = 'r' AND starts_with(relname, 'effecttea_')
+        `
+        yield* backup.unsafe(`LOCK TABLE ${tables.map(({ name }) => name).join(', ')} IN ACCESS SHARE MODE`)
+        yield* Deferred.succeed(held, undefined)
+        yield* Effect.never
+      })))
+      yield* Deferred.await(held)
+      const next = yield* connect(url)
+      const deployed = Effect.flatMap(on(next)(launch()), (runtime) => runtime.deploy(ranked, { keep: 'forever' }))
+      const beside = yield* Effect.raceFirst(
+        Effect.as(Effect.scoped(deployed), 'deployed'),
+        Effect.as(waitingOnLocks(sql, 1), 'waits'),
+      )
+      yield* Fiber.interrupt(dump)
+      expect(beside).toBe('deployed')
+    }))
+
+  // Each found the index missing and began to make it, and the second died of its name in the catalogue.
+  onServer('two runs at once with an index missing make it once, and both succeed', (url, sql) =>
+    Effect.gen(function*() {
+      yield* on(sql)(createTables([]))
+      const both = yield* Deferred.make<void>()
+      // The first run waits as it makes the index, until the second waits for a lock or makes the index too.
+      const watching = yield* Effect.forkChild(waitingOnLocks(sql, 1))
+      let making = 0
+      const holding: Statement.Transformer = (statement) =>
+        Effect.gen(function*() {
+          if (!statement.compile()[0].startsWith('CREATE INDEX')) return statement
+          if (++making === 2) yield* Deferred.succeed(both, undefined)
+          else yield* Effect.raceFirst(Deferred.await(both), Fiber.await(watching))
+          return statement
+        })
+      const runners = [yield* connect(url), yield* connect(url)]
+      const runs = yield* Effect.forEach(runners, (runner) => Effect.exit(on(runner)(createTables([ranked]))), {
+        concurrency: 'unbounded',
+      }).pipe(Effect.provideService(Statement.CurrentTransformer, holding))
+      expect(runs.map((run) => Exit.isSuccess(run) ? 'made' : String(Cause.squash(run.cause)))).toEqual(['made', 'made'])
+      expect(making).toBe(1)
+    }))
 
   // The history stands in `public` with a migration still to run, as at a release that adds one. The check of the
   // `search_path` and the migration run on one connection. On two, the check passed on the first, and the migration made

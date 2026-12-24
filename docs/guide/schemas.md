@@ -171,7 +171,8 @@ test('the bike reads what each version before it wrote', () => {
 ```
 
 A case fails as `Changed`, with what the migration now gives as `got`, and as `Failed`, with a `reason`, when the
-migration, a migration after it or the program's schema dies on what was written. A kind that a migration changes and no case
+migration, a migration after it or the program's schema dies on what was written, or a migration gives what JSON does
+not hold, as `NaN`. A kind that a migration changes and no case
 records fails as `Unrecorded`, so a migration nobody recorded is not changed in silence. A later version adds
 cases of its own migration, and keeps the bike's cases: each one still has to be read at the newest version. A case of
 `rejection` may read null, and never writes it, since no migration is given null.

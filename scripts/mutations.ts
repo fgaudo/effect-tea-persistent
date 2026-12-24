@@ -342,6 +342,16 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
+    name: 'a migration gives what JSON does not hold',
+    file: program,
+    from: 'return isJson(read) ? read : defect(',
+    to: 'return true ? read : defect(',
+    killedBy: [
+      ['src/testing.test.ts', 'migrationViolations > a case whose migration gives what JSON does not hold fails, though the schema decodes it'],
+      ['src/check.test.ts', 'the check of a program > gives as Load a row that a migration reads as what JSON does not hold'],
+    ],
+  },
+  {
     name: 'a migration is given the null of a reason dropped',
     file: program,
     from: "(of === 'rejection' && json === null)",
@@ -1420,8 +1430,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a launch that dies leaves the table of the migrations',
     file: tables,
-    from: '  yield* transaction(sql, Effect.gen(function*() {\n    // `Migrator`',
-    to: '  yield* Effect.suspend(() => Effect.gen(function*() {\n    // `Migrator`',
+    from: '  const making = transaction(sql, Effect.gen(function*() {\n    // `Migrator`',
+    to: '  const making = Effect.suspend(() => Effect.gen(function*() {\n    // `Migrator`',
     killedBy: [
       ['src/storage.test.ts', 'a launch on a database that holds a table named as one of the runtime’s dies, and leaves no object of its own'],
       ['src/storage.test.ts', 'a launch that died on a name the application holds holds back no launch in another schema'],
@@ -1430,8 +1440,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a write of Migrator that the server refuses fails the transaction of the launch',
     file: tables,
-    from: 'Effect.mapError(sql.withTransaction(write), (error) =>',
-    to: 'Effect.mapError(write, (error) =>',
+    from: '=> sql.withTransaction(write) as',
+    to: '=> write as',
     killedBy: [
       ['src/runtime.postgres.test.ts', 'on PostgreSQL a launch dies of the reason for which the server refuses the table of the migrations'],
     ],
@@ -1439,10 +1449,20 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a role that may make no table is told nothing of createTables',
     file: tables,
-    from: "!SqlError.isSqlError(error) || error.reason._tag !== 'AuthorizationError' ? error",
+    from: "!SqlError.isSqlError(cause) || cause.reason._tag !== 'AuthorizationError' ? error",
     to: 'true ? error',
     killedBy: [
+      ['src/runtime.postgres.test.ts', 'on PostgreSQL a launch by a role that may not run a migration still to run names createTables'],
       ['src/runtime.postgres.test.ts', 'on PostgreSQL a launch by a role that may make no table names createTables, where the tables are not made'],
+    ],
+  },
+  {
+    name: 'a launch asks Migrator though every migration is recorded',
+    file: tables,
+    from: 'if (Object.keys(migrations).every((name) => held.includes(name))) return',
+    to: '',
+    killedBy: [
+      ['src/storage.test.ts', 'createTables on tables and indexes that are made takes no lock and makes nothing'],
     ],
   },
   {
@@ -1890,8 +1910,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a look waits for the steps under way in turn',
     file: process,
-    from: "    concurrency: 'unbounded',\n",
-    to: '',
+    from: "{ concurrency: 'unbounded', discard: true }",
+    to: '{ discard: true }',
     killedBy: [
       ['src/runtime.beside.test.ts', 'a drain waits for no step that begins after it, though an older one holds another entity'],
     ],
@@ -2406,6 +2426,16 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: '      const timer',
     killedBy: [
       ['src/runtime.life.test.ts', 'a fire that fails in the database is tried again after the retry, though another entity catches up'],
+    ],
+  },
+  {
+    name: 'a signal joins the transaction of TxRefs of the caller',
+    file: process,
+    from: 'Context.omit(Effect.Transaction)(held)',
+    to: 'held',
+    killedBy: [
+      ['src/runtime.waits.test.ts', 'a timer armed by a send in a transaction of TxRefs that runs again rings'],
+      ['src/runtime.waits.test.ts', 'a reading that waits in a transaction of TxRefs ends at the step of its entity'],
     ],
   },
   {

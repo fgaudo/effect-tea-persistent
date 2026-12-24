@@ -229,8 +229,8 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
         : { _tag: 'Rejected', reason: reasonIn(held) } as const
     }).pipe(Effect.orDie)
 
-  // The answer of work that already ended goes as it is written, as a reply
-  // to such work does, since no step of the work's entity is left to delete it.
+  // The answer of work that already ended goes as it is written, as a reply to such work does, since no step of the
+  // work's entity is left to delete it.
   const keepAnswer = (
     id: string,
     kind: Machine.Answered,
@@ -377,16 +377,8 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
       if (written.woken) yield* sql`DELETE FROM effecttea_waiting WHERE name = ${name} AND id = ${id}`
       for (const { asked, name: request } of written.waits) {
         yield* sql`
-          INSERT INTO effecttea_waiting ${
-          sql.insert({
-            name,
-            id,
-            ...senderRow(asked),
-            request,
-          })
-        }
-          ON CONFLICT (name, id, ${sql.literal(sender.join(', '))}, request)
-          DO NOTHING
+          INSERT INTO effecttea_waiting ${sql.insert({ name, id, ...senderRow(asked), request })}
+          ON CONFLICT (name, id, ${sql.literal(sender.join(', '))}, request) DO NOTHING
         `
       }
       // The row of the outbox takes its `step` from the entity's row, which the step wrote first.
@@ -419,14 +411,9 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
       return swept.reduce((sum, count) => sum + count, replies.length)
     }).pipe(Effect.orDie)
 
-  const kept = (column: (typeof sender)[number]) => sql.literal(`kept.${column}`)
-  const keptEnded = endedWork({
-    sender_name: kept('sender_name'),
-    sender_id: kept('sender_id'),
-    sender_key: kept('sender_key'),
-    sender_parameter: kept('sender_parameter'),
-    sender_incarnation: kept('sender_incarnation'),
-  })
+  const keptEnded = endedWork(
+    Object.fromEntries(sender.map((column) => [column, sql.literal(`kept.${column}`)])) as Parameters<typeof endedWork>[0],
+  )
 
   // The rows of `table` kept for work that has ended, which the asker's step did not delete. That step deletes no wait.
   // On a pool it runs at once with the receiver's step, and each reads the other's row only once committed. A work that
@@ -484,12 +471,8 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
       return { ready, next: earliest?.due ?? null } satisfies Due
     }).pipe(Effect.orDie)
 
-  const listedAs = (id: string, on: Machine.Suspension['on'], cause: string, at: number): Suspension => ({
-    id,
-    on,
-    cause,
-    since: DateTime.makeUnsafe(at),
-  })
+  const listedAs = (id: string, on: Machine.Suspension['on'], cause: string, at: number): Suspension =>
+    ({ id, on, cause, since: DateTime.makeUnsafe(at) })
 
   // A wait is listed while the run that sent holds: a row whose run ended or was restarted under another
   // incarnation is left out, and goes at the next sweep, or when the entity is taken out of its suspension.

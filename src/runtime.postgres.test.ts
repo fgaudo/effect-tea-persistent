@@ -9,7 +9,7 @@ import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Scope from 'effect/Scope'
-import { SqlClient, SqlError } from 'effect/sql'
+import { Migrator, SqlClient, SqlError } from 'effect/sql'
 import { check } from './check.ts'
 import { first, type T, toy } from './machine.test_histories.ts'
 import { index, InvariantDefect } from './program.ts'
@@ -106,6 +106,32 @@ test.skipIf(server !== undefined)(
             + 'the owner of the schema makes them with createTables',
         }),
       )
+      // Tables that are made, and whose rows the role is not granted, are not told as missing.
+      yield* sql.unsafe('RESET ROLE')
+      yield* createTables([])
+      yield* sql.unsafe('SET ROLE effecttea_rows')
+      const ungranted = yield* Effect.exit(Effect.scoped(launch()))
+      const thrown = Exit.isFailure(ungranted) ? Cause.squash(ungranted.cause) : null
+      expect(SqlError.isSqlError(thrown) && String(thrown.reason.cause))
+        .toContain('permission denied for table effecttea_migrations')
+    }).pipe(Effect.provide(client('pg')), quietly)),
+)
+
+// The history is made and holds no migration, as where a release adds one. The role may record the migration, and the
+// server refuses the migration's own statement.
+test.skipIf(server !== undefined)(
+  'on PostgreSQL a launch by a role that may not run a migration still to run names createTables',
+  () =>
+    Effect.runPromise(Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* Migrator.make({})({ loader: Migrator.fromRecord({}), table: 'effecttea_migrations' })
+      yield* sql.unsafe('CREATE ROLE effecttea_rows NOLOGIN')
+      yield* sql.unsafe('REVOKE CREATE ON SCHEMA public FROM PUBLIC')
+      yield* sql.unsafe('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO effecttea_rows')
+      yield* sql.unsafe('SET ROLE effecttea_rows')
+      const refused = yield* Effect.exit(Effect.scoped(launch()))
+      expect(Exit.isFailure(refused) ? String(Cause.squash(refused.cause)) : null)
+        .toContain('the owner of the schema makes them with createTables')
     }).pipe(Effect.provide(client('pg')), quietly)),
 )
 

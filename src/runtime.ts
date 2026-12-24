@@ -185,9 +185,8 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
       // forks from the launch's, and it reads and writes nothing.
       Effect.flatMap(Effect.provideService(FiberSet.make<void>(), Scope.Scope, scope), (set) => {
         sets.push(set)
-        const unlessStopped = (fork: Fork): Fork => (effect) => Process.isStopped(p) ? null : fork(effect)
         // Forks from the deploy's context: the deploy refuses a transaction before its first fork.
-        return Effect.map(FiberSet.runtime(set)(), unlessStopped)
+        return Effect.map(FiberSet.runtime(set)(), (fork): Fork => (effect) => Process.isStopped(p) ? null : fork(effect))
       })
 
     /** Starts the run of `job`, or stops the fiber of one. A run that a later step dropped calls no runner, by `ran`. */

@@ -25,21 +25,7 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 The fifth hunt, of 2026-12-24, found bugs 203 to 212 at `74e1f95`, by a reviewer for each of four areas. The session
 that wrote them here ran each again. Those fixed since have left the list. The number of a bug stands above its test, in
-`src/runtime.bugs.test.ts`, `src/storage.bugs.test.ts`, `src/rehearse.bugs.test.ts` and `src/testing.bugs.test.ts`. The
-steps of the [roadmap](roadmap.md) that fix them say what the bugs share.
-
-### Medium
-
-- **204. A call within an `Effect.tx` of the caller loses a timer, or never ends.** The signals of `src/process.ts` are
-  `TxRef`s, so what a call tells joins the caller's transaction. Where that transaction runs again, the waker is not
-  told of the timer, and the retried `send` is given the stored reply. A `readAfter` there waits for ever. `outside` of
-  `src/storage/tables.ts` refuses a transaction of the client alone. Step 84 fixes it. The tests are `a timer armed by a
-  send in a transaction of TxRefs that runs again rings` and `a reading that waits in a transaction of TxRefs ends at
-  the step of its entity`.
-- **205. A launch on PostgreSQL waits for the end of a `pg_dump`, though every table is made.** `Migrator` of Effect
-  takes `LOCK TABLE … IN ACCESS EXCLUSIVE MODE` before it looks for a migration to run, and any open transaction that
-  read the table holds it back. After a planned stop no process serves until then. Step 84 fixes it. The test, on a
-  server alone, is `a launch on tables that are made does not wait for a reader of the database, as pg_dump`.
+`src/rehearse.bugs.test.ts`. The step of the [roadmap](roadmap.md) that fixes them says what the bugs share.
 
 ### Low
 
@@ -54,11 +40,3 @@ steps of the [roadmap](roadmap.md) that fix them say what the bugs share.
   storage and the runs of the process at two moments. Between a commit and the act on it they hold two incarnations, so
   `pending` dies and `underWay` gives null. Step 85 fixes it. The test is `a test finds the work under a key that a run
   beside it replaces, as pending reads it`.
-- **211. A launch says that the tables are not made, though their owner made them as it looked.** `migrate` of
-  `src/storage/tables.ts` turns the refusal of the first `CREATE TABLE` into a defect, before `Migrator` looks for its
-  table again. `07c562c` brought it. Step 84 fixes it. The test, on a server alone, is `a launch by a role that only
-  reads and writes rows finds the tables the owner makes as it looks`.
-- **212. A migration that gives `NaN` passes its recorded case and `check`.** A value read from a row is decoded, and
-  nothing checks that JSON holds what the migration gave. Every message to the entity then dies, since its next state
-  holds the same number. Step 84 fixes it. The test is `a migration that gives what JSON does not hold is told by its
-  case, and by a check`.

@@ -2,16 +2,18 @@
  * What the waits of the process keep for a timer, a send and a reading: a timer that a commit given as failed stored, or
  * that is armed beside a retry, rings at its time, a send in a region its runner closed to interruption is made to its
  * end, and a reading that waits reads nothing until a step commits. A first design of `until` and `change` broke each,
- * and no test told it. A fiber that a runner left is answered too. Each runs on both dialects and on the test's clock.
+ * and no test told it. A fiber that a runner left is answered too, and so is a call within an `Effect.tx`. Each runs on both dialects and on the test's clock.
  */
 import { expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
+import * as Fiber from 'effect/Fiber'
 import * as Logger from 'effect/Logger'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
+import * as TxRef from 'effect/TxRef'
 import { SqlClient, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { create, noWork, operation, program, send, timer } from './program.ts'
@@ -303,3 +305,43 @@ test('the start of a drain has no reading that waits read the database again', (
       yield* quiet
       expect([readings, closing.pollUnsafe()]).toEqual([1, Exit.void])
     })), 10_000)
+
+// What the step told the waker joined the caller's transaction, which dropped it as it ran again. The send made again was
+// given the stored reply, and told nothing.
+test('a timer armed by a send in a transaction of TxRefs that runs again rings', () =>
+  run(() =>
+    Effect.gen(function*() {
+      const alarms = yield* (yield* launch({ sweep: 'none' })).deploy(alarm(), { keep })
+      yield* alarms.create('a', { requestId: 'create' })
+      yield* quiet
+      const at = yield* TxRef.make(DateTime.toEpochMillis(yield* DateTime.now) + 50)
+      let ran = 0
+      const answer = yield* Effect.tx(Effect.gen(function*() {
+        const due = yield* TxRef.get(at)
+        const sent = yield* alarms.send('a', { _tag: 'Arm', at: due }, { requestId: 'arm' })
+        // Another fiber changes what the transaction read, so Effect runs the transaction again.
+        if (ran++ === 0) yield* Effect.promise(() => Effect.runPromise(TxRef.update(at, (time) => time + 1)))
+        return sent
+      }))
+      expect([answer._tag, ran]).toEqual(['Accepted', 2])
+      yield* quiet
+      yield* TestClock.adjust(50)
+      yield* quiet
+      expect((yield* alarms.read('a'))?.projection).toBe(1)
+    })))
+
+// The step told another signal than the one that the reading held in its transaction.
+test('a reading that waits in a transaction of TxRefs ends at the step of its entity', () =>
+  run(() =>
+    Effect.gen(function*() {
+      const at = DateTime.toEpochMillis(yield* DateTime.now)
+      const alarms = yield* (yield* launch({ sweep: 'none' })).deploy(alarm(), { keep })
+      yield* alarms.create('a', { requestId: 'create' })
+      const reading = yield* Effect.forkChild(Effect.tx(alarms.readAfter('a', 1)))
+      yield* quiet
+      yield* alarms.send('a', { _tag: 'Arm', at }, { requestId: 'arm' })
+      yield* quiet
+      const read = reading.pollUnsafe()
+      yield* Fiber.interrupt(reading)
+      expect(read).toEqual(Exit.succeed((yield* alarms.read('a'))!))
+    })))

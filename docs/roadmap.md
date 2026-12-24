@@ -14,9 +14,9 @@ come first, since no feature is built while more than ten bugs are open.
 ## Next
 
 The hunts of 2026-12-22 to 2026-12-24 found 24, 16, 12, 14 and 10 bugs. The last 10 are 203 to 212, with three Medium
-and no High, and step 83 fixed 203, 206 and 207. So the fifth hunt did not meet its measure, which was no bug above Low,
-and none of a class that the steps before had closed. The pure core had none: `src/machine.ts`, `src/program.ts` and
-`src/check.ts` held against random pairs of versions, but for 212.
+and no High. Steps 83 and 84 fixed seven of them, and 208, 209 and 210 are open. So the fifth hunt did not meet its
+measure, which was no bug above Low, and none of a class that the steps before had closed. The pure core had none:
+`src/machine.ts`, `src/program.ts` and `src/check.ts` held against random pairs of versions, but for 212.
 
 | Class | Fourth hunt | Fifth hunt | What let the fifth through |
 | ----- | ----------- | ---------- | -------------------------- |
@@ -34,23 +34,10 @@ only what asks one question.
 
 A step that fixes bugs is done when their tests are each a `test` in the file of the tests of what they fix, their
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
-and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` has one
-line left, so a step cuts there before it adds. The ways named below are proposals that no one has built. The next
-number is 87.
+and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` and the code
+of the runtime are at their budgets, so a step cuts there before it adds. The ways named below are proposals that no one
+has built. The next number is 87.
 
-- **Step 84. What a call and a launch are given.** (Opus 5.6 · high) It depends on no step, and fixes 204, 205, 211
-  and 212.
-  - 204: `outside` is asked by every call that writes or waits, so it can refuse a transaction of Effect's `TxRef`s as
-    it refuses one of the client. The entry of `docs/design.md` under Databases then names both.
-  - 205 and 211: a launch that finds this release's migrations recorded, as `tablesMade` reads them, has nothing to
-    ask of `Migrator`. The refusal of the role becomes a defect once `Migrator` has looked again. `Migrator` alone
-    shows the lock on Effect 4.2.2, so a workaround says so in a comment, with the link to the report once there is
-    one.
-  - 212: `migrated` of `src/program.ts` refuses what `isJson` refuses.
-  - Two calls of `createTables(programs)` at once, with an index missing, leave one of them dead of `UniqueViolation`
-    on `pg_class_relname_nsp_index`: ten times of ten on a server, with both held at their first `CREATE INDEX`. The
-    step orders the two by a lock, or says in `docs/design.md` that one owner makes the tables at a time, and tests
-    it.
 - **Step 85. A rehearsal beside a run.** (Opus 5.6 · high) It depends on no step, and fixes 208, 209 and 210.
   - 208: `settled` ends only where no fact changed since its first look, by the count of `change`. `fireBy` can ask
     the same before it moves the time.
@@ -64,23 +51,28 @@ number is 87.
   commit of the local `main`. A reviewer begins from each class of the table, and reads the commits of the steps for
   regressions. The step is done when the hunt finds no bug above Low, and no regression.
   - These are chosen so, and no fault. A send that a runner's fiber left, and that has no reply, fails no act of a
-    rehearsal, since its run has ended. The drain of a stopped process waits for the steps under way, and `drain`
-    bounds it. An `answer` given up may still be delivered. The projection's types let through a schema whose two
-    sides have one type, and the step refuses what it gives. A `sendFrom` to a suspended entity shows in no
-    `suspended`. A closing within a transaction of the client drains nothing. An operation that a process stored before its
-    closing, and never started, is left as by a crash: a commit given as failed, or a step that outlasts the drain. The
-    incarnation 0 of an operation that waits for the next process shows in `inspect`. Two corners are left alone: a state nested at the very edge of the stack, and `-Number.MAX_VALUE` in
+    rehearsal, since its run has ended. The drain of a stopped process waits for the steps under way, and `drain` bounds
+    it. An `answer` given up may still be delivered. The projection's types let through a schema whose two sides have
+    one type, and the step refuses what it gives. A `sendFrom` to a suspended entity shows in no `suspended`. A closing
+    within a transaction of the client drains nothing. An operation that a process stored before its closing, and never
+    started, is left as by a crash: a commit given as failed, or a step that outlasts the drain. The incarnation 0 of an
+    operation that waits for the next process shows in `inspect`. A `send` within an `Effect.tx` commits at once, and is
+    made again as that transaction runs again. A launch with a migration to run waits for a `pg_dump`, as the lock of
+    `Migrator` asks. A launch on the tables of a newer release looks for no migration, and an open question asks whether
+    it should die. A migration that gives `undefined` under a field, past the types, is refused, though the schema would
+    drop the field. Two corners are left alone: a state nested at the very edge of the stack, and `-Number.MAX_VALUE` in
     an index on SQLite 3.46.1, which reads it as `-Infinity`.
   - The fifth hunt attacked these, and they held. `check` against the deploy and the `resume` after it, on 36,000
     entities of random versions. 11,000 orders of runs beside the acts of a rehearsal. The rule on loops against the
     truth on 8,513 graphs. Sessions of a server killed every 15 to 40 ms, beside sends, sweeps, `reindex` and new
     launches: no message was lost or applied twice, and no operation ran twice.
   - Never run: PostgreSQL 17, which only the CI has, and SQLite 3.46.1 beside the whole library.
-  - These stay apart, each for a reason. `settled` counts the facts, and a drain asks for one kind of run. The four forms of a retry differ in who lives on through a drain. A deploy
-    and the waker ask for other facts than `settled`. What SQL finds by an index the machine decides again under the
-    lock. `send` and `create` tell a defect at different moments. `checkWork` refuses a time that `workCodec` refuses
-    too, to name the time in its reason. The checks of an integer are each one call of `Number` with a reason of its
-    own. Such a pair that differs is a bug only where the reason does not cover it.
+  - These stay apart, each for a reason. `settled` counts the facts, and a drain asks for one kind of run. The four
+    forms of a retry differ in who lives on through a drain. A deploy and the waker ask for other facts than `settled`.
+    What SQL finds by an index the machine decides again under the lock. `send` and `create` tell a defect at different
+    moments. `checkWork` refuses a time that `workCodec` refuses too, to name the time in its reason. The checks of an
+    integer are each one call of `Number` with a reason of its own. Such a pair that differs is a bug only where the
+    reason does not cover it.
 
 ## Later
 

@@ -177,20 +177,29 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
 
   const columnOf = (index: string) => sql.literal(expressionOf(index))
 
-  const indexed = Effect.gen(function*() {
-    // PostgreSQL refuses `CREATE INDEX IF NOT EXISTS` to a role that does not own the table, though the index exists.
-    // So the indexes made are read first, and a role that may only read and write rows deploys on those.
+  // The indexes not made yet. PostgreSQL refuses `CREATE INDEX IF NOT EXISTS` to a role that does not own the table,
+  // though the index exists. So a role that may only read and write rows deploys on those made.
+  const missing = Effect.gen(function*() {
     const made = dialect === 'sqlite' ? [] : yield* sql<{ name: string }>`
       SELECT relname AS name FROM pg_index JOIN pg_class ON pg_class.oid = indexrelid
       WHERE indrelid = 'effecttea_projections'::regclass
     `
-    for (const index of Object.keys(declared)) {
+    return Object.keys(declared).map((index) => ({
+      index,
+      // The name holds the type, so that an index declared again with another type is made beside the one before.
+      named: indexName(`effecttea_projections ${name} ${index} ${typeOf(index)} by id`),
+    })).filter(({ named }) => !made.some(({ name }) => name === named))
+  })
+
+  const indexed = Effect.gen(function*() {
+    if ((yield* missing).length === 0) return
+    // Two that make one index at once would both find it missing, and one die of its name. The lock is the weakest that
+    // orders them, and holds back the writes that the making holds back anyway.
+    if (dialect === 'pg') yield* sql`LOCK TABLE effecttea_projections IN SHARE ROW EXCLUSIVE MODE`
+    for (const { index, named } of yield* missing) {
       // The id follows the value, so that the rows that tie are in the order of their id and a page reads them past
-      // its cursor as a range. The name holds the type, so that an index declared again with another type is made
-      // beside the one before. PostgreSQL takes an expression of an index in parentheses, and keeps the rows that hold
+      // its cursor as a range. PostgreSQL takes an expression of an index in parentheses, and keeps the rows that hold
       // no value last unless the index says first, which is where SQLite keeps them.
-      const named = indexName(`effecttea_projections ${name} ${index} ${typeOf(index)} by id`)
-      if (made.some(({ name }) => name === named)) continue
       const on = `effecttea_projections (name, ${expressionOf(index)}${dialect === 'pg' ? ' NULLS FIRST' : ''}, id)`
       yield* Effect.mapError(sql.unsafe(`CREATE INDEX IF NOT EXISTS ${quoted(named)} ON ${on}`), (error) =>
         error.reason._tag !== 'AuthorizationError' ? error : defect(

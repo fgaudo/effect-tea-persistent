@@ -776,6 +776,7 @@ test('createTables dies within a transaction of its client and makes nothing, an
           ? yield* sql`SELECT name FROM sqlite_master WHERE name LIKE 'effecttea%'`
           : yield* sql`SELECT relname FROM pg_class WHERE relname LIKE 'effecttea%'`
         expect(made).toEqual([])
+        expect(yield* diesWith(tablesMade)).toContain('the tables are made by the migrations []')
         yield* createTables([])
         yield* tablesMade
       }).pipe(Effect.provide(client(dialect)), Effect.orDie),
@@ -805,6 +806,25 @@ test('createTables makes the indexes of the programs it is given, and refuses a 
               expect.stringMatching(new RegExp(`^effecttea_projections ${ranked.name} ${index} ${type} by id [0-9a-f]{12}$`))
             ),
           )
+      }).pipe(Effect.provide(client(dialect)), Effect.orDie),
+    )))
+
+// `Migrator` locks its table against every reader before it looks for a migration to run, and the making of an index
+// locks the read model against every write. So a launch on tables that are made asks for neither.
+test('createTables on tables and indexes that are made takes no lock and makes nothing', () =>
+  onEach(['pg'], (dialect) =>
+    Effect.runPromise(
+      Effect.gen(function*() {
+        yield* createTables([ranked])
+        const ran: Array<string> = []
+        const recording: Statement.Transformer = (statement) =>
+          Effect.sync(() => {
+            ran.push(statement.compile()[0].trim())
+            return statement
+          })
+        yield* Effect.provideService(createTables([ranked]), Statement.CurrentTransformer, recording)
+        expect(ran.length).toBeGreaterThan(3)
+        expect(ran.filter((text) => !text.startsWith('SELECT'))).toEqual([])
       }).pipe(Effect.provide(client(dialect)), Effect.orDie),
     )))
 

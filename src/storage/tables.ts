@@ -118,7 +118,8 @@ export const raise: Effect.Effect<number, never, SqlClient.SqlClient> = Effect.g
 /**
  * The codes of the failures of PostgreSQL that pass and that Effect's driver gives as unknown, for no retry: a server
  * out of memory (53200) or of connections (53300), a session ended by a time limit (25P03, 25P04, 57P05), and a server
- * that stops (57P01), that crashed (57P02) or that starts (57P03).
+ * that stops (57P01), that crashed (57P02) or that starts (57P03). https://github.com/Effect-TS/effect/issues/12268
+ * reports 53300 and 57P03, which may leave this set once a release answers it.
  */
 const passing = new Set<unknown>(['25P03', '25P04', '53200', '53300', '57P01', '57P02', '57P03', '57P05'])
 
@@ -137,43 +138,54 @@ export const passes = (thrown: unknown): boolean =>
  * for its own. The first migration creates each object without `IF NOT EXISTS`, so that a launch on a database that
  * already holds an object under one of those names dies.
  *
+ * `Migrator` runs only where a migration is not recorded. On PostgreSQL it locks its table against every reader before
+ * it looks for a migration to run, as https://github.com/Effect-TS/effect/issues/11110 says, so a launch would wait for
+ * the end of a `pg_dump`. The look before it is a transaction of its own, since two launches that kept its lock would
+ * each wait for the other's.
+ *
  * `Migrator` makes `effecttea_migrations` before it begins its own transaction. So the runtime begins one around it, in
- * which that of `Migrator` is a savepoint, and a launch that dies leaves nothing. Two launches at once run each migration
- * once. On SQLite the second waits as its transaction begins. On PostgreSQL the second waits to make the table that the
- * first makes, or for the lock `Migrator` takes on it, and then reads what the first recorded, as the statements of
- * `READ COMMITTED` do.
+ * which that of `Migrator` is a savepoint, and a launch that dies leaves nothing. Of two launches at once the second
+ * waits, as its transaction begins on SQLite, and on PostgreSQL to make the table or for the lock `Migrator` takes on it.
+ * It then reads what the first recorded, as the statements of `READ COMMITTED` do.
  *
  * `createTables` runs it outside a transaction, and only a test within one, which holds each connection of a pool.
  */
 export const migrate: Effect.Effect<void, never, SqlClient.SqlClient> = Effect.gen(function*() {
   const sql = yield* client
+  const held = yield* transaction(sql, recorded(sql), 'snapshot')
+  if (Object.keys(migrations).every((name) => held.includes(name))) return
   // `Migrator` looks for its table again once the server refused to make it, since another launch may have made it. In a
   // transaction that has failed, that look would fail too, and hide the server's reason. So each write of `Migrator` is a
   // savepoint, which fails alone.
-  const transformWrites = <A, E, R>(write: Effect.Effect<A, E, R>) =>
-    Effect.mapError(sql.withTransaction(write), (error) =>
-      !SqlError.isSqlError(error) || error.reason._tag !== 'AuthorizationError' ? error : defect(
-        `the tables are not made, and the client's role may not make them: the owner of the schema makes them with ` +
-          `createTables`,
-      )) as Effect.Effect<A, E, R>
+  const transformWrites = <A, E, R>(write: Effect.Effect<A, E, R>) => sql.withTransaction(write) as Effect.Effect<A, E, R>
   const migrated = Migrator.make({ transformWrites })({
     loader: Migrator.fromRecord(migrations),
     table: 'effecttea_migrations',
   })
-  yield* transaction(sql, Effect.gen(function*() {
-    // `Migrator` looks for its table in every schema of the `search_path`. The guard dies where a schema further on
-    // holds it, so the table found unnamed is the first schema's. A name with the schema would be split at its dots.
-    if (dialectOf(sql) === 'pg') yield* onFirstSchema(sql)
+  const making = transaction(sql, Effect.gen(function*() {
+    // `Migrator` looks for its table in every schema of the `search_path`, on this connection of the pool. So the guard
+    // stands here too. A name with the schema would be split at its dots.
+    yield* historyMade(sql)
     yield* Effect.provideService(migrated, SqlClient.SqlClient, sql)
   }))
+  // Told once `Migrator` has given up, since it goes on where another launch made the table meanwhile. The refusal of a
+  // migration's own statement is the cause of its error. A role that may not read the tables died at the look.
+  yield* Effect.mapError(making, (error) => {
+    const cause = error._tag === 'MigrationError' ? error.cause : error
+    return !SqlError.isSqlError(cause) || cause.reason._tag !== 'AuthorizationError' ? error : defect(
+      `the tables are not made, and the client's role may not make them: the owner of the schema makes them with ` +
+        `createTables`,
+    )
+  })
 }).pipe(Effect.orDie)
 
 /**
- * Dies on PostgreSQL where `effecttea_migrations` is found in a schema further on the `search_path` than the first
- * that exists. The tables are then in that schema, and a launch would make a set of empty tables in the first.
+ * Whether `effecttea_migrations` is made. On PostgreSQL it dies where the table is in a schema further on the
+ * `search_path` than the first that exists, in which a launch would make a set of empty tables.
  */
-const onFirstSchema = (sql: SqlClient.SqlClient) =>
+const historyMade = (sql: SqlClient.SqlClient) =>
   Effect.gen(function*() {
+    if (dialectOf(sql) === 'sqlite') return (yield* sql`PRAGMA table_info(effecttea_migrations)`).length > 0
     const [found] = yield* sql<{ first: string | null; holder: string | null }>`
       SELECT current_schema() AS first,
         (SELECT nspname FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
@@ -187,6 +199,18 @@ const onFirstSchema = (sql: SqlClient.SqlClient) =>
           `the tables into '${first}'`,
       )
     }
+    return holder !== null
+  })
+
+const Recorded = Schema.Array(Schema.Struct({ migration_id: Count, name: Schema.String }))
+
+/** The migrations the database records, by the names of `migrations`, in their order. */
+const recorded = (sql: SqlClient.SqlClient) =>
+  Effect.gen(function*() {
+    if (!(yield* historyMade(sql))) return []
+    const read = yield* sql`SELECT migration_id, name FROM effecttea_migrations ORDER BY migration_id`
+    const rows = yield* Schema.decodeUnknownEffect(Recorded)(read)
+    return rows.map(({ migration_id, name }) => `${String(migration_id).padStart(4, '0')}_${name}`)
   })
 
 /**
@@ -194,13 +218,7 @@ const onFirstSchema = (sql: SqlClient.SqlClient) =>
  * tables a launch of this release would read, and makes none.
  */
 export const tablesMade: Effect.Effect<void, never, SqlClient.SqlClient> = Effect.gen(function*() {
-  const sql = yield* client
-  if (dialectOf(sql) === 'pg') yield* onFirstSchema(sql)
-  const recorded = yield* Effect.flatMap(
-    sql`SELECT migration_id, name FROM effecttea_migrations ORDER BY migration_id`,
-    Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ migration_id: Count, name: Schema.String }))),
-  )
-  const held = recorded.map(({ migration_id, name }) => `${String(migration_id).padStart(4, '0')}_${name}`)
+  const held = yield* Effect.flatMap(client, recorded)
   const made = Object.keys(migrations)
   if (held.join(',') !== made.join(',')) {
     const read = made.join(', ')

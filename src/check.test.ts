@@ -186,6 +186,15 @@ describe('the check of a program', () => {
       expect(active.failed).toEqual([{ id: 't-2', on: 'Load', cause: expect.stringContaining('applied') }])
     })))
 
+  test('gives as Load a row that a migration reads as what JSON does not hold', () =>
+    database(Effect.gen(function*() {
+      yield* settled
+      const lost: Program<T> = { ...program, migrations: [{ state: (json) => ({ ...(json as object), lost: NaN }) }] }
+      const { active } = yield* check(lost, { limit: 1 })
+      const cause = expect.stringContaining("the migration of 'state' gives what JSON does not hold")
+      expect(active).toEqual({ checked: 3, failing: 3, failed: [{ id: 't-1', on: 'Load', cause }] })
+    })))
+
   test('tells a row the migrations do not read from an activation that suspends', () =>
     database(Effect.gen(function*() {
       const at = yield* DateTime.now

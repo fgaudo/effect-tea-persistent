@@ -100,6 +100,17 @@ describe('migrationViolations', () => {
     ])
   })
 
+  // `NaN` decodes, and the next state of the entity, which held it too, did not encode: so every message died.
+  test('a case whose migration gives what JSON does not hold fails, though the schema decodes it', () => {
+    const lost = [migrations[0]!, { state: () => ({ count: NaN, label: 'none' }) }]
+    const reason = "the migration of 'state' gives what JSON does not hold"
+    const second = { ...cases[1]!, read: { count: NaN, label: 'none' } }
+    expect(migrationViolations(counter(lost), [cases[0]!, second])).toEqual([
+      { _tag: 'Failed', example: cases[0]!, reason },
+      { _tag: 'Failed', example: second, reason },
+    ])
+  })
+
   // `String` throws on an object with no prototype, and `message` may be a getter that throws.
   test('a migration that throws a value no text shows is a violation, as any migration that throws', () => {
     const silent = Object.defineProperty(new Error(), 'message', { get: () => defect('no message') })

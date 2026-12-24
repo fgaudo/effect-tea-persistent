@@ -81,10 +81,8 @@ export const heldOf = <T extends Types>(program: Program<T>, given: SqlClient.Sq
   }
 
   /**
-   * Runs `effect` in one transaction, whose statements read one snapshot. At PostgreSQL's default level each
-   * statement reads a snapshot of its own, so the transaction begins at `REPEATABLE READ`, whose statements read its
-   * first. The level is read where the transaction is the outermost: inside a transaction the caller
-   * left open, the statements read at the caller's level.
+   * Runs `effect` in one transaction, whose statements read one snapshot. Inside a transaction the caller left open,
+   * they read at the caller's level.
    */
   const snapshot = <A, E, R>(effect: Effect.Effect<A, E, R>) => transaction(sql, effect, 'snapshot')
 

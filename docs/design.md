@@ -261,9 +261,10 @@ one**. A migration is a record of pure functions **from the JSON a version wrote
 `state`, `operation`, `internal`, `rejection` and `projection`. A kind left out is unchanged. Nothing reads back the
 flags, a sender or an inbound message, which only the outbox stores. The types of a version before do not live on.
 
-- **A row is migrated when it is read**, and decoded by the program's schema, so the machine sees one version. An
-  event writes only what it changed, so a row is migrated at every read until it is written again. A deploy that
-  changes the projection's schema or an index runs `reindex`.
+- **A row is migrated when it is read**, and decoded by the program's schema, so the machine sees one version. A
+  migration that gives what JSON does not hold, as `NaN`, dies there, since no step could write it again. An event
+  writes only what it changed, so a row is migrated at every read until it is written again. A deploy that changes the
+  projection's schema or an index runs `reindex`.
 - **A program keeps every migration**, since a row is migrated only when written again, and a deployed migration is
   never changed. The migrations of `rejection` are kept while a reply of a version they read is stored. A test
   records cases of each migration, and `migrationViolations` checks them.
@@ -407,10 +408,9 @@ projection that stands, and the outbox holds each one. [A screen](guide/screen.m
 
 The wait has no time limit. The caller's interruption ends it, and the closing of the runtime's scope ends every wait. A
 `step` that is no non-negative integer is the caller's defect. A step of the runtime ends the wait as it commits, and
-one whose commit was given as failed ends it once the waker has taken the step it owes the entity. No wait reads the
-database at an interval, since a process that steps nothing stores nothing. A wait holds no connection, transaction or
-lock, only a fiber and an entry in memory, so readings wait in any number beside a small pool. How many wait, and how
-long, is the boundary's to bound.
+one whose commit was given as failed ends it once the waker has taken the step owed. No wait reads the database at an
+interval, since a process that steps nothing stores nothing. A wait holds no connection, transaction or lock, only a
+fiber and an entry in memory, so any number waits beside a small pool. The boundary bounds their number and their time.
 
 **A query** reads the rows of many entities by the program's `indexes`, pure functions of the projection, so nothing is
 queried that a caller cannot read. **An index declares the type of its values**, as `index.number(…)`, since a database
@@ -440,10 +440,9 @@ transaction. A row holds `name`, `id`, `step`, `kind`, `version`, `written_at`, 
 entity's steps have gaps. A step that leaves the projection writes no row, nor a rejection, a defect, a dropped
 message, a suspension, a deploy or `reindex`. A fact other systems need is shown to callers.
 
-The rows of one entity commit in the order of `step`, and no order holds across entities. The library deletes no row.
-A reader deletes the rows it handled in its own transaction, or deduplicates by the key. A row's JSON is as its
-`version` wrote it, with no migration. On PostgreSQL `step`, `version` and `written_at` are `BIGINT`, which
-`@effect/sql-pg` gives as a bigint.
+The rows of one entity commit in the order of `step`, and no order holds across entities. The library deletes no row. A
+reader deletes the rows it handled in its own transaction, or deduplicates by the key. A row's JSON is as its `version`
+wrote it, not migrated. Its integers are `BIGINT` on PostgreSQL, which `@effect/sql-pg` gives as a bigint.
 
 ## Testing
 
@@ -526,10 +525,11 @@ newer launch's. Until that write it stores and starts nothing, it still reads, i
 its operations run on, beside those the newer process ran again, which the idempotency key is for. So a launcher that
 wants no `unknown`, and no operation run twice at once, stops the old process first, by a [planned stop](#deployments).
 
-A launch runs the tables' migrations not yet recorded in `effecttea_migrations`, with Effect's `Migrator`, in one
-transaction, so two launches run each once. A deploy makes the indexes of its program that are missing.
-`createTables(programs)` makes both, for an owner whose server's role only reads and writes rows. Under such a role the
-tables missing are the launch's defect, and an index missing the deploy's, since a query by it would be slow in silence.
+A launch runs the tables' migrations not yet recorded in `effecttea_migrations`, in one transaction. Where every one is
+recorded it waits for no reader of the database, as a `pg_dump`. A deploy makes the indexes of its program that are
+missing. Of two that make one table or index at once, the second waits and finds it made. `createTables(programs)` makes
+both, for an owner whose server's role only reads and writes rows. Under such a role the tables missing are the launch's
+defect, and an index missing the deploy's, since a query by it would be slow in silence.
 
 ### Databases
 
@@ -544,8 +544,11 @@ SQLite needs no server, and gives a rehearsal its own database in milliseconds. 
   caller's open transaction they run at its level, so a caller that needs one snapshot begins at `REPEATABLE READ`. On
   SQLite a write takes the one writer as it begins, and a reading never takes it, so it waits for no write.
 - **A call that writes or waits is a defect within a transaction of the runtime's client**, a runner's `send`,
-  `createTables`, `settled` and `readAfter` included. What it stores would commit with the caller's transaction, or not at all,
-  after the process acted on it, and its wait would hold the connection that a step needs.
+  `createTables`, `settled` and `readAfter` included. What it stores would commit with the caller's transaction, or not
+  at all, after the process acted on it, and its wait would hold the connection that a step needs.
+- **A call within an `Effect.tx` commits by itself**, and is made again where that transaction runs again, so its
+  request id is drawn outside. It is not refused, since a fiber forked there still holds the transaction once it has
+  ended, and Effect does not tell the two apart.
 - **Failures.** A transaction that fails in the database, as a deadlock, is tried again after the launch's `retry`, by
   whoever owns it: a sender, an operation's fiber at its end, or the waker. Each is logged as a warning. A commit given
   as failed may have committed, and its event tried again is ignored. The process acts on nothing of such a commit, so
@@ -553,13 +556,13 @@ SQLite needs no server, and gives a rehearsal its own database in milliseconds. 
 - **A caller's call is not tried again**, since only the boundary knows how long its caller waits. It fails with
   `Unavailable` where the failure passes, and dies of any other, as a full disk. A failure passes where the same call
   may succeed later with nobody's help. It is one Effect's `SqlError` calls retryable, as a dropped connection, a
-  deadlock or a lock waited for too long, or a server of PostgreSQL that restarts, ends a session, or is out of
-  memory or of connections. The call may have been applied, so a `create` or a `send` is called again under the same
-  request id, within the `keep`. A `resume` called again may be answered `NotSuspended`.
+  deadlock or a lock waited for too long, or a server of PostgreSQL that restarts, ends a session, or is out of memory
+  or of connections. The call may have been applied, so a `create` or a `send` is called again under the same request
+  id, within the `keep`. A `resume` called again may be answered `NotSuspended`.
 - **Texts.** An id, a request id, a name, a key's name, the name an operation sends under and a string an index holds
   have no U+0000, which PostgreSQL holds in no text, and no lone surrogate, which no database gives back. The JSON of
-  each, and of a key's parameter, holds at most 256 bytes, since a request holds them as JSON, and the widest key of
-  the storage, 2,048 bytes, must fit the 2,704 bytes of an entry of an index of PostgreSQL. Otherwise a step whose row
+  each, and of a key's parameter, holds at most 256 bytes, since a request holds them as JSON, and the widest key of the
+  storage, 2,048 bytes, must fit the 2,704 bytes of an entry of an index of PostgreSQL. Otherwise a step whose row
   PostgreSQL refuses would be tried again for ever. A text that breaks a rule is the defect of whoever gave it: the
   caller's, the operation's, which suspends the sender, or the program's, which suspends the entity.
 - **Ids** are not empty, since the waker and `reindex` page from the empty id up. A request id may be empty. The schemas
@@ -594,17 +597,15 @@ notice. The package `@fgaudo/effect-tea-persistent` has three entries:
 - `./testing`, [`src/index.testing.ts`](../src/index.testing.ts), gives `rehearse`, `accepted`, `rejected`,
   `EntitySuspended`, `projectionViolations`, `migrationViolations` and `digestOf`, with their types.
 
-A browser imports no program, since a program's module brings its runners and their services. It imports a module of
-the application's schemas, which imports `effect/Schema` alone and which the program imports too, and from `./program`
-the schemas of an id, a request id and an answer, as [`examples/seat`](../examples/seat) does. `Answer(rejection)` and
+A browser imports no program, since a program's module brings its runners and their services. It imports a module of the
+application's schemas, which imports `effect/Schema` alone and which the program imports too, and from `./program` the
+schemas of an id, a request id and an answer, as [`examples/seat`](../examples/seat) does. `Answer(rejection)` and
 `Creation(rejection)` take the program's `rejection` schema, not the program, for this reason. The library maps no
 answer to a status of a protocol, which is the boundary's choice. A boundary matches every `_tag` of `Creation`,
-`Answer` and `Operated`, so a tag the library adds fails to compile there. What a call may leave out comes last, as in
-Effect, so a `null` sender or `null` flags are left out.
+`Answer` and `Operated`, so a tag the library adds fails to compile there. A `null` sender or `null` flags are left out.
 
-**The library ships no client for a browser.** The two screens of the examples share a subscription of some fifteen lines,
-a request id of one, and the sorting of the errors of HTTP, which [the guide](guide/screen.md) shows. A client would tie
-every user to one protocol and to effect-tea to save those lines.
+**The library ships no client for a browser.** It would tie every user to one protocol and to effect-tea, to save the
+few lines that the two screens of the examples share, which [the guide](guide/screen.md) shows.
 
 ## How the runtime keeps it
 
@@ -675,18 +676,18 @@ finalizers stand before any interruption. The wakers and the sweeps live in one 
 operations in a second. One finalizer closes the first, drains, and closes the second.
 
 **A commit given as failed owes its entity a step.** It may have committed a run to start or to stop, and its caller may
-never step the entity again. The step owed reads what is stored, under the owner, and the machine starts what the
-process does not hold. An entity leaves the steps owed at its next commit, whoever began the step, or once its owed step
-dies. Either tells the entity's readings, which the lost commit did not. The entities a deploy restarts are steps owed
-too, read and taken by the waker, so a deploy whose caller gives up leaves them restarted. The deploy waits for them,
-and dies of what a restart died of. A run's end whose step failed is not owed: the run's fiber takes the step again
-after `retry`, since a drain waits for that end once the waker has stopped. Where that step dies, as on a row no version
-reads, the log says so and no wait counts the run. The process keeps the run, or the machine would start another.
+never step the entity again. It reads what is stored, under the owner, and the machine starts what the process does not
+hold. An entity leaves the steps owed at its next commit, whoever began the step, or once its owed step dies. Either
+tells the entity's readings, which the lost commit did not. The entities a deploy restarts are steps owed too, read and
+taken by the waker, so a deploy whose caller gives up leaves them restarted. The deploy waits for them, and dies of what
+a restart died of. A run's end whose step failed is not owed: the run's fiber takes the step again after `retry`, since
+a drain waits for that end once the waker has stopped. Where that step dies, as on a row no version reads, the log says
+so and no wait counts the run. The process keeps the run, or the machine would start another.
 
 **`until` is the wait of every call**, and of a drain. It refuses a transaction of the client. Once the process has
 stopped, it gives what the call says, in the place of a check that the stop made fail: a send ends interrupted, a
 reading interrupted or refused, a deploy dies, and `settled` just ends. Any wait marks its signals before it checks, so
-that what changes between the check and the wait ends the wait.
+that what changes meanwhile ends the wait. A signal is told in a transaction that no `Effect.tx` of a caller holds back.
 
 **`settled` and a drain ask two questions.** A step may have committed and not acted on it yet, so each waits for the
 owners of all entities at once. An owner serves its waiters in order, so no step that begins later is waited for. A
@@ -695,10 +696,9 @@ then waits for. The runs and the timers that `settled` reads are of two moments,
 timer may show at neither. So it ends only where no fact changed since its first look.
 
 **`change` alone writes the facts that fibers wait on**, and tells `changed` after them. Their types are read-only to
-all other code, so a fact that changes in silence does not compile. It also counts the facts it writes, in the act
-itself, since its fiber may yield before the signal. A process goes back to no earlier phase, so one that a newer launch
-stopped acts on no commit as its scope closes. A commit's projection, timer and resumption are no facts of the memory,
-so the act on the commit tells of them by hand.
+other code, so a silent change does not compile. It counts them too, in the act itself, since its fiber may yield before
+the signal. A process goes back to no earlier phase, so one that a newer launch stopped acts on no commit as its scope
+closes. A commit's projection, timer and resumption are no facts, so the act on the commit tells of them by hand.
 
 **The process has two hosts, the runtime of [`src/runtime.ts`](../src/runtime.ts) and a rehearsal, and a host decides
 only when.** It gives the process the time, and takes whole jobs from it: a round, the run of an operation and the step
