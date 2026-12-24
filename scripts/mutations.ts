@@ -1045,12 +1045,48 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
+    name: 'an `unknown` keeps the firings of the timers of its entity in a rehearsal',
+    file: rehearse,
+    from: "          firings.delete(which)\n        } else if (output._tag === 'Replied'",
+    to: "        } else if (output._tag === 'Replied'",
+    killedBy: [
+      ['src/rehearse.loops.test.ts', 'a timer that fires twice in one state > passes where a resumption sent the entity back to it, by the `unknown` of an operation'],
+    ],
+  },
+  {
+    name: 'the time of a rehearsal moves past a step that a run beside it takes',
+    file: rehearse,
+    from: 'if (more || steps !== before) continue',
+    to: 'if (more) continue',
+    killedBy: [
+      ['src/rehearse.acts.test.ts', 'time that passes > fires at its time a timer that a run arms while the rounds read the timers'],
+    ],
+  },
+  {
+    name: 'the time of a rehearsal moves while a step stored is not acted on',
+    file: rehearse,
+    from: '        yield* Process.acted(process)\n',
+    to: '',
+    killedBy: [
+      ['src/rehearse.acts.test.ts', 'time that passes > fires at its time a timer whose step is stored, and not acted on yet, as the rounds end'],
+    ],
+  },
+  {
+    name: 'the storage and the runs of an entity are read as of two moments',
+    file: process,
+    from: 'owner.withPermit(Effect.map(d.storage.load(id)',
+    to: 'Effect.andThen(Effect.sync(() => owner), Effect.map(d.storage.load(id)',
+    killedBy: [
+      ['src/rehearse.acts.test.ts', 'a reading of the work under way > finds the work that the step of a run beside it stores'],
+    ],
+  },
+  {
     name: 'a restart of a rehearsal keeps the firings of its timers',
     file: rehearse,
     from: '      strict.restarted()\n',
     to: '',
     killedBy: [
-      ['src/rehearse.loops.test.ts', 'a timer that fires twice in one state > passes where a crash sent the entity back to it, by the `unknown` of an operation'],
+      ['src/rehearse.loops.test.ts', 'a timer that fires twice in one state > passes where a deploy brought another program, which leaves the state otherwise'],
     ],
   },
   {
@@ -2218,7 +2254,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a planned stop waits for an operation that may run again',
     file: process,
-    from: "({ delivery }) => delivery === 'AtMostOnce'",
+    from: "({ delivery }: Held) => delivery === 'AtMostOnce'",
     to: '() => true',
     killedBy: [
       ['src/runtime.launch.test.ts', 'a drain waits for no operation that may run again'],

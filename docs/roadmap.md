@@ -14,9 +14,9 @@ come first, since no feature is built while more than ten bugs are open.
 ## Next
 
 The hunts of 2026-12-22 to 2026-12-24 found 24, 16, 12, 14 and 10 bugs. The last 10 are 203 to 212, with three Medium
-and no High. Steps 83 and 84 fixed seven of them, and 208, 209 and 210 are open. So the fifth hunt did not meet its
-measure, which was no bug above Low, and none of a class that the steps before had closed. The pure core had none:
-`src/machine.ts`, `src/program.ts` and `src/check.ts` held against random pairs of versions, but for 212.
+and no High. Steps 83 to 85 fixed them all. So the fifth hunt did not meet its measure, which was no bug above Low, and
+none of a class that the steps before had closed. The pure core had none: `src/machine.ts`, `src/program.ts` and
+`src/check.ts` held against random pairs of versions, but for 212.
 
 | Class | Fourth hunt | Fifth hunt | What let the fifth through |
 | ----- | ----------- | ---------- | -------------------------- |
@@ -35,18 +35,10 @@ only what asks one question.
 A step that fixes bugs is done when their tests are each a `test` in the file of the tests of what they fix, their
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` and the code
-of the runtime are at their budgets, so a step cuts there before it adds. The ways named below are proposals that no one
-has built. The next number is 87.
+of the runtime are at their budgets, so a step cuts there before it adds. The next number is 87.
 
-- **Step 85. A rehearsal beside a run.** (Opus 5.6 · high) It depends on no step, and fixes 208, 209 and 210.
-  - 208: `settled` ends only where no fact changed since its first look, by the count of `change`. `fireBy` can ask
-    the same before it moves the time.
-  - 209: a `resume` forgets the timers that its entity fired. The rule must still fail 190, a resumption whose message
-    returns the same operation.
-  - 210: the storage and the runs of an entity are read as of one moment, as under its owner. A run that reads its own
-    entity must not wait for itself.
-- **Step 86. A sixth hunt, as the measure.** (Opus 5.6 · high) It depends on every step above. A reviewer for each of
-  the rehearsal, the process with the runtime, and the storage. The pure core gets one only if a step changed more of
+- **Step 86. A sixth hunt, as the measure.** (Opus 5.6 · high) It depends on no step. A reviewer for each of the
+  rehearsal, the process with the runtime, and the storage. The pure core gets one only if a step changed more of
   it than 212 asks. A worktree made for a subagent starts from `origin/main`, so each reviewer first checks out the
   commit of the local `main`. A reviewer begins from each class of the table, and reads the commits of the steps for
   regressions. The step is done when the hunt finds no bug above Low, and no regression.
@@ -60,8 +52,9 @@ has built. The next number is 87.
     made again as that transaction runs again. A launch with a migration to run waits for a `pg_dump`, as the lock of
     `Migrator` asks. A launch on the tables of a newer release looks for no migration, and an open question asks whether
     it should die. A migration that gives `undefined` under a field, past the types, is refused, though the schema would
-    drop the field. Two corners are left alone: a state nested at the very edge of the stack, and `-Number.MAX_VALUE` in
-    an index on SQLite 3.46.1, which reads it as `-Infinity`.
+    drop the field. A step of a run may read the time of a rehearsal just before an `advance` moves it, and arm a timer
+    already past: none of 10,000 orders of the fibers showed it. Two corners are left alone: a state nested at the very
+    edge of the stack, and `-Number.MAX_VALUE` in an index on SQLite 3.46.1, which reads it as `-Infinity`.
   - The fifth hunt attacked these, and they held. `check` against the deploy and the `resume` after it, on 36,000
     entities of random versions. 11,000 orders of runs beside the acts of a rehearsal. The rule on loops against the
     truth on 8,513 graphs. Sessions of a server killed every 15 to 40 ms, beside sends, sweeps, `reindex` and new

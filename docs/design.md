@@ -459,13 +459,13 @@ optional peer that only `./testing` imports. Nothing happens by itself: the test
 timer, advances time, restarts and deploys. Each act holds the world's lock, so two fibers act in turn.
 
 - **Time** stands until `advance` moves it by whole milliseconds, or `fire` to a timer's time. Both fire every timer
-  due by then, in the runtime's order. No act comes between two timers due at one time, as one may in the runtime. A
-  runner waits on the test's `Clock`.
+  due by then, in the runtime's order, one that a run beside the act arms included. No act comes between two timers due
+  at one time, as one may in the runtime. A runner waits on the test's `Clock`.
 - **A loop** fails the test, since the runtime would go round it without end. A timer may not fire twice in one state
   with no message accepted between, however much time passed: a program is pure, and its state alone says when a timer
   is due, so the timer fires on while its operations answer alike. An entity may not arm 1,000 timers due no later
   than one that fired, since states that count never come back. The step of an operation's own end may not return the
-  same operation. A crash is no loop, so a restart or a deploy forgets what fired, and `unknown` is no end.
+  same operation. A crash is no loop: a restart, a deploy and an `unknown` forget what fired, and `unknown` is no end.
 - **The rule on loops is a choice**, since a rehearsal cannot know how an operation will answer next, and an operation
   takes no time in it. It refuses three programs that may end: a queue that a timer empties at the time of each step,
   unless time moves between two takes; a retry whose due time stands; and a chain of 1,000 timers. It misses a loop
@@ -483,7 +483,7 @@ timer, advances time, restarts and deploys. Each act holds the world's lock, so 
   on, until a restart or the end. `sendFrom(message, address)` delivers a message as an operation of the entity at
   `address` would, whether or not it exists. A run asks for every service of its program's runners. The effect
   `world.handle(program, { keep })` gives the runtime's `Handle`, for a boundary run against the world.
-  [`examples/booking`](../examples/booking/scenarios.test.ts) rehearses one.
+  [`examples/booking`](../examples/booking/scenarios.test.ts) rehearses one. An act reads an entity between two of its steps.
 
 ## Where it departs from effect-tea
 

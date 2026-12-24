@@ -41,7 +41,7 @@ const Integer = Schema.Union([
 const Version = Integer.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)))
 
 /** An incarnation, a `seq` or a count, as a driver gives an integer up to 2^53. */
-export const Count = Integer.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)))
+const Count = Integer.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)))
 
 /** How an operation is delivered, as its runner declared. */
 const Delivery = Schema.Literals(['Idempotent', 'IdempotentDigest', 'AtLeastOnce', 'AtMostOnce', 'Droppable'])
@@ -156,6 +156,8 @@ export const Rows = {
   earliest: decoder(Schema.Struct({ due: Integer })),
   /** An aggregate over no rows is null. */
   last: decoder(Schema.Struct({ seq: Schema.NullOr(Count) })),
+  /** A migration that `Migrator` recorded. */
+  migration: decoder(Schema.Struct({ migration_id: Count, name: Schema.String })),
   /** The one row of `effecttea_launch`. */
   launch: Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ newest: Count })])),
 } as const

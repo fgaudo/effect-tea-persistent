@@ -434,7 +434,7 @@ export const runOf = (p: Process, entity: Address, key: Key, incarnation: number
   p.operations.get(addressText(entity))?.get(Machine.runText({ key, incarnation }))
 
 /** The runs the process holds of `entity`. */
-export const runsOf = (p: Process, entity: Address) => [...(p.operations.get(addressText(entity))?.values() ?? [])]
+const runsOf = (p: Process, entity: Address) => [...(p.operations.get(addressText(entity))?.values() ?? [])]
 
 /** Whether the process holds `run`, and not a run started again under its name. */
 export const holds = (p: Process, entity: Address, run: Held) => runOf(p, entity, run.key, run.incarnation) === run
@@ -518,6 +518,15 @@ const held = <T extends Types, A>(
     (entity) => Effect.sync(() => void (--entity.holders === 0 && p.entities.delete(address))),
   )
 }
+
+/**
+ * The entity `id` as it is stored, with the runs the process holds of it, or null where none is stored. It is read under
+ * the entity's owner. Between a commit and the act on it, the two would be of two moments.
+ */
+export const machineOf = <T extends Types>(p: Process, d: Deployment<T>, id: string) =>
+  held(p, d, id, ({ owner }) =>
+    owner.withPermit(Effect.map(d.storage.load(id), (stored) =>
+      stored === null ? null : Machine.heldBy(stored, runsOf(p, { name: d.program.name, id })))))
 
 /** A transaction of the process that writes, through the gate of the storage. A process the gate refuses stops. */
 const writing = <T extends Types, A>(
@@ -1169,7 +1178,7 @@ export const restarted = <T extends Types>(p: Process, d: Deployment<T>): Effect
  * Ends once each step under way has acted on its commit. A step holds the owner of its entity until then, and an owner
  * serves its waiters in order, so this waits for every owner at once, and for no step that begins later.
  */
-const acted = (p: Process): Effect.Effect<void> =>
+export const acted = (p: Process): Effect.Effect<void> =>
   Effect.forEach([...p.entities.values()], ({ owner }) => owner.withPermit(Effect.void), { concurrency: 'unbounded', discard: true })
 
 /** Whether the process waits for the end of a run that `counts`. */
@@ -1182,8 +1191,8 @@ const isRunning = (p: Process, counts: (run: Held) => boolean = () => true): boo
  * from then on, whatever goes on beside the drain. A process that stopped holds no run, so its drain ends too.
  */
 export const drained = (p: Process): Effect.Effect<void> => {
-  const once = Effect.sync(() => isRunning(p, ({ delivery }) => delivery === 'AtMostOnce'))
-  const none = Effect.map(once, (runs) => runs ? Option.none() : Option.some(undefined))
+  const once = ({ delivery }: Held) => delivery === 'AtMostOnce'
+  const none = Effect.sync(() => isRunning(p, once) ? Option.none() : Option.some(undefined))
   return Effect.andThen(Effect.suspend(() => acted(p)), until(p, [p.changed], none, () => Effect.void))
 }
 

@@ -325,16 +325,10 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
         )
         const first = (last[0]?.seq ?? -1) + 1
         for (const [at, envelope] of written.queued.entries()) {
+          const { key, incarnation } = envelope
+          const message = JSON.stringify(envelope.message)
           yield* sql`INSERT INTO effecttea_mailbox ${
-            sql.insert({
-              name,
-              id,
-              seq: first + at,
-              version,
-              message: JSON.stringify(envelope.message),
-              ...keyRow(envelope.key),
-              incarnation: envelope.incarnation,
-            })
+            sql.insert({ name, id, seq: first + at, version, message, ...keyRow(key), incarnation })
           }`
         }
       }
@@ -372,8 +366,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
           `
         }
       }
-      // The step that takes the entity out of its suspension takes its waits with it, before the step's own are
-      // written.
+      // The step that takes the entity out of its suspension takes its waits with it, before it writes its own.
       if (written.woken) yield* sql`DELETE FROM effecttea_waiting WHERE name = ${name} AND id = ${id}`
       for (const { asked, name: request } of written.waits) {
         yield* sql`

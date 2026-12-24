@@ -23,20 +23,6 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 ## The list
 
-The fifth hunt, of 2026-12-24, found bugs 203 to 212 at `74e1f95`, by a reviewer for each of four areas. The session
-that wrote them here ran each again. Those fixed since have left the list. The number of a bug stands above its test, in
-`src/rehearse.bugs.test.ts`. The step of the [roadmap](roadmap.md) that fixes them says what the bugs share.
-
-### Low
-
-- **208. An `advance` passes a timer that a run beside it arms.** `fireBy` of `src/rehearse.ts` reads the programs in
-  turn. A run may arm a timer in one already read, and the time then moves past it. Step 85 fixes it. The test is `fires
-  at its time a timer that a run arms while it reads the timers`.
-- **209. The rule on loops refuses a program that ends, where a resumption gives `unknown`.** A restart forgets the
-  timers fired, since `unknown` may send an entity back to a state, and a `resume` gives `unknown` too and forgets
-  nothing. `80d334b` brought it. Step 85 fixes it. The test is `passes a timer that fires again where unknown sent the
-  entity back, at a resumption as at a restart`.
-- **210. A test finds no work under a key that a run beside it replaces.** `machineOf` of `src/rehearse.ts` reads the
-  storage and the runs of the process at two moments. Between a commit and the act on it they hold two incarnations, so
-  `pending` dies and `underWay` gives null. Step 85 fixes it. The test is `a test finds the work under a key that a run
-  beside it replaces, as pending reads it`.
+No bug is open now. The fifth hunt, of 2026-12-24, found bugs 203 to 212 at `74e1f95`, by a reviewer for each of four
+areas, and steps 83 to 85 of the [roadmap](roadmap.md) fixed them. A bug stands above its test, by its number, in the
+`<module>.bugs.test.ts` of the module it is in. The sixth hunt, step 86, comes next.

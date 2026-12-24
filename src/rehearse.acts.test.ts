@@ -1,6 +1,7 @@
 /**
  * What the acts of a rehearsal do beside one another: a run whose world restarts, crashes or has no receiver for it, a
- * reading beside a restart, a fiber that a runner left, and the timers of several entities due at one time.
+ * reading beside a restart or beside a step, a fiber that a runner left, and the timers of several entities due at one
+ * time or armed beside the act.
  */
 import { describe, expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
@@ -13,6 +14,7 @@ import * as Logger from 'effect/Logger'
 import * as Option from 'effect/Option'
 import * as Scheduler from 'effect/Scheduler'
 import * as Schema from 'effect/Schema'
+import { Statement } from 'effect/sql'
 import {
   create,
   defect,
@@ -26,7 +28,7 @@ import {
   timer,
   type TypesOf,
 } from './program.ts'
-import { accepted, EntitySuspended, type Member, rehearse, Unanswered, watched, type World } from './rehearse.ts'
+import { accepted, EntitySuspended, type Member, rehearse, Unanswered, type Watch, watched, type World } from './rehearse.ts'
 import { failure, start, together } from './rehearse.test_shared.ts'
 import { scheduled } from './runtime.test_scheduler.ts'
 
@@ -63,6 +65,25 @@ const belled = (name = 'Bell', migrations: ReadonlyArray<Migration> = [], due = 
     project: ({ rang }) => rang,
     migrations,
   })
+
+/** An alarm that a message sets for 5 ms after it. It keeps the time it was set at, and the time it rang at. */
+const alarm = declare({
+  state: Schema.Struct({ set: Schema.NullOr(Schema.DateTimeUtcFromMillis), rang: Schema.NullOr(Schema.Number) }),
+  flags: Schema.Null,
+  inbound: Schema.TaggedStruct('Set', {}),
+  internal: Schema.TaggedStruct('Rang', {}),
+  projection: Schema.NullOr(Schema.Number),
+})({
+  name: 'Alarm',
+  keys: ['bell'],
+  init: () => ({ set: null, rang: null }),
+  update: (message, { at }) => (state) =>
+    message._tag === 'Set' ? { set: at, rang: null } : { ...state, rang: DateTime.toEpochMillis(at) },
+  work: ({ set, rang }) =>
+    set !== null && rang === null ? { bell: timer(DateTime.add(set, { milliseconds: 5 }), { _tag: 'Rang' } as const) } : {},
+  project: ({ rang }) => rang,
+})
+const setting = Effect.map(send(reference<typeof alarm>('Alarm'), 'b', { _tag: 'Set' }, 'set'), ({ _tag }): string => _tag)
 
 /** A box that counts what is put in it, and works once it is started. A broken one dies on a state stored too. */
 const boxed = (broken = false) =>
@@ -599,6 +620,109 @@ describe('time that passes', () => {
         yield* world.advance({ minutes: 6 })
         const rang = yield* Effect.forEach(bells, (one) => one.projection)
         expect(rang.every((at) => at === 5)).toBe(true)
+      })
+    ))
+
+  // The first round reads no timer of the alarms. The round of the askers then takes the step owed to `a`, which holds an
+  // operation, and the run sends within that step. The time then moved to 10 past the alarm.
+  test('fires at its time a timer that a run arms while the rounds read the timers', () =>
+    Effect.runPromise(Effect.gen(function*() {
+      const goes = Deferred.makeUnsafe<void>()
+      const sent = Deferred.makeUnsafe<void>()
+      let advancing = false
+      const probe: Watch['probe'] = (point, { id }) =>
+        advancing && point === 'AfterCommit' && id === 'a'
+          ? Effect.andThen(Deferred.succeed(goes, undefined), Deferred.await(sent))
+          : Effect.void
+      yield* watched(start, { probe }, (world) =>
+        Effect.gen(function*() {
+          const bell = yield* world.create(alarm, 'b')
+          const runner = Effect.andThen(Deferred.await(goes), Effect.tap(setting, () => Deferred.succeed(sent, undefined)))
+          const asking = yield* world.create(asker(() => runner), 'a')
+          const running = yield* Effect.forkChild(asking.run('ask'))
+          yield* Effect.yieldNow
+          advancing = true
+          yield* world.advance(10)
+          yield* Fiber.join(running)
+          expect(yield* bell.state).toEqual({ set: start, rang: 5 })
+        }))
+    })))
+
+  // The run sends as the last round reads the timers of its own program, once the alarms are read. Its step has committed
+  // as that round ends, and tells the process of it 20 ms later.
+  test('fires at its time a timer whose step is stored, and not acted on yet, as the rounds end', () =>
+    Effect.runPromise(Effect.gen(function*() {
+      const goes = Deferred.makeUnsafe<void>()
+      const stored = Deferred.makeUnsafe<void>()
+      const acts = Deferred.makeUnsafe<void>()
+      let reading = false
+      const probe: Watch['probe'] = (point, { id }) =>
+        reading && point === 'AfterCommit' && id === 'b'
+          ? Effect.andThen(Deferred.succeed(stored, undefined), Deferred.await(acts))
+          : Effect.void
+      const holding: Statement.Transformer = (statement) => {
+        const [text, bound] = statement.compile()
+        if (reading || !text.includes('ORDER BY due LIMIT 1') || !bound.includes('Asker')) return Effect.succeed(statement)
+        reading = true
+        return Effect.as(Effect.andThen(Deferred.succeed(goes, undefined), Deferred.await(stored)), statement)
+      }
+      yield* watched(start, { probe }, (world) =>
+        Effect.gen(function*() {
+          const bell = yield* world.create(alarm, 'b')
+          const asking = yield* world.create(asker(() => Effect.andThen(Deferred.await(goes), setting)), 'a')
+          // The rounds take the step owed to `a` before, so that no step of theirs is acted on in the last.
+          yield* world.advance(0)
+          const running = yield* Effect.forkChild(asking.run('ask'))
+          yield* Effect.yieldNow
+          const advancing = yield* Effect.forkChild(
+            Effect.provideService(world.advance(10), Statement.CurrentTransformer, holding),
+          )
+          yield* Deferred.await(stored)
+          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)))
+          yield* Deferred.succeed(acts, undefined)
+          yield* Fiber.join(advancing)
+          yield* Fiber.join(running)
+          expect(yield* bell.state).toEqual({ set: start, rang: 5 })
+        }))
+    })))
+})
+
+describe('a reading of the work under way', () => {
+  // The step of the run has committed, and its process has not acted on it yet. The storage held the work, and the process
+  // no run of it. The step acts after 20 ms, so that a reading that waits for it ends too.
+  test('finds the work that the step of a run beside it stores', () =>
+    Effect.runPromise(Effect.gen(function*() {
+      const goes = Deferred.makeUnsafe<void>()
+      const held = Deferred.makeUnsafe<void>()
+      let asking = false
+      const probe: Watch['probe'] = (point, { id }) =>
+        asking && point === 'AfterCommit' && id === 'b'
+          ? Effect.andThen(Deferred.succeed(held, undefined), Deferred.await(goes))
+          : Effect.void
+      yield* watched(start, { probe }, (world) =>
+        Effect.gen(function*() {
+          const one = yield* world.create(box, 'b')
+          const starting = Effect.as(send(Box, 'b', { _tag: 'Start' }, 'start'), 'started')
+          const asks = yield* world.create(asker(() => starting), 'a')
+          asking = true
+          const running = yield* Effect.forkChild(asks.run('ask'))
+          yield* Deferred.await(held)
+          const reading = yield* Effect.forkChild(one.pending('do'))
+          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)))
+          yield* Deferred.succeed(goes, undefined)
+          yield* Fiber.join(running)
+          expect(yield* Fiber.join(reading)).toMatchObject({ incarnation: 1, work: { _tag: 'Do' } })
+        }))
+    })))
+
+  test('finds the operation of the run that reads it', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        let read: Effect.Effect<string> = Effect.succeed('unread')
+        const asking = yield* world.create(asker(() => Effect.suspend(() => read)), 'a')
+        read = Effect.map(asking.pending('ask'), ({ work }) => '_tag' in work ? work._tag : 'a timer')
+        expect(yield* asking.run('ask')).toBe('Delivered')
+        expect(yield* asking.projection).toBe('Ask')
       })
     ))
 })

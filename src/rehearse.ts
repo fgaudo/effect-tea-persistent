@@ -185,9 +185,9 @@ export interface Rehearsal<T extends Types> extends Acts<T> {
    * Time passes by `duration`. Each timer due within it fires at its time, in the order of the times, and its
    * message is handled before the next one fires. Of two timers of one entity due at one time, the one whose key
    * comes first by the JSON of its name and its parameter fires first, as in the runtime. It fails the test where a
-   * timer fires twice in one state with no message accepted between, whatever time has passed, or where an entity arms
-   * 1,000 timers due no later than one that fired, since the runtime would go on for ever. A defect suspends its entity
-   * alone, and fails the act once time has passed.
+   * timer fires twice in one state with no message accepted and no `unknown` told between, whatever time has passed, or
+   * where an entity arms 1,000 timers due no later than one that fired, since the runtime would go on for ever. A defect
+   * suspends its entity alone, and fails the act once time has passed.
    */
   readonly advance: (duration: Duration.Input) => Effect.Effect<void>
 }
@@ -299,16 +299,19 @@ const makeStrict = () => {
   return {
     /**
      * Why the program never stops after `outputs`, or undefined. It is pure, and its state alone says when a timer is
-     * due. So a timer that fires twice in one state, with no message accepted between, fires for as long as the
-     * operations answer alike, whatever the time. States that never come back end at `mostArmed`. An operation loops
-     * where the step of its own end returns it.
+     * due. So a timer that fires twice in one state, with no message accepted and no `unknown` told between, fires for
+     * as long as the operations answer alike, whatever the time. States that never come back end at `mostArmed`. An
+     * operation loops where the step of its own end returns it.
      */
     loop: (entity: Address, program: Program<any>, outputs: ReadonlyArray<Machine.Output<any>>): string | undefined => {
       const which = addressText(entity)
       const shown = (key: Key) => `under '${Machine.shownKey(key)}' of ${entity.name} '${entity.id}'`
       for (const output of outputs) {
-        if (output._tag === 'Recorded' && output.unknown === true) unknown.add(which + Machine.runText(output))
-        else if (output._tag === 'Replied' && output.reply._tag === 'Accepted') firings.delete(which)
+        if (output._tag === 'Recorded' && output.unknown === true) {
+          unknown.add(which + Machine.runText(output))
+          // It may send the entity back to a state a timer fired in, and the operation may end the next time.
+          firings.delete(which)
+        } else if (output._tag === 'Replied' && output.reply._tag === 'Accepted') firings.delete(which)
         else if (output._tag === 'Armed') {
           const last = firings.get(which)
           if (last !== undefined && millisOf(output.timer.at) <= last.due) last.armed++
@@ -336,7 +339,7 @@ const makeStrict = () => {
       }
       return undefined
     },
-    /** A process that starts anew forgets the firings, since `unknown` may send an entity back to one of them. */
+    /** A process that starts anew forgets the firings, since a crash is no loop, and a deploy brings another program. */
     restarted: () => firings.clear(),
   }
 }
@@ -377,6 +380,8 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
   let requests = 0
   // The incarnations of the runs a `sendFrom` stands for, drawn down from 0, which no entity draws.
   let forged = 0
+  // How many steps the process has acted on.
+  let steps = 0
 
   // The world holds a database of its own, and kills the process before it makes the next. A process queues no job
   // here: a test runs what a step started. It is given the test's time, so a scenario keeps its own `Clock`.
@@ -388,6 +393,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
       probe: watch.probe ?? (() => Effect.void),
       perform: () => {},
       stepped: (entity, program, outputs) => {
+        steps++
         for (const output of outputs) {
           if (output._tag === 'Suspended') {
             fallen.push({ entity, cause: Cause.die(new EntitySuspended(entity, output.cause)), loops: false })
@@ -434,10 +440,6 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
         if (_tag === 'StillSuspended') fallen = fallen.filter(({ entity }) => !isSame(entity, address))
       }))
 
-  const machineOf = <T extends Types>(d: Deployment<T>, id: string) =>
-    Effect.map(d.storage.load(id), (stored) =>
-      stored === null ? null : Machine.heldBy(stored, Process.runsOf(process, { name: d.program.name, id })))
-
   // A run may restart the world, by a service of its runner, and the restart then interrupts the fiber it runs on. So no
   // interruption divides it. The older process halts before the next takes its number. A late send of a run is then
   // interrupted. The gate would refuse it otherwise, and a reading that waits would fail with `Unavailable`. The next
@@ -467,12 +469,9 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
   const fireBy = (until: number, each: (entity: Address, timer: Machine.Due) => void = () => {}): Effect.Effect<void> =>
     Effect.gen(function*() {
       const looping = () => fallen.some(({ loops }) => loops)
-      // A round that read an entity as due and fired nothing of it is taken once more: its step may have armed the
-      // timer anew, later, as a new version does.
-      let idle = false
       while (true) {
-        let any = false
-        let ready = false
+        const before = steps
+        let more = false
         let next: number | null = null
         for (const d of [...process.deployments.values()]) {
           const done = yield* Process.round(process, d, (id, timer) => {
@@ -481,15 +480,14 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
           })
           if (looping()) return
           if (done === null) continue
-          if (done.fired > 0 || done.more) any = true
-          if (done.ready > 0) ready = true
+          if (done.more) more = true
           if (done.next !== null && (next === null || done.next < next)) next = done.next
         }
-        if (any || (ready && !idle)) {
-          idle = !any
-          continue
-        }
-        idle = false
+        // A step may have armed a timer in a program read before it: a step of a round, or of a run beside this act, which
+        // holds no act's lock. So the time moves only once each step under way has acted, and none has since the first
+        // round.
+        yield* Process.acted(process)
+        if (more || steps !== before) continue
         now = Math.max(now, next === null || next > until ? until : next)
         if (next === null || next > until) return
       }
@@ -514,7 +512,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
     const d = () => process.deployments.get(address.name) as Deployment<T>
     const program = () => d().program
     const machine = Effect.suspend(() =>
-      Effect.flatMap(machineOf(d(), id), (found) =>
+      Effect.flatMap(Process.machineOf(process, d(), id), (found) =>
         found === null ? Effect.die(`${address.name} '${id}' is not stored`) : Effect.succeed(found))
     )
     const kindOf = (held: Machine.Machine<T>, { key, incarnation }: Pending) => {

@@ -4,10 +4,9 @@
  */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
 import { Migrator, SqlClient, SqlError } from 'effect/sql'
 import { type Address, defect } from '../program.ts'
-import { Count, Rows } from './rows.ts'
+import { Rows } from './rows.ts'
 
 /** The dialects the storage speaks. */
 export type Dialect = 'sqlite' | 'pg'
@@ -202,14 +201,12 @@ const historyMade = (sql: SqlClient.SqlClient) =>
     return holder !== null
   })
 
-const Recorded = Schema.Array(Schema.Struct({ migration_id: Count, name: Schema.String }))
-
 /** The migrations the database records, by the names of `migrations`, in their order. */
 const recorded = (sql: SqlClient.SqlClient) =>
   Effect.gen(function*() {
     if (!(yield* historyMade(sql))) return []
-    const read = yield* sql`SELECT migration_id, name FROM effecttea_migrations ORDER BY migration_id`
-    const rows = yield* Schema.decodeUnknownEffect(Recorded)(read)
+    const read = sql`SELECT migration_id, name FROM effecttea_migrations ORDER BY migration_id`
+    const rows = yield* Effect.flatMap(read, Rows.migration)
     return rows.map(({ migration_id, name }) => `${String(migration_id).padStart(4, '0')}_${name}`)
   })
 

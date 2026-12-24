@@ -194,6 +194,39 @@ describe('a timer that fires twice in one state', () => {
       })
     ))
 
+  // The operation dies, and the resumption gives `unknown`, as a restart does. The rule took its lap for a loop.
+  test('passes where a resumption sent the entity back to it, by the `unknown` of an operation', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        let runs = 0
+        const check = graph({
+          wait: { due: 0, then: 'check' },
+          check: { does: 'check', once: { unknown: 'wait' }, then: 'rest' },
+          rest: {},
+        }, () => Effect.suspend(() => ++runs < 3 ? Effect.die('down') : Effect.void))
+        const one = yield* world.create(check, 'one', 'wait')
+        for (const ends of ['wait', 'wait', 'rest']) {
+          yield* one.fire('timer')
+          yield* Effect.exit(one.run('act'))
+          if (ends === 'wait') expect(yield* one.resume).toEqual({ _tag: 'Resumed' })
+          expect(yield* one.projection).toBe(ends)
+        }
+      })
+    ))
+
+  test('passes where a deploy brought another program, which leaves the state otherwise', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const leading = (then: string) => graph({ wait: { due: 0, then }, check: { does: 'check', then: 'wait' }, rest: {} })
+        const one = yield* world.create(leading('check'), 'one', 'wait')
+        yield* one.fire('timer')
+        yield* world.deploy(leading('rest'))
+        yield* one.answer('act', done)
+        yield* one.fire('timer')
+        expect(yield* one.projection).toBe('rest')
+      })
+    ))
+
   // JSON writes a `Map` as `{}`, so two states that differ there alike would be one.
   test('compares the states as they are stored', () =>
     together((world) =>
@@ -321,14 +354,14 @@ describe('an operation that comes back the same', () => {
       })
     ))
 
-  // The answer is given up once its end is a fact of the process, while a step of a run holds the entity. The next send
-  // of the run then steps the end and its own message in one transaction, in whatever order the fibers run.
+  // The run of `one` is given up once its end is a fact of the process, while a step of the other run holds the entity.
+  // The next send then steps the end and its own message in one transaction, in whatever order the fibers run.
   test('passes where a message starts it again in the transaction that steps its end', () => {
     const nodes = { ask: { does: 'ask', then: 'rest' }, pay: { does: 'pay', then: 'rest' }, rest: {} }
     const asks = Effect.andThen(send(Graph, 'one', go('pay'), 'first'), send(Graph, 'one', go('pay'), 'second'))
-    const shop = graph(nodes, (does) => does === 'ask' ? Effect.asVoid(asks) : Effect.void)
     for (let seed = 0; seed < 10; seed++) {
       const held = Deferred.makeUnsafe<void>()
+      const shop = graph(nodes, (does) => does === 'ask' ? Effect.asVoid(asks) : Deferred.await(held))
       const goes = Deferred.makeUnsafe<void>()
       // The commits of the entity `one`: its creation, then a step for each send of the run, the first of which is held.
       let commits = 0
@@ -341,11 +374,12 @@ describe('an operation that comes back the same', () => {
           Effect.gen(function*() {
             const one = yield* world.create(shop, 'one', 'pay')
             const two = yield* world.create(shop, 'two', 'ask')
+            const paying = yield* Effect.forkChild(one.run('act'))
+            yield* idle
             const asking = yield* Effect.forkChild(two.run('act'))
             yield* Deferred.await(held)
-            const answering = yield* Effect.forkChild(one.answer('act', done))
             yield* idle
-            yield* Fiber.interrupt(answering)
+            yield* Fiber.interrupt(paying)
             yield* Deferred.succeed(goes, undefined)
             expect(yield* Fiber.join(asking)).toBe('Delivered')
             expect((yield* one.pending('act')).incarnation).toBe(2)
