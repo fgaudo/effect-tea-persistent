@@ -1047,19 +1047,38 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an `unknown` keeps the firings of the timers of its entity in a rehearsal',
     file: rehearse,
-    from: "          firings.delete(which)\n        } else if (output._tag === 'Replied'",
-    to: "        } else if (output._tag === 'Replied'",
+    from: '            if (cut) firings.delete(which)\n',
+    to: '',
     killedBy: [
       ['src/rehearse.loops.test.ts', 'a timer that fires twice in one state > passes where a resumption sent the entity back to it, by the `unknown` of an operation'],
+      ['src/rehearse.loops.test.ts', 'a timer that fires twice in one state > passes where the `unknown` waited behind the message that the entity died on'],
     ],
   },
   {
-    name: 'the time of a rehearsal moves past a step that a run beside it takes',
+    name: 'the time of a rehearsal moves past a timer that a step armed meanwhile',
     file: rehearse,
-    from: 'if (more || steps !== before) continue',
-    to: 'if (more) continue',
+    from: '        next = Math.min(next, armed)\n',
+    to: '',
     killedBy: [
       ['src/rehearse.acts.test.ts', 'time that passes > fires at its time a timer that a run arms while the rounds read the timers'],
+    ],
+  },
+  {
+    name: 'a rehearsal forgets between two pages a timer that a step armed',
+    file: rehearse,
+    from: '        let again = false\n',
+    to: '        armed = Infinity\n        let again = false\n',
+    killedBy: [
+      ['src/rehearse.acts.test.ts', 'time that passes > fires a timer that a run arms in an entity whose page is read, though the page fires nothing'],
+    ],
+  },
+  {
+    name: 'the time of a rehearsal moves though a round fired a timer',
+    file: rehearse,
+    from: 'if (done.fired > 0 || done.more) again = true',
+    to: 'if (done.more) again = true',
+    killedBy: [
+      ['src/rehearse.test.ts', 'time that passes > fires two timers of an entity due at one time in the order of their keys'],
     ],
   },
   {
@@ -1128,7 +1147,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an operation that comes back the same on its own end passes a rehearsal',
     file: rehearse,
-    from: 'if (unknown.delete(which + Machine.runText(output)) || !Machine.isSame(program, key, work, next)) continue\n',
+    from: 'if (cut || !Machine.isSame(program, key, work, next)) continue\n',
     to: 'continue\n',
     killedBy: [
       ['src/rehearse.loops.test.ts', 'an operation that comes back the same > fails the resume whose message returns it, by the member and by the handle'],
@@ -1138,8 +1157,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an `unknown` is the end of a run in a rehearsal',
     file: rehearse,
-    from: 'unknown.delete(which + Machine.runText(output)) || ',
-    to: '',
+    from: 'if (cut || !Machine',
+    to: 'if (!Machine',
     killedBy: [
       ['src/rehearse.loops.test.ts', 'an operation that comes back the same > passes where its `unknown` returns it, at a restart and at the resumption that a fix allows'],
     ],

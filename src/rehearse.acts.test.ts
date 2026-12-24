@@ -24,12 +24,14 @@ import {
   operation,
   program as declare,
   reference,
+  reject,
   send,
   timer,
   type TypesOf,
 } from './program.ts'
 import { accepted, EntitySuspended, type Member, rehearse, Unanswered, type Watch, watched, type World } from './rehearse.ts'
 import { failure, start, together } from './rehearse.test_shared.ts'
+import { batch } from './storage.ts'
 import { scheduled } from './runtime.test_scheduler.ts'
 
 const minute = 60_000
@@ -622,6 +624,116 @@ describe('time that passes', () => {
         expect(rang.every((at) => at === 5)).toBe(true)
       })
     ))
+
+  // Each entity has a second timer due once the page is read, and the page after a full one is empty.
+  test('fires every timer due of the entities of a page that is full', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const twice = declare({
+          state: Schema.Struct({ rang: Schema.Array(Schema.Number) }),
+          flags: Schema.Null,
+          inbound: Schema.TaggedStruct('Touch', {}),
+          internal: Schema.TaggedStruct('Rang', {}),
+          projection: Schema.Array(Schema.Number),
+        })({
+          name: 'Twice',
+          keys: ['bell'],
+          init: () => ({ rang: [] }),
+          update: (message, { at }) => ({ rang }) => ({
+            rang: message._tag === 'Touch' ? rang : [...rang, DateTime.toEpochMillis(at)],
+          }),
+          work: ({ rang }) => (rang.length < 2 ? { bell: timer(DateTime.makeUnsafe(5), { _tag: 'Rang' } as const) } : {}),
+          project: ({ rang }) => rang,
+        })
+        const bells = yield* Effect.forEach(Array.from({ length: batch }, (_, at) => `b${at}`), (id) => world.create(twice, id))
+        yield* world.advance(10)
+        const rang = yield* Effect.forEach(bells, (one) => one.projection)
+        expect(rang.filter((times) => String(times) !== '5,5')).toEqual([])
+      })
+    ), 20_000)
+
+  // A new version drops the timer of each entity, so a full page fires nothing. The run sets the first entity in the last
+  // step of the page, at a time already reached, and the page after it reads past that entity.
+  test('fires a timer that a run arms in an entity whose page is read, though the page fires nothing', () =>
+    Effect.runPromise(Effect.gen(function*() {
+      const goes = Deferred.makeUnsafe<void>()
+      const sent = Deferred.makeUnsafe<void>()
+      const last = `b${String(batch - 1).padStart(3, '0')}`
+      let advancing = false
+      const probe: Watch['probe'] = (point, { id }) =>
+        advancing && point === 'AfterCommit' && id === last
+          ? Effect.andThen(Deferred.succeed(goes, undefined), Deferred.await(sent))
+          : Effect.void
+      /** Rings at `due`, or at the time it is set at. */
+      const ringing = (due: number | null) =>
+        declare({
+          state: Schema.Struct({ set: Schema.NullOr(Schema.Number), rang: Schema.NullOr(Schema.Number) }),
+          flags: Schema.Null,
+          inbound: Schema.TaggedStruct('Set', {}),
+          internal: Schema.TaggedStruct('Rang', {}),
+          projection: Schema.NullOr(Schema.Number),
+        })({
+          name: 'Ringing',
+          keys: ['bell'],
+          init: () => ({ set: null, rang: null }),
+          update: (message, { at }) => (state) =>
+            message._tag === 'Set' ? { ...state, set: DateTime.toEpochMillis(at) } : { ...state, rang: DateTime.toEpochMillis(at) },
+          work: ({ set, rang }) => {
+            const at = rang === null ? set ?? due : null
+            return at === null ? {} : { bell: timer(DateTime.makeUnsafe(at), { _tag: 'Rang' } as const) }
+          },
+          project: ({ rang }) => rang,
+        })
+      const before = ringing(5)
+      yield* watched(start, { probe }, (world) =>
+        Effect.gen(function*() {
+          const first = yield* world.create(before, 'b000')
+          for (let at = 1; at < batch; at++) yield* world.create(before, `b${String(at).padStart(3, '0')}`)
+          yield* world.deploy(ringing(null))
+          const set = Effect.map(send(reference<typeof before>('Ringing'), 'b000', { _tag: 'Set' }, 'set'), ({ _tag }): string => _tag)
+          const runner = Effect.andThen(Deferred.await(goes), Effect.tap(set, () => Deferred.succeed(sent, undefined)))
+          const running = yield* Effect.forkChild((yield* world.create(asker(() => runner), 'a')).run('ask'))
+          yield* Effect.yieldNow
+          advancing = true
+          yield* world.advance(10)
+          yield* Fiber.join(running)
+          expect(yield* first.state).toEqual({ set: 5, rang: 5 })
+        }))
+    })), 20_000)
+
+  // The run waited for the timer, and the time for the run: each lap of the rounds met a step of it, and read them again.
+  test('passes beside a run that sends without a pause until a timer answers it', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const door = declare({
+          state: Schema.Struct({ open: Schema.Boolean }),
+          flags: Schema.Null,
+          inbound: Schema.TaggedStruct('Enter', {}),
+          internal: Schema.TaggedStruct('Opens', {}),
+          projection: Schema.Boolean,
+        })({
+          name: 'Door',
+          keys: ['opens'],
+          init: () => ({ open: false }),
+          update: (message) => ({ open }) => (message._tag === 'Opens' ? { open: true } : open ? { open } : reject),
+          work: ({ open }) => (open ? {} : { opens: timer(DateTime.makeUnsafe(5), { _tag: 'Opens' } as const) }),
+          project: ({ open }) => open,
+        })
+        const Door = reference<typeof door>('Door')
+        yield* world.create(door, 'd')
+        let asks = 0
+        const entering: Effect.Effect<string, never, Entities> = Effect.suspend(() =>
+          Effect.flatMap(send(Door, 'd', { _tag: 'Enter' }, `ask-${asks++}`), ({ _tag }) =>
+            _tag === 'Accepted' || asks === 2_000 ? Effect.succeed(_tag) : entering)
+        )
+        const asking = yield* world.create(asker(() => entering), 'a')
+        const running = yield* Effect.forkChild(asking.run('ask'))
+        yield* Effect.yieldNow
+        yield* world.advance(10)
+        yield* Fiber.join(running)
+        expect(yield* asking.projection).toBe('Accepted')
+      })
+    ), 20_000)
 
   // The first round reads no timer of the alarms. The round of the askers then takes the step owed to `a`, which holds an
   // operation, and the run sends within that step. The time then moved to 10 past the alarm.

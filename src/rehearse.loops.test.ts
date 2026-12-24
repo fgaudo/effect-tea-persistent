@@ -214,6 +214,51 @@ describe('a timer that fires twice in one state', () => {
       })
     ))
 
+  // The entity died on the timer's own message. The resumption records the `unknown`, then handles that message, which
+  // fires the timer in the state again, and then the `unknown`, which leads back to it.
+  test('passes where the `unknown` waited behind the message that the entity died on', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const checking = (mended: boolean) =>
+          declare({
+            state: Schema.Struct({ name: Schema.Literals(['wait', 'late', 'rest']) }),
+            flags: Schema.Null,
+            inbound: Schema.Never,
+            internal: Schema.TaggedUnion({ Due: {}, Done: {}, Unknown: {} }),
+            operation: Schema.TaggedStruct('Check', {}),
+            projection: Schema.String,
+          })({
+            name: 'Checking',
+            keys: ['timer', 'check'],
+            init: () => ({ name: 'wait' as const }),
+            update: ({ _tag }) => () =>
+              _tag === 'Due'
+                ? mended ? { name: 'late' as const } : defect('the due time is not handled')
+                : { name: _tag === 'Done' ? 'rest' as const : 'wait' as const },
+            work: ({ name }) =>
+              name === 'rest' ? noWork : {
+                check: { _tag: 'Check' } as const,
+                ...(name === 'wait' ? { timer: timer(start, { _tag: 'Due' } as const) } : {}),
+              },
+            operations: {
+              Check: operation.atMostOnce(
+                (): Effect.Effect<Ended> => Effect.succeed(done),
+                (): Ended => ({ _tag: 'Unknown' }),
+              ),
+            },
+            project: ({ name }) => name,
+          })
+        const one = yield* world.create(checking(false), 'c')
+        expect(yield* said(one.fire('timer'))).toContain('the due time is not handled')
+        yield* Effect.exit(world.deploy(checking(true)))
+        expect(yield* one.resume).toEqual({ _tag: 'Resumed' })
+        expect(yield* one.projection).toBe('wait')
+        expect(yield* said(one.fire('timer'))).toBe('passed')
+        yield* one.run('check')
+        expect(yield* one.projection).toBe('rest')
+      })
+    ))
+
   test('passes where a deploy brought another program, which leaves the state otherwise', () =>
     together((world) =>
       Effect.gen(function*() {

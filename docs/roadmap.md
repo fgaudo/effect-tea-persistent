@@ -38,10 +38,12 @@ and `bun run mutations` pass. A step takes out each fix in a copy and sees its t
 of the runtime are at their budgets, so a step cuts there before it adds. The next number is 87.
 
 - **Step 86. A sixth hunt, as the measure.** (Opus 5.6 · high) It depends on no step. A reviewer for each of the
-  rehearsal, the process with the runtime, and the storage. The pure core gets one only if a step changed more of
-  it than 212 asks. A worktree made for a subagent starts from `origin/main`, so each reviewer first checks out the
-  commit of the local `main`. A reviewer begins from each class of the table, and reads the commits of the steps for
-  regressions. The step is done when the hunt finds no bug above Low, and no regression.
+  rehearsal, the process with the runtime, and the storage. The pure core gets one only if a step changed more of it
+  than 212 asks. A worktree made for a subagent starts from `origin/main`, so each reviewer first checks out the commit
+  of the local `main`. A reviewer begins from each class of the table, and reads the commits of the steps for
+  regressions. It sets `batch` and `share` to 2 in a copy, and compares random programs with the commit before a step:
+  the review of step 85 found a page skipped so. The step is done when the hunt finds no bug above Low, and no
+  regression.
   - These are chosen so, and no fault. A send that a runner's fiber left, and that has no reply, fails no act of a
     rehearsal, since its run has ended. The drain of a stopped process waits for the steps under way, and `drain` bounds
     it. An `answer` given up may still be delivered. The projection's types let through a schema whose two sides have

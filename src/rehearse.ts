@@ -307,19 +307,19 @@ const makeStrict = () => {
       const which = addressText(entity)
       const shown = (key: Key) => `under '${Machine.shownKey(key)}' of ${entity.name} '${entity.id}'`
       for (const output of outputs) {
-        if (output._tag === 'Recorded' && output.unknown === true) {
-          unknown.add(which + Machine.runText(output))
-          // It may send the entity back to a state a timer fired in, and the operation may end the next time.
-          firings.delete(which)
-        } else if (output._tag === 'Replied' && output.reply._tag === 'Accepted') firings.delete(which)
+        if (output._tag === 'Recorded' && output.unknown === true) unknown.add(which + Machine.runText(output))
+        else if (output._tag === 'Replied' && output.reply._tag === 'Accepted') firings.delete(which)
         else if (output._tag === 'Armed') {
           const last = firings.get(which)
           if (last !== undefined && millisOf(output.timer.at) <= last.due) last.armed++
         } else if (output._tag === 'Delivered') {
           const { key, work, before, next } = output
           if (!isTimer(work)) {
-            // The run was cut and did not end, so what the program starts again may end this time.
-            if (unknown.delete(which + Machine.runText(output)) || !Machine.isSame(program, key, work, next)) continue
+            // The run was cut and did not end, so what the program starts again may end this time. Its `unknown` may also
+            // send the entity back to a state that a timer fired in.
+            const cut = unknown.delete(which + Machine.runText(output))
+            if (cut) firings.delete(which)
+            if (cut || !Machine.isSame(program, key, work, next)) continue
             return `the operation ${shown(key)} came back the same on its completion, and runs again at once`
           }
           const due = millisOf(work.at)
@@ -380,8 +380,8 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
   let requests = 0
   // The incarnations of the runs a `sendFrom` stands for, drawn down from 0, which no entity draws.
   let forged = 0
-  // How many steps the process has acted on.
-  let steps = 0
+  // The earliest time of a timer that a step armed since an act last moved the time. The timer may be gone since.
+  let armed = Infinity
 
   // The world holds a database of its own, and kills the process before it makes the next. A process queues no job
   // here: a test runs what a step started. It is given the test's time, so a scenario keeps its own `Clock`.
@@ -393,14 +393,13 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
       probe: watch.probe ?? (() => Effect.void),
       perform: () => {},
       stepped: (entity, program, outputs) => {
-        steps++
         for (const output of outputs) {
           if (output._tag === 'Suspended') {
             fallen.push({ entity, cause: Cause.die(new EntitySuspended(entity, output.cause)), loops: false })
           } else if (output._tag === 'Started') {
             const { key, incarnation, idempotencyKey, operation } = output
             watch.started?.(entity, { key, incarnation, idempotencyKey, work: operation })
-          }
+          } else if (output._tag === 'Armed') armed = Math.min(armed, millisOf(output.timer.at))
         }
         const loop = strict.loop(entity, program, outputs)
         if (loop !== undefined) fallen.push({ entity, cause: Cause.die(loop), loops: true })
@@ -470,9 +469,8 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
     Effect.gen(function*() {
       const looping = () => fallen.some(({ loops }) => loops)
       while (true) {
-        const before = steps
-        let more = false
-        let next: number | null = null
+        let again = false
+        let next = Infinity
         for (const d of [...process.deployments.values()]) {
           const done = yield* Process.round(process, d, (id, timer) => {
             each({ name: d.program.name, id }, timer)
@@ -480,16 +478,19 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
           })
           if (looping()) return
           if (done === null) continue
-          if (done.more) more = true
-          if (done.next !== null && (next === null || done.next < next)) next = done.next
+          // `fired` counts from the first page of the entities due, whose next timers are read once the last page is.
+          if (done.fired > 0 || done.more) again = true
+          next = Math.min(next, done.next ?? Infinity)
         }
         // A step may have armed a timer in a program read before it: a step of a round, or of a run beside this act, which
-        // holds no act's lock. So the time moves only once each step under way has acted, and none has since the first
-        // round.
+        // holds no act's lock. It may also be of an entity whose page is read. So once each step under way has acted, the
+        // time moves no further than such a timer.
         yield* Process.acted(process)
-        if (more || steps !== before) continue
-        now = Math.max(now, next === null || next > until ? until : next)
-        if (next === null || next > until) return
+        if (again) continue
+        next = Math.min(next, armed)
+        armed = Infinity
+        now = Math.max(now, Math.min(next, until))
+        if (next > until) return
       }
     })
 
