@@ -1,9 +1,10 @@
 # effect-tea-persistent — guide for coding agents
 
-This repository is a design and its pure core, not a library yet. Read [`README.md`](README.md), then
-[`docs/design.md`](docs/design.md), with [`docs/glossary.md`](docs/glossary.md) at hand. What to do next is the first
-step of [`docs/roadmap.md`](docs/roadmap.md). [`docs/review-2026-11.md`](docs/review-2026-11.md) says why the work
-starts again from the pure core, and what the owner chose then. The review calls the owner the maintainer.
+This repository is a library not published yet, with its design, its pure core and its runtime on SQLite or
+PostgreSQL. Read [`README.md`](README.md), then [`docs/design.md`](docs/design.md), with
+[`docs/glossary.md`](docs/glossary.md) at hand. What to do next is the first step of
+[`docs/roadmap.md`](docs/roadmap.md). [`docs/review-2026-11.md`](docs/review-2026-11.md) says why the work started
+again from the pure core, and what the owner chose then. The review calls the owner the maintainer.
 
 ## Deciding
 
@@ -36,8 +37,8 @@ changing a rule of the design or the API if that is what it takes.
 ### What may change
 
 Everything but this section may change when the change ranks higher by its values: a rule of `docs/design.md`, a rule
-of this file or of a skill, a budget, a name or a shape of the API. Before 1.0 a breaking change is welcome where it
-makes the API right.
+of this file but Budgets, a rule of a skill, a name or a shape of the API. Before 1.0 a breaking change is welcome where
+it makes the API right.
 
 ### What the owner decides
 
@@ -63,8 +64,9 @@ makes the API right.
 The workflow [`.claude/workflows/roadmap.js`](.claude/workflows/roadmap.js) does the open steps of the roadmap in
 their order, and asks no one. An agent does a step on the model and effort the step names. An agent that did not
 write the step then reviews its commits against the step's "It is done when", the checks and the values, before the
-next step begins. A finding is mended by a new commit and reviewed again. The run stops when a step is not done by
-its third agent or fails its third review, or when every open step waits for the owner.
+next step begins. Opus reviews a step, and Fable one that the roadmap marks a hard design, before the steps that build
+it. A finding is mended by a new commit and reviewed again. The run stops when a step is not done by its third agent
+or fails its third review, or when every open step waits for the owner.
 
 ## The rules of work
 
@@ -80,11 +82,11 @@ its third agent or fails its third review, or when every open step waits for the
   of the three passes `bun run mutations`, and mends in the list a text it moved, as a test of `src/form.test.ts` checks.
 - **Removing comes first.** A change asks what it can take out before it asks what to add. An edge case is refused
   where it enters, before it is given a mechanism. One job has one mechanism.
-- **Budgets.** The process, the runtime and the storage, without tests, stay under 3,400 lines together. `AGENTS.md`
-  stays under 180 lines and `docs/roadmap.md` under 200. `docs/design.md` stays under 760 lines. A change that would
-  cross a budget first takes something out. Where nothing can go, its commit raises the number, and says in a line
-  what the lines buy.
-- **No feature while more than ten bugs are open.**
+- **Budgets.** The process with the runtime and the storage, this file, the design and the roadmap each stay under a
+  number of lines, which `budgets` of `src/form.test.ts` holds. A change that does not fit takes something out. Only a
+  new feature raises a number, where nothing can go, and its commit says in a line what the lines buy.
+- **No feature while more than ten bugs are open.** A hunt for bugs follows
+  [`.claude/skills/bug-hunt/SKILL.md`](.claude/skills/bug-hunt/SKILL.md), with its brief.
 - **What a session finds is a failing test, a bug of `docs/bugs.md`, a question of `docs/open-questions.md` or a
   step of the roadmap.** A finding is never left in a report or in the chat alone.
 - **A step under way can be continued by a session that knows nothing of the one before it.** Before a session stops
@@ -146,10 +148,7 @@ its third agent or fails its third review, or when every open step waits for the
 ## Pins and the CI
 
 - Bun is pinned by `packageManager` in `package.json`, as the workflow installs it. A move of Bun runs the spikes.
-- A move of Effect's version pins `effect` and every `@effect/` package together, the drivers `@effect/sql-pg` and
-  `@effect/sql-pglite` among them, as a test of `src/form.test.ts` checks. The move runs
-  `bun scripts/compare-docs.ts <old> <new>`, runs the spikes, and reads Effect's release policy again. A move to a
-  new major reads every rule that rests on Effect again.
+- A move of Effect's version follows [`.claude/skills/upgrade-effect/SKILL.md`](.claude/skills/upgrade-effect/SKILL.md).
 - The workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the checks on Linux on every push and pull
   request: `bun audit`, `bun run typecheck`, `bun run links`, and the audit and the build of the site. It runs
   `bun test` in four jobs, each with `--shard`, and jobs of their own run `bun run test:spikes`, `bun run test:orders`

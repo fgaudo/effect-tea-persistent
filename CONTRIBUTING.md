@@ -67,8 +67,8 @@ bun run build
 - [`docs/open-questions.md`](docs/open-questions.md): what is not decided yet, and what would decide it.
 - [`docs/bugs.md`](docs/bugs.md): the bugs open on `main`, numbered, each with the test that fails while it holds.
 - [`docs/roadmap.md`](docs/roadmap.md): the steps from this design to a library, in order.
-- [`docs/cluster.md`](docs/cluster.md): a study of Effect Cluster as the runtime meets it, with what each move of
-  Effect's version changed in it.
+- [`docs/cluster.md`](docs/cluster.md): a study of Effect Cluster as the runtime meets it, at the last version of
+  Effect it names.
 - [`spikes/`](spikes): tests of what a dependency does when it runs, at the version pinned.
 - [`scripts/`](scripts): the link checker, the runner of the mutations, and the tools of a move of Effect's version.
 - [`site/`](site): the build of the site. The README is its home page, the guide, the concepts, the design and the

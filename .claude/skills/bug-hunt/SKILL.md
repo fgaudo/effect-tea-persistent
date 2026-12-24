@@ -1,0 +1,113 @@
+---
+name: bug-hunt
+description: Hunt for bugs in @fgaudo/effect-tea-persistent — reviewers in copies of their own, one for each area of src/, look for a program or an order of events that breaks what docs/design.md promises, and show each bug by a test that fails. Holds the brief of a reviewer, what was chosen so and is no bug, what earlier hunts attacked in vain, and what becomes of the findings. Use when a step of the roadmap asks for a hunt, or when the owner asks for one.
+---
+
+# A hunt for bugs
+
+A hunt reads the code for what the tests miss. A finding is a test that fails, and never a reading alone. The step of
+[`docs/roadmap.md`](../../../docs/roadmap.md) that asks for a hunt names its areas, and says when it is done.
+
+## Before it starts
+
+1. **One reviewer reads each area**: the rehearsal, the process with the runtime, the storage, and the pure core. A step
+   may leave out an area that nothing changed since the last hunt. The reviewers are subagents on Opus · high.
+2. **Each reviewer works in a worktree of its own.** A worktree made for a subagent starts from `origin/main`, so the
+   reviewer first checks out the commit of the local `main`, and its report names that commit.
+3. **Fill the brief**: the area, the path of the main checkout, the commit, the commits since the last hunt, and the
+   classes of bugs that the roadmap lists.
+
+**The last hunt, the fifth, read `74e1f95`**, on 2026-12-24. A hunt names here the commit it read, in the commit that
+writes its bugs.
+
+## The brief of a reviewer
+
+```text
+You look for bugs in an area of a library, and you fix none. The repository is your working directory, a worktree of
+your own. First run `git rev-parse --show-toplevel`: where it prints <the path of the main checkout>, stop, and report
+that you have no worktree. Then run `git checkout --detach <the commit>`, check it by `git rev-parse HEAD`, and run
+`bun install`. Read AGENTS.md, docs/design.md and docs/glossary.md, then the code of your area: <the area, with its
+files>.
+
+A BUG is a behaviour that differs from what docs/design.md, README.md or docs/guide/ promises, a rehearsal that answers
+otherwise than the runtime, a failure that no one is told of, or a cost that grows with no need. You show each one by a
+test that fails, in src/hunt.<area>.test.ts. A suspicion with no test is told apart.
+
+WHERE TO LOOK, in this order:
+1. Each class of bugs in this list, for a way in that its remedy does not cover: <the classes of the roadmap>.
+2. Each rule of docs/design.md, for a second place in the code that should keep the rule and does not.
+3. The commits since the last hunt, for regressions: <the commits>. A fix that joined two things which look alike may
+   have joined two questions.
+
+HOW:
+- Compare random programs with the commit before a change. Set `batch` of src/storage/rows.ts and `share` of
+  src/process.ts to 2 in your copy, so that a page and a round end early. A review found a page skipped so.
+- Make each statement of a pool take time, as 1 ms added to each. An order that a fast database hides then shows.
+- Draw worlds and orders of the fibers of your own, by `bun run test:worlds` and `bun run test:orders`.
+
+ALREADY KNOWN, not to report: the open bugs of docs/bugs.md, docs/open-questions.md, and the sections "Chosen so, and no
+bug" and "Alike, and kept apart" of .claude/skills/bug-hunt/SKILL.md. The section "Attacked, and held" there says what
+to try last.
+
+GRADE each bug High, Medium or Low by its likeness to the bugs that earlier hunts graded, which you read first by
+`git show f7ee1ec:docs/bugs.md` and `git show 5489c6d:docs/bugs.md`. Name the bug that yours is graded like.
+
+YOUR REPORT: the commit you read; each bug with its test, the rule it breaks, its cause in the code, how a user meets
+it, and its grade; each suspicion with what would show it; and what you attacked in vain, with how many cases you
+tried. Leave your files in the worktree.
+```
+
+## What to do with the reports
+
+- Run each test again on `main` before you believe it. A test that fails for a mistake of its own is no bug.
+- Write each bug in [`docs/bugs.md`](../../../docs/bugs.md) as that file says, with its number above its `test.failing`.
+- Plan the fixes in the roadmap by cause, and not by bug.
+- A suspicion that nothing shows goes in [`docs/open-questions.md`](../../../docs/open-questions.md), with what would
+  decide it.
+- Mend the three lists below, in the commit that writes the bugs.
+- Remove the worktrees of the hunt once their tests are on `main`.
+
+## Chosen so, and no bug
+
+- A send that a runner's fiber left, and that has no reply, fails no act of a rehearsal, since its run has ended.
+- The drain of a stopped process waits for the steps under way, and `drain` bounds it.
+- An `answer` given up may still be delivered.
+- The projection's types let through a schema whose two sides have one type, and the step refuses what it gives.
+- A `sendFrom` to a suspended entity shows in no `suspended`.
+- A closing within a transaction of the client drains nothing.
+- An operation that a process stored before its closing, and never started, is left as by a crash. It comes from a
+  commit given as failed, or from a step that outlasts the drain.
+- The incarnation 0 of an operation that waits for the next process shows in `inspect`.
+- A `send` within an `Effect.tx` commits at once, and is made again as that transaction runs again.
+- A launch with a migration to run waits for a `pg_dump`, as the lock of `Migrator` asks.
+- A launch on the tables of a newer release looks for no migration. An open question asks whether it should die.
+- A migration that gives `undefined` under a field, past the types, is refused, though the schema would drop the field.
+- A step of a run may read the time of a rehearsal just before an `advance` moves it, and arm a timer already past. None
+  of 10,000 orders of the fibers showed it.
+- Two corners are left alone: a state nested at the very edge of the stack, and `-Number.MAX_VALUE` in an index on
+  SQLite 3.46.1, which reads it as `-Infinity`.
+
+## Alike, and kept apart
+
+Two places that look alike and ask different questions stay two, each for a reason. A pair that differs is a bug only
+where the reason does not cover the difference.
+
+- `settled` counts the facts, and a drain asks for one kind of run.
+- The four forms of a retry differ in who lives on through a drain.
+- A deploy and the waker ask for other facts than `settled`.
+- What SQL finds by an index the machine decides again under the lock.
+- `send` and `create` tell a defect at different moments.
+- `checkWork` refuses a time that `workCodec` refuses too, to name the time in its reason.
+- The checks of an integer are each one call of `Number`, with a reason of its own.
+
+## Attacked, and held
+
+The fifth hunt attacked these.
+
+- `check` against the deploy and the `resume` after it, on 36,000 entities of random versions.
+- 11,000 orders of runs beside the acts of a rehearsal.
+- The rule on loops against the truth, on 8,513 graphs.
+- Sessions of a server killed every 15 to 40 ms, beside sends, sweeps, `reindex` and new launches. No message was lost
+  or applied twice, and no operation ran twice.
+
+Never run: PostgreSQL 17, which only the CI has, and SQLite 3.46.1 beside the whole library.

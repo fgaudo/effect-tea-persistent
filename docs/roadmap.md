@@ -7,9 +7,10 @@ what the owner chose on 2026-11-21. A step that is done leaves this file. The co
 review are at the tag `pre-restart`. A step keeps its number once another leaves, so that a citation of it stays
 true.
 
-Each step names its model and effort, what it depends on, and how to tell it is done. The step to do is the first
-of Next whose dependencies have left this file, and that waits for no answer of the owner. The steps that fix bugs
-come first, since no feature is built while more than ten bugs are open.
+Each step names its model and effort, what it depends on, and how to tell it is done. A hard design is a step of its
+own, before the steps that build it, and is marked so beside its level, as (Opus 5.6 · xhigh, a hard design). The step
+to do is the first of Next whose dependencies have left this file, and that waits for no answer of the owner. The steps
+that fix bugs come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
@@ -35,39 +36,35 @@ only what asks one question.
 A step that fixes bugs is done when their tests are each a `test` in the file of the tests of what they fix, their
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` and the code
-of the runtime are at their budgets, so a step cuts there before it adds. The next number is 87.
+of the runtime are at their budgets, and a fix raises neither, so a step cuts there before it adds. The next number is
+89.
 
-- **Step 86. A sixth hunt, as the measure.** (Opus 5.6 · high) It depends on no step. A reviewer for each of the
-  rehearsal, the process with the runtime, and the storage. The pure core gets one only if a step changed more of it
-  than 212 asks. A worktree made for a subagent starts from `origin/main`, so each reviewer first checks out the commit
-  of the local `main`. A reviewer begins from each class of the table, and reads the commits of the steps for
-  regressions. It sets `batch` and `share` to 2 in a copy, and compares random programs with the commit before a step:
-  the review of step 85 found a page skipped so. The step is done when the hunt finds no bug above Low, and no
-  regression.
-  - These are chosen so, and no fault. A send that a runner's fiber left, and that has no reply, fails no act of a
-    rehearsal, since its run has ended. The drain of a stopped process waits for the steps under way, and `drain` bounds
-    it. An `answer` given up may still be delivered. The projection's types let through a schema whose two sides have
-    one type, and the step refuses what it gives. A `sendFrom` to a suspended entity shows in no `suspended`. A closing
-    within a transaction of the client drains nothing. An operation that a process stored before its closing, and never
-    started, is left as by a crash: a commit given as failed, or a step that outlasts the drain. The incarnation 0 of an
-    operation that waits for the next process shows in `inspect`. A `send` within an `Effect.tx` commits at once, and is
-    made again as that transaction runs again. A launch with a migration to run waits for a `pg_dump`, as the lock of
-    `Migrator` asks. A launch on the tables of a newer release looks for no migration, and an open question asks whether
-    it should die. A migration that gives `undefined` under a field, past the types, is refused, though the schema would
-    drop the field. A step of a run may read the time of a rehearsal just before an `advance` moves it, and arm a timer
-    already past: none of 10,000 orders of the fibers showed it. Two corners are left alone: a state nested at the very
-    edge of the stack, and `-Number.MAX_VALUE` in an index on SQLite 3.46.1, which reads it as `-Infinity`.
-  - The fifth hunt attacked these, and they held. `check` against the deploy and the `resume` after it, on 36,000
-    entities of random versions. 11,000 orders of runs beside the acts of a rehearsal. The rule on loops against the
-    truth on 8,513 graphs. Sessions of a server killed every 15 to 40 ms, beside sends, sweeps, `reindex` and new
-    launches: no message was lost or applied twice, and no operation ran twice.
-  - Never run: PostgreSQL 17, which only the CI has, and SQLite 3.46.1 beside the whole library.
-  - These stay apart, each for a reason. `settled` counts the facts, and a drain asks for one kind of run. The four
-    forms of a retry differ in who lives on through a drain. A deploy and the waker ask for other facts than `settled`.
-    What SQL finds by an index the machine decides again under the lock. `send` and `create` tell a defect at different
-    moments. `checkWork` refuses a time that `workCodec` refuses too, to name the time in its reason. The checks of an
-    integer are each one call of `Number` with a reason of its own. Such a pair that differs is a bug only where the
-    reason does not cover it.
+- **Step 86. A sixth hunt, as the measure.** (Opus 5.6 · high) It depends on no step, and follows the skill
+  [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md). Its areas are the rehearsal, the process with the runtime, and the
+  storage. The pure core is an area only if a step changed more of it than 212 asks. A reviewer begins from the classes
+  of the table above. The step is done when the hunt finds no bug above Low, and no regression.
+- **Step 87. A trial, which begins from a need.** (Opus 5.6 · medium, and so each of its agents) It depends on no step.
+  A hunt and a review begin from the code, so neither says whether the library serves what an application asks. The one
+  trial so far wrote `examples/parcel` from the documents alone. It used no child, and children then left the library.
+  - An agent that does not know the library invents an application with a server, and writes its requirement as a
+    business would. The prompt names neither the library nor what the library is good at. The agent is an `Explore`
+    subagent told to use no tool. Tried on 2026-12-24, one was given no `AGENTS.md`, and saw of the library only the
+    path of the folder and the descriptions of the skills.
+  - The step asks for two applications, and asks again only for one that an example of `examples/` holds, or that
+    [`guide-reader`](../.claude/skills/guide-reader/SKILL.md) lists as taken. An application that suits the library
+    badly stays, since the verdict is what the trial is for.
+  - For each, a second agent builds the application from the README and `docs/` alone, under the rules of the brief of
+    `guide-reader`. It may leave the library out of a part that the library does not fit.
+  - Its report opens with a verdict, adopt the library or not, and with the facts that decide it: what was missing, too
+    narrow, too specific or never used. The gaps of the documents come after.
+  - Each fact becomes a bug, a question or a step of this file. A feature that no trial used stays, as `AGENTS.md` says.
+  - The step is done when both verdicts are in the body of its commit, each fact has its place, and `guide-reader`
+    lists both applications as taken.
+- **Step 88. The promises are read against the tests again.** (Opus 5.6 · high, and its readers as the skill says) It
+  depends on step 87, whose gaps change the guide. The last reading, by
+  [`promise-reading`](../.claude/skills/promise-reading/SKILL.md), read `5d67967`, of 2026-12-13. Most of the design and
+  of the guide changed since, and `docs/guide/items.md` and `docs/guide/screen.md` are new. The step is done when each
+  gap has its test, its bug, its cut or its line in a step of this file, and the skill names the commit read.
 
 ## Later
 
@@ -114,10 +111,11 @@ once what it waits for holds. Several machines is parked too, though it was neve
     that holds every shard, as `Context.Reference` gives. The newest launch on a database holds them, and an older
     process becomes no holder. Cluster's layer is a fourth entry, `./cluster`, so that one machine imports no
     module marked unstable.
-  - **It is two steps.** The first builds the shards, the fence and the claim with no Cluster. It is done when two
-    runtimes pass the worlds of `src/runtime.test_worlds.ts` with a runner killed and a shard moved during
-    them, by a layer of the test's that moves a shard at a word, on two connections of the CI's server. The second
-    is Cluster's layer, with a spike of each fact of `cluster.md` it rests on.
+  - **It is two steps, after a hard design.** The design is a step of its own, which reads this proposal again. The
+    first step builds the shards, the fence and the claim with no Cluster. It is done when two runtimes pass the worlds
+    of `src/runtime.test_worlds.ts` with a runner killed and a shard moved during them, by a layer of the test's that
+    moves a shard at a word, on two connections of the CI's server. The second is Cluster's layer, with a spike of each
+    fact of `cluster.md` it rests on.
   - **What a rolling deploy needs** was step 27: a newer launch refuses the older process. On 2026-12-20 Cluster has
     no fix for one, only a draft with no review since 2026-11-13,
     [Effect-TS/effect#10430](https://github.com/Effect-TS/effect/pull/10430).

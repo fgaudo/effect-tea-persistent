@@ -26,10 +26,11 @@ const NEXT_FIELDS = {
   title: { type: 'string', description: "The step's title, as the roadmap writes it in bold" },
   model: { type: 'string', enum: ['haiku', 'sonnet', 'opus', 'fable'] },
   effort: { type: 'string', enum: ['low', 'medium', 'high', 'xhigh'] },
+  design: { type: 'boolean', description: 'Whether the roadmap marks the step a hard design, beside its level' },
   waiting: { type: 'array', items: { type: 'integer' }, description: 'The steps of Next that wait for the owner' },
 }
 
-const NEXT = { type: 'object', properties: NEXT_FIELDS, required: ['found', 'waiting'] }
+const NEXT = { type: 'object', properties: NEXT_FIELDS, required: ['found', 'waiting', 'design'] }
 
 const WORK = {
   type: 'object',
@@ -80,8 +81,9 @@ repository, and no memory file.`
 const FIRST_OPEN = `Read docs/roadmap.md. Take the steps under "Next" in the order of the file. The step to do is the
 first one such that every step it depends on has left the file, and that does not say it waits for the owner. A step
 that depends on a count of open bugs can be done only while docs/bugs.md lists that many at most. Give the step's
-number, its title, and the model and effort it names, as opus and high for "(Opus 5.6 · high)". List in waiting the
-number of each step of Next that waits for the owner. Where no step can be done, found is false.`
+number, its title, and the model and effort it names, as opus and high for "(Opus 5.6 · high)". Say in design whether
+the step is marked a hard design, as "(Opus 5.6 · xhigh, a hard design)". List in waiting the number of each step of
+Next that waits for the owner. Where no step can be done, found is false.`
 
 const CLOSING = `Commit on main, as AGENTS.md says of a commit, with a line of the body for each decision. A commit
 ends with the trailer "Assisted-by: <your model>" and holds no Co-Authored-By. Commit only what passes the checks
@@ -128,7 +130,7 @@ Check each point, and give each failure as a finding.
 1. What the step's "It is done when" asks holds.
 2. bun run typecheck, bun test and bun run links pass. A change of the runtime passes bun run test:release too, and
    a change of src/, of the guide or of an example builds the site. A test that fails by its timeout alone is run
-   again by itself: where it passes, it is the open question on the tests that time out on Windows, and no finding.
+   again by itself: where it passes, the host was loaded, as CONTRIBUTING.md says, and it is no finding.
 3. Each behaviour the commits add or change has its sentence in docs/design.md, and a test that fails without it.
    Take a fix out, see its test fail, and put the fix back.
 4. Each decision is the one the values of AGENTS.md give, in their order. Read the diff for the decisions the report
@@ -136,9 +138,16 @@ Check each point, and give each failure as a finding.
    value. A matter of taste is no finding.
 5. Nothing in the code added fails in silence, and nothing added could be taken out.
 6. docs/roadmap.md, docs/bugs.md and docs/open-questions.md are true of the code, and a session that knows nothing
-   of this run could do the next step from them. The budgets of AGENTS.md hold, or a commit raised one and says why.
+   of this run could do the next step from them. A commit that raised a budget of src/form.test.ts built a
+   feature, and says what the lines buy.
 7. Nothing left this machine, and no dependency was added or removed: read git status -sb, package.json and bun.lock.
-
+${
+  step.design
+    ? `8. The step is a design that later steps build. Look for a constraint it breaks, a case it misses and a premise that
+   is wrong, and give each with a scenario in which the design fails.
+`
+    : ''
+}
 Pass only with no finding. Then answer this too, for the step after this one: ${FIRST_OPEN}
 ${
   last
@@ -159,9 +168,16 @@ The findings: ${JSON.stringify(review.findings, null, 2)}
 
 ${CLOSING}`
 
+// An answer that leaves out whether the step is a hard design names no step, so that no design misses its reviewer.
 const chosen = (answer) =>
-  answer && answer.found && Number.isInteger(answer.number) && answer.model && answer.effort
-    ? { number: answer.number, title: answer.title || '', model: answer.model, effort: answer.effort }
+  answer && answer.found && Number.isInteger(answer.number) && answer.model && answer.effort && typeof answer.design === 'boolean'
+    ? {
+        number: answer.number,
+        title: answer.title || '',
+        model: answer.model,
+        effort: answer.effort,
+        design: answer.design,
+      }
     : null
 
 const choose = (label) =>
@@ -213,9 +229,9 @@ while (step !== null && run.stopped === null && run.done.length + run.waiting.le
     continue
   }
 
-  // A step at xhigh is a hard design, which Fable reviews, as it does a step it wrote. Opus reviews any other step.
-  // Each reviews at high.
-  const reviewer = step.model === 'fable' || step.effort === 'xhigh' ? 'fable' : 'opus'
+  // Fable reviews a hard design, which is a step of its own, so that the review comes before the steps that build it.
+  // Opus reviews any other step, one at xhigh or written by Fable too. Each reviews at high.
+  const reviewer = step.design ? 'fable' : 'opus'
   let review = null
   for (let round = 1; round <= REVIEWS_OF_A_STEP; round++) {
     const last = round === REVIEWS_OF_A_STEP

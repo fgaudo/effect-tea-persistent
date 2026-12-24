@@ -1,8 +1,8 @@
 /**
- * Compares the JSDoc of the declarations the premises rest on, in two releases of Effect, as `AGENTS.md` asks. A spike
- * tells when a behaviour changes; this tells when a promise is added or taken away. The list is the ledger of the
- * premises about Effect: which its documentation promises, and which only a spike or its source holds. A rule whose
- * premise rests on another declaration adds it, with why.
+ * Compares the JSDoc of the declarations the premises rest on, in two releases of Effect, as the skill
+ * `upgrade-effect` asks. A spike tells when a behaviour changes; this tells when a promise is added or taken away. The
+ * list is the ledger of the premises about Effect: which its documentation promises, and which only a spike or its
+ * source holds. A rule whose premise rests on another declaration adds it, with why.
  *
  *     bun scripts/compare-docs.ts <old version> <new version>
  *
@@ -10,9 +10,10 @@
  * documentation does not promise what a premise needs may promise it in any release, which makes the premise
  * documented. A stable one whose documentation promises it is listed so that the ledger is whole, and only its tag is
  * checked: semantic versioning keeps the promise within the major, and a move to a new major reads every premise again
- * (`AGENTS.md`). Effect's release policy, `.agents/skills/changesets/authoring.md` at `1ec9509`, read on 2026-11-10,
- * has a stable or untagged API follow strict semantic versioning, an `unstable` one break only in a minor, and an
- * `experimental` one in a patch; it requires a tag on every module and importable export since Effect-TS/effect#8770.
+ * (`upgrade-effect`). Effect's release policy, `.agents/skills/changesets/authoring.md` at `1ec9509`, read on
+ * 2026-11-10, has a stable or untagged API follow strict semantic versioning, an `unstable` one break only in a minor,
+ * and an `experimental` one in a patch; it requires a tag on every module and importable export since
+ * Effect-TS/effect#8770.
  *
  * Each release of `effect`, `@effect/sql-sqlite-bun`, `@effect/sql-pg` and `@effect/sql-pglite` is packed from npm into a temporary folder. A declaration is
  * found by its name, at the top of its file or as a member, and all its distinct JSDoc comments are compared in order:

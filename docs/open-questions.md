@@ -333,13 +333,6 @@ promises of the documents. The rest is not decided, and is listed here.
   - whether `bun update` can move `effect` and the `@effect/` packages together to their newest release within the
     major;
   - whether the job runs the spikes too, since a spike checks a premise about Effect.
-- **The procedures of `AGENTS.md` as skills.** effect-tea keeps in `AGENTS.md` the rules that every change keeps, and
-  each procedure in a skill read before its task: a change of the API, of an example, a move of Effect, a release.
-  This `AGENTS.md` holds the move of Effect's version and the procedure of a reader's check beside the rules of every
-  change, and every session loads it whole. On 2026-12-13 effect-tea keeps eight skills, and this `AGENTS.md` holds
-  172 of its 180 lines. It would be decided by:
-  - which paragraphs of `AGENTS.md` only one kind of task reads;
-  - whether a check of `src/form.test.ts` reads a paragraph that would move.
 - **Effect's language service in the typecheck.** effect-tea typechecks with `@effect/tsgo`, which reports an effect
   left unused, a `yield*` missing, and an import that is not a namespace. Its rule `unstableApiUsage` fails on a module
   marked `@stability unstable`. The library imports `effect/sql` and `effect/encoding`, both unstable, and the
@@ -371,12 +364,3 @@ promises of the documents. The rest is not decided, and is listed here.
   the release, parked in the [roadmap](roadmap.md), runs a rehearsal on Node in a project outside Bun. It would be decided by:
   - whether a deployment runs the runtime on Node, or a browser loads more than a module of schemas;
   - whether the release's run on Node is a job of the CI, or the tests of `src/` run on Node too.
-- **Three slow tests of timers.** On the maintainer's Windows machine, `fires a timer whose time passes while the
-  waker reads what is due` of `src/runtime.test.ts`, `changes nothing a test reads of the entities` of
-  `src/rehearse.test.ts`, and `a subscription is charged at its creation, and again when its stored renewal comes
-  due` of `examples/subscription/runtime.test.ts` each take 5 to 10 seconds, past the default timeout of 5 seconds.
-  Since `054faac` each test has a timeout of 60 seconds of its own, as the tests of histories have, so all three
-  pass. The timeouts hide the time rather than explain it. It would be decided by:
-  - whether the library is tested on Windows at all, or the CI's Linux is the only platform the tests promise;
-  - a measure of where the time goes, the clock of the test or the database, which could take the three timeouts
-    out.

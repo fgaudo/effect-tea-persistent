@@ -20,6 +20,8 @@
  * - no statement deletes the row of an entity, which holds the count of its incarnations, so that an incarnation is
  *   never drawn again and a sweep reads a key gone as work that has ended.
  *
+ * It checks too the form of the examples, of the workflow and of the documents, and the budgets of lines.
+ *
  * A fork that must keep the transaction is preceded by a line comment that says `Keeps the transaction:` and why,
  * and still passes the option, which no comment excuses. A
  * count that one fiber raises and another lowers is preceded, at each raise and lowering, by a line comment that says
@@ -690,6 +692,51 @@ export const postgresMissed = (texts: ReadonlyMap<string, string>, command: stri
 const workflowOfTheRepository = () =>
   Bun.YAML.parse(readFileSync(join(import.meta.dir, '..', '.github', 'workflows', 'ci.yml'), 'utf8')) as Workflow
 
+/** A part of the repository with the number of lines it stays under. */
+type Budget = Readonly<{ part: string; under: number; holds: (file: string) => boolean }>
+
+/**
+ * The modules outside the budget of the runtime, beside the programs of `src/fixtures/`. A new module counts in the
+ * budget, so that code moved to one is counted.
+ */
+const outsideTheRuntime = new Set(
+  ['check', 'index', 'index.program', 'index.testing', 'machine', 'program', 'rehearse', 'testing'].map((name) =>
+    `src/${name}.ts`
+  ),
+)
+
+/**
+ * The budgets of `AGENTS.md`, counted without the tests. A change that does not fit takes lines out. Only a new feature
+ * raises a number, where nothing can go, and its commit says in a line what the lines buy.
+ */
+const budgets: ReadonlyArray<Budget> = [
+  {
+    part: 'the process, the runtime and the storage',
+    under: 3_400,
+    holds: (file) =>
+      file.startsWith('src/') && !file.startsWith('src/fixtures/') && !outsideTheRuntime.has(file),
+  },
+  { part: 'AGENTS.md', under: 180, holds: (file) => file === 'AGENTS.md' },
+  { part: 'docs/design.md', under: 760, holds: (file) => file === 'docs/design.md' },
+  { part: 'docs/roadmap.md', under: 200, holds: (file) => file === 'docs/roadmap.md' },
+]
+
+/** Each budget that `texts` do not keep, with its count of lines, and each budget that holds no file. */
+const budgetsPassed = (list: ReadonlyArray<Budget>, texts: ReadonlyMap<string, string>): ReadonlyArray<string> =>
+  list.flatMap(({ part, under, holds }) => {
+    const held = [...texts].filter(([file]) => holds(file))
+    if (held.length === 0) return [`${part}: no file`]
+    const lines = held.reduce((sum, [, text]) => sum + text.split('\n').length - 1, 0)
+    return lines < under ? [] : [`${part}: ${lines} lines, and not under ${under}`]
+  })
+
+test('each part of the repository with a budget stays under its lines', () => {
+  const root = join(import.meta.dir, '..')
+  const files = [...modules.map((file) => `src/${file}`), 'AGENTS.md', 'docs/design.md', 'docs/roadmap.md']
+  expect(files).toEqual(expect.arrayContaining(['src/process.ts', 'src/runtime.ts', 'src/storage/tables.ts']))
+  expect(budgetsPassed(budgets, new Map(files.map((file) => [file, readFileSync(join(root, file), 'utf8')])))).toEqual([])
+})
+
 describe('the form of the workflow', () => {
   // The CI deals the files of `bun test` among jobs, and jobs of their own run the spikes, the tests on a clock that
   // is real and the tests on PostgreSQL. A key the check does not read may make a job run nothing or ignore its
@@ -753,6 +800,14 @@ describe('the form of the workflow', () => {
 })
 
 describe('the check of the form', () => {
+  test('a budget reached and a budget of no file are found, and one kept over the files it holds passes', () => {
+    const budget = (part: string, under: number): Budget => ({ part, under, holds: (file) => file.startsWith(part) })
+    const texts = new Map([['a/b.ts', '1\n2\n'], ['a/c.ts', '3\n'], ['d.md', '1\n']])
+    expect(budgetsPassed([budget('a/', 4), budget('d.md', 2)], texts)).toEqual([])
+    expect(budgetsPassed([budget('a/', 3), budget('d.md', 1), budget('e', 9)], texts))
+      .toEqual(['a/: 3 lines, and not under 3', 'd.md: 1 lines, and not under 1', 'e: no file'])
+  })
+
   test('a module of the platform is found through a module imported, and one named in a comment is not', () => {
     const files: Record<string, string> = {
       '/a.ts': [
