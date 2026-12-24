@@ -14,35 +14,50 @@ that fix bugs come first, since no feature is built while more than ten bugs are
 
 ## Next
 
-The hunts of 2026-12-22 to 2026-12-24 found 24, 16, 12, 14 and 10 bugs. The last 10 are 203 to 212, with three Medium
-and no High. Steps 83 to 85 fixed them all. So the fifth hunt did not meet its measure, which was no bug above Low, and
-none of a class that the steps before had closed. The pure core had none: `src/machine.ts`, `src/program.ts` and
-`src/check.ts` held against random pairs of versions, but for 212.
+The hunts of 2026-12-22 to 2026-12-24 found 24, 16, 12, 14, 10 and 5 bugs. The last 5, 213 to 217, are open, with one
+High and no Medium. So the sixth hunt did not meet its measure, which was no bug above Low, and no regression. It found
+no regression of the steps 83 to 85. But 213 came with `1278e3f`, of 2026-12-23, and the fourth and the fifth hunt
+missed it. The storage and the pure core had no bug.
 
-| Class | Fourth hunt | Fifth hunt | What let the fifth through |
-| ----- | ----------- | ---------- | -------------------------- |
-| A rule stands in one way in, and another way in lacks it | 189, 190, 195, 201 | 204, 209, 212 | The refusal of a transaction knows the client's alone, a resumption is no restart, and what a migration gives is only decoded |
-| An end is written by each way to end | 194, 199 | 207 | A fiber is forked after the process stopped the others |
-| A wait is right only beside a quiet process | 192 | 203, 206, 208 | The second look of a drain, a closing that holds the one connection, and a round that reads the programs in turn |
-| One value has two readings | 193, 197, 198 | | |
-| A failure crosses a border and loses what it says | 196, 200 | 211 | A refusal is made a defect before `Migrator` has done with it |
+| Class | Before | Sixth hunt | What let the sixth through |
+| ----- | ------ | ---------- | -------------------------- |
+| A rule stands in one way in, and another way in lacks it | 189, 190, 195, 201, 204, 209, 212 | | |
+| An end is written by each way to end | 194, 199, 207 | 213 | The stop ends a send by an interruption, which reads as the run's own |
+| A wait is right only beside a quiet process | 192, 203, 206, 208 | | |
+| One value has two readings | 193, 197, 198 | 216 | A stored reply and a new one are one output |
+| A failure crosses a border and loses what it says | 196, 200, 211 | 214, 217 | A stop that throws, and a suspension that no act holds as its own |
 | A write lacks a guard that the gate gives | 191 | | |
-| None | 202 | 205, 210 | A lock of `Migrator`, and one act that reads at two moments |
+| One act reads at two moments | 210 | 215 | A run by a key is two acts |
+| None | 202, 205 | | |
 
-Three of the 10 are regressions of the fixes of the fourth hunt: 209 and 211, and 203 in part. Two of the 14 before
-were regressions too, of fixes that joined two things which look alike and ask different questions. So a step joins
-only what asks one question.
+Several of these bugs are regressions of fixes that joined two things which look alike and ask different questions. So
+a step joins only what asks one question.
 
 A step that fixes bugs is done when their tests are each a `test` in the file of the tests of what they fix, their
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` and the code
 of the runtime are at their budgets, and a fix raises neither, so a step cuts there before it adds. The next number is
-89.
+92.
 
-- **Step 86. A sixth hunt, as the measure.** (Opus 5.6 · high) It depends on no step, and follows the skill
-  [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md). Its areas are the rehearsal, the process with the runtime, and the
-  storage. The pure core is an area only if a step changed more of it than 212 asks. A reviewer begins from the classes
-  of the table above. The step is done when the hunt finds no bug above Low, and no regression.
+- **Step 89. The stop of a process.** (Opus 5.6 · high) It depends on no step, and fixes 213 and 214. The ways named
+  here are proposals.
+  - 213 is the fourth bug of its class, so the step takes out the cause and not the case: nothing records the end of a
+    run once the process has stopped. In a copy, `finish` that writes no `run.end` then passed the test and a load of
+    launches. No one has reviewed it. The step asks too whether `ran` can tell the interruption of the stop from the
+    operation's own.
+  - 214: `stop` reaches every fiber still running, whatever sets are closed, and `replaced` gives its refusal whatever
+    `stop` does. The iterator is Effect's fault, in `FiberMap` too, so a workaround says so in a comment, with the link
+    to the report once there is one.
+  - No drawn world follows a `Drain` with a new version of a program. The step gives the `Drain` of
+    `src/runtime.test_worlds.ts` one, as a `Deploy` has, so that `bun run test:worlds` draws a planned stop into a
+    deploy.
+- **Step 90. A rehearsal beside a run, again.** (Opus 5.6 · high) It depends on no step, and fixes 215, 216 and 217.
+  - 215: `run` finds the work and begins the run in one act, as `answer` and `fire` do.
+  - 216: the rule on loops forgets the firings at a message accepted now, and not at a reply given again.
+  - 217: a suspension belongs to the act or the run that caused it. `onRehearsal` of `src/runtime.test_hosts.ts` then
+    needs no second call of an act that failed for another's. The step decides what becomes of one whose act the
+    test interrupts, which fails the next act today. It also reads whether an `advance` interrupted after a full page of
+    due timers leaves the next one past them. Neither has a test.
 - **Step 87. A trial, which begins from a need.** (Opus 5.6 · medium, and so each of its agents) It depends on no step.
   A hunt and a review begin from the code, so neither says whether the library serves what an application asks. The one
   trial so far wrote `examples/parcel` from the documents alone. It used no child, and children then left the library.
@@ -65,6 +80,10 @@ of the runtime are at their budgets, and a fix raises neither, so a step cuts th
   [`promise-reading`](../.claude/skills/promise-reading/SKILL.md), read `5d67967`, of 2026-12-13. Most of the design and
   of the guide changed since, and `docs/guide/items.md` and `docs/guide/screen.md` are new. The step is done when each
   gap has its test, its bug, its cut or its line in a step of this file, and the skill names the commit read.
+- **Step 91. A seventh hunt, as the measure.** (Opus 5.6 · high) It depends on steps 87 to 90, and follows the skill
+  [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md). Its areas are the process with the runtime, and the rehearsal. The
+  storage and the pure core held in the sixth, and are areas only if a step changed them. The step is done when the hunt
+  finds no bug above Low, and no regression.
 
 ## Later
 

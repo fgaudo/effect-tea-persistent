@@ -15,9 +15,10 @@ A hunt reads the code for what the tests miss. A finding is a test that fails, a
 2. **Each reviewer works in a worktree of its own.** A worktree made for a subagent starts from `origin/main`, so the
    reviewer first checks out the commit of the local `main`, and its report names that commit.
 3. **Fill the brief**: the area, the path of the main checkout, the commit, the commits since the last hunt, and the
-   classes of bugs that the roadmap lists.
+   classes of bugs that the roadmap lists. Give the reviewers one server of PostgreSQL, by `POSTGRES_URL`, and tell
+   each to bound its connections and to touch no database but its own.
 
-**The last hunt, the fifth, read `74e1f95`**, on 2026-12-24. A hunt names here the commit it read, in the commit that
+**The last hunt, the sixth, read `ab3b76e`**, on 2026-12-24. A hunt names here the commit it read, in the commit that
 writes its bugs.
 
 ## The brief of a reviewer
@@ -50,7 +51,7 @@ bug" and "Alike, and kept apart" of .claude/skills/bug-hunt/SKILL.md. The sectio
 to try last.
 
 GRADE each bug High, Medium or Low by its likeness to the bugs that earlier hunts graded, which you read first by
-`git show f7ee1ec:docs/bugs.md` and `git show 5489c6d:docs/bugs.md`. Name the bug that yours is graded like.
+`git show f7ee1ec:docs/bugs.md`, `git show 5489c6d:docs/bugs.md` and docs/bugs.md. Name the bug that yours is graded like.
 
 YOUR REPORT: the commit you read; each bug with its test, the rule it breaks, its cause in the code, how a user meets
 it, and its grade; each suspicion with what would show it; and what you attacked in vain, with how many cases you
@@ -102,12 +103,19 @@ where the reason does not cover the difference.
 
 ## Attacked, and held
 
-The fifth hunt attacked these.
+The fifth and the sixth hunts attacked these.
 
 - `check` against the deploy and the `resume` after it, on 36,000 entities of random versions.
 - 11,000 orders of runs beside the acts of a rehearsal.
 - The rule on loops against the truth, on 8,513 graphs.
 - Sessions of a server killed every 15 to 40 ms, beside sends, sweeps, `reindex` and new launches. No message was lost
   or applied twice, and no operation ran twice.
+- Histories of the machine with a process that closes, 240,000, against its rules and against the machine before the
+  fact `closing`. Seven of eight mutants fell at once, and the eighth once a process closed before it met the entity.
+- Launches, `createTables` and `check` at once on a new database, by an owner and by a role with the least grants, 455
+  rounds on a server, and 35 rounds of five processes on one file of SQLite.
+- Queries by random criteria against a model, 83,650 on both databases.
+- Planned stops in a row beside callers that never pause: no job was lost, applied twice or given `unknown`.
+- Orders of repeating timers beside runs and `advance`, 17,684, with small pages.
 
 Never run: PostgreSQL 17, which only the CI has, and SQLite 3.46.1 beside the whole library.

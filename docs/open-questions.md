@@ -11,7 +11,12 @@ What only the owner decides, as [`AGENTS.md`](../AGENTS.md) lists under Deciding
 first, what each answer changes for a user of the library, and whether it can be undone. It names the step of the
 roadmap that waits for it.
 
-No question waits for the owner now.
+- **Is the iterator of a closed `FiberSet` reported to Effect?** The agent's choice is yes, by an issue. In Effect
+  4.2.2, the latest, `[...set]` throws `TypeError: undefined is not a function` once the scope of the `FiberSet` is closed, and
+  a `FiberMap` does the same. An open one gives its fibers. It is behind bug 214. A search of the issues and of the pull
+  requests on 2026-12-24 found no report, and Effect's rules allow one written with an AI. A yes changes nothing for a
+  user of the library, which works around it in step 89, and an issue sent cannot be unsent. No step waits for the
+  answer: the draft follows it, and is sent once the owner approves its text.
 
 ## Storage and reading
 
@@ -192,11 +197,10 @@ No question waits for the owner now.
   before their step. A commit that a server still ends once its connection has dropped may keep a `NotFound` after that
   reading, and the run is then given `Accepted` where another creator came between. It would be decided by:
   - a test on a server that drops a connection during its commit.
-- **A suspension told to another act of a rehearsal.** `fallen` of `src/rehearse.ts` is one list for the world. A run
-  forked by a test may suspend a receiver while an act of another fiber ends, and that act may fail with it. The
-  drawn worlds meet it, and `onRehearsal` of `src/runtime.test_hosts.ts` calls again an act that failed so. It would be
-  decided by:
-  - a test of two fibers, where the act that fails is not the one that suspended.
+- **A world that did not end once, on a server.** In the sixth hunt a drawn world took more than the 30 seconds that a
+  player allows, on PostgreSQL 18, beside three other reviewers. Some 370 replays of it ended, 330 of them under load. It
+  drained into a deploy of a new version, which no drawn world does before step 89. It would be decided by:
+  - a long search on a quiet server once step 89 is done, and `pg_stat_activity` read while a world hangs.
 
 ## Programs
 
@@ -211,6 +215,11 @@ No question waits for the owner now.
   as here, the compiler refuses the schema. No page names the option. It would be decided by:
   - whether the guide asks for the option, or `isJson` of `src/program.ts` takes a field that `JSON.stringify` leaves
     out.
+- **A state that a new schema decodes and does not encode back.** `check` passes such an entity, since it only decodes
+  the state. Each message to the entity then dies, as the state it leaves does not encode. The sixth hunt showed it by
+  `Schema.NonEmptyString` decoded to `Schema.Trim`, on a stored text of spaces, which no user is likely to write. It
+  would be decided by:
+  - a schema that a user would write and that does the same, for which `check` would encode the state back.
 - **What `check` says of an at-most-once operation.** Its doc comment says that it covers the `unknown` of such an
   operation. The activation makes the message and `update` does not handle it, as [`design.md`](design.md) says, so an
   entity that `check` passes may suspend at its deploy. It would be decided by:
