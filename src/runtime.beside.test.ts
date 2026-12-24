@@ -15,7 +15,7 @@ import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError } from 'effect/sql'
 import { noWork, operation, program, timer } from './program.ts'
-import { launch, launchProbed, type Point, Unavailable } from './runtime.ts'
+import { type Handle, launch, launchProbed, type Point, Unavailable } from './runtime.ts'
 import { counted, counter } from './runtime.test_counter.ts'
 import { unquiet, within } from './runtime.test_shared.ts'
 import { client } from './storage.test_databases.ts'
@@ -207,6 +207,40 @@ test('a drain ends at its time, though a step under way still holds its entity',
     yield* Fiber.join(sending)
   })), 10_000)
 
+// The drain begins while a step holds `a` and another holds `b`. A drain that asked for one owner after the other would
+// come to `b` only once `a` is free, and find a later step there.
+test('a drain waits for no step that begins after it, though an older one holds another entity', () =>
+  unquiet(Effect.gen(function*() {
+    const [first, second, later] = [yield* Deferred.make<void>(), yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+    const held: Array<Deferred.Deferred<void>> = []
+    // Each step is held once it has committed, where it holds its entity and no connection.
+    const probe = (point: Point) =>
+      Effect.suspend(() => {
+        const until = point === 'AfterCommit' ? held.shift() : undefined
+        return until === undefined ? Effect.void : Deferred.await(until)
+      })
+    const scope = yield* Scope.make()
+    const options = { sweep: 'none', drain: { millis: 5000 }, probe } as const
+    const runtime = yield* Effect.provideService(launchProbed(options), Scope.Scope, scope)
+    const counters = yield* runtime.deploy(counter(() => Effect.never), { keep })
+    for (const id of ['a', 'b']) yield* counters.create(id, { requestId: 'create' })
+    const touching = (id: string, requestId: string) =>
+      Effect.tap(Effect.forkChild(counters.send(id, { _tag: 'Touch' }, { requestId })), Effect.sleep(20))
+    held.push(first, second, later)
+    const steps = [yield* touching('a', 'one'), yield* touching('b', 'one')]
+    const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+    yield* Effect.sleep(20)
+    steps.push(yield* touching('b', 'two'))
+    yield* Deferred.succeed(second, undefined)
+    yield* Effect.sleep(20)
+    expect([held.length, closing.pollUnsafe()]).toEqual([0, undefined])
+    yield* Deferred.succeed(first, undefined)
+    const closed = yield* within(1000, Effect.as(Fiber.join(closing), 'closed'))
+    yield* Deferred.succeed(later, undefined)
+    for (const step of steps) yield* Fiber.join(step)
+    expect(closed).toBe('closed')
+  })), 10_000)
+
 type Mailed = Readonly<{ _tag: 'Sent' }> | Readonly<{ _tag: 'Unsure' }>
 
 /** A mail sent at most once, which `Go` starts. */
@@ -282,6 +316,132 @@ test('a drain waits for the at-most-once operation that a step under way starts'
     expect([next, sent]).toEqual(['Sent', ['mail']])
   }).pipe(Effect.provide([client('sqlite'), Logger.layer([])]))), 10_000)
 
+/** A letter that an operation prepares, which may run again, and that is then mailed at most once. */
+const letters = (prepared: Effect.Effect<void>, sent: Array<string>) =>
+  program({
+    state: Schema.Struct({ letter: Schema.Literals(['Preparing', 'Sending', 'Sent', 'Unsure']) }),
+    flags: Schema.Null,
+    internal: Schema.TaggedUnion({ Prepared: {}, Sent: {}, Unsure: {} }),
+    inbound: Schema.TaggedStruct('Nothing', {}),
+    operation: Schema.TaggedUnion({ Prepare: {}, Mail: {} }),
+    projection: Schema.String,
+  })({
+    name: 'Letter',
+    keys: ['prepare', 'mail'],
+    init: () => ({ letter: 'Preparing' }),
+    update: (message) => (state) =>
+      message._tag === 'Nothing' ? state : { letter: message._tag === 'Prepared' ? 'Sending' : message._tag },
+    work: ({ letter }) =>
+      letter === 'Preparing'
+        ? { prepare: { _tag: 'Prepare' } as const }
+        : letter === 'Sending'
+        ? { mail: { _tag: 'Mail' } as const }
+        : noWork,
+    operations: {
+      Prepare: operation(() => Effect.as(prepared, { _tag: 'Prepared' } as const)),
+      Mail: operation.atMostOnce(
+        (): Effect.Effect<Mailed> => Effect.sync(() => (sent.push('mail'), { _tag: 'Sent' })),
+        (): Mailed => ({ _tag: 'Unsure' }),
+      ),
+    },
+    project: ({ letter }) => letter,
+  })
+
+// No call is made once the closing begins. The end of a count is stepped as the closing begins. The preparation of a
+// letter ends 10 ms later, and its step stores the mail. Each step takes 50 ms, and the drain has 5 s.
+test('a planned stop gives no unknown to a mail that the end of another operation starts within the drain', () =>
+  unquiet(Effect.gen(function*() {
+    const sent: Array<string> = []
+    const [countEnds, prepared] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+    let slow = false
+    const probe = (point: Point) => Effect.suspend(() => point === 'BeforeCommit' && slow ? Effect.sleep(50) : Effect.void)
+    const scope = yield* Scope.make()
+    const options = { sweep: 'none', drain: { millis: 5000 }, probe } as const
+    const runtime = yield* Effect.provideService(launchProbed(options), Scope.Scope, scope)
+    const counters = yield* runtime.deploy(counter(() => Effect.as(Deferred.await(countEnds), counted)), { keep })
+    const handle = yield* runtime.deploy(letters(Deferred.await(prepared), sent), { keep })
+    yield* counters.create('c', { requestId: 'create' })
+    yield* counters.send('c', { _tag: 'Go' }, { requestId: 'go' })
+    yield* handle.create('l', { requestId: 'create' })
+    yield* Effect.sleep(20)
+    slow = true
+    yield* Deferred.succeed(countEnds, undefined)
+    yield* Effect.sleep(10)
+    const from = Date.now()
+    const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+    yield* Effect.sleep(10)
+    yield* Deferred.succeed(prepared, undefined)
+    yield* Fiber.join(closing)
+    const took = Date.now() - from
+    const again = yield* launch({ sweep: 'none' })
+    const mails = yield* again.deploy(letters(Effect.void, sent), { keep })
+    yield* again.settled
+    expect(took).toBeLessThan(2500)
+    expect([(yield* mails.read('l'))?.projection, sent]).toEqual(['Sent', ['mail']])
+  }), ['sqlite', 'pg']), 20_000)
+
+/** What the work of the entity `id` holds, as an operator reads it: the incarnation of each piece. */
+const incarnations = (handle: Handle<any>, id: string) =>
+  Effect.map(handle.inspect(id), (found) => found?.work.map(({ incarnation }) => incarnation))
+
+// The drain waits for the mail of `a`. A caller asks for that of `b` meanwhile, which the process stores and does not
+// start. The second process starts it, and dies as it runs. So the third one cannot tell whether the mail was sent.
+test('a mail that a process leaves as it closes is started once: the next process starts it, and a crash there makes it unknown', () =>
+  unquiet(Effect.gen(function*() {
+    const begun: Array<string> = []
+    const ends = yield* Deferred.make<void>()
+    const running = (by: string, sending: Effect.Effect<void>) =>
+      mailer(Effect.andThen(Effect.sync(() => begun.push(by)), sending), [])
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch({ sweep: 'none', drain: { millis: 5000 } }), Scope.Scope, scope)
+    const handle = yield* runtime.deploy(running('first', Deferred.await(ends)), { keep })
+    for (const id of ['a', 'b']) yield* handle.create(id, { requestId: 'create' })
+    yield* handle.send('a', { _tag: 'Go' }, { requestId: 'go' })
+    const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+    yield* Effect.sleep(20)
+    expect((yield* handle.send('b', { _tag: 'Go' }, { requestId: 'go' }))._tag).toBe('Accepted')
+    // Another step of the process that closes meets the operation it left.
+    yield* handle.create('b', { requestId: 'create' })
+    yield* Deferred.succeed(ends, undefined)
+    yield* Fiber.join(closing)
+    expect([begun, yield* incarnations(handle, 'a'), yield* incarnations(handle, 'b')]).toEqual([['first'], [], [0]])
+    yield* Effect.scoped(Effect.gen(function*() {
+      const mails = yield* (yield* launch({ sweep: 'none' })).deploy(running('second', Effect.never), { keep })
+      yield* Effect.sleep(20)
+      expect([begun, yield* incarnations(mails, 'b')]).toEqual([['first', 'second'], [1]])
+    }))
+    const third = yield* launch({ sweep: 'none' })
+    const mails = yield* third.deploy(running('third', Effect.void), { keep })
+    yield* third.settled
+    const shown = [(yield* mails.read('a'))?.projection, (yield* mails.read('b'))?.projection]
+    expect([begun, shown]).toEqual([['first', 'second'], ['Sent', 'Unsure']])
+  }), ['sqlite', 'pg']), 20_000)
+
+test('a creation as the process closes leaves its operation to the next process', () =>
+  unquiet(Effect.gen(function*() {
+    const sent: Array<string> = []
+    const ends = yield* Deferred.make<void>()
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch({ sweep: 'none', drain: { millis: 5000 } }), Scope.Scope, scope)
+    const mails = yield* runtime.deploy(mailer(Deferred.await(ends), sent), { keep })
+    let prepared = 0
+    const preparing = Effect.sync(() => void prepared++)
+    const handle = yield* runtime.deploy(letters(preparing, sent), { keep })
+    yield* mails.create('m', { requestId: 'create' })
+    yield* mails.send('m', { _tag: 'Go' }, { requestId: 'go' })
+    const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+    yield* Effect.sleep(20)
+    expect((yield* handle.create('l', { requestId: 'create' }))._tag).toBe('Created')
+    yield* Effect.sleep(20)
+    expect([prepared, yield* incarnations(handle, 'l')]).toEqual([0, [0]])
+    yield* Deferred.succeed(ends, undefined)
+    yield* Fiber.join(closing)
+    const again = yield* launch({ sweep: 'none' })
+    const next = yield* again.deploy(letters(preparing, sent), { keep })
+    yield* again.settled
+    expect([prepared, (yield* next.read('l'))?.projection, sent]).toEqual([1, 'Sent', ['mail', 'mail']])
+  })), 10_000)
+
 // The answer to the commit of `a` comes once a newer launch has stopped the process, and its scope has begun to close.
 test('a process a newer launch stopped stays stopped as its scope closes, and acts on no commit', () =>
   unquiet(Effect.gen(function*() {
@@ -330,6 +490,52 @@ test('a scope closed within a transaction of the client stops the operations', (
     const heard = beats
     yield* Effect.sleep(50)
     expect([heard > 0, beats - heard]).toEqual([true, 0])
+  })), 10_000)
+
+// The closing holds the one connection, and waits for the step of the end of the run, which waits for it.
+test('a scope closed within a transaction of the client closes, though a run ends meanwhile', () =>
+  unquiet(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const ends = yield* Deferred.make<void>()
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch({ sweep: 'none' }), Scope.Scope, scope)
+    const counters = yield* runtime.deploy(counter(() => Effect.as(Deferred.await(ends), counted)), { keep })
+    yield* counters.create('c', { requestId: 'create' })
+    yield* counters.send('c', { _tag: 'Go' }, { requestId: 'go' })
+    yield* Effect.sleep(20)
+    const closed = yield* Deferred.make<void>()
+    yield* Effect.forkDetach(sql.withTransaction(Effect.gen(function*() {
+      yield* Deferred.succeed(ends, undefined)
+      yield* Effect.sleep(20)
+      yield* Scope.close(scope, Exit.void)
+      yield* Deferred.succeed(closed, undefined)
+    })))
+    expect(yield* within(2000, Effect.as(Deferred.await(closed), 'closed'))).toBe('closed')
+  })), 10_000)
+
+// The preparation of a letter ends within the transaction that closes the scope, so its step waits for the connection.
+// The step begins its own transaction in a process that has closed, and stores the mail for the next one.
+test('a step that waits for the connection of a closing leaves what it stores to the next process, which starts it', () =>
+  unquiet(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const sent: Array<string> = []
+    const prepared = yield* Deferred.make<void>()
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch({ sweep: 'none' }), Scope.Scope, scope)
+    const handle = yield* runtime.deploy(letters(Deferred.await(prepared), sent), { keep })
+    yield* handle.create('l', { requestId: 'create' })
+    yield* Effect.sleep(20)
+    yield* sql.withTransaction(Effect.gen(function*() {
+      yield* Deferred.succeed(prepared, undefined)
+      yield* Effect.sleep(20)
+      yield* Scope.close(scope, Exit.void)
+    }))
+    yield* Effect.sleep(50)
+    expect([(yield* handle.read('l'))?.projection, sent]).toEqual(['Sending', []])
+    const again = yield* launch({ sweep: 'none' })
+    const mails = yield* again.deploy(letters(Effect.void, sent), { keep })
+    yield* again.settled
+    expect([(yield* mails.read('l'))?.projection, sent]).toEqual(['Sent', ['mail']])
   })), 10_000)
 
 // One entity is owed a restart, and each try fails in the database after 5 ms. The retry is 50 ms.

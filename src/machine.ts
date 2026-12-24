@@ -435,6 +435,7 @@ export const requestKey = (request: Request): string => {
  */
 export type Run<T extends Types> = Readonly<{
   key: Key
+  /** The run's own, or `unstarted` for an operation that no process has started. */
   incarnation: number
   /**
    * The work the state holds under the key, as the program that stored it computed it: what an activation compares
@@ -471,6 +472,12 @@ export type Stored<T extends Types> = Readonly<{
   suspension: Suspension | null
 }>
 
+/**
+ * What an operation that no process has started holds for its incarnation: one that a process stored as it closed. An
+ * incarnation names a run, and the counter draws the first as 1. So the next process draws one as it starts the operation.
+ */
+const unstarted = 0
+
 /** Work under way under a key: an operation running, or a timer armed. */
 export type Running = Readonly<{ kind: 'Operation' | 'Timer'; incarnation: number }>
 
@@ -482,6 +489,8 @@ export type Machine<T extends Types> = Readonly<{
   stored: Stored<T>
   /** What the process is doing, lost in a crash, by the `keyText` of each key. */
   running: Readonly<Record<string, Running>>
+  /** Whether the process closes. It then starts no operation, and leaves each to the next process. */
+  closing: boolean
 }>
 
 export type Event<T extends Types> =
@@ -755,13 +764,15 @@ const deliveryOf = <T extends Types>(program: Program<T>, work: Piece<T['operati
  * The keys once the state holds `next`, as `program` delivers it: what is the same as in `previous`, the stored work
  * less any that is done, delivered the same way, keeps its run, and anything else is new work, which draws the next
  * incarnation of the entity's counter. A key that `next` leaves has no row. A key that does not change is the same
- * object, so that only the keys that changed are written. New work is admitted, and may be a defect.
+ * object, so that only the keys that changed are written. New work is admitted, and may be a defect. An operation that
+ * is new to a process that closes is `unstarted`, and one that is `unstarted` is new to a process that runs.
  */
 const renew = <T extends Types>(
   program: Program<T>,
   stored: Pick<Stored<T>, 'keys' | 'incarnations'>,
   previous: Held<T>,
   next: Held<T>,
+  closing: boolean,
 ): Pick<Stored<T>, 'keys' | 'incarnations'> => {
   const renewed: Record<string, Run<T>> = {}
   let incarnations = stored.incarnations
@@ -770,12 +781,12 @@ const renew = <T extends Types>(
     const delivery = deliveryOf(program, work)
     // An operation delivered otherwise is another run. Only a droppable one reaches here so, which acted on nothing.
     const same = held !== undefined && Object.hasOwn(previous, text) && held.delivery === delivery &&
-      isSame(program, key, held.work, work)
+      (closing || held.incarnation !== unstarted) && isSame(program, key, held.work, work)
     renewed[text] = same
       ? held
       : {
         key,
-        incarnation: ++incarnations,
+        incarnation: closing && !isTimer(work) ? unstarted : ++incarnations,
         work: workAdmitted(program, key, work),
         ...(delivery === undefined ? {} : { delivery }),
       }
@@ -823,7 +834,7 @@ export type Runs = ReadonlyArray<Readonly<{ key: Key; incarnation: number }>>
  * in the mailbox has ended, whatever the process holds: an end stepped again, by a process that has not forgotten
  * the run yet, is then dropped.
  */
-export const heldBy = <T extends Types>(stored: Stored<T>, runs: Runs): Machine<T> => {
+export const heldBy = <T extends Types>(stored: Stored<T>, runs: Runs, closing = false): Machine<T> => {
   const held = new Set(runs.map(runText))
   const running: Record<string, Running> = {}
   for (const [text, run] of unended(stored)) {
@@ -831,7 +842,7 @@ export const heldBy = <T extends Types>(stored: Stored<T>, runs: Runs): Machine<
       running[text] = { kind: kindOf(run.work), incarnation: run.incarnation }
     }
   }
-  return { stored, running }
+  return { stored, running, closing }
 }
 
 /** Starts the work under `key`, held in `stored` with how it is delivered. */
@@ -872,12 +883,12 @@ const checkKept = <T extends Types>(
  * incarnation, and anything else is new work. A program of another name, or one that changes, drops or delivers
  * otherwise an operation before its completion, is a defect, as in a step.
  */
-const reconcile = <T extends Types>(program: Program<T>, stored: Stored<T>): Stored<T> => {
+const reconcile = <T extends Types>(program: Program<T>, { stored, closing }: Machine<T>): Stored<T> => {
   if (program.name !== stored.name) {
     broken(`the program '${program.name}' replaces the entity's program '${stored.name}'`)
   }
   const work = checkedWork(program, stored.state)
-  const { keys, incarnations } = renew(program, stored, workOf(stored), work)
+  const { keys, incarnations } = renew(program, stored, workOf(stored), work, closing)
   for (const [text, run] of Object.entries(stored.keys)) {
     checkKept(program, 'program', run, work[text]?.work)
     // A droppable operation acts on nothing, so a new program may deliver it otherwise too.
@@ -894,8 +905,9 @@ const reconcile = <T extends Types>(program: Program<T>, stored: Stored<T>): Sto
  * that meets the entity.
  * An at-most-once operation that may have run before may have acted, so its `unknown` is recorded instead of
  * running it again. `mayHaveRun` says so after a crash or a suspension, and never at a creation. One that is new
- * work at this activation never ran, and starts: its incarnation is one the stored work did not hold. A suspended
- * entity starts nothing, and keeps what runs: a deploy of a fix leaves it as it is. A defect leaves the entity as it was before the
+ * work at this activation never ran, and starts: its incarnation is one the stored work did not hold. A process that
+ * closes leaves each other operation as it is stored: one that ran before keeps its incarnation, and so its idempotency
+ * key. A suspended entity starts nothing, and keeps what runs: a deploy of a fix leaves it as it is. A defect leaves the entity as it was before the
  * event, suspended on `on`: what suspended it for a resumption, the activation otherwise. The defect is the
  * program's on the stored state, or an `unknown` that dies or is not admitted.
  */
@@ -907,7 +919,7 @@ const activate = <T extends Types>(
 ): Moved<T> => {
   if (machine.stored.suspension !== null) return { machine, outputs: [] }
   try {
-    const stored = reconcile(program, machine.stored)
+    const stored = reconcile(program, machine)
     const running: Record<string, Running> = {}
     const mailbox = [...stored.mailbox]
     const outputs: Array<Output<T>> = []
@@ -920,13 +932,14 @@ const activate = <T extends Types>(
         running[text] = kept
         continue
       }
+      if (incarnation === unstarted) continue
       if (started && mayHaveRun && runner?.delivery === 'AtMostOnce') {
         const unknown = byProgram(() => runner.unknown(work as T['operation']))
         const what = `unknown of the operation under '${shownKey(key)}'`
         const message = admitted(program.schemas.internal, unknown, what).value
         mailbox.push({ _tag: 'Internal', key, incarnation, message })
         outputs.push({ _tag: 'Recorded', key, incarnation, unknown: true })
-      } else {
+      } else if (isTimer(work) || !machine.closing) {
         running[text] = { kind: kindOf(work), incarnation }
         outputs.push(startWork(stored, key, incarnation, work))
       }
@@ -962,9 +975,10 @@ const beginning = <T extends Types>(
   id: string,
   given: T['state'],
   creation: Request,
+  closing: boolean,
 ): Stored<T> => {
   const state = admitted(program.schemas.state, given, 'state').value
-  const work = renew(program, { keys: {}, incarnations: 0 }, {}, checkedWork(program, state))
+  const work = renew(program, { keys: {}, incarnations: 0 }, {}, checkedWork(program, state), closing)
   return { name: program.name, id, state, ...work, mailbox: [], creation, suspension: null }
 }
 
@@ -977,7 +991,8 @@ const beginning = <T extends Types>(
 export const candidate = <T extends Types>(program: Program<T>, given: T['state'], at: DateTime.Utc) => {
   const request: Request = { _tag: 'Caller', id: 'candidate' }
   // Nothing runs of it: a step reads the work under way off what is stored.
-  const machine: Machine<T> = { stored: told(() => beginning(program, 'candidate', given, request)), running: {} }
+  const stored = told(() => beginning(program, 'candidate', given, request, false))
+  const machine: Machine<T> = { stored, running: {}, closing: false }
   return {
     state: machine.stored.state,
     answer: (message: T['inbound'], sender: T['sender']) => {
@@ -997,7 +1012,7 @@ export const candidate = <T extends Types>(program: Program<T>, given: T['state'
 
 /**
  * Creates the entity `id` from its flags, which `offered` has checked, answers the request `Created`, and activates it.
- * An `init` that rejects the flags creates nothing.
+ * An `init` that rejects the flags creates nothing. `closing` is the process's, as `meet` is given it.
  */
 export const start = <T extends Types>(
   program: Program<T>,
@@ -1005,6 +1020,7 @@ export const start = <T extends Types>(
   flags: T['flags'],
   at: DateTime.Utc,
   request: Request,
+  closing = false,
 ): Start<T> => {
   let stored: Stored<T>
   try {
@@ -1012,11 +1028,11 @@ export const start = <T extends Types>(
     if (isRejected(first)) {
       return { _tag: 'Rejected', reply: { _tag: 'Rejected', reason: replied(program, first) } }
     }
-    stored = beginning(program, id, first, request)
+    stored = beginning(program, id, first, request, closing)
   } catch (thrown) {
     return { _tag: 'Defect', cause: defectOf(thrown) }
   }
-  const created: Machine<T> = { stored, running: {} }
+  const created: Machine<T> = { stored, running: {}, closing }
   const { machine, outputs } = activate(program, created, false, { _tag: 'Activation' })
   const reply: Output<T> = { _tag: 'CreationReplied', request, reply: { _tag: 'Created' } }
   // A new entity always writes its row.
@@ -1155,7 +1171,7 @@ const take = <T extends Types>(
     const previous: Record<string, Keyed<T>> = { ...workOf(stored) }
     if (taken._tag === 'Internal') delete previous[keyText(taken.key)]
 
-    const { keys, incarnations } = renew(program, stored, previous, after)
+    const { keys, incarnations } = renew(program, stored, previous, after, machine.closing)
     const running = { ...machine.running }
     const outputs: Array<Output<T>> = []
     if (taken._tag === 'Internal') {
@@ -1174,6 +1190,7 @@ const take = <T extends Types>(
       const was = previous[text]?.work
       if (was !== undefined && isSame(program, key, was, work)) continue
       const run = keys[text]!
+      if (run.incarnation === unstarted) continue
       running[text] = { kind: kindOf(work), incarnation: run.incarnation }
       outputs.push(startWork({ ...stored, keys, incarnations }, key, run.incarnation, run.work))
     }
@@ -1369,10 +1386,15 @@ export const step = <T extends Types>(program: Program<T>, machine: Machine<T>, 
  * process runs and starts the rest. A process that has activated the entity holds each run it started, so an operation
  * it does not hold never ran, and none is given `unknown`. Where `runs` is null nobody can tell, and an at-most-once
  * operation is given `unknown`, though a commit given as failed may have stored it and nothing started it. A suspended
- * entity starts nothing.
+ * entity starts nothing, and a process that is `closing` starts no operation, in this event and in each after it.
  */
-export const meet = <T extends Types>(program: Program<T>, stored: Stored<T>, runs: Runs | null): Transition<T> => {
-  const machine = heldBy(stored, runs ?? [])
+export const meet = <T extends Types>(
+  program: Program<T>,
+  stored: Stored<T>,
+  runs: Runs | null,
+  closing = false,
+): Transition<T> => {
+  const machine = heldBy(stored, runs ?? [], closing)
   const whole = unended(stored).every(([text]) => Object.hasOwn(machine.running, text))
   if (runs !== null && whole) return { machine, outputs: [], written: null }
   const moved = activate(program, machine, runs === null, { _tag: 'Activation' })

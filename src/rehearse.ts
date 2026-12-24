@@ -358,6 +358,8 @@ type Made = World & {
   readonly memberOf: <T extends Types>(address: Address) => Member<T>
   /** Halts the process of the world, as a restart does, so that a fiber that outlives the scenario sends nothing more. */
   readonly ended: Effect.Effect<void>
+  /** Begins to close the process, as the closing of a runtime does, until a restart. No act of the public API does. */
+  readonly closing: Effect.Effect<void>
 }
 
 /**
@@ -760,6 +762,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
   const world: Made = {
     memberOf,
     ended: Effect.suspend(() => Process.halt(process)),
+    closing: Effect.suspend(() => Process.halt(process, 'Closing')),
     handle: (program, options) =>
       act(Effect.flatMap(Effect.sync(() => keptFor(options.keep)), (keep) =>
         Effect.as(ownDeployment(program), handleOf(program, keep)))),
@@ -863,7 +866,7 @@ const together = <E, R>(
 export const watched = <E, R>(
   at: DateTime.Utc,
   watch: Watch,
-  scenario: (world: World) => Effect.Effect<void, E, R>,
+  scenario: (world: Made) => Effect.Effect<void, E, R>,
 ): Effect.Effect<void, E, R> => inWorld(at, watch, scenario)
 
 /**

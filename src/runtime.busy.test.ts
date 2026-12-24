@@ -24,7 +24,7 @@ const others = 10
 
 /**
  * The bound on the commits made during a wait. A wait that ends by its own question lasts 20 to 70 of them, as a few of
- * each entity stand before it. A drain that waited for one owner after another lasted over 1,000.
+ * each entity stand before it.
  */
 const soon = 12 * others
 
@@ -75,7 +75,7 @@ const beside = (
       yield* body({ runtime, close: Scope.close(scope, Exit.void), during })
     })).pipe(Effect.provide([client(dialect), Logger.layer([])]))))
 
-// The runs start and end without a pause, so the facts of the process change at each look of the drain.
+// The callers go on until the closing refuses them. Each run under way ends, and its step starts no other.
 test('a drain waits for no operation that may run again, beside entities that go on starting some', () =>
   beside(true, ({ close, during }) =>
     Effect.gen(function*() {

@@ -117,7 +117,7 @@ const activated = <T extends Types>(program: Program<T>, stored: Machine.Stored<
   try {
     moved = stored.suspension === null
       ? Machine.meet(program, stored, null)
-      : Machine.step(program, { stored, running: {} }, { _tag: 'Resume' })
+      : Machine.step(program, Machine.heldBy(stored, []), { _tag: 'Resume' })
   } catch (thrown) {
     return Machine.programCause(thrown)
   }

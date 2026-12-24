@@ -74,8 +74,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'candidate throws an error around the defect of the program',
     file: machine,
-    from: 'told(() => beginning(program, \'candidate\', given, request))',
-    to: 'beginning(program, \'candidate\', given, request)',
+    from: 'told(() => beginning(program, \'candidate\', given, request, false))',
+    to: 'beginning(program, \'candidate\', given, request, false)',
     killedBy: [
       ['src/machine.test.ts', 'what a check of the machine refuses or keeps > a call outside a step throws the defect of the program as the step fails on it, and no error around it'],
     ],
@@ -900,19 +900,10 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'a process replaced keeps its runs',
+    name: 'a process that stopped keeps its runs',
     file: process,
     from: "    if (phase !== 'Closing') open(p).operations.clear()\n",
-    to: "    if (phase === 'Closed') open(p).operations.clear()\n",
-    killedBy: [
-      ['src/runtime.launch.test.ts', 'a newer launch during a drain gives unknown to the run the drain waits for, whose end is then refused'],
-    ],
-  },
-  {
-    name: 'a process closed keeps its runs',
-    file: process,
-    from: "    if (phase !== 'Closing') open(p).operations.clear()\n",
-    to: "    if (phase === 'Replaced') open(p).operations.clear()\n",
+    to: '',
     killedBy: [
       ['src/rehearse.acts.test.ts', 'a run > of an at-most-once operation does not call its runner once unknown was told, wherever a fiber yields'],
     ],
@@ -1902,34 +1893,16 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: "    concurrency: 'unbounded',\n",
     to: '',
     killedBy: [
-      ['src/runtime.busy.test.ts', 'a drain waits for no operation that may run again, beside entities that go on starting some'],
+      ['src/runtime.beside.test.ts', 'a drain waits for no step that begins after it, though an older one holds another entity'],
     ],
   },
   {
-    name: 'a drain ends only where no fact changed',
+    name: 'a drain waits for no step that began before the closing',
     file: process,
-    from: '    if (yield* once) return Option.none()\n    yield* acted(p)\n    return (yield* once) ?',
-    to: '    const { changes } = p\n    if (yield* once) return Option.none()\n    yield* acted(p)\n    return p.changes !== changes ?',
-    killedBy: [
-      ['src/runtime.busy.test.ts', 'a drain waits for no operation that may run again, beside entities that go on starting some'],
-    ],
-  },
-  {
-    name: 'a drain does not look again once the steps under way have acted',
-    file: process,
-    from: 'return (yield* once) ? Option.none() : Option.some(undefined)',
-    to: 'return Option.some(undefined)',
+    from: 'return Effect.andThen(Effect.suspend(() => acted(p)), until(p, [p.changed], none, () => Effect.void))',
+    to: 'return until(p, [p.changed], none, () => Effect.void)',
     killedBy: [
       ['src/runtime.beside.test.ts', 'a drain waits for the at-most-once operation that a step under way starts'],
-    ],
-  },
-  {
-    name: 'a drain is refused within a transaction of the client',
-    file: process,
-    from: '    if (yield* once) return Option.none()\n',
-    to: '    yield* outside(p.sql, Effect.void)\n    if (yield* once) return Option.none()\n',
-    killedBy: [
-      ['src/runtime.beside.test.ts', 'a scope closed within a transaction of the client stops the operations'],
     ],
   },
   {
@@ -2095,6 +2068,112 @@ export const mutations: ReadonlyArray<Mutation> = [
       ['src/runtime.launch.test.ts', 'a deploy during a drain is the launcher’s defect, and the drain goes on'],
     ],
   },
+  // A process that closes starts no operation, and the next one starts what it left.
+  {
+    name: 'a process that closes draws an incarnation for an operation',
+    file: machine,
+    from: 'closing && !isTimer(work) ? unstarted : ++incarnations',
+    to: '++incarnations',
+    killedBy: [
+      ['src/machine.test.ts', 'the machine > a process that closes starts no operation, and the next one starts each that it left, and gives none unknown'],
+      ['src/runtime.launch.test.ts', 'a drain leaves the operations that its steps store to the next process, which starts each'],
+    ],
+  },
+  {
+    name: 'a process that closes starts again an operation that a crash interrupted',
+    file: machine,
+    from: '      } else if (isTimer(work) || !machine.closing) {\n',
+    to: '      } else {\n',
+    killedBy: [
+      ['src/machine.test.ts', 'the machine > a process that closes starts no operation, and the next one starts each that it left, and gives none unknown'],
+    ],
+  },
+  {
+    name: 'a process that closes gives unknown to an operation that another one left',
+    file: machine,
+    from: '      if (incarnation === unstarted) continue\n',
+    to: '',
+    killedBy: [
+      ['src/machine.test.ts', 'the machine > a process that closes starts no operation, and the next one starts each that it left, and gives none unknown'],
+    ],
+  },
+  {
+    name: 'a step of a process that closes starts the operation it stores',
+    file: machine,
+    from: '      if (run.incarnation === unstarted) continue\n',
+    to: '',
+    killedBy: [
+      ['src/machine.test.ts', 'the machine > a process that closes starts no operation, and the next one starts each that it left, and gives none unknown'],
+    ],
+  },
+  {
+    name: 'no process starts an operation that another one left',
+    file: machine,
+    from: '      (closing || held.incarnation !== unstarted) && isSame',
+    to: '      isSame',
+    killedBy: [
+      ['src/machine.test.ts', 'the machine > a process that closes starts no operation, and the next one starts each that it left, and gives none unknown'],
+      ['src/machine.histories.test.ts', 'a history on the machine keeps the promises of the design'],
+      ['src/runtime.launch.test.ts', 'a drain leaves the operations that its steps store to the next process, which starts each'],
+    ],
+  },
+  {
+    name: 'a process that closes draws again for an operation that runs',
+    file: machine,
+    from: '      (closing || held.incarnation !== unstarted) && isSame',
+    to: '      !closing && held.incarnation !== unstarted && isSame',
+    killedBy: [
+      ['src/machine.test.ts', 'the machine > a process that closes starts no operation, and the next one starts each that it left, and gives none unknown'],
+    ],
+  },
+  {
+    name: 'a creation of a process that closes starts its operations',
+    file: process,
+    from: 'tx.now, request, tx.closing)',
+    to: 'tx.now, request)',
+    killedBy: [
+      ['src/runtime.beside.test.ts', 'a creation as the process closes leaves its operation to the next process'],
+    ],
+  },
+  {
+    name: 'the steps of a process that closes start operations',
+    file: process,
+    from: "const closing = p.phase !== 'Running'",
+    to: 'const closing = false',
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'a drain leaves the operations that its steps store to the next process, which starts each'],
+      ['src/runtime.beside.test.ts', 'a mail that a process leaves as it closes is started once: the next process starts it, and a crash there makes it unknown'],
+      ['src/runtime.beside.test.ts', 'a planned stop gives no unknown to a mail that the end of another operation starts within the drain'],
+    ],
+  },
+  {
+    name: 'a step whose transaction begins in a process that has closed stores its operations as started',
+    file: process,
+    from: "const closing = p.phase !== 'Running'",
+    to: "const closing = p.phase === 'Closing'",
+    killedBy: [
+      ['src/runtime.beside.test.ts', 'a step that waits for the connection of a closing leaves what it stores to the next process, which starts it'],
+    ],
+  },
+  {
+    name: 'a closing within a transaction of the client waits for its fibers',
+    file: runtime,
+    from: 'if (Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {',
+    to: 'if (Option.isSome(Option.none())) {',
+    killedBy: [
+      ['src/runtime.beside.test.ts', 'a scope closed within a transaction of the client closes, though a run ends meanwhile'],
+      ['src/runtime.launch.test.ts', 'a scope closed within a transaction of the client stops as in a crash, and says so in the log'],
+    ],
+  },
+  {
+    name: 'a process that a newer launch stopped forks a fiber',
+    file: runtime,
+    from: 'Process.isStopped(p) ? null : fork(effect)',
+    to: 'fork(effect)',
+    killedBy: [
+      ['src/runtime.fibers.test.ts', 'a deploy that a newer launch refuses leaves no fiber asleep'],
+    ],
+  },
   // A planned stop.
   {
     name: 'a planned stop waits for no operation',
@@ -2103,7 +2182,6 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: '',
     killedBy: [
       ['src/runtime.launch.test.ts', 'the closing of a runtime with a drain waits for the at-most-once operation under way, fires no timer and serves a call meanwhile'],
-      ['src/runtime.launch.test.ts', 'a drain waits for the at-most-once operation that a step of the drain starts'],
       ['src/runtime.launch.test.ts', 'a drain waits where an interrupted fiber closes the scope'],
     ],
   },
@@ -2165,21 +2243,12 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'a process replaced acts on a commit',
+    name: 'a process that stopped acts on a commit',
     file: process,
-    from: "      if (p.phase === 'Closed' || p.phase === 'Replaced') return Effect.void\n",
-    to: "      if (p.phase === 'Closed') return Effect.void\n",
+    from: '      if (isStopped(p)) return Effect.void\n',
+    to: '',
     killedBy: [
-      ['src/runtime.launch.test.ts', 'a step whose process is replaced between its commit and its act leaves the process no run'],
-    ],
-  },
-  {
-    name: 'a process that closed acts on a commit',
-    file: process,
-    from: "      if (p.phase === 'Closed' || p.phase === 'Replaced') return Effect.void\n",
-    to: "      if (p.phase === 'Replaced') return Effect.void\n",
-    killedBy: [
-      ['src/runtime.beside.test.ts', 'a step under way as the scope closes starts no run, and leaves its operation to the next process'],
+      ['src/rehearse.acts.test.ts', 'a restart > is told once of an operation that a run stored as its process died'],
     ],
   },
   {

@@ -37,6 +37,8 @@ const onMachine = (): Target => {
   let stored = created.machine.stored
   // The runs the process holds, by run, or null where it has not activated the entity: a process after a crash.
   let held: Map<string, Machine.Runs[number] & Readonly<{ run: Operation }>> | null = new Map()
+  // Whether the process closes, and so starts nothing.
+  let closing = false
   const replies = new Map<string, Machine.StoredReply<T['rejection']>>()
   // Each run the machine started, with its key and incarnation, which an answer of the run is stepped under.
   const starts: Array<Readonly<{ run: Operation; key: Machine.Run<T>['key']; incarnation: number }>> = []
@@ -84,7 +86,7 @@ const onMachine = (): Target => {
         next = Machine.step(deployed, machine, { _tag: 'Handle', at: now })
       }
     }
-    let machine = settle(Machine.meet(deployed, stored, held === null ? null : [...held.values()]))
+    let machine = settle(Machine.meet(deployed, stored, held === null ? null : [...held.values()], closing))
     const events = given(machine)
     for (const event of events) machine = settle(Machine.step(deployed, machine, event))
     stored = machine.stored
@@ -112,6 +114,7 @@ const onMachine = (): Target => {
    */
   const restart = (version: Version | null) => {
     held = null
+    closing = false
     if (version !== null) deployed = toy(version)
     const interrupted = stored.suspension === null && Object.values(stored.keys).some(({ work }) => !isTimer(work))
     if (version !== null || interrupted) transact(() => [])
@@ -142,6 +145,7 @@ const onMachine = (): Target => {
         receive(requestId, message, false)
         transact(() => [])
       }),
+    close: Effect.sync(() => void (closing = true)),
     // The runs the process holds, whatever is stored: a machine that ends the work of a run still held fails a check.
     running: Effect.sync(() => [...(held?.values() ?? [])].map(({ run }) => run)),
     started: Effect.sync(() => starts.map(({ run }) => run)),

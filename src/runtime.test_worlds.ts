@@ -722,7 +722,7 @@ export interface Host {
     how: 'Dead' | 'Beside' | 'Drained',
     crashed?: string,
   ) => Effect.Effect<void>
-  /** Begins to close the process with a drain of a tick, for a `Drain` alone. A rehearsal has nothing to begin. */
+  /** Begins to close the process with a drain of a tick, for a `Drain` alone. A rehearsal's restart ends the closing. */
   readonly drain: Effect.Effect<void, never, Scope.Scope>
   /** Whether the drain has nothing left to wait for, once every fiber waits. */
   readonly drained: Effect.Effect<boolean>
@@ -1100,8 +1100,8 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
               yield* host.quiet
               for (const one of act.acts) {
                 if (yield* host.drained) break
-                // A process that drains leaves a timer due to the next one, a tick later. A rehearsal has no such process,
-                // and fires it before the tick. So no act of a drain arms a timer that is due already.
+                // A process that drains leaves a timer due to the next one, a tick later. A rehearsal fires it before the
+                // tick, since its test moves the time. So no act of a drain arms a timer that is due already.
                 if ('say' in one && one.say._tag === 'Alarm' && Number(one.say.at) <= now) continue
                 answers.push(yield* forkedAct(one))
                 yield* host.quiet
@@ -1261,6 +1261,7 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
       if (alike) looks.push({ answers, running: stage.waiting(), entities: all.map(shownOf) })
     }
 
+    const lossy = world.some(({ act }) => act === 'Lossy')
     // Of the messages sent under one request, the one that was answered first is applied, once, where it was accepted.
     for (const [on, one] of (yield* everyRead).entries()) {
       if (one === null) continue
@@ -1278,7 +1279,12 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
           fault('a message accepted is not applied', nonces)
         }
       }
-      for (const told of seen) if (told.startsWith('stale')) fault('an answer of an earlier run is delivered', told)
+      for (const told of seen) {
+        if (told.startsWith('stale')) fault('an answer of an earlier run is delivered', told)
+        // A commit given as failed may store an operation in the last step of a process, which nobody then starts.
+        const run = `${members[on]!.id}/${told.replace(' unknown', '')}`
+        if (told.endsWith(' unknown') && !lossy && !stage.begun.includes(run)) fault('a run that never began is given unknown', run)
+      }
     }
     if (!host.calledAgain) {
       const once = stage.begun.filter((run) => run.includes('/once/'))

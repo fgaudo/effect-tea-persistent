@@ -24,18 +24,12 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 ## The list
 
 The fifth hunt, of 2026-12-24, found bugs 203 to 212 at `74e1f95`, by a reviewer for each of four areas. The session
-that wrote them here ran each again. The number of a bug stands above its test, in `src/runtime.bugs.test.ts`,
-`src/storage.bugs.test.ts`, `src/rehearse.bugs.test.ts` and `src/testing.bugs.test.ts`. The steps of the
-[roadmap](roadmap.md) that fix them say what the bugs share.
+that wrote them here ran each again. Those fixed since have left the list. The number of a bug stands above its test, in
+`src/runtime.bugs.test.ts`, `src/storage.bugs.test.ts`, `src/rehearse.bugs.test.ts` and `src/testing.bugs.test.ts`. The
+steps of the [roadmap](roadmap.md) that fix them say what the bugs share.
 
 ### Medium
 
-- **203. A planned stop with time left gives `unknown` to an operation that never ran.** `drained` of `src/process.ts`
-  finds no at-most-once run, waits for the steps under way, and looks once more. A step that begins during that wait,
-  as the end of another operation, is not waited for. It passes the check of the phase, commits its at-most-once
-  operation once the process has closed, and starts nothing. A step of a caller does the same. `e99476b`, the fix of
-  192, made it more common. Step 83 fixes it. The test is `a planned stop gives no unknown to a mail that the end of
-  another operation starts within the drain`.
 - **204. A call within an `Effect.tx` of the caller loses a timer, or never ends.** The signals of `src/process.ts` are
   `TxRef`s, so what a call tells joins the caller's transaction. Where that transaction runs again, the waker is not
   told of the timer, and the retried `send` is given the stored reply. A `readAfter` there waits for ever. `outside` of
@@ -49,14 +43,6 @@ that wrote them here ran each again. The number of a bug stands above its test, 
 
 ### Low
 
-- **206. A scope closed within a transaction of the client hangs where a run ends meanwhile.** On a client of one
-  connection the closing holds the connection, and waits for the step of the end of the run, which waits for the
-  connection. The time of the drain does not bound it. Step 83 fixes it. The test is `a scope closed within a
-  transaction of the client closes, though a run ends meanwhile`.
-- **207. A deploy that a newer launch refuses leaves its sweep asleep until the next interval.** On SQLite the first
-  round of the waker runs on the stack of the deploy. Where the gate refuses it there, the process stops its fibers, and
-  `deploy` of `src/runtime.ts` forks the sweep after. Step 83 fixes it. The test is `a deploy that a newer launch
-  refuses leaves no fiber asleep`.
 - **208. An `advance` passes a timer that a run beside it arms.** `fireBy` of `src/rehearse.ts` reads the programs in
   turn. A run may arm a timer in one already read, and the time then moves past it. Step 85 fixes it. The test is `fires
   at its time a timer that a run arms while it reads the timers`.

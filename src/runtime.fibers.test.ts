@@ -3,6 +3,8 @@
  * gives up. The tests run on SQLite and on the host's clock, since each rests on what one stack or one sleep of the host
  * does.
  */
+import { SqliteClient } from '@effect/sql-sqlite-bun'
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import * as Clock from 'effect/Clock'
 import * as DateTime from 'effect/DateTime'
@@ -11,10 +13,14 @@ import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
+import * as Logger from 'effect/Logger'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError, Statement } from 'effect/sql'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import * as Process from './process.ts'
 import { create, Entities, operation, program, reference, timer } from './program.ts'
 import { counted, counter } from './runtime.test_counter.ts'
@@ -380,3 +386,37 @@ test('a thousand sends given up while they wait for the owner of their entity le
     expect({ entities: process.entities.size, owed: deployment.owed.size }).toEqual({ entities: 0, owed: 0 })
     expect((yield* counters.inspect('c'))?.state).toEqual({ on: false, count: 0, touched: 1 })
   })))
+
+// Another process of the host raises the number of the launch once the deploy's transaction has committed, as the waker
+// begins its first round. On SQLite that round runs on the stack of the deploy, and is refused before the sweep is forked.
+test('a deploy that a newer launch refuses leaves no fiber asleep', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'effecttea-refused-'))
+  const filename = join(folder, 'db.sqlite')
+  const body = Effect.gen(function*() {
+    yield* Effect.scoped(Effect.gen(function*() {
+      const counters = yield* (yield* launch({ sweep: 'none' })).deploy(counter(() => Effect.never), { keep })
+      yield* counters.create('c', { requestId: 'create' })
+      yield* counters.send('c', { _tag: 'Go' }, { requestId: 'go' })
+    }))
+    const other = new Database(filename)
+    const clock = yield* Clock.Clock
+    let raised = false
+    let asleep = 0
+    const watched: Clock.Clock = Object.assign(Object.create(clock) as Clock.Clock, {
+      currentTimeMillisUnsafe: () => {
+        if (!raised) other.run('UPDATE effecttea_launch SET newest = newest + 1')
+        raised = true
+        return clock.currentTimeMillisUnsafe()
+      },
+      sleep: (duration: Duration.Duration) =>
+        Effect.suspend(() => (asleep++, Effect.ensuring(clock.sleep(duration), Effect.sync(() => void asleep--)))),
+    })
+    const runtime = yield* launch()
+    const deploying = runtime.deploy(counter(() => Effect.never), { keep })
+    const deployed = yield* Effect.exit(Effect.provideService(deploying, Clock.Clock, watched))
+    yield* Effect.sleep(100)
+    expect([raised, deployed._tag, asleep]).toEqual([true, 'Failure', 0])
+  })
+  await Effect.runPromise(Effect.scoped(body).pipe(Effect.provide([SqliteClient.layer({ filename }), Logger.layer([])])))
+    .finally(() => rmSync(folder, { recursive: true }))
+}, 10_000)

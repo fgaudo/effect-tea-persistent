@@ -180,10 +180,11 @@ piece. [Where it departs from effect-tea](#where-it-departs-from-effect-tea) say
 
 ### Incarnations
 
-Each run of a key's work has an incarnation, drawn from one counter of the entity. Work that starts anew draws the
-next one. An internal message carries its run's incarnation, and the runtime drops it when the key's has moved on.
-The counter never goes back, so a key that comes back draws an incarnation no run of it had. So the second attempt of
-a payment never receives the late answer of the first, and no program numbers its attempts.
+Each run of a key's work has an incarnation, drawn from one counter of the entity. Work that starts anew draws the next
+one. An internal message carries its run's incarnation, and the runtime drops it when the key's has moved on. The
+counter never goes back, so a key that comes back draws an incarnation no run of it had. So the second attempt of a
+payment never receives the late answer of the first, and no program numbers its attempts. An operation that a
+[closing](#deployments) process stores has no run yet, so it holds 0 until the next process starts it.
 
 ### Entities that talk
 
@@ -323,12 +324,12 @@ integer under 2^53, and 0 gives the counts alone. The failures of each kind come
 
 - **An event is one transaction.** It locks the entity, reads the time and the entity, steps the machine, handles the
   mailbox until it is empty or the entity is suspended, and commits. The time is read after the lock.
-- **Activation** reads the stored work, computes `work(state)`, compares them, starts the operations and arms the
-  timers. It happens in an entity's first transaction of the process, which remembers the last 10,000 entities it
-  stepped. It happens too where a commit given as failed stored an operation the process never started. It then keeps
-  the operations the process runs and starts the rest, so none is run twice. An at-most-once operation is given
-  `unknown` wherever the process holds no run of it and cannot tell that it never started: after a crash, at a
-  resumption, and at the first transaction of an entity the process does not remember.
+- **Activation** reads the stored work, computes `work(state)`, compares them, starts the operations, unless the process
+  [closes](#deployments), and arms the timers. It happens in an entity's first transaction of the process, which
+  remembers the last 10,000 entities it stepped. It happens too where a commit given as failed stored an operation the
+  process never started. It then keeps the operations the process runs and starts the rest, so none is run twice. An
+  at-most-once operation is given `unknown` wherever the process holds no run of it and cannot tell that it never
+  started: after a crash, at a resumption, and at the first transaction of an entity the process does not remember.
 - **A message** is handled in the transaction that records it: `meta.at`, `update`, the checks of `work`, `project`
   and the indexes, the write, the answer, and the work whose keys changed. An inbound message is never queued, and a
   burst waits for the lock. A suspended entity queues its completions behind the message it died on.
@@ -572,14 +573,15 @@ entities a crash interrupted. So a deploy whose caller gives up leaves the progr
 restarted, or not deployed. A process deploys a name once, so a new version, a fix included, needs a new process.
 
 **A planned stop** is the closing of a runtime launched with `drain: { millis }`. The timers and the sweeps stop first.
-The closing then waits, up to `millis`, for the at-most-once operations under way and for those that a step starts by
-then, so that a deploy gives none of them `unknown`. Calls are served meanwhile. No other operation is waited for, since
-the next process runs it again. What runs when the wait ends, or at once without `drain`, stops as in a crash.
+The closing then waits, up to `millis`, for the at-most-once operations under way, so that a deploy gives none of them
+`unknown`. The next process runs any other again. What runs when the wait ends, or without `drain`, stops as in a crash.
+A scope that a fiber closes within a transaction of the client waits for nothing, as a step may need its connection.
 
-**A runtime that closes refuses what it could not carry out.** From the start of the closing a deploy is the launcher's
-defect, since no timer of the program would fire. Once the scope has closed, a call that steps an entity is its
-caller's defect and runs no statement, since an operation it stored would run nowhere. So a boundary closes before its
-runtime. A step under way as the scope closes ends, and what it stored is left to the next process, as by a crash.
+**A process that closes starts no operation**, so a drain ends beside callers that never pause. It serves calls, and the
+next process starts the operations they store, an at-most-once one too, since none of them ran. A deploy is the
+launcher's defect from then on, since no timer of the program would fire. Once the scope has closed, a call that steps
+an entity is its caller's defect and runs no statement, since the process goes on with nothing. So a boundary closes
+before its runtime. What a step stored before the closing, and the process has not acted on, is left as by a crash.
 
 ### The public surface
 
@@ -602,8 +604,7 @@ Effect, so a `null` sender or `null` flags are left out.
 
 **The library ships no client for a browser.** The two screens of the examples share a subscription of some fifteen lines,
 a request id of one, and the sorting of the errors of HTTP, which [the guide](guide/screen.md) shows. A client would tie
-every user to one protocol and to effect-tea to save those lines. What a lost answer shows, and what bounds a wait,
-differ between the two.
+every user to one protocol and to effect-tea to save those lines.
 
 ## How the runtime keeps it
 
@@ -658,20 +659,20 @@ deploy read what to restart. A process replaced ends its readings, forgets its r
 for none, since the step may be a fiber's own. It acts on no commit from then on.
 
 **A process holds facts, and the machine decides from them.** The facts are the runs the process started, each with the
-event it ended with, and the entities it activated. A transaction gives them to the machine's `meet` with what it read,
-and the runtime chooses no event from what it lacks: a stored operation with no fiber may have died, may run in an older
-process, or may never have started. A run's fiber records its end, which the entity's next step steps, whoever began it.
-Every other fact changes after a commit alone, in one synchronous act, as in effect-tea, since Effect may make a fiber
-yield between any two of its steps. A transaction that failed changes none.
+event it ended with, the entities it activated, and whether it closes. A transaction gives them to the machine's `meet`
+with what it read, and the runtime chooses no event from what it lacks: a stored operation with no fiber may have died,
+may run in an older process, or may never have started. A run's fiber records its end, which the entity's next step
+steps, whoever began it. Every other fact changes after a commit alone, in one synchronous act, as in effect-tea, since
+Effect may make a fiber yield between any two of its steps. A transaction that failed changes none.
 
 **A step performs nothing itself.** Its act changes the facts, tells the signals, and leaves each run to start, and each
 fiber of a droppable run dropped to stop, as a job to the host of the process. The runtime has one fiber for the jobs,
 in the order of the commits. It forks each run that the process still holds, on its own stack and never on that of the
 step, so a chain of runs that end at once nests no stack, and a run dropped before its start is never started. A fiber
-is forked by a set of fibers with the context of its deploy, which holds no transaction since a deploy refuses one. It
-starts interruptible, so its finalizers stand before any interruption. The wakers and the sweeps live in one scope of
-the runtime's own, and the operations in a second. One finalizer closes the first, drains and closes the second,
-whatever order the launcher's scope runs in.
+is forked by a set of fibers with the context of its deploy, which holds no transaction since a deploy refuses one, and
+only while the process has not stopped, since the stop interrupts the fibers it finds. It starts interruptible, so its
+finalizers stand before any interruption. The wakers and the sweeps live in one scope of the runtime's own, and the
+operations in a second. One finalizer closes the first, drains, and closes the second.
 
 **A commit given as failed owes its entity a step.** It may have committed a run to start or to stop, and its caller may
 never step the entity again. The step owed reads what is stored, under the owner, and the machine starts what the
@@ -682,17 +683,16 @@ and dies of what a restart died of. A run's end whose step failed is not owed: t
 after `retry`, since a drain waits for that end once the waker has stopped. Where that step dies, as on a row no version
 reads, the log says so and no wait counts the run. The process keeps the run, or the machine would start another.
 
-**`until` is the wait of every call**: a send, a reading, a deploy and `settled`. It refuses a transaction of the
-client. Once the process has stopped, it gives what the call says, in the place of a check that the stop made fail: a
-send ends interrupted, a reading interrupted or refused, a deploy dies, and `settled` just ends. A drain is no call, and
-does not wait by `until`, since a scope closed within a transaction must still stop its process. Any wait marks its
-signals before it checks, so that what changes between the check and the wait ends the wait.
+**`until` is the wait of every call**, and of a drain. It refuses a transaction of the client. Once the process has
+stopped, it gives what the call says, in the place of a check that the stop made fail: a send ends interrupted, a
+reading interrupted or refused, a deploy dies, and `settled` just ends. Any wait marks its signals before it checks, so
+that what changes between the check and the wait ends the wait.
 
-**`settled` and a drain ask two questions**, and share one wait. A step may have committed what a look did not find, and
-not acted on it yet, so each waits for the owners of all entities at once. An owner serves its waiters in order, so no
-step that begins later is waited for. A drain then looks again for an at-most-once run, whatever else changed. The runs
-and the timers that `settled` reads are of two moments, and work that passes from a run to a timer may show at neither,
-so it ends only where no fact changed since its first look.
+**`settled` and a drain ask two questions.** A step may have committed and not acted on it yet, so each waits for the
+owners of all entities at once. An owner serves its waiters in order, so no step that begins later is waited for. A
+drain waits for them first. A step after them starts nothing, as the process closes, so no run joins those the drain
+then waits for. The runs and the timers that `settled` reads are of two moments, and work that passes from a run to a
+timer may show at neither. So it ends only where no fact changed since its first look.
 
 **`change` alone writes the facts that fibers wait on**, and tells `changed` after them. Their types are read-only to
 all other code, so a fact that changes in silence does not compile. It also counts the facts it writes, in the act
@@ -727,7 +727,7 @@ The table crosses seven actors with six moments: three of a step another fiber b
 - **After the commit**: the step is stored, and the process has not acted on it yet. The process does not hold its
   runs, still holds the ends it stepped, and has told no waker, sender or reading. The entity's next step waits.
 - **In a wait**: a reading waits for a step, a sender for its retry, or `settled` for the process.
-- **In the drain**: the closing has stopped the timers and the sweeps, refuses a deploy, and waits.
+- **In the drain**: the closing has stopped the timers and the sweeps, starts no operation, refuses a deploy, and waits.
 - **Once closed**: the scope has closed. A deploy and a step are refused, and a fork runs nothing.
 
 Each cell names the files of the tests that reach it, each marked by a comment, as `// Who may act: the waker, in a

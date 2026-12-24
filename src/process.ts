@@ -79,7 +79,8 @@ export type Inspected<T extends Types> = Readonly<{
   mailbox: ReadonlyArray<Readonly<{ _tag: 'Internal'; key: Key; incarnation: number; message: T['internal'] }>>
   /**
    * The work under way, the oldest first: each key the state holds work under, its incarnation, and the operation or
-   * the timer.
+   * the timer. The operations that a process stored as it closed come last, in no order. Each has an incarnation of 0
+   * until the next process starts it.
    */
   work: ReadonlyArray<Readonly<{ key: Key; incarnation: number; work: Piece<T['operation'], T['internal']> }>>
   /** The suspension, as `suspended` lists it, or null for an entity that is not suspended. */
@@ -134,8 +135,8 @@ export class Unavailable extends Data.TaggedError('Unavailable')<Readonly<{ caus
  * defect, and so is a request id that is no such text. Nothing is read or stored for a call refused. A call that writes,
  * which is `create`, `send`, `resume`, `reindex` or `expire`, is refused within a transaction of the runtime's client,
  * since it commits on a connection of its own. So is `readAfter`, whose wait would hold the connection that the step it
- * waits for may need. Once the scope the runtime was launched in has closed, `create`, `send` and `resume` are the
- * caller's defect, since an operation they stored would run nowhere.
+ * waits for may need. From the start of the closing of the scope the runtime was launched in, an operation that a call
+ * stores is started by the next process. Once the scope has closed, `create`, `send` and `resume` are the caller's defect.
  *
  * Each call fails with `Unavailable` where the database failed it for a reason that passes. Where a newer launch holds
  * the database, a call that writes fails with `Unavailable` and stops the process, and `readAfter` fails so from then
@@ -233,7 +234,7 @@ export const moved = (taken: Mark): Effect.Effect<void> =>
   ))
 
 /** What `check` gives once it gives a value, checked again once one of `signals` is told, or once `wait` ends. */
-export const awaiting = <A>(
+const awaiting = <A>(
   signals: ReadonlyArray<Signal>,
   check: Effect.Effect<Option.Option<A>>,
   wait: (taken: Mark) => Effect.Effect<void> = moved,
@@ -394,11 +395,14 @@ export interface Process {
   /** Told when the process stops, closed or replaced: what ends a reading that waits. */
   readonly stopped: Signal
   /**
-   * `Closing` from the start of the closing, which refuses a deploy. `Closed` refuses a step and a wait too.
-   * `Replaced` refuses a deploy and a wait, from the step that read the number of a newer launch.
+   * `Closing` from the start of the closing, which refuses a deploy and starts no operation. `Closed` refuses a step and
+   * a wait too. `Replaced` refuses a deploy and a wait, from the step that read the number of a newer launch.
    */
   readonly phase: typeof phases[number]
 }
+
+/** Whether the process has stopped, closed or replaced: it holds no run, acts on no commit and forks no fiber. */
+export const isStopped = ({ phase }: Process): boolean => phase === 'Closed' || phase === 'Replaced'
 
 /** A process with no deployment, which holds the database from then on: it takes the number of a launch. */
 export const make = (
@@ -454,6 +458,8 @@ export interface Transaction<T extends Types> {
   machine: Machine.Machine<T> | null
   /** The time of the transaction, read once. */
   readonly now: DateTime.Utc
+  /** Whether the process was closing as the transaction began, and so starts no operation of what it stores. */
+  readonly closing: boolean
   /** What writes in the transaction. */
   readonly to: Writer<T>
   /** What the machine gave for the events stepped so far. */
@@ -519,8 +525,9 @@ const writing = <T extends Types, A>(
  * transaction that waited steps at the time it holds the entity.
  *
  * The transaction first gives `Machine.meet` what the process holds of the entity: its runs, or that it has not
- * activated the entity, where it holds no run of it and does not remember it. The machine activates the entity where
- * those facts ask for it. The transaction then steps each end the process recorded, and runs `body`.
+ * activated the entity, where it holds no run of it and does not remember it, and whether the process is closing. The
+ * machine activates the entity where those facts ask for it. The transaction then steps each end the process recorded,
+ * and runs `body`.
  *
  * The facts change after the commit alone, in one synchronous act, and stay the entity's owner's until then. A
  * transaction that failed changes none. A commit given as failed may have committed, so its entity is owed a step,
@@ -534,7 +541,7 @@ const owned = <T extends Types, A>(
   body: (tx: Transaction<T>) => Effect.Effect<A>,
 ): Effect.Effect<A> =>
   Effect.suspend(() => {
-    // An operation this step stored would run nowhere, and the next process would give `unknown` to one never run.
+    // The process goes on with nothing of what this step would store, and tells no reading that waits of it.
     if (p.phase === 'Closed') return defect('the runtime has closed, and steps no entity')
     const entity: Address = { name: d.program.name, id }
     const address = addressText(entity)
@@ -548,6 +555,9 @@ const owned = <T extends Types, A>(
     const stepped = (to: Writer<T>) => Effect.gen(function*() {
       const now = yield* p.now
       const millis = DateTime.toEpochMillis(now)
+      // Read under the owner, for which a drain waits, and once the transaction holds its connection and its lock, so
+      // that a step that waited for them while the process closed starts nothing either.
+      const closing = p.phase !== 'Running'
       const write = (moved: Machine.Transition<T>) =>
         Effect.gen(function*() {
           tx.machine = moved.machine
@@ -571,6 +581,7 @@ const owned = <T extends Types, A>(
       const tx: Transaction<T> = {
         machine: null,
         now,
+        closing,
         to,
         outputs,
         apply: (event) =>
@@ -583,7 +594,8 @@ const owned = <T extends Types, A>(
       }
       const read = yield* d.storage.load(id)
       if (read !== null) {
-        yield* settled(Machine.meet(d.program, read, runs.length === 0 && !p.activated.has(address) ? null : runs))
+        const facts = runs.length === 0 && !p.activated.has(address) ? null : runs
+        yield* settled(Machine.meet(d.program, read, facts, closing))
         for (const run of runs) {
           if (run.end === null) continue
           const from = outputs.length
@@ -606,7 +618,7 @@ const owned = <T extends Types, A>(
     // the process between a check and the change it guards. It starts and stops no fiber: its host does.
     const acted = Effect.suspend(() => {
       // The work of a process that stopped is the next one's, which reads what is stored.
-      if (p.phase === 'Closed' || p.phase === 'Replaced') return Effect.void
+      if (isStopped(p)) return Effect.void
       remember(p, address)
       const told = new Set<Signal>()
       const act = change(p, (open) => {
@@ -883,7 +895,7 @@ export const create = <T extends Types>(
     return yield* step(p, d, id, (tx): Effect.Effect<Creation<T['rejection']>> =>
       Effect.gen(function*() {
         if (tx.machine === null) {
-          const started = Machine.start(d.program, id, flags, tx.now, request)
+          const started = Machine.start(d.program, id, flags, tx.now, request, tx.closing)
           // A defect at creation stores nothing, and its creator is given the defect.
           if (started._tag === 'Defect') return yield* Effect.die(started.cause)
           if (started._tag === 'Rejected') {
@@ -1163,18 +1175,14 @@ const isRunning = (p: Process, counts: (run: Held) => boolean = () => true): boo
   [...p.operations.values()].some((runs) => [...runs.values()].some((run) => !run.stuck && counts(run)))
 
 /**
- * Ends once no operation that acts at most once runs, which is what a drain waits for. A step under way may have stored
- * one, so it looks again once those steps have acted. It counts no change of the facts, since the other operations go on
- * changing them. It is no call, and does not wait by `until`: a closing within a transaction of the client, which
- * `until` refuses, must still stop the process. A process that stopped holds no run, so its drain ends too.
+ * Ends once no operation that acts at most once runs, which is what a drain waits for, in a process that is closing. Each
+ * step that began before the closing has acted once `acted` ends, and a step after it starts nothing. So no run is added
+ * from then on, whatever goes on beside the drain. A process that stopped holds no run, so its drain ends too.
  */
 export const drained = (p: Process): Effect.Effect<void> => {
   const once = Effect.sync(() => isRunning(p, ({ delivery }) => delivery === 'AtMostOnce'))
-  return awaiting([p.changed], Effect.gen(function*() {
-    if (yield* once) return Option.none()
-    yield* acted(p)
-    return (yield* once) ? Option.none() : Option.some(undefined)
-  }))
+  const none = Effect.map(once, (runs) => runs ? Option.none() : Option.some(undefined))
+  return Effect.andThen(Effect.suspend(() => acted(p)), until(p, [p.changed], none, () => Effect.void))
 }
 
 /**
@@ -1230,7 +1238,7 @@ const reindexing = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effec
     return { written, failed }
   })
 
-/** What `inspect` gives of what the storage read: the work under way ordered by incarnation, the oldest first. */
+/** What `inspect` gives of what the storage read: the work under way by incarnation, and last what has none yet. */
 const inspected = <T extends Types>(
   id: string,
   stored: Machine.Stored<T>,
@@ -1241,7 +1249,7 @@ const inspected = <T extends Types>(
   mailbox: stored.mailbox,
   work: Object.values(stored.keys)
     .map(({ key, incarnation, work }) => ({ key, incarnation, work }))
-    .sort((one, other) => one.incarnation - other.incarnation),
+    .sort((one, other) => (one.incarnation || Number.MAX_VALUE) - (other.incarnation || Number.MAX_VALUE)),
   suspension,
 })
 

@@ -375,7 +375,7 @@ const onRehearsal = (
         name,
         handle: (which) => handles[which]!,
         settled: () => null,
-        drain: Effect.void,
+        drain: world.closing,
         drained: Effect.map(Effect.forEach(entities, holdsOnce), (held) => !held.includes(true)),
         restart: (next, deployed, how, crashedAt) =>
           Effect.suspend(() => {

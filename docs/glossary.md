@@ -4,10 +4,11 @@ The words of [`design.md`](design.md), each defined once. A word used in a sense
 so.
 
 - **Activation.** The runtime reads an entity's state, incarnations and stored work, computes `work(state)`,
-  compares it with the stored work, starts its operations and arms its timers. An entity is activated in its first
-  transaction of a launch, and again once the process forgets it, since the process remembers the last 10,000
-  entities it stepped. A deploy makes that transaction at once for an entity that holds an operation. An entity is
-  activated too where the process runs no fiber of an operation it holds, and the operations the process runs go on.
+  compares it with the stored work, starts its operations and arms its timers. A process that closes starts no
+  operation. An entity is activated in its first transaction of a launch, and again once the process forgets it, since
+  the process remembers the last 10,000 entities it stepped. A deploy makes that transaction at once for an entity that
+  holds an operation. An entity is activated too where the process runs no fiber of an operation it holds, and the
+  operations the process runs go on.
 - **Boundary.** The code that calls a deployment's `create`, `send` and `read` for a caller: it authenticates the
   caller, gives the sender, and makes each request id unique among the callers of an entity. The runtime trusts the
   sender the boundary gives, and `read` takes none.
@@ -50,7 +51,7 @@ so.
   characters whatever the id's length, is given instead to a runner declared with `operation.digest`.
 - **Incarnation.** The number of a run of a key's work, drawn from one counter of the entity each time work starts
   anew under any key, so it never goes back. An internal message carries the incarnation of the work that sent it,
-  and is dropped once the key's has moved on.
+  and is dropped once the key's has moved on. An operation that no process has started has no run, and holds 0.
 - **Index.** A pure function from the projection to a string, a number or a boolean, or null, named by the program
   and declared with its type, as `index.number(…)`. A query filters and orders by it. Its values are stored with the
   projection's row.
@@ -91,7 +92,8 @@ so.
   another process.
 - **Planned stop, drain.** The closing of the scope of a runtime launched with `drain: { millis }`: the timers and
   the sweeps stop, and the closing waits up to `millis` for the at-most-once operations under way, so that a deploy
-  gives none of them `unknown`. Whatever runs after the wait stops as in a crash.
+  gives none of them `unknown`. An operation stored meanwhile is the next process's to start. Whatever runs after the
+  wait stops as in a crash.
 - **Probe.** A hook of the library's own tests, which runs at three points of an event's transaction: `Recorded`,
   `BeforeCommit` and `AfterCommit`. `launchProbed` of `src/runtime.ts` takes it, and no entry exports that function.
 - **Program.** Everything declared in `program(schemas)(…)`: `name`, `keys`, `init`, `update`, `work`, `operations`,

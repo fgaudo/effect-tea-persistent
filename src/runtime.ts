@@ -8,6 +8,7 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import type * as Fiber from 'effect/Fiber'
 import * as FiberSet from 'effect/FiberSet'
+import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
 import * as Scope from 'effect/Scope'
 import { SqlClient } from 'effect/sql'
@@ -44,7 +45,9 @@ export interface Options {
   /**
    * How long the closing of the scope waits for the operations under way that act at most once, so that a planned
    * stop gives none `unknown`: up to `millis`, a non-negative integer, 0 by default. The timers and the sweep stop
-   * first. Calls are served meanwhile, and a deploy is refused. What still runs after the wait stops as in a crash.
+   * first. Calls are served meanwhile, and a deploy is refused. An operation that a step stores from then on is started
+   * by the next process, and not by this one. What still runs after the wait stops as in a crash. A closing within a
+   * transaction of the client waits for nothing.
    */
   readonly drain?: Readonly<{ millis: number }>
 }
@@ -126,6 +129,8 @@ const sweeping = <T extends Types>(p: Process.Process, d: Process.Deployment<T>,
         )),
   ))
 
+type Fork = (effect: Effect.Effect<void>) => Fiber.Fiber<void> | null
+
 /** `launch` with a probe, for the library's own tests: `index.ts` does not export it. */
 export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never, SqlClient.SqlClient | Scope.Scope> =>
   Effect.gen(function*() {
@@ -153,9 +158,16 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
     const wait: Process.Wait = (_, taken) => Effect.race(Process.moved(taken), Effect.sleep(`${retry} millis`))
     // The fibers live in two scopes of the runtime's own, which one finalizer closes in its order, whatever order
     // the launcher's scope runs its finalizers in. The timers and the sweeps stop first, so that the wait is for
-    // what already runs and what it starts. A reading that waits runs on its caller's fiber, which `halt` interrupts.
+    // what already runs. A reading that waits runs on its caller's fiber, which `halt` interrupts.
     yield* Effect.addFinalizer((exit) =>
       Effect.gen(function*() {
+        // A fiber in a step may wait for the connection that a closing within a transaction holds. So that closing
+        // interrupts the fibers and waits for none, as a newer launch does.
+        if (Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
+          yield* Process.halt(p)
+          p.stop()
+          return yield* Effect.logWarning('the runtime closed within a transaction of its client, and waited for no operation')
+        }
         yield* Process.halt(p, 'Closing')
         yield* Scope.close(clocks, exit)
         if (drain > 0) yield* Effect.timeoutOption(Process.drained(p), `${drain} millis`)
@@ -165,15 +177,17 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
 
     /**
      * A function that starts a fiber at once, interruptible, with the context of the fiber that asks for it, in a
-     * set that the closing of `scope` interrupts. The fiber runs on the caller's stack until its first yield.
+     * set that the closing of `scope` interrupts. The fiber runs on the caller's stack until its first yield. It starts
+     * none, and gives null, once the process has stopped, since `stop` interrupts the fibers forked before it alone.
      */
-    const forksIn = (scope: Scope.Scope): Effect.Effect<(effect: Effect.Effect<void>) => Fiber.Fiber<void>> =>
+    const forksIn = (scope: Scope.Scope): Effect.Effect<Fork> =>
       // Forks from the deploy's context: the deploy refuses a transaction before its first fork. The hand alone
       // forks from the launch's, and it reads and writes nothing.
       Effect.flatMap(Effect.provideService(FiberSet.make<void>(), Scope.Scope, scope), (set) => {
         sets.push(set)
+        const unlessStopped = (fork: Fork): Fork => (effect) => Process.isStopped(p) ? null : fork(effect)
         // Forks from the deploy's context: the deploy refuses a transaction before its first fork.
-        return FiberSet.runtime(set)()
+        return Effect.map(FiberSet.runtime(set)(), unlessStopped)
       })
 
     /** Starts the run of `job`, or stops the fiber of one. A run that a later step dropped calls no runner, by `ran`. */
@@ -190,7 +204,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
     // that end at once nests no stack.
     const hand = Effect.forever(Effect.flatMap(Queue.take(jobs), (job) => Effect.sync(() => performed(job))))
     ;(yield* forksIn(work))(hand)
-    const forks = new WeakMap<Process.Deployment<any>, (effect: Effect.Effect<void>) => Fiber.Fiber<void>>()
+    const forks = new WeakMap<Process.Deployment<any>, Fork>()
 
     const deploy = <T extends Types>(program: Program<T>, options: Readonly<{ keep: Keep; outbox?: boolean }>) =>
       Effect.gen(function*() {

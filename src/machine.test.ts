@@ -895,7 +895,7 @@ describe('the machine', () => {
           const met = Machine.meet(deployed, after.stored, runs.filter((run) => run !== lost))
           if (after.stored.suspension !== null) {
             // A suspended entity starts nothing, and the operations the process runs still run.
-            expect(met).toEqual({ machine: { stored: after.stored, running: kept }, outputs: [], written: null })
+            expect(met).toEqual({ machine: { stored: after.stored, running: kept, closing: false }, outputs: [], written: null })
             continue
           }
           expect(met.machine.stored).toEqual(after.stored)
@@ -906,6 +906,49 @@ describe('the machine', () => {
         }
       }
     }))
+
+  // Each event is stepped again as a process that closes would step it, and the next process then meets what it stored.
+  test('a process that closes starts no operation, and the next one starts each that it left, and gives none unknown', () => {
+    let left = 0
+    property(({ trace }) => {
+      for (const { program: deployed, event, before } of trace) {
+        const restarts = event._tag === 'Restart'
+        const outputs: Array<Machine.Output<T>> = []
+        const given = (transition: Machine.Transition<T>) => (outputs.push(...transition.outputs), transition.machine)
+        let machine = given(Machine.meet(deployed, before.stored, restarts ? null : runsOf(before), true))
+        if (!restarts) machine = given(Machine.step(deployed, machine, event))
+        while (machine.stored.suspension === null && machine.stored.mailbox.length > 0) {
+          machine = given(Machine.step(deployed, machine, { _tag: 'Handle', at }))
+        }
+        expect(outputs.filter((output) => output._tag === 'Started')).toEqual([])
+        const { stored } = machine
+        const operations = Object.values(stored.keys).filter(({ work }) => !isTimer(work))
+        // An operation stored before keeps the incarnation it had, and so its idempotency key, whether it runs or not.
+        for (const { key, incarnation } of operations) {
+          if (incarnation !== 0) expect(before.stored.keys[Machine.keyText(key)]?.incarnation).toBe(incarnation)
+        }
+        // Another process that closes leaves them as they are, whether it has met the entity before or not.
+        const least = operations.filter((run) => run.incarnation === 0).map(({ key }) => Machine.keyText(key))
+        for (const runs of [[], null]) {
+          const again = Machine.meet(deployed, stored, runs, true)
+          const said = again.outputs.filter((output) =>
+            output._tag === 'Started' || output._tag === 'Recorded' && least.includes(Machine.keyText(output.key)))
+          expect([said, again.machine.stored.keys]).toEqual([[], stored.keys])
+        }
+        if (stored.suspension !== null) continue
+        const next = Machine.meet(deployed, stored, null)
+        for (const { key, incarnation } of operations.filter((run) => run.incarnation === 0)) {
+          left++
+          const drawn = next.machine.stored.keys[Machine.keyText(key)]!.incarnation
+          expect(drawn).toBeGreaterThan(stored.incarnations + incarnation)
+          expect(next.written?.keys.some((row) => row.incarnation === drawn)).toBe(true)
+          expect(next.outputs.filter((output) => 'key' in output && Machine.keyText(output.key) === Machine.keyText(key)))
+            .toMatchObject([{ _tag: 'Started', incarnation: drawn }])
+        }
+      }
+    })
+    expect(left).toBeGreaterThan(0)
+  })
 
   // A process forgets a run after the commit of the step that recorded its end, so a transaction that begins in
   // between is given the run still, and steps its end again.

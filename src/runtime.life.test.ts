@@ -14,7 +14,7 @@ import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { SqlClient, Statement } from 'effect/sql'
 import { create, type Entities, InvariantDefect, noWork, operation, program, reference, send, timer } from './program.ts'
-import { launch } from './runtime.ts'
+import { launch, type Runtime } from './runtime.ts'
 import { counted, counter } from './runtime.test_counter.ts'
 import { dialects, dropped, unquiet, within } from './runtime.test_shared.ts'
 
@@ -164,7 +164,9 @@ test('a deploy that waits for its restarts dies once the scope closes, and the n
     expect((yield* counters.read('c'))?.projection).toBe(1)
   })))
 
-test('a drain waits for a chain of at-most-once operations across two entities, while the database fails', () =>
+// The mail of the first entity creates the second, whose own mails the process stores and leaves. The next process sends
+// them, one after the other.
+test('a planned stop loses no mail of a chain across two entities, and leaves none unknown, while the database fails', () =>
   run(() => Effect.gen(function*() {
     const Second = reference<ReturnType<typeof post<'Second'>>>('Second')
     const database = { down: false }
@@ -176,19 +178,23 @@ test('a drain waits for a chain of at-most-once operations across two entities, 
       Effect.andThen(create(Second, 's', 'create', { left: 3 })),
       Effect.as(sent),
     )
-    const deploys = Effect.all([
-      runtime.deploy(post('First', () => starting), { keep }),
-      runtime.deploy(post('Second', () => Effect.as(Effect.sleep(20), sent)), { keep }),
-    ])
-    const [first, second] = yield* Effect.provideService(deploys, Statement.CurrentTransformer, failing)
+    let mails = 0
+    const mailing = Effect.andThen(Effect.sleep(20), Effect.sync(() => (mails++, sent)))
+    const deploys = (on: Runtime) =>
+      Effect.all([on.deploy(post('First', () => starting), { keep }), on.deploy(post('Second', () => mailing), { keep })])
+    const [first, second] = yield* Effect.provideService(deploys(runtime), Statement.CurrentTransformer, failing)
     yield* first.create('f', { requestId: 'create', flags: { left: 1 } })
     database.down = true
     const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
     yield* Effect.sleep(120)
     database.down = false
     yield* Fiber.join(closing)
-    const shown = [(yield* first.read('f'))?.projection, (yield* second.read('s'))?.projection]
-    expect(shown).toEqual([['Sent'], ['Sent', 'Sent', 'Sent']])
+    const shown = Effect.map(Effect.all([first.read('f'), second.read('s')]), (read) => read.map((one) => one?.projection))
+    expect([yield* shown, mails]).toEqual([[['Sent'], []], 0])
+    const next = yield* launch()
+    yield* deploys(next)
+    yield* next.settled
+    expect([yield* shown, mails]).toEqual([[['Sent'], ['Sent', 'Sent', 'Sent']], 3])
   })))
 
 // A layer builds the runtime in a region no interruption divides, and its operations and its waker are still stopped.

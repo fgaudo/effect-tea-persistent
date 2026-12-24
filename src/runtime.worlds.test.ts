@@ -200,7 +200,8 @@ kept('a world where settled waits for a step owed, which a caller’s step takes
   },
 ])
 
-// The first drain ends as its last run at most once does, and the second one cuts such a run, which is then unknown.
+// The first drain ends as its last run at most once does. The second one cuts such a run, which is then unknown. The run
+// that the caller of the second drain asks for is left to the next process, which starts it.
 kept('a world where a process drains', [
   { act: 'Send', to: 0, say: errand('once', 2, ['Hear']) },
   { act: 'Send', to: 1, say: errand('often', 2, ['Hear']) },

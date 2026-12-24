@@ -13,10 +13,10 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-The hunts of 2026-12-22 to 2026-12-24 found 24, 16, 12, 14 and 10 bugs. The last 10, 203 to 212, are open, with three
-Medium and no High. So the fifth hunt did not meet its measure, which was no bug above Low, and none of a class that
-the steps before had closed. The pure core had none: `src/machine.ts`, `src/program.ts` and `src/check.ts` held
-against random pairs of versions, but for 212.
+The hunts of 2026-12-22 to 2026-12-24 found 24, 16, 12, 14 and 10 bugs. The last 10 are 203 to 212, with three Medium
+and no High, and step 83 fixed 203, 206 and 207. So the fifth hunt did not meet its measure, which was no bug above Low,
+and none of a class that the steps before had closed. The pure core had none: `src/machine.ts`, `src/program.ts` and
+`src/check.ts` held against random pairs of versions, but for 212.
 
 | Class | Fourth hunt | Fifth hunt | What let the fifth through |
 | ----- | ----------- | ---------- | -------------------------- |
@@ -38,17 +38,6 @@ and `bun run mutations` pass. A step takes out each fix in a copy and sees its t
 line left, so a step cuts there before it adds. The ways named below are proposals that no one has built. The next
 number is 87.
 
-- **Step 83. The closing.** (Opus 5.6 · xhigh, since a fix at `high` fell short on the same drain) It depends on no
-  step, and fixes 203, 206 and 207.
-  - 203: a drain cannot wait for a quiet process, which is bug 192, so it needs a moment after which no step stores an
-    at-most-once operation. One way is a phase before `Closed` in which a step that would store one rolls back, asked
-    again just before the commit. The drain then waits for the steps past that check, and for the runs they started.
-    An end rolled back is stepped by the next process, which runs its operation again. A caller's step is refused, as
-    by a closed runtime. Such a phase ends the wait, since nothing new joins it.
-  - 206: `drained` does not wait by `until`, so that a scope closed within a transaction still stops its process, and
-    the closing of `work` then waits for the step. Either the closing waits for no step there, or the sentence of
-    `docs/design.md` goes and such a closing is refused. The step chooses by whether a user can meet it.
-  - 207: a fork of a process that stopped runs nothing.
 - **Step 84. What a call and a launch are given.** (Opus 5.6 · high) It depends on no step, and fixes 204, 205, 211
   and 212.
   - 204: `outside` is asked by every call that writes or waits, so it can refuse a transaction of Effect's `TxRef`s as
@@ -78,15 +67,16 @@ number is 87.
     rehearsal, since its run has ended. The drain of a stopped process waits for the steps under way, and `drain`
     bounds it. An `answer` given up may still be delivered. The projection's types let through a schema whose two
     sides have one type, and the step refuses what it gives. A `sendFrom` to a suspended entity shows in no
-    `suspended`. Two corners are left alone: a state nested at the very edge of the stack, and `-Number.MAX_VALUE` in
+    `suspended`. A closing within a transaction of the client drains nothing. An operation that a process stored before its
+    closing, and never started, is left as by a crash: a commit given as failed, or a step that outlasts the drain. The
+    incarnation 0 of an operation that waits for the next process shows in `inspect`. Two corners are left alone: a state nested at the very edge of the stack, and `-Number.MAX_VALUE` in
     an index on SQLite 3.46.1, which reads it as `-Infinity`.
   - The fifth hunt attacked these, and they held. `check` against the deploy and the `resume` after it, on 36,000
     entities of random versions. 11,000 orders of runs beside the acts of a rehearsal. The rule on loops against the
     truth on 8,513 graphs. Sessions of a server killed every 15 to 40 ms, beside sends, sweeps, `reindex` and new
     launches: no message was lost or applied twice, and no operation ran twice.
   - Never run: PostgreSQL 17, which only the CI has, and SQLite 3.46.1 beside the whole library.
-  - These stay apart, each for a reason. `settled` counts the facts, and a drain asks for one kind of run. The closing
-    is no call, so it waits by no `until`. The four forms of a retry differ in who lives on through a drain. A deploy
+  - These stay apart, each for a reason. `settled` counts the facts, and a drain asks for one kind of run. The four forms of a retry differ in who lives on through a drain. A deploy
     and the waker ask for other facts than `settled`. What SQL finds by an index the machine decides again under the
     lock. `send` and `create` tell a defect at different moments. `checkWork` refuses a time that `workCodec` refuses
     too, to name the time in its reason. The checks of an integer are each one call of `Number` with a reason of its
@@ -124,7 +114,9 @@ once what it waits for holds. Several machines is parked too, though it was neve
   - **The claim is a mark on a key that its operation was started**, which the holder writes. `meet` of
     `src/machine.ts` is given a third fact, that the process does not hold the shard, and then starts nothing. A
     holder runs again, or gives `unknown` to, an operation started that it runs no fiber of, as after a crash. It
-    starts one not started, an at-most-once one too. This ends two runtimes that start each other's operations.
+    starts one not started, an at-most-once one too. This ends two runtimes that start each other's operations. Step 83
+    built a part of it, which may replace the mark: an operation that no process started holds the incarnation 0, the
+    process that starts it draws one, and `closing` of `meet` is the fact that starts nothing.
   - **The holder learns of another runtime's step at a look**, a reading of the database at an interval, which the
     step builds for its waker and for the readings that wait. Step 33 took out the one that ended the waits of
     readings, `looking` of `src/runtime.ts`, as one runtime needs none. No `LISTEN` of PostgreSQL ends the waits.

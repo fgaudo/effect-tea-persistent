@@ -345,24 +345,57 @@ test('a drain waits for no operation that may run again', () =>
     expect({ closed: closed.now, interrupted }).toEqual({ closed: true, interrupted: 1 })
   })))
 
+// The first run under `b` ends with `Again`, so the step of its completion stores the second. A caller asks for the
+// droppable run under `d`. Neither starts in the process that closes, whatever its delivery.
 // Who may act: an operation's fiber, in the drain.
-test('a drain waits for the at-most-once operation that a step of the drain starts', () =>
+test('a drain leaves the operations that its steps store to the next process, which starts each', () =>
   run(Effect.gen(function*() {
+    const begun: Array<string> = []
     const first = yield* Deferred.make<void>()
-    const second = yield* Deferred.make<void>()
-    // The first run under `b` ends with `Again`, so the step of its completion starts the second.
-    const { handle, closed, close } = yield* draining((operation) =>
-      operation.gen === 1
-        ? Effect.as(Deferred.await(first), { _tag: 'Done', run: operation, then: 'Again' } as const)
-        : Effect.as(Deferred.await(second), { _tag: 'Done', run: operation, then: 'End' } as const))
+    const runner: Runner = (operation) =>
+      Effect.suspend(() => {
+        begun.push(`${operation.key}${operation.gen}`)
+        const then = operation.key === 'b' && operation.gen === 1 ? 'Again' as const : 'End' as const
+        return Effect.as(Deferred.await(first), { _tag: 'Done', run: operation, then } as const)
+      })
+    const { handle, closed, close } = yield* draining(runner)
     yield* close
-    yield* Deferred.succeed(first, undefined)
+    yield* quiet
+    yield* handle.send('e', { _tag: 'Start', key: 'd', nonce: 'd' }, { requestId: 'd' })
+    yield* handle.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't' })
     yield* quiet
     expect(closed.now).toBe(false)
-    yield* Deferred.succeed(second, undefined)
+    // An operator reads the operation that waits for the next process after the work under way.
+    const work = (yield* handle.inspect('e'))?.work.map(({ key, incarnation }) => [key.name, incarnation])
+    expect(work).toEqual([['b', 1], ['t', 2], ['d', 0]])
+    yield* Deferred.succeed(first, undefined)
     yield* quiet
-    expect(closed.now).toBe(true)
-    expect(yield* seenBy(handle, 'e')).toEqual(['Done', 'Done'])
+    expect([closed.now, begun, yield* seenBy(handle, 'e')]).toEqual([true, ['b1'], ['Done']])
+    const next = yield* (yield* launch()).deploy(toy(firstToy, runner), { keep: 'forever' })
+    yield* quiet
+    expect([begun.sort(), yield* seenBy(next, 'e')]).toEqual([['b1', 'b2', 'd1'], ['Done', 'Done', 'Done']])
+  })))
+
+// The closing holds a connection that a step may wait for, so it waits for no operation, whatever the drain.
+test('a scope closed within a transaction of the client stops as in a crash, and says so in the log', () =>
+  run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    let interrupted = 0
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch({ drain: { millis: 1_000 } }), Scope.Scope, scope)
+    const runner: Runner = () => Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted++))
+    const handle = yield* runtime.deploy(toy(firstToy, runner), { keep: 'forever' })
+    yield* handle.create('e', { requestId: 'creation' })
+    yield* quiet
+    yield* sql.withTransaction(Scope.close(scope, Exit.void))
+    yield* quiet
+    expect(interrupted).toBe(1)
+    expect(warnings.map(({ message }) => message)).toEqual([
+      'the runtime closed within a transaction of its client, and waited for no operation',
+    ])
+    const next = yield* (yield* launch()).deploy(toy(firstToy, () => Effect.never), { keep: 'forever' })
+    yield* quiet
+    expect(yield* seenBy(next, 'e')).toEqual(['Unknown'])
   })))
 
 // A process stopped by a signal closes its scope from a fiber that is interrupted, as `runMain` does.

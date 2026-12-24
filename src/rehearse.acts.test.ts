@@ -26,7 +26,7 @@ import {
   timer,
   type TypesOf,
 } from './program.ts'
-import { accepted, EntitySuspended, type Member, rehearse, Unanswered, type World } from './rehearse.ts'
+import { accepted, EntitySuspended, type Member, rehearse, Unanswered, watched, type World } from './rehearse.ts'
 import { failure, start, together } from './rehearse.test_shared.ts'
 import { scheduled } from './runtime.test_scheduler.ts'
 
@@ -412,6 +412,37 @@ describe('a restart', () => {
     }
     expect(lost).toEqual([])
   }, 60_000)
+
+  // The step of the run has committed as the process dies, and the process has not acted on it. The operation it stored
+  // is the next process's, which starts it at the restart.
+  test('is told once of an operation that a run stored as its process died', () => {
+    const started: Array<string> = []
+    const reached = Deferred.makeUnsafe<void>()
+    const go = Deferred.makeUnsafe<void>()
+    let armed = false
+    const watch = {
+      started: ({ id }: { readonly id: string }) => void started.push(id),
+      probe: (point: string) =>
+        Effect.suspend(() => {
+          if (point !== 'AfterCommit' || !armed) return Effect.void
+          armed = false
+          return Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(go))
+        }),
+    }
+    return Effect.runPromise(watched(DateTime.makeUnsafe(0), watch, (world) =>
+      Effect.gen(function*() {
+        const working = yield* world.create(box, 'b')
+        const asking = yield* world.create(asker(() => Effect.as(send(Box, 'b', { _tag: 'Start' }, 'start'), 'started')), 'a')
+        armed = true
+        const running = yield* Effect.forkChild(asking.run('ask'))
+        yield* Deferred.await(reached)
+        yield* world.restart
+        yield* Deferred.succeed(go, undefined)
+        yield* Fiber.await(running)
+        expect(started.filter((id) => id === 'b')).toEqual(['b'])
+        expect((yield* working.underWay('do'))?.incarnation).toBe(1)
+      })))
+  })
 })
 
 // The runtime's half is `a fiber that a runner left is answered, once its run has ended and its receiver is deployed` of

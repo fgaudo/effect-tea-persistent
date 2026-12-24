@@ -225,6 +225,8 @@ export type Act =
    * step, and then steps the entity once more by itself.
    */
   | Readonly<{ _tag: 'Lost'; message: Sent }>
+  /** A caller's message that a process steps as it closes. The process then dies, and another one runs. */
+  | Readonly<{ _tag: 'Closing'; message: Sent }>
   | Readonly<{ _tag: 'Restart'; deploy: Deploy }>
   | Readonly<{ _tag: 'Resume'; deploy: Deploy }>
 
@@ -255,6 +257,7 @@ export const act: fc.Arbitrary<Act> = fc.oneof(
   { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Late' as const), pick }) },
   { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Advance' as const), millis: fc.integer({ min: 0, max: 25 }) }) },
   { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Lost' as const), message: sent }) },
+  { weight: 1, arbitrary: fc.record({ _tag: fc.constant('Closing' as const), message: sent }) },
   { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Restart' as const), deploy }) },
   { weight: 2, arbitrary: fc.record({ _tag: fc.constant('Resume' as const), deploy }) },
 )
@@ -316,6 +319,8 @@ export interface Target {
    * nothing of it, and then steps the entity once more by itself.
    */
   readonly lose: (requestId: string, message: Inbound) => Effect.Effect<void, unknown>
+  /** The process begins to close, until a restart. */
+  readonly close: Effect.Effect<void, unknown>
   /** The runs of operations under way, which a history completes or kills. */
   readonly running: Effect.Effect<ReadonlyArray<Operation>>
   /** Every run of an operation the target started, in order, and a run started again once more. */
@@ -411,6 +416,13 @@ export const play = (acts: ReadonlyArray<Act>, target: Target): Effect.Effect<Pl
         case 'Lost': {
           const at = requests++
           yield* target.lose(`r${at}`, { ...act.message, nonce: `n${at}` } as Inbound)
+          break
+        }
+        case 'Closing': {
+          const at = requests++
+          yield* target.close
+          yield* send(`r${at}`, { ...act.message, nonce: `n${at}` } as Inbound)
+          yield* target.restart(null)
           break
         }
         case 'Restart':

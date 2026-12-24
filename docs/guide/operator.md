@@ -169,14 +169,14 @@ expect(inspected?.state).toMatchObject({ _tag: 'Ended', email: 'Sending' })
 expect(inspected?.mailbox).toMatchObject([{ _tag: 'Internal', message: { _tag: 'StartEmailed' } }])
 ```
 
-`inspect(id)` gives what is stored of one entity: its state, its mailbox with the next message first, the work
-the state holds with the oldest first, and its suspension as `suspended` lists it. The mailbox holds internal
-messages alone, since a caller's message is never queued. Here the ride has `Ended` with its email still
-`Sending`, and the email's completion is next. `inspect` activates nothing,
-so it reads an entity of any process, and an entity that is not suspended too. It reads from one snapshot, through
-the migrations, so a step that commits meanwhile is read whole or not at all. Inside a transaction the operator left
-open, `inspect` reads at the transaction's level. On PostgreSQL at `READ COMMITTED` each of its statements reads a snapshot
-of its own, so an operator who needs one snapshot begins the transaction at `REPEATABLE READ`.
+`inspect(id)` gives what is stored of one entity: its state, its mailbox with the next message first, the work the state
+holds with the oldest first, and last what [a process that stopped](#stopping-a-process-for-a-deploy) left to the next
+one, and its suspension as `suspended` lists it. The mailbox holds internal messages alone, since a caller's message is
+never queued. Here the ride has `Ended` with its email still `Sending`, and the email's completion is next. `inspect`
+activates nothing, so it reads an entity of any process, and an entity that is not suspended too. It reads from one
+snapshot, through the migrations, so a step that commits meanwhile is read whole or not at all. Inside a transaction the
+operator left open, `inspect` reads at the transaction's level. On PostgreSQL at `READ COMMITTED` each of its statements
+reads a snapshot of its own, so an operator who needs one snapshot begins the transaction at `REPEATABLE READ`.
 
 ## Checking a fix before its deploy
 
@@ -265,20 +265,24 @@ A process that stops is a crash to the operations it runs: the next process runs
 one that acts at most once, since it cannot tell whether the operation acted. A deploy would so leave every email
 under way as not known. **A planned stop** avoids it. It is an option of `launch`: with `drain: { millis: 10_000 }`,
 the closing of the scope the runtime was launched in waits up to ten seconds for the at-most-once operations under
-way, and for those their completions start. The timers and the sweep stop first, and fire again in the next process.
-An operation that may run again is not waited for. Whatever still runs after the wait stops as in a crash.
+way. The timers and the sweep stop first, and fire again in the next process. An operation that may run again is not
+waited for. Whatever still runs after the wait stops as in a crash.
 
-The runtime serves calls while it waits, and refuses a `deploy`. Once the scope has closed, a `create`, a `send` or a
+The runtime serves calls while it waits, and refuses a `deploy`. **It starts no operation from then on.** One that a call
+or a completion asks for is stored, and the next process starts it, so an email asked for during the wait is sent, once,
+after it. An `inspect` shows such an operation with the incarnation 0. So a long wait holds back the work of every entity,
+and `millis` is best a little more than the longest of the operations that act at most once. Once the scope has closed, a `create`, a `send` or a
 `resume` dies of a defect and stores nothing. So the boundary closes before the runtime, as it does where its layer is
 built over the runtime's. A process stopped by a signal drains too, since `runMain` of Effect interrupts the program
-and closes its scopes. Give `millis` less than the time the platform waits before it kills the process.
+and closes its scopes. Give `millis` less than the time the platform waits before it kills the process. Close the scope
+outside any transaction of the runtime's client. A closing within one waits for nothing, and logs a warning.
 
 **The new process launches once the old one has stopped.** A launch holds the database from then on, and a process
 launched beside the old one stops it as a crash does. The old process learns of it at its next write, its sweep
 included. A call that writes fails there with `Unavailable`, which its caller sends again and the new process serves.
 The old process's operations stop there, and so does a `readAfter` that waits. The new process has given `unknown` to
-each operation that acts at most once. A platform that starts the new process first loses no request so, and leaves
-those operations not known.
+each operation that acts at most once and that the old one had started. A platform that starts the new process first
+loses no request so, and leaves those operations not known.
 
 ## The calls that keep the database small
 
