@@ -2,8 +2,9 @@
  * The check of the rules that the form of the code keeps. It reads the text of every module
  * of `src/` and of its folders that is not a test, with its comments, strings, regular expressions and the text of its
  * templates taken out:
- * - every fork goes through a set of fibers with the context of a deploy, which holds no transaction, and the line
- *   above it says so: a fork of Effect would run with its caller's context;
+ * - every fork goes through a set of fibers with the context of a deploy, or is a rehearsal's with the context of its
+ *   scenario, neither of which holds a transaction, and the line above it says so: a fork of Effect would run with its
+ *   caller's context;
  * - `src/program.ts`, which a browser imports for a program's schemas, reaches no module of Node or of Bun, through
  *   the modules of `src/` and of Effect that it imports, nor does `src/index.program.ts`, the entry
  *   a browser imports it through;
@@ -157,13 +158,14 @@ const marked = (text: string, at: number, marker: string) => {
   return said.join(' ').includes(marker)
 }
 
-const forkMarker = "Forks from the deploy's context:"
+const forkMarkers = ["Forks from the deploy's context:", "Forks from the scenario's context:"]
 const countMarker = 'Raised and lowered by two fibers:'
 
 /**
- * The forks of `text` whose line is not marked as forking from a deploy's context, one line each. A fork of Effect
- * runs with the context of the fiber that forks it, which may hold its caller's transaction. So `src` forks through a
- * set of fibers that captured the context of a deploy, which refuses a transaction.
+ * The forks of `text` whose line is not marked as forking from a context with no transaction, one line each. A fork of
+ * Effect runs with the context of the fiber that forks it, which may hold its caller's transaction. So `src` forks
+ * through a set of fibers that captured the context of a deploy, which refuses a transaction. A rehearsal forks a run
+ * with the context of its scenario, which holds no transaction of the world's client, since the world alone has it.
  */
 export const forksAmiss = (text: string): ReadonlyArray<string> => {
   const code = codeOf(text)
@@ -173,7 +175,7 @@ export const forksAmiss = (text: string): ReadonlyArray<string> => {
   const forks =
     /\b(forkChild|forkIn|forkScoped|forkDetach|runForkWith|runCallbackWith|runPromiseWith|runPromiseExitWith|runSyncWith|runSyncExitWith)\b|\b(FiberMap|FiberSet|FiberHandle)\./g
   for (const match of code.matchAll(forks)) {
-    if (!marked(text, match.index, forkMarker)) found.push(`${lineOf(text, match.index)}: ${match[1] ?? match[2]}`)
+    if (!forkMarkers.some((marker) => marked(text, match.index, marker))) found.push(`${lineOf(text, match.index)}: ${match[1] ?? match[2]}`)
   }
   return found
 }
@@ -340,7 +342,7 @@ const each = (check: (text: string) => ReadonlyArray<string>) =>
   modules.flatMap((file) => check(readFileSync(join(import.meta.dir, file), 'utf8')).map((line) => `${file}:${line}`))
 
 describe('the form of src', () => {
-  test('every fork of src runs with the context of a deploy, which holds no transaction', () => {
+  test('every fork of src runs with the context of a deploy or of a scenario, which holds no transaction', () => {
     expect(modules).toContain('runtime.ts')
     expect(each(forksAmiss)).toEqual([])
   })
@@ -377,6 +379,7 @@ describe('the form of src', () => {
       'halt',
       'handleOf',
       'make',
+      'moved',
       'owing',
       'ran',
       'resume',
@@ -916,11 +919,13 @@ describe('the check of the form', () => {
     ])
   })
 
-  test('a fork marked as forking from a deploy’s context, an import of a set, and a fork in a comment or a string pass', () => {
+  test('a fork marked as forking from a deploy’s context or a scenario’s, an import of a set, and a fork in a comment or a string pass', () => {
     const text = [
       "// Forks from the deploy's context: the deploy refuses a transaction.",
       'const a = Effect.flatMap(FiberSet.make(), (set) => FiberSet.runtime(set)())',
       "import * as FiberSet from 'effect/FiberSet'",
+      "// Forks from the scenario's context: the world alone has its client.",
+      'const c = Effect.forkChild(ran)',
       '// Effect.forkIn(loop, scope)',
       'const b = "Effect.forkIn(loop, scope)"',
     ].join('\n')

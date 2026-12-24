@@ -18,7 +18,7 @@ import * as Exit from 'effect/Exit'
 import type * as Fiber from 'effect/Fiber'
 import * as Option from 'effect/Option'
 import * as Semaphore from 'effect/Semaphore'
-import { type SqlClient, SqlError } from 'effect/sql'
+import { SqlClient, SqlError } from 'effect/sql'
 import * as TxRef from 'effect/TxRef'
 import * as Machine from './machine.ts'
 import {
@@ -53,6 +53,7 @@ import {
   outside,
   passes,
   type Query,
+  raise,
   type Reading,
   type Reindexed,
   Replaced,
@@ -403,11 +404,12 @@ export interface Process {
   readonly phase: typeof phases[number]
 }
 
-/** A process with no deployment. */
+/** A process with no deployment, which holds the database from then on: it takes the number of a launch. */
 export const make = (
-  given: Pick<Process, 'sql' | 'launch' | 'retry' | 'now' | 'probe' | 'perform' | 'fell' | 'stop'>,
-): Process => ({
+  given: Pick<Process, 'sql' | 'retry' | 'now' | 'probe' | 'perform' | 'fell' | 'stop'>,
+): Effect.Effect<Process> => Effect.map(Effect.provideService(raise, SqlClient.SqlClient, given.sql), (launch) => ({
   ...given,
+  launch,
   deployments: new Map(),
   operations: new Map(),
   changes: 0,
@@ -417,7 +419,7 @@ export const make = (
   resumed: signal(),
   stopped: signal(),
   phase: 'Running',
-})
+}))
 
 /** The run the process holds of `entity` under `key` in `incarnation`, or undefined. */
 export const runOf = (p: Process, entity: Address, key: Key, incarnation: number): Held | undefined =>
@@ -717,7 +719,8 @@ export const finish = <T extends Types>(
 
 /**
  * How long a send with no reply waits before it sends again, given the receiver's program and the mark of `resumed`
- * taken before the send. The runtime waits for its retry, or for a resumption or a deploy. A rehearsal ends the run.
+ * taken before the send. The runtime waits for its retry, or for a resumption or a deploy. A rehearsal ends the run,
+ * and a send of a fiber that the run left waits for a resumption or a deploy.
  */
 export type Wait = (receiver: string, taken: Mark) => Effect.Effect<void>
 

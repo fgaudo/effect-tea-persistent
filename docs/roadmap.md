@@ -13,10 +13,9 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-The hunts of 2026-12-22 and 2026-12-23 found 24, 16, 12 and 14 bugs. Of the last 14, 189 to 202, the 11 of
-[`bugs.md`](bugs.md) are open: one is High and three are Medium. More than ten bugs are open, so no feature is built. A
-second reading of the 14, on 2026-12-23, found that each but 202 belongs to a class, and that each class had bugs
-before.
+The hunts of 2026-12-22 and 2026-12-23 found 24, 16, 12 and 14 bugs. Of the last 14, 189 to 202, the nine of
+[`bugs.md`](bugs.md) are open: one is High and two are Medium. A second reading of the 14, on 2026-12-23, found that
+each but 202 belongs to a class, and that each class had bugs before.
 
 | Class | Bugs | Before | What closes it | What stays open |
 | ----- | ---- | ------ | -------------- | --------------- |
@@ -31,8 +30,8 @@ before.
 Two of the 14, 192 and 196, are regressions of fixes that joined two things which look alike and ask different
 questions. So a step joins only what asks one question.
 
-Five rounds of review read the plan on 2026-12-23, and the owner then let the steps begin. Steps 80, 73, 75 and 76 each
-have a patch in [`spikes/fourth-hunt/`](../spikes/fourth-hunt), which applies on the one before.
+Five rounds of review read the plan on 2026-12-23, and the owner then let the steps begin. Steps 73, 75 and 76 each have
+a patch in [`spikes/fourth-hunt/`](../spikes/fourth-hunt), which applies on the one before.
 [`spikes/fourth-hunt.md`](../spikes/fourth-hunt.md) says what lies behind each. Such a step reads its section there and
 the designs dropped for it, applies its patch, and moves the tests of the patch to the file of what they hold. It
 deletes its patch, and the last of them deletes `spikes/fourth-hunt.md`.
@@ -42,16 +41,7 @@ entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run ty
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` has no line
 left, so a step cuts there before it adds. The next number is 83.
 
-- **Step 80. A world launches and cuts its runs as the runtime does.** (Opus 5.6 · high) It depends on no step. Bugs
-  191 and 194.
-  - `Process.make` takes the number of a launch itself, so no process exists without one, and the gate refuses the older
-    process of a world. A restart halts the older process before it makes the next.
-  - The end of a rehearsal halts its process too, and a send that waits in a world ends by the runtime's signals.
-  - A run lives on a fiber of its own. One place cuts it: it says that the life is over, and then interrupts. A runner
-    that ended by itself was not cut, and a fiber it left may send, as in the runtime. The test of the forks in
-    `src/form.test.ts` learns of this fork, whose context holds no transaction of the world's client.
-  - `run` with `{ crash: true }` of a runner that dies suspends the entity and restarts nothing. Its comment says so.
-- **Step 73. The world of a rehearsal hears each commit.** (Opus 5.6 · xhigh) It depends on step 80. Bugs 189 and 190.
+- **Step 73. The world of a rehearsal hears each commit.** (Opus 5.6 · xhigh) It depends on no step. Bugs 189 and 190.
   - The process tells its host what each committed step gave, by the hook `stepped`, inside the act of `change`. The
     world holds its strict rules there, whichever act took the step. `stepped` and `passed` take the place of `fell`:
     the second tells of an entity that a round passes over, which no committed step does.
@@ -90,7 +80,7 @@ left, so a step cuts there before it adds. The next number is 83.
   - 197: the type of a case refuses a null reason, and so the case `dropped` of `src/testing.test.ts` goes.
   - 198: the projection is JSON and extends what its schema encodes to, so a class still does not compile. A type cannot
     tell a text from its Base64, so `shownOf` also refuses a projection that is not its own JSON.
-- **Step 79. The parts that agree today are joined.** (Opus 5.6 · medium) It depends on steps 73 to 76 and 80. No bug is
+- **Step 79. The parts that agree today are joined.** (Opus 5.6 · medium) It depends on steps 73, 75 and 76. No bug is
   in them. A part is joined where the code gets shorter, and the commit says of each that it is joined, or why it stays.
   - `reconcile` and `take` of `src/machine.ts` each say which operation a program may not drop or change. `start` checks
     the flags that `create` has checked by `offered`.

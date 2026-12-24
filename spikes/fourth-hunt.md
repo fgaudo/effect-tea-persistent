@@ -1,4 +1,4 @@
-# What lies behind steps 73, 75, 76 and 80
+# What lies behind steps 73, 75 and 76
 
 The steps are under Next of the [roadmap](../docs/roadmap.md), and fix the bugs of 189 to 202 that are still open.
 This file holds what a step does not say: the designs dropped, what was chosen, the measures, and what nobody checked. A
@@ -10,10 +10,10 @@ let the steps begin. Git keeps the table of the rounds and the brief of the revi
 ## The patches
 
 A step has a patch of its own in [`fourth-hunt/`](fourth-hunt), named by its number. Each applies on the one before, in
-the order 80, 73, 75, 76, which is the order of the roadmap:
+the order 73, 75, 76, which is the order of the roadmap:
 
 ```bash
-git apply spikes/fourth-hunt/80.patch
+git apply spikes/fourth-hunt/73.patch
 ```
 
 The fifth round ran `bun run typecheck` and the suite at each patch of the series, on SQLite and PGlite and on a server. A
@@ -30,7 +30,6 @@ patch may no longer apply once a step before it was built otherwise. Its hunks a
 **What fails with a patch applied**, and nothing else does:
 
 - The `test.failing` of each bug that the step fixes, since it passes. The fix makes it a `test`.
-- With 80, `every fork of src runs with the context of a deploy` of `src/form.test.ts`. The step marks the fork of a run.
 - With 75, `a launch on a database that holds a table named as one of the runtime's dies` of `src/storage.test.ts`. It
   expects the empty `effecttea_migrations` that bug 202 leaves, and the step takes that out.
 - With 76, `bun run typecheck` at four places. Two are the test of bug 198 and one is that of bug 197, which must no
@@ -43,15 +42,11 @@ The new files of tests, by patch:
 
 | File of the patch | What it holds | Step |
 | ----------------- | ------------- | ---- |
-| `src/runtime.regressions.orders.test.ts` | A restart interrupts a reading that waits, in 3,000 orders of the fibers | 80 |
-| `src/runtime.regressions.restart.test.ts` | The same beside a run that sends, and a fiber that a runner leaves behind | 80 |
 | `src/runtime.regressions.rehearse.test.ts` | Six correct programs that an early rule failed, and three of them on the runtime. A timer that a crash sends back, and one that fires 1,200 times | 73 |
 | `src/runtime.regressions.rule.test.ts` | Four more, which the second review found | 73 |
 | `src/runtime.regressions.chosen.test.ts` | The queue and the payment that the rule refuses by choice, a loop that it misses, and a chain that it ends | 73 |
 | `src/runtime.regressions.timers.test.ts` | Bug 189 where the time moves, and where a message is rejected. Two timers that arm each other for ever, and two that end. 1,001 timers armed for one time, and one armed once an hour for 1,001 hours | 73 |
 | `src/runtime.regressions.merged.test.ts` | A message that starts an operation again, in the transaction that steps its end | 73 |
-| `src/runtime.regressions.ended.test.ts` | A send of a fiber left behind, once the rehearsal has ended. It fails on `main` | 80 |
-| `src/runtime.regressions.left.test.ts` | A send that a runner's fiber left, at the end, at a restart and at a deploy. It fails on `main` | 80 |
 | `src/runtime.regressions.sweep.test.ts` | A sweep over the wait of a `sendFrom`. It fails on `main`, which sweeps no wait | 75 |
 | `src/runtime.regressions.migrate.test.ts` | A launch by a role that may make no table, which fails on `main`, whose error names no remedy. The reason of a server that refuses the table | 75 |
 | `src/runtime.regressions.launches.test.ts` | Launches at once, on a server alone. Two of its tests fail on `main` | 75 |
@@ -60,8 +55,7 @@ The new files of tests, by patch:
 | `src/runtime.regressions.checks.test.ts` | What `keyOf` throws. It fails on `main` | 76 |
 
 The patches also change tests that are on `main`. For step 73 they are three of `src/rehearse.test.ts`, which hold the
-words or the choice of the older rule on timers. Step 80 adds a line to the list in `src/form.test.ts` of what a rehearsal
-takes from the process.
+words or the choice of the older rule on timers.
 
 ## What was tried and dropped
 
@@ -89,14 +83,6 @@ last column names the round by whose end the design was dropped. Where it says `
 | 76 | The check of a message inside the machine's step, for 195 | A message that does not encode was answered `NotFound` or `Suspended`, by what the entity held | The test `flags that do not encode are the caller's defect, at an entity that exists too` | 1 or 2 |
 | 76 | `shownOf` that gives out the program's defect, as the other three, for 196 | `reindex` and `check` tell a program's death by the private error. Seven of their tests fail | Run | 1 or 2 |
 | 76 | `Projection extends Shown` alone, for 198 | A `Schema.Class` compiled, which `main` refuses. `read` gave an instance with its getters, and the outbox its JSON | `src/runtime.regressions.projection.test.ts` | 3 |
-| 80 | A restart that makes the next process before it halts the older one | A late send met the gate, and a reading that waits was given `Unavailable`, in 519 of 3,000 orders | `src/runtime.regressions.orders.test.ts` | 1 |
-| 80 | A `readAfter` that takes the lock of the acts to choose its process | A reading asked during a restart is interrupted without it, as one asked just before. With it, one order in 3,000 waited for ever on Effect 4.2.2, perhaps by the fault of the test that the fifth round found | The same test, on 4.2.2 | 3 |
-| 80 | A test of the orders whose reading waits before the restart is asked | It passed on both versions, and hid that the lock did nothing | Run | 3 |
-| 80 | A test of the orders that restarts once | In one order of 3,000, with the patches 82, 74 and 80 alone, the reading begins once the restart is over. It then waits for ever on the new process, as it should. `main` has one such order in 24,000. A second restart ends it | Run | 5 |
-| 80 | A send of a world that waits by `Effect.never` | A fiber that a runner left waited past a restart, a deploy of its receiver and the end | `src/runtime.regressions.left.test.ts` | 4 |
-| 80 | The signal raced with the host's wait inside the process, for both hosts | A run that a world cuts must be interrupted in its wait, and a send of a finalizer in the runtime must not | Read | 4 |
-| 80 | A fiber raced beside the runner only to hear of the interruption | It rests on the order in which `raceFirst` interrupts its fibers | Read | 1 or 2 |
-| 80 | A runner forked with no `startImmediately` | A restart always came first, and `of an at-most-once operation does not call its runner once unknown was told` held nothing | Run | 1 or 2 |
 
 ## Chosen so, and no fault
 
@@ -152,20 +138,6 @@ PGlite has one session, so what two sessions do to each other shows on a server 
 machine: the packages of PostgreSQL unpacked in a folder, `initdb`, and `pg_ctl` with a port of `127.0.0.1` and
 `fsync=off`. `POSTGRES_URL` then names it, as `CONTRIBUTING.md` says. The files run in groups at once, each group on a
 cluster of its own, since a test reads the locks of the whole server. Four groups take about 70 s.
-
-## Step 80: a world launches and cuts its runs
-
-- **The wait of a send with no reply** ends by the signals that the runtime's wait has: a stop, a deploy and a
-  resumption. A world gives it no retry, since its run fails there. It matters for a fiber that a runner left, whose run
-  has ended: the fiber is answered once its receiver is deployed, and is interrupted once the process stops.
-- **The order in `restart`.** The older process is halted, then the next is made, which raises the number, then the
-  programs are deployed. The other order let a late send of a run meet the gate. The older process became `Replaced`, and
-  519 of 3,000 orders gave a waiting reading `Unavailable` in place of an interruption.
-- **The end of a rehearsal halts its process**, before its database closes. A detached fiber that a runner left waited for
-  ever at its send, where a restart or the closing of a runtime interrupts it.
-- **One place cuts a run.** It sets `life.over` and then interrupts the runner's fiber, whether the run has no reply, its
-  process died, or the test gave up. It does neither where the runner has ended, since a fiber that a runner left behind
-  still sends in the runtime.
 
 ## Step 73: the rule on what comes back the same
 

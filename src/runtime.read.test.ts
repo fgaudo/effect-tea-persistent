@@ -301,9 +301,8 @@ test('two readings that wait past a step not reached leave the process running o
 test('a reading interrupted as it waits leaves nothing in the process, and another of its entity waits on', () =>
   run(Effect.gen(function*() {
     yield* createTables([])
-    const process = Process.make({
+    const process = yield* Process.make({
       sql: yield* SqlClient.SqlClient,
-      launch: Infinity,
       now: DateTime.now,
       retry: 1,
       probe: () => Effect.void,

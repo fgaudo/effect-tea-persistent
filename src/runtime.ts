@@ -12,7 +12,7 @@ import * as Queue from 'effect/Queue'
 import * as Scope from 'effect/Scope'
 import { SqlClient } from 'effect/sql'
 import { type Address, type Entities, type Program, type Types } from './program.ts'
-import { createTables, raise } from './storage.ts'
+import { createTables } from './storage.ts'
 import * as Process from './process.ts'
 import { type Handle, type Keep, keptFor, type Point } from './process.ts'
 
@@ -134,15 +134,13 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
     const drain = Process.given('drain', options.drain, 0, 0)
     const sql = yield* SqlClient.SqlClient
     yield* createTables([])
-    const launch = yield* raise
     const work = yield* Scope.make()
     const clocks = yield* Scope.make()
     const sets: Array<Iterable<Fiber.Fiber<void, unknown>>> = []
     // The jobs of the steps, in the order of their commits. Unbounded, and offered by a call that never waits.
     const jobs = yield* Queue.unbounded<Process.Job>()
-    const p = Process.make({
+    const p = yield* Process.make({
       sql,
-      launch,
       retry,
       now: DateTime.now,
       probe: options.probe ?? (() => Effect.void),

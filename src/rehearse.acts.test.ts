@@ -1,6 +1,6 @@
 /**
  * What the acts of a rehearsal do beside one another: a run whose world restarts, crashes or has no receiver for it, a
- * reading beside a restart, and the timers of several entities due at one time.
+ * reading beside a restart, a fiber that a runner left, and the timers of several entities due at one time.
  */
 import { describe, expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
@@ -9,6 +9,7 @@ import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
+import * as Logger from 'effect/Logger'
 import * as Option from 'effect/Option'
 import * as Scheduler from 'effect/Scheduler'
 import * as Schema from 'effect/Schema'
@@ -26,6 +27,7 @@ import {
   type TypesOf,
 } from './program.ts'
 import { accepted, EntitySuspended, type Member, rehearse, Unanswered, type World } from './rehearse.ts'
+import { scheduled } from './runtime.test_scheduler.ts'
 
 const start = DateTime.makeUnsafe(0)
 const minute = 60_000
@@ -40,6 +42,12 @@ const yielding = <A, E>(ops: number, scenario: (world: World) => Effect.Effect<A
     Scheduler.MaxOpsBeforeYield,
     ops,
   ))
+
+/** Takes `steps` steps of a fiber, each of which counts towards its next yield. */
+const passing = (steps: number) =>
+  Effect.gen(function*() {
+    for (let at = 0; at < steps; at++) yield* Effect.suspend(() => Effect.void)
+  })
 
 /** What an act failed with, or null for one that did not fail. */
 const failure = (exit: Exit.Exit<unknown, unknown>) => (Exit.isFailure(exit) ? Cause.squash(exit.cause) : null)
@@ -237,6 +245,42 @@ describe('a run', () => {
       })
     ))
 
+  test('that the test interrupts sends nothing from its finalizers', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const reached = yield* Deferred.make<void>()
+        const held = yield* world.create(lock, 'l')
+        const asking = yield* world.create(
+          asker(() =>
+            Effect.acquireUseRelease(
+              send(lock, 'l', { _tag: 'Hold' }, 'hold'),
+              () => Effect.andThen(Deferred.succeed(reached, undefined), Effect.never),
+              () => send(lock, 'l', { _tag: 'Free' }, 'free'),
+            )
+          ),
+          'a',
+        )
+        const running = yield* Effect.forkChild(asking.run('ask'))
+        yield* Deferred.await(reached)
+        yield* Fiber.interrupt(running)
+        expect(yield* held.projection).toEqual(['Hold'])
+      })
+    ))
+
+  test('with a crash whose runner dies suspends its entity, and restarts nothing', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        yield* world.create(lock, 'l')
+        const locks = yield* world.handle(lock, { keep: 'forever' })
+        const reading = yield* Effect.forkChild(locks.readAfter('l', 100), { startImmediately: true })
+        const asking = yield* world.create(asker(() => Effect.die('the runner breaks')), 'a')
+        expect(failure(yield* Effect.exit(asking.run('ask', { crash: true })))).toBeInstanceOf(EntitySuspended)
+        expect((yield* asking.suspension)?.cause).toContain('the runner breaks')
+        // A restart interrupts a reading that waits.
+        expect(reading.pollUnsafe()).toBeUndefined()
+      })
+    ))
+
   // The restart may come between the act that finds the operation under way and the call of its runner. The run begins
   // after each number of operations up to the one a fiber yields at, so that the yield falls at each point of the run.
   test('of an at-most-once operation does not call its runner once unknown was told, wherever a fiber yields', async () => {
@@ -315,6 +359,142 @@ describe('a restart', () => {
         5,
       ),
     ))
+
+  // Were the older process halted once the next had taken its place, the gate would refuse a late send of the run, and the
+  // reading would fail with `Unavailable`.
+  test('interrupts a reading that waits beside a run that sends, in any order of the fibers', () => {
+    const ends = new Set<string>()
+    const asks = asker(() => Effect.as(Effect.andThen(putting, send(Box, 'b', put, 'again')), 'put'))
+    for (let seed = 0; seed < 300; seed++) {
+      const exit = scheduled((idle) =>
+        rehearse.together(start, (world) =>
+          Effect.gen(function*() {
+            yield* world.create(box, 'b')
+            const boxes = yield* world.handle(box, { keep: 'forever' })
+            const asking = yield* world.create(asks, 'a')
+            const reading = yield* Effect.forkChild(boxes.readAfter('b', 100))
+            const running = yield* Effect.forkChild(asking.run('ask'))
+            yield* Effect.yieldNow
+            yield* world.restart
+            yield* Fiber.await(running)
+            // In a rare order the reading begins once the restart is over, and waits on the new process, as it should.
+            yield* idle
+            if (reading.pollUnsafe() === undefined) yield* world.restart
+            const end = yield* Fiber.await(reading)
+            ends.add(Exit.isFailure(end) && Cause.hasInterruptsOnly(end.cause) ? 'interrupted' : `seed ${seed}: ${end}`)
+          })).pipe(Effect.provide(Logger.layer([]))), seed)
+      if (exit === undefined || Exit.isFailure(exit)) ends.add(`seed ${seed}: ${exit ?? 'waits for ever'}`)
+    }
+    expect([...ends]).toEqual(['interrupted'])
+  }, 60_000)
+
+  // The step of the run falls at each point of the restart. One that has passed its check of the older process may reach
+  // the database once the next process has read what to restart, and only the gate then refuses it. Its operation would
+  // be under way nowhere.
+  test('leaves under way an operation that a run stores beside it, wherever a fiber yields', async () => {
+    const lost: Array<number> = []
+    for (let after = 0; after < 1_100; after += 5) {
+      await together((world) =>
+        Effect.gen(function*() {
+          const began = yield* Deferred.make<void>()
+          const working = yield* world.create(box, 'b')
+          const asking = yield* world.create(
+            asker(() =>
+              Deferred.succeed(began, undefined).pipe(
+                Effect.andThen(passing(after)),
+                Effect.andThen(send(Box, 'b', { _tag: 'Start' }, 'start')),
+                Effect.as('started'),
+              )
+            ),
+            'a',
+          )
+          const running = yield* Effect.forkChild(asking.run('ask'))
+          yield* Deferred.await(began)
+          yield* Effect.yieldNow
+          yield* world.restart
+          yield* Fiber.await(running)
+          if ((yield* working.state).busy && (yield* working.underWay('do')) === null) lost.push(after)
+        }))
+    }
+    expect(lost).toEqual([])
+  }, 60_000)
+})
+
+// The runtime's half is `a fiber that a runner left is answered, once its run has ended and its receiver is deployed` of
+// `runtime.waits.test.ts`.
+describe('a fiber that a runner left', () => {
+  const left = Effect.fnUntraced(function*(world: World) {
+    const go = yield* Deferred.make<void>()
+    const leaving = yield* Deferred.make<Fiber.Fiber<string>>()
+    const making = Effect.map(create(jar, 'j', 'c', 7), ({ _tag }): string => _tag)
+    const asking = yield* world.create(
+      asker(() =>
+        Effect.andThen(Deferred.await(go), making).pipe(
+          Effect.forkDetach,
+          Effect.flatMap((fiber) => Deferred.succeed(leaving, fiber)),
+          Effect.as('left'),
+        )
+      ),
+      'a',
+    )
+    expect(yield* asking.run('ask')).toBe('Delivered')
+    const fiber = yield* Deferred.await(leaving)
+    /** Lets the fiber send, and gives it time to wait for a reply. */
+    const sends = Effect.andThen(Deferred.succeed(go, undefined), Effect.sleep(20))
+    /** How the fiber ended, or `waits` where it has not within the time. */
+    const ended = Effect.map(Effect.timeoutOption(Fiber.await(fiber), '2 seconds'), (end) =>
+      Option.isNone(end)
+        ? 'waits'
+        : Exit.isSuccess(end.value)
+        ? end.value.value
+        : Cause.hasInterruptsOnly(end.value.cause)
+        ? 'interrupted'
+        : String(end.value))
+    return { fiber, sends, ended }
+  })
+
+  test('sends once its run has ended', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        yield* world.deploy(jar)
+        const { sends, ended } = yield* left(world)
+        yield* sends
+        expect(yield* ended).toBe('Created')
+      })
+    ))
+
+  test('is answered once its receiver is deployed, and fails no act', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const { fiber, sends, ended } = yield* left(world)
+        yield* sends
+        expect(fiber.pollUnsafe()).toBeUndefined()
+        yield* world.deploy(jar)
+        expect(yield* ended).toBe('Created')
+      })
+    ))
+
+  test('is interrupted in its wait by a restart', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const { sends, ended } = yield* left(world)
+        yield* sends
+        yield* world.restart
+        expect(yield* ended).toBe('interrupted')
+      })
+    ))
+
+  test.each([['in its wait', true], ['at its send', false]])('is interrupted %s once the rehearsal has ended', (_, waits) =>
+    Effect.runPromise(Effect.gen(function*() {
+      let found: Effect.Success<ReturnType<typeof left>> | undefined
+      yield* rehearse.together(start, (world) =>
+        Effect.gen(function*() {
+          found = yield* left(world)
+          if (waits) yield* found.sends
+        }))
+      yield* found!.sends
+      expect(yield* found!.ended).toBe('interrupted')
+    })))
 })
 
 describe('fire', () => {

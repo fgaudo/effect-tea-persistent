@@ -1,7 +1,8 @@
 /**
  * One mutation for each check of `src/machine.ts`, and for each region, lock and fork of `src/process.ts` and
- * `src/runtime.ts`, that a rule of `docs/design.md` rests on, each with the tests that must fail under it.
- * `scripts/mutate.ts` applies them one at a time.
+ * `src/runtime.ts`, that a rule of `docs/design.md` rests on, each with the tests that must fail under it. What a
+ * rehearsal does to its process and to a run, in `src/rehearse.ts`, has its own too. `scripts/mutate.ts` applies them
+ * one at a time.
  */
 export type Mutation = Readonly<{
   /** The check the mutation takes out, as what the code does without it. */
@@ -19,6 +20,7 @@ const machine = 'src/machine.ts'
 const program = 'src/program.ts'
 const process = 'src/process.ts'
 const runtime = 'src/runtime.ts'
+const rehearse = 'src/rehearse.ts'
 const tables = 'src/storage/tables.ts'
 
 /** What a deploy does from the making of its indexes to its look at the name. */
@@ -28,6 +30,15 @@ const deployChecked = `    yield* writing(p, d, null, (to) => to.indexed)
     return yield* Effect.suspend(() => {
       if (p.phase !== 'Running') return defect(\`the runtime closes, and does not deploy '\${program.name}'\`)
       if (p.deployments.has(program.name)) return`
+
+/** What a restart of a rehearsal does from the end of the older process until the next takes its place. */
+const halted = '      yield* Process.halt(older)\n'
+const restarted = `${halted}      const next = yield* making()
+      for (const { program } of older.deployments.values()) {
+        yield* Process.deployed(next, program.name === deployed?.name ? deployed : program, false)
+      }
+      process = next
+`
 
 export const mutations: ReadonlyArray<Mutation> = [
   // The checks of a key.
@@ -808,9 +819,9 @@ export const mutations: ReadonlyArray<Mutation> = [
   // The launch that holds the database.
   {
     name: 'a launch raises no number',
-    file: runtime,
-    from: 'const launch = yield* raise\n',
-    to: 'const launch = 0\n',
+    file: process,
+    from: '(launch) => ({\n',
+    to: '(_, launch = 0) => ({\n',
     killedBy: [
       ['src/runtime.launch.test.ts', 'a newer launch holds the database: the older process is refused at its next step and stops, and the newer is served'],
       ['src/runtime.processes.test.ts', 'a launch of a second process on one file holds the database: the first is refused, and the second is served'],
@@ -827,6 +838,7 @@ export const mutations: ReadonlyArray<Mutation> = [
       ['src/runtime.launch.test.ts', 'a newer launch holds the database: the older process is refused at its next step and stops, and the newer is served'],
       ['src/runtime.launch.test.ts', 'a timer that comes due after a newer launch fires once, in the newer process, and the fire of the older stops it'],
       ['src/runtime.interruption.test.ts', 'a newer launch at each yield of a step: alone'],
+      ['src/rehearse.acts.test.ts', 'a restart > leaves under way an operation that a run stores beside it, wherever a fiber yields'],
     ],
   },
   {
@@ -894,6 +906,76 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: '',
     killedBy: [
       ['src/rehearse.acts.test.ts', 'a run > with no reply sends nothing from its finalizers'],
+      ['src/rehearse.acts.test.ts', 'a run > that the test interrupts sends nothing from its finalizers'],
+    ],
+  },
+  // What a rehearsal does to its process, and to a run.
+  {
+    name: 'a restart halts the older process once the next has taken its place',
+    file: rehearse,
+    from: restarted,
+    to: restarted.replace(halted, '') + halted,
+    killedBy: [
+      ['src/rehearse.acts.test.ts', 'a restart > interrupts a reading that waits beside a run that sends, in any order of the fibers'],
+    ],
+  },
+  {
+    name: 'the end of a rehearsal halts no process',
+    file: rehearse,
+    from: 'Effect.ensuring(body(world), world.ended)',
+    to: 'body(world)',
+    killedBy: [
+      ['src/rehearse.acts.test.ts', 'a fiber that a runner left > is interrupted in its wait once the rehearsal has ended'],
+      ['src/rehearse.acts.test.ts', 'a fiber that a runner left > is interrupted at its send once the rehearsal has ended'],
+    ],
+  },
+  {
+    name: 'a rehearsal cuts a run whose life goes on',
+    file: rehearse,
+    from: '              life.over = true\n',
+    to: '',
+    killedBy: [
+      ['src/rehearse.acts.test.ts', 'a run > with no reply sends nothing from its finalizers'],
+      ['src/rehearse.acts.test.ts', 'a run > that the test interrupts sends nothing from its finalizers'],
+    ],
+  },
+  {
+    name: 'a rehearsal cuts a run that ended by itself',
+    file: rehearse,
+    from: 'if (runner.pollUnsafe() === undefined) {',
+    to: 'if (true) {',
+    killedBy: [
+      ['src/rehearse.acts.test.ts', 'a fiber that a runner left > sends once its run has ended'],
+      ['src/rehearse.acts.test.ts', 'a fiber that a runner left > is answered once its receiver is deployed, and fails no act'],
+    ],
+  },
+  {
+    name: 'a send with no reply in a rehearsal hears no signal of the process',
+    file: rehearse,
+    from: 'Effect.interruptible(Process.moved(taken))',
+    to: 'Effect.interruptible(Effect.never)',
+    killedBy: [
+      ['src/rehearse.acts.test.ts', 'a fiber that a runner left > is answered once its receiver is deployed, and fails no act'],
+      ['src/rehearse.acts.test.ts', 'a fiber that a runner left > is interrupted in its wait by a restart'],
+      ['src/rehearse.acts.test.ts', 'a fiber that a runner left > is interrupted in its wait once the rehearsal has ended'],
+    ],
+  },
+  {
+    name: 'a send with no reply in a rehearsal waits in the region of its runner',
+    file: rehearse,
+    from: 'Effect.interruptible(Process.moved(taken))',
+    to: 'Process.moved(taken)',
+    killedBy: [
+      ['src/rehearse.acts.test.ts', 'a run > that sends in a region no interruption reaches ends too, where its receiver has no reply'],
+    ],
+  },
+  {
+    name: 'a run with a crash whose runner dies restarts the world',
+    file: rehearse,
+    from: "options?.crash === true && event._tag === 'Complete'",
+    to: 'options?.crash === true',
+    killedBy: [
+      ['src/rehearse.acts.test.ts', 'a run > with a crash whose runner dies suspends its entity, and restarts nothing'],
     ],
   },
   {

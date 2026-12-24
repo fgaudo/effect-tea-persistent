@@ -461,9 +461,8 @@ a message is not enough for its caller, since the step may still die, as where t
 way. Such a message is a violation too, whether the projection allows it or not, since any caller may send it.
 
 **`rehearse`** runs a scenario on the runtime's own process, over SQLite in memory through `@effect/sql-sqlite-node`, an
-optional peer that only `./testing` imports. It chooses only when each job of the process runs, so it is no second
-runtime. Nothing happens by itself: the test sends, answers an operation, fires a timer, advances time, restarts and
-deploys. Each act holds the world's lock, so acts from two fibers step one after the other.
+optional peer that only `./testing` imports. Nothing happens by itself: the test sends, answers an operation, fires a
+timer, advances time, restarts and deploys. Each act holds the world's lock, so two fibers act in turn.
 
 - **Time** stands until `advance` moves it by whole milliseconds, or `fire` to a timer's time. Both fire every timer due
   by then, in the runtime's order, so no act comes between two timers due at one time, as one may in the runtime. A
@@ -477,10 +476,12 @@ deploys. Each act holds the world's lock, so acts from two fibers step one after
   nothing by itself. A run that sends to any other program has no reply, as one that sends to a suspended entity. The
   run then fails, its runner is told nothing, and its operation stays under way, where the runtime would send again.
 - **A world**, `rehearse.together`, runs several programs on one time and one database. `run(pending)` runs a runner
-  with `Entities` from the world, and `{ crash: true }` drops its message and restarts the world. `sendFrom(message,
-  address)` delivers a message as an operation of the entity at `address` would, whether or not it exists. A run asks
-  for every service of its program's runners. The effect `world.handle(program, { keep })` gives the runtime's `Handle`,
-  for a boundary run against the world. [`examples/booking`](../examples/booking/scenarios.test.ts) rehearses one.
+  with `Entities` from the world, and `{ crash: true }` drops its message and restarts the world. A run that is
+  interrupted or has no reply sends nothing more, from its finalizers either. A fiber left by a runner that ended sends
+  on, until a restart or the end. `sendFrom(message, address)` delivers a message as an operation of the entity at
+  `address` would, whether or not it exists. A run asks for every service of its program's runners. The effect
+  `world.handle(program, { keep })` gives the runtime's `Handle`, for a boundary run against the world.
+  [`examples/booking`](../examples/booking/scenarios.test.ts) rehearses one.
 
 ## Where it departs from effect-tea
 
@@ -609,14 +610,14 @@ A program, its boundary and its tests rely on none of this section.
 ### What the storage writes
 
 **The machine decides, and the storage writes.** A transition gives the rows it writes, encoded: the state, the keys
-that changed, the mailbox, the replies, the work that ended, the read model's row and the outbox's. The machine holds
-no reply: the runtime reads the one stored under a message's request just before the step. A reply's row is keyed by
-its request's text, which no version writes, so a reply outlives a deploy, and its `version` says how its reason is
-read.
+that changed, the mailbox, the replies, the work that ended, the read model's row and the outbox's. The machine holds no
+reply: the runtime reads the one stored under a message's request before the step. A reply's row is keyed by its
+request's text, which no version writes, so it outlives a deploy, and its `version` says how its reason is read.
 
 **Every transaction that writes passes one gate**, `gate` of [`src/storage/tables.ts`](../src/storage/tables.ts), but
 the migrations and a launch, which make and move what it reads. It refuses a transaction of the client, takes the
-entity's lock where it has one, and reads the launch. It alone gives what writes, so no entrance leaves a guard out.
+entity's lock where it has one, and reads the launch. A process takes its launch's number as it is made, a rehearsal's
+too, so none writes without one. The gate alone gives what writes, so no entrance leaves a guard out.
 
 **What another entity was given** is deleted in the transaction that ends the work that asked, or in the one that stores
 it if that work has ended, since only the storage sees another entity's keys. An answer no entity stores lies in
@@ -676,8 +677,7 @@ dies. Either tells the entity's readings, which the lost commit did not. The ent
 too, read and taken by the waker, so a deploy whose caller gives up leaves them restarted. The deploy waits for them,
 and dies of what a restart died of. A run's end whose step failed is not owed: the run's fiber takes the step again
 after `retry`, since a drain waits for that end once the waker has stopped. Where that step dies, as on a row no version
-reads, the log says so and no wait counts the run. The process holds the run on, since the machine starts again an
-operation that no run is held of.
+reads, the log says so and no wait counts the run. The process keeps the run, or the machine would start another.
 
 **`until` is the wait of every call**: a send, a reading, a deploy and `settled`. It refuses a transaction of the
 client. Once the process has stopped, it gives what the call says, in the place of a check that the stop made fail: a
@@ -700,8 +700,8 @@ so the act on the commit tells of them by hand.
 **The process has two hosts, the runtime of [`src/runtime.ts`](../src/runtime.ts) and a rehearsal, and a host decides
 only when.** It gives the process the time, and takes whole jobs from it: a round, the run of an operation and the step
 of its end. The runtime takes a round at each time its clock gives, and a rehearsal where the test moves the time. A
-send with no reply waits for `retry` or a resumption in the runtime, and ends the run in a rehearsal. A runner is
-called only while the process holds its run, and a process that stopped holds none, so none is called after `unknown`.
+send with no reply waits for `retry` or a resumption in the runtime, and ends the run in a rehearsal. A runner is called
+only while the process holds its run, and a process that stopped holds none, so none is called after `unknown`.
 
 **A round** takes a share of the steps owed, reads a page of the entities with a timer due, and fires one timer of each.
 So the restarts of a deploy hold back no timer, an entity whose timers catch up holds back no other, and the next round

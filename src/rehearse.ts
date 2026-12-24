@@ -14,6 +14,7 @@ import * as Deferred from 'effect/Deferred'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
+import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import * as Scope from 'effect/Scope'
 import * as Semaphore from 'effect/Semaphore'
@@ -198,14 +199,16 @@ export interface Member<T extends Types> extends Acts<T> {
    * sends reaches the entities of the world, each in a step of its own. A runner that dies suspends its entity, as
    * in the runtime. A receiver has no reply while it is suspended, or while the world does not run its program. The
    * run then fails beside its runner, which is told nothing, and the operation stays under way. A restart or a deploy
-   * during the run interrupts it, and leaves its operation under way too. It fails the test when the work under `pending` is not an operation running in that
-   * incarnation.
+   * during the run interrupts it, and leaves its operation under way too, and so does a test that interrupts it. A
+   * run cut so sends nothing more, from its finalizers either. It fails the test when the work under `pending` is not
+   * an operation running in that incarnation.
    */
   readonly run: {
     (pending: Pending): Effect.Effect<'Delivered' | 'Dropped', never, Outside<T>>
     /**
      * Runs the runner to its end, drops its message, and restarts the world: the process died between the replies
-     * the runner was given and the completion. The next run of the operation is given the stored replies.
+     * the runner was given and the completion. The next run of the operation is given the stored replies. A runner that
+     * dies has no message to drop: its entity is suspended, as without `crash`, and nothing restarts.
      */
     (pending: Pending, options: Readonly<{ crash: true }>): Effect.Effect<void, never, Outside<T>>
     /** Runs the operation under way under `key`, and fails the test when there is none. */
@@ -283,16 +286,19 @@ const startsAt = (at: DateTime.Utc): Effect.Effect<void> =>
 const outcome = (pending: Pending, outputs: ReadonlyArray<Machine.Output<Types>>) =>
   outputs.some((output) => output._tag === 'Delivered' && isRun(output, pending)) ? 'Delivered' as const : 'Dropped' as const
 
+/** What `makeWorld` gives: the world, a member by its address, and the end of its process. */
+type Made = World & {
+  readonly memberOf: <T extends Types>(address: Address) => Member<T>
+  /** Halts the process of the world, as a restart does, so that a fiber that outlives the scenario sends nothing more. */
+  readonly ended: Effect.Effect<void>
+}
+
 /**
  * The world of a rehearsal on the client `sql`: the programs it runs by name, the process, and the time, which every
  * entity shares. Nothing happens by itself. Each act of the test is one at a time, under a lock, so that a scenario
  * that acts from two fibers steps as the runtime would, one transaction after another.
  */
-const makeWorld = (
-  sql: SqlClient.SqlClient,
-  at: DateTime.Utc,
-  watch: Watch,
-): World & { readonly memberOf: <T extends Types>(address: Address) => Member<T> } => {
+const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: DateTime.Utc, watch: Watch) {
   let now = millisOf(at)
   // The entities that fell since the last act: each that a step suspended, and each that a round passed over.
   let fallen: Array<Readonly<{ entity: Address; cause: Cause.Cause<never> }>> = []
@@ -302,13 +308,11 @@ const makeWorld = (
   // The incarnations of the runs a `sendFrom` stands for, drawn down from 0, which no entity draws.
   let forged = 0
 
-  // A process of a rehearsal takes no number. Its world holds a database of its own, and kills the process before it
-  // makes the next. It queues no job: a test is told of each run a step started, and runs it. The process is given the
-  // test's time, so a scenario keeps its own `Clock`.
+  // The world holds a database of its own, and kills the process before it makes the next. A process queues no job
+  // here: a test runs what a step started. It is given the test's time, so a scenario keeps its own `Clock`.
   const making = () =>
     Process.make({
       sql,
-      launch: Infinity,
       retry: 1,
       now: Effect.sync(() => DateTime.makeUnsafe(now)),
       probe: () => Effect.void,
@@ -324,7 +328,7 @@ const makeWorld = (
         }),
       stop: () => {},
     })
-  let process = making()
+  let process = yield* making()
 
   /** The deployment of `program`, which the act that names it deploys where the world does not run it yet. */
   const deployedAs = <T extends Types>(program: Program<T>): Effect.Effect<Deployment<T>> =>
@@ -361,17 +365,19 @@ const makeWorld = (
       stored === null ? null : Machine.heldBy(stored, Process.runsOf(process, { name: d.program.name, id })))
 
   // A run may restart the world, by a service of its runner, and the restart then interrupts the fiber it runs on. So no
-  // interruption divides it. The new process takes the place of the older one in one synchronous act, once every
-  // program is deployed in it, since a reading that waits holds no act's lock and may be asked for meanwhile.
+  // interruption divides it. The older process halts before the next takes its number. A late send of a run is then
+  // interrupted. The gate would refuse it otherwise, and a reading that waits would fail with `Unavailable`. The next
+  // process takes the older one's place once every program is deployed in it, and a reading asked for until then is
+  // interrupted, since it holds no act's lock.
   const restart = (deployed?: Program<any>): Effect.Effect<void> =>
     Effect.uninterruptible(Effect.gen(function*() {
-      const next = making()
-      for (const { program } of process.deployments.values()) {
+      const older = process
+      yield* Process.halt(older)
+      const next = yield* making()
+      for (const { program } of older.deployments.values()) {
         yield* Process.deployed(next, program.name === deployed?.name ? deployed : program, false)
       }
-      const older = process
       process = next
-      yield* Process.halt(older)
       // The new process steps the entities that hold an operation, as a launch's deploy does. Any other entity is
       // activated at its next transaction, by a test's act or a timer's time.
       for (const d of process.deployments.values()) yield* Process.owing(process, d)
@@ -570,20 +576,37 @@ const makeWorld = (
         // `Unanswered`, where the runtime would send again: no step records it, and its runner is told of nothing.
         const unanswered = Deferred.makeUnsafe<never>()
         const life: Process.Life = { over: false }
-        const wait: Process.Wait = (receiver) =>
+        const wait: Process.Wait = (receiver, taken) =>
           Effect.suspend(() => {
-            life.over = true
             const reason = process.deployments.has(receiver)
               ? `a receiver of ${receiver} has no reply yet`
               : `the world runs no program '${receiver}', which 'world.deploy' deploys`
-            // The run awaits the end of its runner, whose send may stand in a region no interruption reaches.
-            return Effect.andThen(Deferred.die(unanswered, new Unanswered(reason)), Effect.interruptible(Effect.never))
+            // The send may stand in a region no interruption reaches, and the end of the run waits for its runner. The
+            // send of a fiber that a runner left ends no run, so it waits for the signals of the runtime's wait.
+            return Effect.andThen(
+              Deferred.die(unanswered, new Unanswered(reason)),
+              Effect.interruptible(Process.moved(taken)),
+            )
           })
         // The death of the process interrupts the run, as it interrupts a fiber of the runtime.
         const killed = Process.until(began, [], Effect.succeedNone, () => Effect.interrupt)
         // The runner runs outside the lock, so its sends step their receivers one transaction at a time.
         const ran = Process.ran(began, started.d, id, started.work, started.run, wait, life)
-        const exit = yield* Effect.exit(Effect.raceFirst(Effect.raceFirst(ran, Deferred.await(unanswered)), killed))
+        // The run lives on a fiber of its own, and this is the one place that cuts it, whatever asks for it: its life is
+        // over first, so that the finalizers of its runner send nothing. A runner that ended by itself was not cut, and
+        // a fiber it left may still send, as in the runtime.
+        const exit = yield* Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function*() {
+            // Forks from the scenario's context: the world alone is given its client, so it holds no transaction of it.
+            const runner = yield* Effect.forkChild(restore(ran), { startImmediately: true })
+            const cut = Effect.raceFirst(Deferred.await(unanswered), killed)
+            const exit = yield* Effect.exit(restore(Effect.raceFirst(Fiber.join(runner), cut)))
+            if (runner.pollUnsafe() === undefined) {
+              life.over = true
+              yield* Fiber.interrupt(runner)
+            }
+            return exit
+          }))
         // The end is an act too, so that a suspension a send of the run made fails this run, and no later act.
         return yield* act(Effect.flatMap(exit, (event): Effect.Effect<'Delivered' | 'Dropped' | void> =>
           began !== process
@@ -691,8 +714,9 @@ const makeWorld = (
     }
   }
 
-  return {
+  const world: Made = {
     memberOf,
+    ended: Effect.suspend(() => Process.halt(process)),
     handle: (program, options) =>
       act(Effect.flatMap(Effect.sync(() => keptFor(options.keep)), (keep) =>
         Effect.as(ownDeployment(program), handleOf(program, keep)))),
@@ -724,7 +748,8 @@ const makeWorld = (
         return restart(program)
       })),
   }
-}
+  return world
+})
 
 /** A database of SQLite in memory for one rehearsal, which ends with it. */
 const memory = Layer.orDie(SqliteClient.layer({ filename: ':memory:' }))
@@ -736,7 +761,7 @@ const memory = Layer.orDie(SqliteClient.layer({ filename: ':memory:' }))
 const inWorld = <A, E, R>(
   at: DateTime.Utc,
   watch: Watch,
-  body: (world: ReturnType<typeof makeWorld>) => Effect.Effect<A, E, R>,
+  body: (world: Made) => Effect.Effect<A, E, R>,
 ) =>
   Effect.andThen(
     startsAt(at),
@@ -747,7 +772,7 @@ const inWorld = <A, E, R>(
           const sql = Context.get(context, SqlClient.SqlClient)
           return Effect.andThen(
             Effect.provideService(createTables([]), SqlClient.SqlClient, sql),
-            Effect.suspend(() => body(makeWorld(sql, at, watch))),
+            Effect.flatMap(makeWorld(sql, at, watch), (world) => Effect.ensuring(body(world), world.ended)),
           )
         }),
       (scope, exit) => Scope.close(scope, exit),

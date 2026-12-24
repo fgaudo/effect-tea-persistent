@@ -2,7 +2,7 @@
  * What the waits of the process keep for a timer, a send and a reading: a timer that a commit given as failed stored, or
  * that is armed beside a retry, rings at its time, a send in a region its runner closed to interruption is made to its
  * end, and a reading that waits reads nothing until a step commits. A first design of `until` and `change` broke each,
- * and no test told it. Each runs on both dialects and on the test's clock.
+ * and no test told it. A fiber that a runner left is answered too. Each runs on both dialects and on the test's clock.
  */
 import { expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
@@ -14,7 +14,7 @@ import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
-import { create, operation, program, send, timer } from './program.ts'
+import { create, noWork, operation, program, send, timer } from './program.ts'
 import { launch, launchProbed } from './runtime.ts'
 import { counted, counter } from './runtime.test_counter.ts'
 import { clientOf, dialects, quiet, quietly } from './runtime.test_shared.ts'
@@ -247,6 +247,45 @@ const endless = program({
   operations: { Run: operation.atMostOnce(() => Effect.never, () => ({ _tag: 'Done' } as const)) },
   project: () => null,
 })
+
+// A rehearsal's half is `a fiber that a runner left` of `rehearse.acts.test.ts`.
+test('a fiber that a runner left is answered, once its run has ended and its receiver is deployed', () =>
+  run(() =>
+    Effect.gen(function*() {
+      const go = yield* Deferred.make<void>()
+      const answered = yield* Deferred.make<string>()
+      const counters = counter(() => Effect.succeed(counted))
+      const late = Deferred.await(go).pipe(
+        Effect.andThen(create(counters, 'late', 'c')),
+        Effect.flatMap(({ _tag }) => Deferred.succeed(answered, _tag)),
+      )
+      const leaver = program({
+        state: Schema.Struct({ told: Schema.Boolean }),
+        flags: Schema.Null,
+        inbound: Schema.Never,
+        internal: Schema.TaggedStruct('Told', {}),
+        operation: Schema.TaggedStruct('Ask', {}),
+        projection: Schema.Boolean,
+      })({
+        name: 'Leaver',
+        keys: ['ask'],
+        init: () => ({ told: false }),
+        update: () => () => ({ told: true }),
+        work: ({ told }) => (told ? noWork : { ask: { _tag: 'Ask' } as const }),
+        operations: { Ask: operation(() => Effect.as(Effect.forkDetach(late), { _tag: 'Told' } as const)) },
+        project: ({ told }) => told,
+      })
+      const runtime = yield* launch()
+      const leavers = yield* runtime.deploy(leaver, { keep })
+      yield* leavers.create('one', { requestId: 'c' })
+      yield* runtime.settled
+      expect((yield* leavers.read('one'))?.projection).toBe(true)
+      yield* Deferred.succeed(go, undefined)
+      yield* quiet
+      expect(yield* Deferred.isDone(answered)).toBe(false)
+      yield* runtime.deploy(counters, { keep })
+      expect(yield* Deferred.await(answered)).toBe('Created')
+    })))
 
 test('the start of a drain has no reading that waits read the database again', () =>
   run(() =>

@@ -119,7 +119,7 @@ index 31835b3..494db63 100644
        if (isSame(program, key, work, after[text]?.work)) continue
        // An operation leaves only through its completion, and does not change while it runs; a timer has done nothing yet, and a droppable operation acts on nothing.
 diff --git a/src/process.ts b/src/process.ts
-index 759ea2e..d8affa2 100644
+index 51266e9..c765f4a 100644
 --- a/src/process.ts
 +++ b/src/process.ts
 @@ -353,11 +353,6 @@ type Entity = {
@@ -174,7 +174,7 @@ index 759ea2e..d8affa2 100644
        })
        return Effect.andThen(act, Effect.forEach(told, tell, { discard: true }))
      })
-@@ -1044,7 +1041,7 @@ const guarded = <T extends Types, A>(
+@@ -1048,7 +1045,7 @@ const guarded = <T extends Types, A>(
        change(p, (open) => {
          open(d).passed.set(id, cause)
          open(d).owed.delete(id)
@@ -244,7 +244,7 @@ index 2a0e14e..89f0f9f 100644
  })
  
 diff --git a/src/rehearse.ts b/src/rehearse.ts
-index 70b8f17..0cb8a22 100644
+index 4753f2f..c255f82 100644
 --- a/src/rehearse.ts
 +++ b/src/rehearse.ts
 @@ -16,6 +16,7 @@ import * as Effect from 'effect/Effect'
@@ -269,7 +269,7 @@ index 70b8f17..0cb8a22 100644
     */
    readonly advance: (duration: Duration.Input) => Effect.Effect<void>
  }
-@@ -272,6 +274,9 @@ const invariant = (reason: string) => Effect.die(new InvariantDefect({ reason })
+@@ -274,6 +276,9 @@ const invariant = (reason: string) => Effect.die(new InvariantDefect({ reason })
  
  const millisOf = DateTime.toEpochMillis
  
@@ -279,7 +279,7 @@ index 70b8f17..0cb8a22 100644
  /** A rehearsal starts at a whole millisecond, as `advance` moves by whole milliseconds. */
  const startsAt = (at: DateTime.Utc): Effect.Effect<void> =>
    Effect.suspend(() =>
-@@ -291,14 +296,61 @@ const outcome = (pending: Pending, outputs: ReadonlyArray<Machine.Output<Types>>
+@@ -300,14 +305,61 @@ type Made = World & {
   */
  const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: DateTime.Utc, watch: Watch) {
    let now = millisOf(at)
@@ -342,7 +342,7 @@ index 70b8f17..0cb8a22 100644
    // The world holds a database of its own, and kills the process before it makes the next. A process queues no job
    // here: a test runs what a step started. It is given the test's time, so a scenario keeps its own `Clock`.
    const making = () =>
-@@ -307,16 +359,20 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
+@@ -316,16 +368,20 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
        retry: 1,
        now: Effect.sync(() => DateTime.makeUnsafe(now)),
        probe: () => Effect.void,
@@ -372,7 +372,7 @@ index 70b8f17..0cb8a22 100644
        stop: () => {},
      })
    let process = yield* making()
-@@ -336,6 +392,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
+@@ -345,6 +401,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
    const act = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
      lock.withPermit(Effect.flatMap(Effect.exit(effect), (exit) => {
        const fell = fallen.splice(0)
@@ -380,7 +380,7 @@ index 70b8f17..0cb8a22 100644
        if (fell.length === 0) return exit
        const own = Exit.isFailure(exit) ? exit.cause : Cause.empty
        const thrown = Cause.squash(own)
-@@ -367,6 +424,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
+@@ -378,6 +435,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
          yield* Process.deployed(next, program.name === deployed?.name ? deployed : program, false)
        }
        process = next
@@ -388,7 +388,7 @@ index 70b8f17..0cb8a22 100644
        // The new process steps the entities that hold an operation, as a launch's deploy does. Any other entity is
        // activated at its next transaction, by a test's act or a timer's time.
        for (const d of process.deployments.values()) yield* Process.owing(process, d)
-@@ -375,13 +433,11 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
+@@ -386,13 +444,11 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
    /**
     * Fires the timers of the world due by `until`, in the order of their times, and moves the time to `until`. The
     * timers due by the time reached fire at it, by rounds of the process, as the waker takes them: one timer of each
@@ -404,7 +404,7 @@ index 70b8f17..0cb8a22 100644
        // A round that read an entity as due and fired nothing of it is taken once more: its step may have armed the
        // timer anew, later, as a new version does.
        let idle = false
-@@ -389,23 +445,12 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
+@@ -400,23 +456,12 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
          let any = false
          let ready = false
          let next: number | null = null
@@ -431,7 +431,7 @@ index 70b8f17..0cb8a22 100644
            if (done === null) continue
            if (done.fired > 0 || done.more) any = true
            if (done.ready > 0) ready = true
-@@ -416,12 +461,8 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
+@@ -427,12 +472,8 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
            continue
          }
          idle = false
@@ -446,7 +446,7 @@ index 70b8f17..0cb8a22 100644
        }
      })
  
-@@ -494,7 +535,6 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
+@@ -505,7 +546,6 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
      const complete = (pending: Pending, event: Machine.Event<T>) =>
        Effect.gen(function*() {
          const { key, incarnation } = pending
@@ -454,7 +454,7 @@ index 70b8f17..0cb8a22 100644
          const run = Process.runOf(process, address, key, incarnation)
          // A run the process does not hold has ended, or never began: the entity is stepped, and the end is dropped.
          const outputs = (yield* Process.finish(process, d(), id, run, event)) ?? []
-@@ -509,19 +549,6 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
+@@ -520,19 +560,6 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
              return yield* Effect.die(new EntitySuspended(address, found.suspension.cause))
            }
          }
@@ -1372,10 +1372,10 @@ index 0000000..cd6150e
 +      expect(yield* one.projection).toBe(1_001)
 +    }))), 60_000)
 diff --git a/src/runtime.settled.test.ts b/src/runtime.settled.test.ts
-index 2ba19cb..931a514 100644
+index 25d9ccf..6d49841 100644
 --- a/src/runtime.settled.test.ts
 +++ b/src/runtime.settled.test.ts
-@@ -325,7 +325,8 @@ test('settled waits for a run that a step started beside its look, before the st
+@@ -326,7 +326,8 @@ test('settled waits for a run that a step started beside its look, before the st
          holding = true
          Deferred.doneUnsafe(started, Effect.void)
        },

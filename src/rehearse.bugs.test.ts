@@ -5,12 +5,10 @@
 import { expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
 import * as DateTime from 'effect/DateTime'
-import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
-import * as Fiber from 'effect/Fiber'
 import * as Schema from 'effect/Schema'
-import { defect, type Entities, noWork, operation, program, send, timer } from './program.ts'
+import { defect, operation, program, timer } from './program.ts'
 import { EntitySuspended, rehearse, type World } from './rehearse.ts'
 
 const start = DateTime.makeUnsafe(0)
@@ -88,111 +86,4 @@ test.failing('a resume whose message returns the same operation fails the test, 
       const ends = []
       for (const resume of resumes) ends.push(String(failure(yield* Effect.exit(resume()))))
       expect(ends).toEqual([expect.stringContaining('came back the same'), expect.stringContaining('came back the same')])
-    })))
-
-/** Works on one thing at a time. */
-const box = program({
-  state: Schema.Struct({ busy: Schema.Boolean }),
-  flags: Schema.Null,
-  inbound: Schema.TaggedStruct('Start', {}),
-  internal: Schema.TaggedStruct('Done', {}),
-  operation: Schema.TaggedStruct('Do', {}),
-  projection: Schema.Boolean,
-})({
-  name: 'Box',
-  keys: ['do'],
-  init: () => ({ busy: false }),
-  update: (message) => () => ({ busy: message._tag === 'Start' }),
-  work: ({ busy }) => (busy ? { do: { _tag: 'Do' } as const } : noWork),
-  operations: { Do: operation(() => Effect.succeed({ _tag: 'Done' } as const)) },
-  project: ({ busy }) => busy,
-})
-
-/** Asks other entities by `runner`, in one operation. */
-const asker = (runner: () => Effect.Effect<unknown, never, Entities>) =>
-  program({
-    state: Schema.Struct({ told: Schema.Boolean }),
-    flags: Schema.Null,
-    inbound: Schema.Never,
-    internal: Schema.TaggedStruct('Told', {}),
-    operation: Schema.TaggedStruct('Ask', {}),
-    projection: Schema.Boolean,
-  })({
-    name: 'Asker',
-    keys: ['ask'],
-    init: () => ({ told: false }),
-    update: () => () => ({ told: true }),
-    work: ({ told }) => (told ? noWork : { ask: { _tag: 'Ask' } as const }),
-    operations: { Ask: operation(() => Effect.as(runner(), { _tag: 'Told' } as const)) },
-    project: ({ told }) => told,
-  })
-
-/** Takes `steps` steps of a fiber, which yields after so many. */
-const passing = (steps: number) =>
-  Effect.gen(function*() {
-    for (let at = 0; at < steps; at++) yield* Effect.suspend(() => Effect.void)
-  })
-
-// 191. The step of the run falls at each point of the restart. It takes the older process's word that nothing newer
-// holds the database, and commits once the new process has read what to restart.
-test.failing('an operation stored by a run beside a restart is under way after it, wherever a fiber yields', async () => {
-  const lost: Array<number> = []
-  for (let at = 0; at < 1_100; at += 5) {
-    await together((world) =>
-      Effect.gen(function*() {
-        const began = yield* Deferred.make<void>()
-        const one = yield* world.create(box, 'one')
-        const asking = yield* world.create(
-          asker(() =>
-            Deferred.succeed(began, undefined).pipe(
-              Effect.andThen(passing(at)),
-              Effect.andThen(send(box, 'one', { _tag: 'Start' }, 'start')),
-            )
-          ),
-          'asker',
-        )
-        const running = yield* Effect.forkChild(asking.run('ask'))
-        yield* Deferred.await(began)
-        yield* Effect.yieldNow
-        yield* world.restart
-        yield* Fiber.await(running)
-        if ((yield* one.projection) && (yield* one.underWay('do')) === null) lost.push(at)
-      }))
-  }
-  expect(lost).toEqual([])
-}, 30_000)
-
-/** Keeps the messages it was sent. */
-const lock = program({
-  state: Schema.Struct({ log: Schema.Array(Schema.String) }),
-  flags: Schema.Null,
-  inbound: Schema.TaggedUnion({ Hold: {}, Free: {} }),
-  projection: Schema.Array(Schema.String),
-})({
-  name: 'Lock',
-  init: () => ({ log: [] }),
-  update: (message) => ({ log }) => ({ log: [...log, message._tag] }),
-  project: ({ log }) => log,
-})
-
-// 194.
-test.failing('a run the test interrupts sends nothing from its finalizers, as one a restart interrupts', () =>
-  together((world) =>
-    Effect.gen(function*() {
-      const held = yield* Deferred.make<void>()
-      const one = yield* world.create(lock, 'one')
-      const asking = yield* world.create(
-        asker(() =>
-          Effect.acquireUseRelease(
-            send(lock, 'one', { _tag: 'Hold' }, 'hold'),
-            () => Effect.andThen(Deferred.succeed(held, undefined), Effect.never),
-            () => send(lock, 'one', { _tag: 'Free' }, 'free'),
-          )
-        ),
-        'asker',
-      )
-      const running = yield* Effect.forkChild(asking.run('ask'))
-      yield* Deferred.await(held)
-      yield* Fiber.interrupt(running)
-      expect(yield* one.projection).toEqual(['Hold'])
     })))

@@ -42,10 +42,6 @@ that wrote them here ran each again. The number of a bug stands above its test, 
   the check in `complete` of `src/rehearse.ts`. A resumption steps the completion that the suspension kept, and checks
   nothing. The runtime ran the operation 918 times in 300 ms. Step 73 fixes it. The test is `a resume whose message
   returns the same operation fails the test, as an answer does`.
-- **191. An operation that a run stores beside a restart of a rehearsal is under way nowhere.** A process of a rehearsal
-  holds the number `Infinity`, so the gate never refuses the older one. A step past its check of the phase commits once
-  the new process has read what to restart. The operation starts at the entity's next transaction. Step 80 fixes it. The
-  test is `an operation stored by a run beside a restart is under way after it, wherever a fiber yields`.
 - **193. A query by a number misses rows on an older SQLite, and a pager may give one row for ever.** A row's number is
   read off its digits by `json_extract`, and `bound` of `src/storage/projections.ts` binds the double itself. SQLite
   3.46.1 misreads the last bit of 78 numbers in 300,000 of six decimals, such as `109.336036`. The SQLite of the pinned
@@ -54,9 +50,6 @@ that wrote them here ran each again. The number of a bug stands above its test, 
 
 ### Low
 
-- **194. A run of a rehearsal that the test interrupts sends from its finalizers.** Only a send with no reply ends the
-  `Life` of a run in `src/rehearse.ts`. Step 80 fixes it. The test is `a run the test interrupts sends nothing from its
-  finalizers, as one a restart interrupts`.
 - **195. `projectionViolations` passes a message that its schema refuses.** `send` of `src/process.ts` encodes the
   message before the step, and `candidate` of `src/machine.ts` does not. A boundary refuses such a message first, so it
   is Low. Step 76 fixes it. The test is `projectionViolations names a message that its schema refuses, as the send of it
