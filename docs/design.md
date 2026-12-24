@@ -369,7 +369,7 @@ are disarmed, and nothing is handled until an operator resumes the entity.
 - **Operations under way run to their end**, and their completions wait behind the message, so a charge under way is
   neither run again nor left `unknown`, by the resumption either. One that dies meanwhile is then treated as by a crash.
 - **An operation that ends interrupted by itself dies**, since a run that ended with no event would be held as
-  running for ever. A run its host interrupts records nothing, and sends nothing more.
+  running for ever. A run that its host interrupts, or whose process has stopped, records and sends nothing more.
 - **Resuming** activates the entity as after a crash, by the program deployed, after the fix's deploy. No call drops
   the message, since the state before it still holds its work: a dropped completion would run the operation again
   under another idempotency key. Only a program that handles the message gets past it.

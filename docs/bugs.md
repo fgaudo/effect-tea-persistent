@@ -24,29 +24,11 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 ## The list
 
 The sixth hunt, of 2026-12-24, found bugs 213 to 217 at `ab3b76e`, by a reviewer for each of four areas. The session
-that wrote them here ran each again. The number of a bug stands above its test, in `src/runtime.bugs.test.ts` and
-`src/rehearse.bugs.test.ts`. The steps of the [roadmap](roadmap.md) that fix them say what the bugs share.
-
-### High
-
-- **213. A closing suspends an entity whose operation is sending, until an operator resumes it.** The stop of the
-  process ends a `send` that waits for its reply by an interruption of its own. `ran` of `src/process.ts` takes it for
-  an operation that ended interrupted by itself, and `finish` records a death. A step of the entity that began before
-  the stop then commits the suspension. A runner that handles the end of its send completes instead, and the step
-  commits that message. The state then says that the send failed, no one is told, and the next process does not send
-  again. The closing interrupts the runs of one program after those of another, so the run goes on for as long as a
-  program deployed later takes to end its own. Under load, some entities of two programs were left so by closings alone.
-  `1278e3f` brought it. Step 89 fixes it. The test is `a closing beside a step of an entity whose operation sends
-  suspends nothing`.
+that wrote them here ran each again. The number of a bug stands above its test, in `src/rehearse.bugs.test.ts`. The
+step of the [roadmap](roadmap.md) that fixes them says what the bugs share.
 
 ### Low
 
-- **214. A call at a process that drains dies of a `TypeError`, once a newer launch holds the database.** The closing
-  has closed the sets of the wakers. `stop` of `src/runtime.ts` then walks every set, and the iterator of a closed
-  `FiberSet` of Effect 4.2.2 throws. The throw takes the place of `Replaced`, so the caller is given a defect and no
-  `Unavailable` to retry on. The end of a run is told in the log as a death that waits for a deploy, though the newer
-  process runs it again. Nothing stored is lost. Step 89 fixes it. The test is `a call at a process that drains, once a
-  newer launch holds the database, fails with Unavailable`.
 - **215. `run` by a key finds no work, though another act only replaced it.** `run` of `src/rehearse.ts` finds the work
   under the key in one act, and begins the run in another. An act of another fiber that comes between the two moves the
   key to its next incarnation. `answer` and `fire` do both in one act. Step 90 fixes it. The test is `runs the work

@@ -339,10 +339,10 @@ export type Act =
   | Readonly<{ act: 'Crash'; pick: number }>
   | Readonly<{ act: 'Deploy'; program: Which; version: Version; beside?: boolean }>
   /**
-   * The process closes with a drain of a tick, and another one runs. The acts come one after another while the drain
-   * lasts, and those left once it has ended do nothing.
+   * The process closes with a drain of a tick, and another one runs, of a new version of a program where `deploys` gives
+   * one. The acts come one after another while the drain lasts, and those left once it has ended do nothing.
    */
-  | Readonly<{ act: 'Drain'; acts: ReadonlyArray<Forked> }>
+  | Readonly<{ act: 'Drain'; acts: ReadonlyArray<Forked>; deploys?: Readonly<{ program: Which; version: Version }> | undefined }>
   /** An operator resumes an entity, by the handle, or in a rehearsal by the member where `own` says so. */
   | Readonly<{ act: 'Resume'; on: Member; own?: boolean }>
 
@@ -470,7 +470,11 @@ const act: fc.Arbitrary<Act> = fc.oneof(
   { weight: 2, arbitrary: fc.record({ act: fc.constant('Deploy' as const), program: which, version, beside }) },
   {
     weight: 1,
-    arbitrary: fc.record({ act: fc.constant('Drain' as const), acts: fc.array(forked, { maxLength: 3 }) }),
+    arbitrary: fc.record({
+      act: fc.constant('Drain' as const),
+      acts: fc.array(forked, { maxLength: 3 }),
+      deploys: fc.option(fc.record({ program: which, version }), { nil: undefined }),
+    }),
   },
   { weight: 2, arbitrary: fc.record({ act: fc.constant('Resume' as const), on: member, own: fc.boolean() }) },
 )
@@ -1110,7 +1114,11 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
               now += tick
               stage.life++
               met.clear()
-              yield* host.restart(versions, null, 'Drained')
+              if (act.deploys !== undefined) {
+                versions[act.deploys.program] = act.deploys.version
+                reindexed.delete(act.deploys.program)
+              }
+              yield* host.restart(versions, act.deploys?.program ?? null, 'Drained')
               return answers
             })
           case 'Resume': {
@@ -1316,6 +1324,7 @@ export const differences = (
   for (const [at, look] of reference.entries()) {
     const act = world[at]!
     if (act.act === 'Deploy') versions[act.program] = act.version
+    if (act.act === 'Drain' && act.deploys !== undefined) versions[act.deploys.program] = act.deploys.version
     const beside = versions.some(({ unread }) => unread) ? ', beside a program that reads nothing' : ''
     const second = other[at]
     // The world ended on this host, which says why by a fault of its own.

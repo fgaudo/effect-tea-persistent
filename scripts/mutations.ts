@@ -880,13 +880,49 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
+    name: 'a refusal of a process replaced is divided by the stop it asks for',
+    file: process,
+    from: '  Effect.uninterruptible(Effect.suspend(() => {\n    const told',
+    to: '  (Effect.suspend(() => {\n    const told',
+    killedBy: [
+      ['src/runtime.launch.test.ts', 'a sweep of an older process is refused as a step is, and stops the process'],
+    ],
+  },
+  {
     name: 'a process replaced interrupts no fiber',
     file: process,
-    from: '(p.stop(), Effect.die(new Replaced()))',
-    to: 'Effect.die(new Replaced())',
+    from: 'Effect.sync(() => isStopped(p) && p.stop())',
+    to: 'Effect.void',
     killedBy: [
       ['src/runtime.launch.test.ts', 'a newer launch holds the database: the older process is refused at its next step and stops, and the newer is served'],
       ['src/runtime.launch.test.ts', 'a timer that comes due after a newer launch fires once, in the newer process, and the fire of the older stops it'],
+    ],
+  },
+  {
+    name: 'a run records what it ended with once its process has stopped',
+    file: process,
+    from: '    if (isStopped(p)) return Effect.interrupt\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.stop.test.ts', 'a closing records no end of a run that another one lets go as it is interrupted'],
+    ],
+  },
+  {
+    name: 'a stop interrupts the fibers of a process that still runs',
+    file: process,
+    from: '      open(p).phase = phase\n',
+    to: "      if (phase !== 'Closing') p.stop()\n      open(p).phase = phase\n",
+    killedBy: [
+      ['src/runtime.stop.test.ts', 'a run that a closing cuts sends nothing from its finalizers'],
+    ],
+  },
+  {
+    name: 'a stop walks a set of fibers that is closed',
+    file: runtime,
+    from: "state._tag === 'Open' && [...state.backing]",
+    to: '[...(state as unknown as Iterable<Fiber.Fiber<void>>)]',
+    killedBy: [
+      ['src/runtime.stop.test.ts', 'a call at a process that drains, once a newer launch holds the database, fails with Unavailable'],
     ],
   },
   {
@@ -912,7 +948,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a process that stopped keeps its runs',
     file: process,
-    from: "    if (phase !== 'Closing') open(p).operations.clear()\n",
+    from: "      if (phase !== 'Closing') open(p).operations.clear()\n",
     to: '',
     killedBy: [
       ['src/rehearse.acts.test.ts', 'a run > of an at-most-once operation does not call its runner once unknown was told, wherever a fiber yields'],
@@ -1288,8 +1324,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an operation that interrupts itself gives no event',
     file: process,
-    from: 'return Effect.map(Effect.exit(sent), (exit)',
-    to: "const own = Effect.catchCauseIf(Effect.exit(sent), () => false, Effect.failCause)\n  const given = Effect.flatMap(own, (exit) =>\n    Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) ? Effect.failCause(exit.cause) : Effect.succeed(exit))\n  return Effect.map(given, (exit)",
+    from: 'if (isStopped(p)) return Effect.interrupt\n',
+    to: 'if (isStopped(p) || Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return Effect.interrupt\n',
     killedBy: [
       ['src/runtime.test.ts', 'an operation that ends interrupted, which no step dropped, suspends its entity'],
       ['src/rehearse.test.ts', "a failure a scenario catches > of an operation\'s defect suspends its entity, as in the runtime"],
@@ -1758,7 +1794,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a fire that dies ends the waker',
     file: process,
-    from: "(cause) => !Cause.hasInterrupts(cause) && !(Cause.squash(cause) instanceof Replaced) && p.phase !== 'Closed',",
+    from: "(cause) => !Cause.hasInterrupts(cause) && !isStopped(p),",
     to: '() => false,',
     killedBy: [
       ['src/runtime.versions.test.ts', 'a due timer of a row of a version the program does not have waits for a deploy that reads it, and the rest fire'],
@@ -1997,15 +2033,6 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: '        release(open(p), addressOf({ name: d.program.name, id }), run)\n',
     killedBy: [
       ['src/runtime.beside.test.ts', 'the end that no step could take is stepped by the next step of its entity, and the operation runs once'],
-    ],
-  },
-  {
-    name: 'a step that a closed process refuses is told as a death',
-    file: process,
-    from: " && p.phase !== 'Closed',",
-    to: ',',
-    killedBy: [
-      ['src/runtime.beside.test.ts', 'a run that ends once the scope has closed is told in no log, since the next process runs it again'],
     ],
   },
   {
@@ -2323,6 +2350,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: '      if (isStopped(p)) return Effect.void\n',
     to: '',
     killedBy: [
+      ['src/runtime.stop.test.ts', 'a process that stopped acts on no commit that answers late'],
       ['src/rehearse.acts.test.ts', 'a restart > is told once of an operation that a run stored as its process died'],
     ],
   },
@@ -2440,7 +2468,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a process replaced passes the entities of its steps over',
     file: process,
-    from: '!Cause.hasInterrupts(cause) && !(Cause.squash(cause) instanceof Replaced)',
+    from: '!Cause.hasInterrupts(cause) && !isStopped(p)',
     to: '!Cause.hasInterrupts(cause)',
     killedBy: [
       ['src/runtime.launch.test.ts', 'a deploy of an older process that must restart an entity dies, since a newer launch holds the database'],

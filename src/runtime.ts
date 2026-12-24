@@ -139,9 +139,13 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
     const drain = Process.given('drain', options.drain, 0, 0)
     const sql = yield* SqlClient.SqlClient
     yield* createTables([])
-    const work = yield* Scope.make()
+    // The fibers live in two sets, each in a scope of the runtime's own: the wakers and the sweeps, and the operations.
     const clocks = yield* Scope.make()
-    const sets: Array<Iterable<Fiber.Fiber<void, unknown>>> = []
+    const work = yield* Scope.make()
+    // Forks from the deploy's context: `forksIn` takes the context of each deploy.
+    const fibers = FiberSet.make<void>()
+    const clocking = yield* Effect.provideService(fibers, Scope.Scope, clocks)
+    const working = yield* Effect.provideService(fibers, Scope.Scope, work)
     // The jobs of the steps, in the order of their commits. Unbounded, and offered by a call that never waits.
     const jobs = yield* Queue.unbounded<Process.Job>()
     const p = yield* Process.make({
@@ -152,20 +156,22 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
       perform: (job) => void Queue.offerUnsafe(jobs, job),
       stepped: () => {},
       passed: () => {},
-      stop: () => sets.forEach((set) => [...set].forEach((fiber) => fiber.interruptUnsafe())),
+      // A set that is closed has interrupted its fibers. Its iterator throws in Effect 4.2.2, so the state is read:
+      // https://github.com/Effect-TS/effect/issues/12403
+      stop: () => [clocking, working].forEach(({ state }) =>
+        state._tag === 'Open' && [...state.backing].forEach((fiber) => fiber.interruptUnsafe())),
     })
     // A send with no reply is sent again after `retry`, or sooner once an entity is resumed or a program deployed.
     const wait: Process.Wait = (_, taken) => Effect.race(Process.moved(taken), Effect.sleep(`${retry} millis`))
-    // The fibers live in two scopes of the runtime's own, which one finalizer closes in its order, whatever order
-    // the launcher's scope runs its finalizers in. The timers and the sweeps stop first, so that the wait is for
-    // what already runs. A reading that waits runs on its caller's fiber, which `halt` interrupts.
+    // One finalizer closes the two scopes in its order, whatever order the launcher's scope runs its finalizers in. The
+    // timers and the sweeps stop first, so that the wait is for what already runs. A reading that waits runs on its
+    // caller's fiber, which `halt` interrupts.
     yield* Effect.addFinalizer((exit) =>
       Effect.gen(function*() {
         // A fiber in a step may wait for the connection that a closing within a transaction holds. So that closing
         // interrupts the fibers and waits for none, as a newer launch does.
         if (Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
           yield* Process.halt(p)
-          p.stop()
           return yield* Effect.logWarning('the runtime closed within a transaction of its client, and waited for no operation')
         }
         yield* Process.halt(p, 'Closing')
@@ -176,18 +182,13 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
       }))
 
     /**
-     * A function that starts a fiber at once, interruptible, with the context of the fiber that asks for it, in a
-     * set that the closing of `scope` interrupts. The fiber runs on the caller's stack until its first yield. It starts
-     * none, and gives null, once the process has stopped, since `stop` interrupts the fibers forked before it alone.
+     * A function that starts a fiber of `set` at once, interruptible, with the context of the fiber that asks for it: the
+     * launch, for the hand alone, which reads and writes nothing, or a deploy. It runs on the caller's stack until its first
+     * yield. It gives null once the process has stopped, since `stop` interrupts the fibers forked before it alone.
      */
-    const forksIn = (scope: Scope.Scope): Effect.Effect<Fork> =>
-      // Forks from the deploy's context: the deploy refuses a transaction before its first fork. The hand alone
-      // forks from the launch's, and it reads and writes nothing.
-      Effect.flatMap(Effect.provideService(FiberSet.make<void>(), Scope.Scope, scope), (set) => {
-        sets.push(set)
-        // Forks from the deploy's context: the deploy refuses a transaction before its first fork.
-        return Effect.map(FiberSet.runtime(set)(), (fork): Fork => (effect) => Process.isStopped(p) ? null : fork(effect))
-      })
+    const forksIn = (set: typeof working): Effect.Effect<Fork> =>
+      // Forks from the deploy's context: the deploy refuses a transaction before its first fork.
+      Effect.map(FiberSet.runtime(set)(), (fork): Fork => (effect) => Process.isStopped(p) ? null : fork(effect))
 
     /** Starts the run of `job`, or stops the fiber of one. A run that a later step dropped calls no runner, by `ran`. */
     const performed = (job: Process.Job): void => {
@@ -202,14 +203,14 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
     // The hand performs a job on its own stack, and not on that of the step that left it, so that a chain of runs
     // that end at once nests no stack.
     const hand = Effect.forever(Effect.flatMap(Queue.take(jobs), (job) => Effect.sync(() => performed(job))))
-    ;(yield* forksIn(work))(hand)
+    ;(yield* forksIn(working))(hand)
     const forks = new WeakMap<Process.Deployment<any>, Fork>()
 
     const deploy = <T extends Types>(program: Program<T>, options: Readonly<{ keep: Keep; outbox?: boolean }>) =>
       Effect.gen(function*() {
         const keep = yield* Effect.sync(() => keptFor(options.keep))
-        const fork = yield* forksIn(work)
-        const clock = yield* forksIn(clocks)
+        const fork = yield* forksIn(working)
+        const clock = yield* forksIn(clocking)
         // The deployment is whole before the restarts, which its waker takes, so that a deploy whose caller gives up
         // leaves the program deployed with its waker and its sweep, and its operations restarted.
         const d = yield* Process.deployed(p, program, options.outbox === true, (d) => {

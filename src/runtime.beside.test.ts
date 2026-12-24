@@ -127,10 +127,10 @@ test('the end that no step could take is stepped by the next step of its entity,
   })))
 
 /**
- * Closes a runtime while an entity of each of two programs is at work. The closing stops the operations of a program
- * whole before those of the program deployed before it. So `late`, which runs as the operation of the second program is
- * interrupted, runs in a process that has closed, beside the first program's fibers. The operation of the first program
- * is `runner`, and the scope closes once `reached` ends, as the test finds that program where it wants it.
+ * Closes a runtime while an entity of each of two programs is at work. The closing interrupts the run of the second
+ * program first, since it began first. So `late`, which runs as that run is interrupted, runs in a process that has
+ * closed, before any run of the first program is interrupted. The operation of the first program is `runner`, and the
+ * scope closes once `reached` ends, as the test finds that program where it wants it.
  */
 const closingBeside = (
   runner: Effect.Effect<typeof counted>,

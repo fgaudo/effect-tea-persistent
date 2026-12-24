@@ -14,10 +14,10 @@ that fix bugs come first, since no feature is built while more than ten bugs are
 
 ## Next
 
-The hunts of 2026-12-22 to 2026-12-24 found 24, 16, 12, 14, 10 and 5 bugs. The last 5, 213 to 217, are open, with one
-High and no Medium. So the sixth hunt did not meet its measure, which was no bug above Low, and no regression. It found
-no regression of the steps 83 to 85. But 213 came with `1278e3f`, of 2026-12-23, and the fourth and the fifth hunt
-missed it. The storage and the pure core had no bug.
+The hunts of 2026-12-22 to 2026-12-24 found 24, 16, 12, 14, 10 and 5 bugs. The last 5 are 213 to 217, with one High
+and no Medium, and 215 to 217 are open. So the sixth hunt did not meet its measure, which was no bug above Low, and no
+regression. It found no regression of the steps 83 to 85. But 213 came with `1278e3f`, of 2026-12-23, and the fourth
+and the fifth hunt missed it. The storage and the pure core had no bug.
 
 | Class | Before | Sixth hunt | What let the sixth through |
 | ----- | ------ | ---------- | -------------------------- |
@@ -39,26 +39,12 @@ and `bun run mutations` pass. A step takes out each fix in a copy and sees its t
 of the runtime are at their budgets, and a fix raises neither, so a step cuts there before it adds. The next number is
 92.
 
-Steps 89 and 90 are designed. On 2026-12-24 two reviewers read the design with its code, and their findings are mended.
-Each step has its patch in [`spikes/sixth-hunt/`](../spikes/sixth-hunt), with its tests, its mutations and its sentences
-of the design, and 90 applies on 89. A step applies its patch, runs the checks, closes its bugs and deletes the patch.
-At each patch the suite passed on SQLite and PGlite, and with both every mutation and `bun run test:postgres` on
-PostgreSQL 18.
+Step 90 is designed. On 2026-12-24 two reviewers read the design with its code, and their findings are mended. Its
+patch is in [`spikes/sixth-hunt/`](../spikes/sixth-hunt), with its tests, its mutations and its sentences of the design.
+The step applies its patch, runs the checks, closes its bugs and deletes the patch. At the patch the suite passed on
+SQLite and PGlite, with every mutation and `bun run test:postgres` on PostgreSQL 18.
 
-- **Step 89. The stop of a process.** (Opus 5.6 · high) It depends on no step, and fixes 213 and 214.
-  - What the two share: the stop was three paths, a closing, a closing within a transaction and a newer launch, each
-    made of pieces in an order of its own. Each deployment had two sets of fibers. So a fiber could meet half a stop.
-  - The stop is one. `halt` moves the phase, forgets the runs, ends the waits and then interrupts every fiber, whoever
-    asks for it. A closing then only waits. The runtime has two sets of fibers in all, so no run goes on while the runs
-    of another program clean up, as each did, for as long as they took.
-  - What a run ends with once its process has stopped is no event, by a check of `ran`. The one stop is not enough: the
-    finalizer of a run may let another run go before the stop reaches its fiber.
-  - `stop` reads the `state` of a `FiberSet`, which a spike holds. Its comment takes the link to the report,
-    [Effect-TS/effect#12403](https://github.com/Effect-TS/effect/issues/12403).
-  - A `Drain` of the drawn worlds may give a program a new version.
-  - Dropped: to tell the interruption of the stop from the run's own, since a runner may turn it into a message; and a
-    `finish` that writes no end, since the three paths would stay.
-- **Step 90. A turn of a rehearsal.** (Opus 5.6 · high) It depends on step 89, and fixes 215, 216 and 217.
+- **Step 90. A turn of a rehearsal.** (Opus 5.6 · high) It depends on no step, and fixes 215, 216 and 217.
   - What 215 and 217 share: an act of the test holds the lock of the world, and a send of a run did not. So a send
     stepped an entity in the middle of an act, and what fell was told by whichever act ended next.
   - Every step of the world is taken in a turn, under the lock: an act, or one attempt of a send. The host gives `ran` a

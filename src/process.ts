@@ -714,14 +714,16 @@ export const ran = <T extends Types>(
   )
   const entities = entitiesOf(p, entity, key, incarnation, runner.delivery === 'Droppable', wait, life)
   const sent = Effect.provideService(run, Entities, entities)
-  return Effect.map(Effect.exit(sent), (exit): Machine.Event<T> => {
-    if (Exit.isSuccess(exit)) return { _tag: 'Complete', key, incarnation, message: exit.value }
+  return Effect.flatMap(Effect.exit(sent), (exit): Effect.Effect<Machine.Event<T>> => {
+    // The stop of the process ends the calls of the runner, so what the run ended with since may be the stop's doing.
+    if (isStopped(p)) return Effect.interrupt
+    if (Exit.isSuccess(exit)) return Effect.succeed({ _tag: 'Complete', key, incarnation, message: exit.value })
     // An interruption from outside ends this fiber before it gets here, since Effect skips the handler of
     // `Effect.exit` in a fiber that is interrupted and interruptible. So an interruption here is the operation's own.
     const cause = Cause.hasInterruptsOnly(exit.cause)
       ? new Error(`the operation under '${Machine.shownKey(key)}' ended interrupted, and neither completed nor died`)
       : Cause.squash(exit.cause)
-    return { _tag: 'Die', key, incarnation, cause }
+    return Effect.succeed({ _tag: 'Die', key, incarnation, cause })
   })
 }
 
@@ -814,30 +816,28 @@ const phases = ['Running', 'Closing', 'Replaced', 'Closed'] as const
 
 /**
  * Moves the process to `phase`. Any but `Closing` stops it: the process refuses every step and every wait from then on,
- * and ends each wait. It is what the closing of the runtime's scope does, and the kill of a rehearsal's process.
+ * ends each wait, and then interrupts its fibers. A caller is uninterruptible, as a finalizer is, since it may be one.
  */
 export const halt = (p: Process, phase: 'Closing' | 'Closed' | 'Replaced' = 'Closed'): Effect.Effect<void> =>
-  change(p, (open) => {
-    if (phases.indexOf(phase) <= phases.indexOf(p.phase)) return
-    // A process that stopped holds no run: a closing leaves them to the next process, and a newer launch has its own.
-    if (phase !== 'Closing') open(p).operations.clear()
-    open(p).phase = phase
-  })
+  Effect.andThen(
+    change(p, (open) => {
+      if (phases.indexOf(phase) <= phases.indexOf(p.phase)) return
+      // A process that stopped holds no run: a closing leaves them to the next process, and a newer launch has its own.
+      if (phase !== 'Closing') open(p).operations.clear()
+      open(p).phase = phase
+    }),
+    Effect.sync(() => isStopped(p) && p.stop()),
+  )
 
 /**
  * Stops the process the gate refused, and gives the refusal of what it was to write. The process stops as a closing
- * with no drain stops it, since its work is the newer launch's: its readings end, it forgets its runs, and it writes
- * nothing more. It says so in the log before it interrupts its fibers. The one that writes may be one of theirs, so no
- * interruption divides this. A process that has closed has nothing to stop.
+ * with no drain stops it, since its work is the newer launch's, and says so in the log. The one that writes may be one
+ * of the fibers it interrupts, so no interruption divides this. A process that has stopped has nothing to stop.
  */
 const replaced = (p: Process): Effect.Effect<never> =>
   Effect.uninterruptible(Effect.suspend(() => {
-    if (p.phase === 'Closed') return Effect.die(new Replaced())
-    const told = p.phase === 'Replaced' ? Effect.void : Effect.logError(new Replaced().message)
-    return halt(p, 'Replaced').pipe(
-      Effect.andThen(told),
-      Effect.andThen(Effect.suspend(() => (p.stop(), Effect.die(new Replaced())))),
-    )
+    const told = isStopped(p) ? Effect.void : Effect.logError(new Replaced().message)
+    return Effect.andThen(Effect.andThen(halt(p, 'Replaced'), told), Effect.die(new Replaced()))
   }))
 
 /** The last output of a transaction that `pick` reads an answer from. */
@@ -1040,10 +1040,10 @@ const alone = <T extends Types, A>(
   effect: Effect.Effect<A>,
   died: (cause: Cause.Cause<never>) => Effect.Effect<void>,
 ): Effect.Effect<A | undefined> =>
-  // No test holds the guard of an interruption: the region of a step is uninterruptible, and the closing waits for it.
+  // No test holds the guards of an interruption and of a closing, since the stop interrupts the fiber of each such step.
   Effect.catchCauseIf(
     effect,
-    (cause) => !Cause.hasInterrupts(cause) && !(Cause.squash(cause) instanceof Replaced) && p.phase !== 'Closed',
+    (cause) => !Cause.hasInterrupts(cause) && !isStopped(p),
     (cause) =>
       Effect.andThen(died(cause), Effect.logError(`${what} of ${d.program.name} '${id}' died; it waits for a deploy`, cause))
         .pipe(Effect.as(undefined)),
