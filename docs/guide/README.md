@@ -65,6 +65,12 @@ export const createCustomers = Effect.gen(function*() {
 written on the same `SqlClient` the runtime was launched with. Every table, index, trigger and function whose name
 starts with `effecttea_` is the runtime's, so an application names nothing of its own with `effecttea_`.
 
+**A row and an entity never change in one transaction.** `create` and `send` are a defect inside a transaction of that
+`SqlClient`, and `update` reads no table. So what must change together, or be decided together, lies in one entity's
+state. Where a handler writes a row and then creates an entity, a crash may fall between the two. So the row carries a
+mark that its entity is still to be created. A task that reads the marked rows creates each entity, under the same id
+and the same request id at every try, and then clears the mark.
+
 An item is an entity when others address it, or when it has a life of its own: a timer, an operation, a rule
 that holds across its messages. Otherwise it is a row, or a field of an entity's state. The guide's page on
 [items](items.md#where-an-item-goes) says when an item with work of its own stays inside an entity.
@@ -575,6 +581,10 @@ does. A program that wants to ask again starts the operation anew from its state
 answer. The parcel of [`examples/parcel`](../../examples/parcel/parcel.ts) asks again after an hour for a place in a
 depot that is full, or not open yet.
 
+An operation creates an entity with `create(receiver, id, name, flags)`, where `flags` are left out if the program
+takes none. A runner whose receiver may not exist yet creates it first, and then sends to it. The creation is answered
+`AlreadyExists` where another creator came before, and the runner goes on.
+
 The two programs name each other, so each imports only the other's types, through a **reference**:
 `reference<typeof bike>('Bike')`. Only the ride sends. Where a program sends to its own kind, each runner that does
 has its return type written, since TypeScript cannot infer types that depend on themselves. Where two programs send to
@@ -775,7 +785,9 @@ boundary's id on the runtime. A test that answers for the bike cannot tell wheth
 `rehearse.together` runs the ride and the bike in one world, where `run('unlock')` runs the ride's runner against the
 bike's real `update`. A service a test never runs, as the mailer, is provided with `Layer.mock(Mailer, {})`, whose
 members die if they are called. A world is given its time, and makes each entity from its program, its id and its
-flags. It runs the programs the test names, and no other, as the runtime runs those deployed. So a test names by
+flags.
+
+**A world runs the programs the test names, and no other**, as the runtime runs those deployed. So a test names by
 `world.deploy(bike)` a program none of whose entities it creates, as where the ride's bike does not exist:
 
 ```ts
@@ -829,7 +841,9 @@ created an entity is answered `Created`, whatever flags it carries.
 
 The runtime reads time from Effect's `Clock`. A test of a timer days away provides `TestClock.layer()` of
 `effect/testing/TestClock` beside the database, and moves the time with `TestClock.adjust({ days: 21 })`. A runner's
-`Effect.retry` waits on the same clock, so a test moves the time for a runner's retries too.
+`Effect.retry` waits on the same clock, so a test moves the time for a runner's retries too. The runtime's
+[sweep](operator.md) runs on that clock as well, every five minutes, so a move of 21 days sweeps each program 6,000
+times and takes about a second for each. A test that moves the time by days launches with `launch({ sweep: 'none' })`.
 
 The work a step starts runs on its own, after `create` or `send` has answered. A test waits for it with
 `runtime.settled`, which ends once no operation runs in the process, no step a commit given as failed left is owed,

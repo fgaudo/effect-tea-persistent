@@ -49,8 +49,10 @@ creation the first, so a write that changed no projection leaves a gap. An opera
 are written more than once, so two steps say which row is later, and never how many messages lie between. `kind` is
 `Creation`, `Inbound` or `Internal`. `message` is the JSON of the message the step handled, and null for a creation.
 `projection` is the JSON of the projection the step left, the public contract of the entity. `version` is the version of
-the program that wrote both, and `written_at` the step's time in milliseconds. After an order is created and paid, its
-rows read:
+the program that wrote both, and `written_at` the step's time in milliseconds. No column says who sent the message. A
+program whose readers must know who did what keeps the sender in its state, from `meta.from`, and shows it in its
+projection. `init` is given no sender, so a creation carries who asked in its flags. After an order is created and
+paid, its rows read:
 
 ```ts
 const rows = yield* outbox
@@ -93,6 +95,15 @@ record: (limit: number) =>
     return rows.length
   })).pipe(Effect.orDie),
 ```
+
+`Shown` is the reader's own schema of the part of the projection it reads, here `{ status }`. A reader that wants the
+projection whole parses it and decodes it with the program's schema, `order.schemas.projection`. A row is as its
+`version` wrote it, and no migration reads it. So a reader takes the rows of the version before by that version's
+schema, or empties the outbox before the deploy that changes the projection.
+
+Nothing tells a reader that a row was written, so a reader reads at an interval it chooses. The server of
+[`examples/parcel`](../../examples/parcel/server.ts) reads every five seconds, and reads again at once after a full
+page. A report that may miss no row reads until none is left before it adds up.
 
 The store and the deletes commit in one transaction. A crash before the commit leaves both as they were, and the
 next reading handles the same rows, so a row is written to the store exactly once. A reader whose store is outside

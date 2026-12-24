@@ -458,8 +458,8 @@ allows it or not, since any caller may send it.
 optional peer that only `./testing` imports. Nothing happens by itself: the test sends, answers an operation, fires a
 timer, advances time, restarts and deploys. An act, or a send of a run, holds the world's lock, and so happens whole.
 
-- **Time** stands until `advance` moves it by whole milliseconds, or `fire` to a timer's time. Both fire all timers due
-  by then, in the runtime's order, and no act or send comes between. A runner waits on the test's `Clock`.
+- **Time** stands until `advance`, of a rehearsal or a world, moves it by whole milliseconds, or `fire` to a timer's. Both
+  fire all timers due by then in the runtime's order, no act or send between. A runner waits on the test's `Clock`.
 - **A loop** fails the test, since the runtime would go round it without end. A timer may not fire twice in one state
   with no message accepted between, however much time passed: a program is pure, and its state alone says when a timer
   is due, so the timer fires on while its operations answer alike. An entity may not arm 1,000 timers due no later
@@ -480,10 +480,10 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
 - **A world**, `rehearse.together`, runs several programs on one time and one database. `run(pending)` runs a runner
   with `Entities` from the world, and `{ crash: true }` drops its message and restarts the world. A run that is
   interrupted or has no reply sends nothing more, from its finalizers either. A fiber left by a runner that ended sends
-  on, until a restart or the end. `sendFrom(message, address)` delivers a message as an operation of the entity at
-  `address` would, whether or not it exists. A run asks for every service of its program's runners. The effect
-  `world.handle(program, { keep })` gives the runtime's `Handle`, for a boundary run against the world.
-  [`examples/booking`](../examples/booking/scenarios.test.ts) rehearses one.
+  on, until a restart or the end. A rehearsal's or a member's `sendFrom(message, address)` delivers a message as an
+  operation of the entity at `address` would, whether or not it exists. A run asks for every service of its program's
+  runners. The effect `world.handle(program, { keep })` gives a `Handle`, for a boundary.
+  [`examples/booking`](../examples/booking/scenarios.test.ts) rehearses a world.
 
 ## Where it departs from effect-tea
 

@@ -263,9 +263,28 @@ No question waits for the owner now.
 - **The id of its entity, given to no piece of a program.** `init` is given the flags and the time, `update` the
   message and its `meta`, and a runner the operation. A service that must know the entity, or a key that outlives a run,
   needs the id, so a program carries it in its flags and its state. The boundary of `examples/parcel` gives one id
-  twice, once as the id and once in the flags, and nothing checks that the two are equal. It would be decided by:
+  twice, once as the id and once in the flags, and nothing checks that the two are equal. Both applications of the
+  trials of 2026-12-25 did the same, one for a key of a letter that outlives a run. It would be decided by:
   - whether a runner is given the id beside the operation, as it is given the idempotency key;
   - whether a program would then hold in its operation less than what its runner acts on.
+- **One projection for every reader.** A program has one projection, which the staff, the customers and the outbox all
+  read, and an index reads nothing else. In the trials of 2026-12-25 the names of leaseholders, and of the staff who
+  acted, stood in it, since the staff read them, and so in the rows of the outbox. Each boundary picked by hand the
+  fields that the public reads. [`design.md`](design.md#reading) chose that nothing is queried that a caller cannot
+  read, and that a boundary leaves out what a caller is not shown. It would be decided by:
+  - whether a reader of the outbox outside the application may see what the staff see;
+  - whether an index may read the state, so that a value is searched and not published.
+- **A query with no `or`.** The criteria of a query must all hold. In the trials of 2026-12-25 a list of the jobs in one
+  of three stages took three queries, whose pages do not join. An index that gives whether a job is in the list serves
+  it with one. It would be decided by:
+  - a list whose values the caller chooses, which no index can name beforehand;
+  - whether a criterion takes several values, as `is: 'in'`, and what its order and its pages cost on each dialect.
+- **A defect in one work of an entity that has many.** A defect in an entity's own work suspends the entity whole. In
+  the trials of 2026-12-25 a grave held its leases, its burials and its letters, so that a runner of a letter that dies
+  stops the burials of that grave until an operator resumes it, and the board has none. No runner died in the trial. It
+  would be decided by:
+  - whether the guide says that a runner of work the rest does not need gives each failure as a message;
+  - a program whose runner dies all the same, and what its other work could safely do meanwhile.
 - **A defect written for each internal message that cannot arrive.** `update` handles every message in every state, so
   each internal message has a branch that is a defect. The parcel of `examples/parcel` has thirteen of them, about a
   third of its `update`. effect-tea writes them alike. It would be decided by:

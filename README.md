@@ -198,6 +198,11 @@ what the one before stored. This library writes it once, so that a program holds
 - **A row with no life of its own**, such as a profile or a product. A request handler and a table already serve it,
   with Effect's HTTP and SQL modules. Such a table may live in the runtime's database, under a name that does not
   start with `effecttea_`, which the runtime keeps for its own tables.
+- **An application that is mostly records.** `create` and `send` refuse to run inside a transaction of the
+  application's, and a step writes no table of the application. So a record and an entity that must change together
+  are two transactions, and the application writes what brings them back in step after a crash.
+- **A decision over several entities in one transaction.** A step reads and writes one entity. A decision that needs
+  two is messages between them, with a state for each answer still awaited.
 - **A reply that carries data.** A reply says whether a message applied, or why it did not. A caller reads the
   projection after, and an entity that needs a value of another one receives it in the message itself.
 - **Entities spread across machines.** The runtime runs where its database is, and nothing assigns the entities to

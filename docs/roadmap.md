@@ -37,31 +37,59 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` and the code
 of the runtime are at their budgets, and a fix raises neither, so a step cuts there before it adds. The next number is
-92.
+95.
 
-- **Step 87. A trial, which begins from a need.** (Opus 5.6 · medium, and so each of its agents) It depends on no step.
-  A hunt and a review begin from the code, so neither says whether the library serves what an application asks. The one
-  trial so far wrote `examples/parcel` from the documents alone. It used no child, and children then left the library.
-  - An agent that does not know the library invents an application with a server, and writes its requirement as a
-    business would. The prompt names neither the library nor what the library is good at. The agent is an `Explore`
-    subagent told to use no tool. Tried on 2026-12-24, one was given no `AGENTS.md`, and saw of the library only the
-    path of the folder and the descriptions of the skills.
-  - The step asks for two applications, and asks again only for one that an example of `examples/` holds, or that
-    [`guide-reader`](../.claude/skills/guide-reader/SKILL.md) lists as taken. An application that suits the library
-    badly stays, since the verdict is what the trial is for.
-  - For each, a second agent builds the application from the README and `docs/` alone, under the rules of the brief of
-    `guide-reader`. It may leave the library out of a part that the library does not fit.
-  - Its report opens with a verdict, adopt the library or not, and with the facts that decide it: what was missing, too
-    narrow, too specific or never used. The gaps of the documents come after.
-  - Each fact becomes a bug, a question or a step of this file. A feature that no trial used stays, as `AGENTS.md` says.
-  - The step is done when both verdicts are in the body of its commit, each fact has its place, and `guide-reader`
-    lists both applications as taken.
+The two trials of 2026-12-25 began from a need. Two applications were invented by agents that did not know the library,
+and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
+leases and burials of a board of seven cemeteries. Both verdicts were not to adopt the library, though both applications
+passed their tests, and neither builder found a bug but the sender that step 93 mends. The first reason of both was one:
+a step commits with no row of the application, and with no other entity. Step 92 is about that reason, and comes first,
+since what it changes would be read and hunted again.
+
+- **Step 92. A step and the application's rows in one transaction.** (Opus 5.6 · xhigh, a hard design) It depends on no
+  step. The piano technicians needed a table of claims, a flag of what was started, a daily reconciliation and a reader
+  of the outbox, only to keep records and entities in step. Their check that no job is returned while a part taken for
+  it is not refitted runs before the send, so a part labelled between the two is missed. The cemeteries wrote a saga
+  over three programs to place, move and give back one burial, with three states that wait for an answer, and two fields
+  of what is being given back.
+  - The design weighs at least three answers. A `create` or a `send` joins the caller's transaction, and the process
+    acts on it only after the commit. A step writes rows of the application that the program derives, as it writes the
+    projection. Or nothing is added, and the README says whom the library is not for, as it does since the trials.
+  - It says whether each answer serves both applications. Several `send`s that join one transaction would confirm a
+    burial over a plot and a day at once.
+  - It says what each answer does to a pure `update`, to the locks of a step and to the one writer of SQLite, and to a
+    commit given as failed. It weighs the second of the six rules of
+    [`review-2026-11.md`](review-2026-11.md), that a step writes its own entity's rows alone. A step over two entities
+    is weighed only to say why not, or what it would cost.
+  - An answer that changes whom the library is for is a question for the owner.
+  - The step is done when the choice stands in `docs/design.md` with its reason, Fable has reviewed it, and each thing
+    to build is a step of this file, before step 94.
+- **Step 93. The sender of a creation.** (Opus 5.6 · medium) It depends on no step. The types of `create` ask for the
+  `sender` of a program that has one, and nothing reads it: `init` is given the flags and the time, and the `create` of
+  `handleOf` in `src/process.ts` drops the sender. The doc comment of `Handle` says that it reaches `update`. The trial
+  of the piano technicians so put who acted in the flags, beside the sender. The first choice is to give `init` who
+  asked, as `update` has `meta.from`, since the same role then has the same form. The other is to take the sender out of
+  `create`. A creation may come from an operation too, so `init` would be given an `Origin`. What changes with it is
+  "`init` sees no sender" under Messages in `docs/design.md`, the same sentence in `docs/guide/outbox.md`, and the
+  creations of a rehearsal, `{ flags, at }` and `world.create`, which take no sender. The step is done when no call
+  takes a value that nothing reads, with a test that fails without it.
+- **Step 94. What the guide does not teach yet.** (Opus 5.6 · medium) It depends on steps 92 and 93, and on what step 92
+  plans, which may change the answers. Both trials wrote each of these by hand, or looked for a page on it. The step is
+  done when each has a paragraph with code of an example that a test runs, or a line of its commit that says why not.
+  - Telling another entity a value that changes while it is being told. An operation under way may not change, so the
+    state holds what was told and what is being told, or a queue under one key. The page says too that a message of
+    another entity may arrive before the answer to a request sent to it earlier.
+  - A caller that needs the outcome in one call, where `Accepted` says only that the work began. The boundary sends,
+    then reads with `readAfter` until the status is final, with a bound, since a suspended entity answers nobody.
+  - A row and an entity kept in step, if step 92 leaves them in two transactions: the claim, the creation and the mark.
+  - Entities loaded from what the application had before: the request ids, the cost, and the timers already past, which
+    fire at once.
 - **Step 88. The promises are read against the tests again.** (Opus 5.6 · high, and its readers as the skill says) It
-  depends on step 87, whose gaps change the guide. The last reading, by
+  depends on steps 92 to 94, and on what step 92 plans, which change the design and the guide. The last reading, by
   [`promise-reading`](../.claude/skills/promise-reading/SKILL.md), read `5d67967`, of 2026-12-13. Most of the design and
   of the guide changed since, and `docs/guide/items.md` and `docs/guide/screen.md` are new. The step is done when each
   gap has its test, its bug, its cut or its line in a step of this file, and the skill names the commit read.
-- **Step 91. A seventh hunt, as the measure.** (Opus 5.6 · high) It depends on steps 87 and 88, and follows the skill
+- **Step 91. A seventh hunt, as the measure.** (Opus 5.6 · high) It depends on step 88, and follows the skill
   [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md). Its areas are the process with the runtime, and the rehearsal. The
   storage and the pure core held in the sixth, and are areas only if a step changed them. Step 90 only split an output
   of the pure core, `Repeated` from `Replied`, and the area of the rehearsal reads that. The step is done when the hunt
@@ -124,7 +152,8 @@ once what it waits for holds. Several machines is parked too, though it was neve
     It breaks the second where the storage does, and in no place of its own. Step 27 keeps the sixth.
 - **The consumers of the log**: topics by reader, partitions, cursors, `fetch`, `consume`, `prune`. They wait for a
   user that reads the outbox with more than its own SQL. They come back as a module of their own.
-- **`count`, `sum` and `countBy`.** They wait for a question an application cannot ask of the table of projections.
+- **`count`, `sum` and `countBy`.** They wait for a question an application cannot ask of the table of projections. The
+  trials of 2026-12-25 asked theirs, and their searches and joins, of tables of their own.
 - **Renames.** They wait for a user that renames a program.
 - **The release.** The owner chose on 2026-12-14 to release nothing while `src/` imports `effect/sql` and
   `effect/encoding`, which Effect marks `@stability unstable`. A minor of Effect may change them, so no user could
