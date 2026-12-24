@@ -1575,12 +1575,16 @@ test('a timer armed before the time the waker sleeps until rings at its own time
     TestClock.layer(),
   )))
 
-test('flags that do not encode are the caller’s defect, at an entity that exists too', () =>
+test('flags or a message that do not encode are the caller’s defect, whether the entity exists or not', () =>
   run(Effect.gen(function*() {
     const { handle, die } = yield* processWith(tally(1))
     expect(yield* handle.create('a', { requestId: 'c', flags: { count: 1 } })).toEqual({ _tag: 'Created' })
-    const exit = yield* Effect.exit(handle.create('a', { requestId: 'd', flags: { count: 1.5 } }))
-    expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause)).toBe(true)
+    for (const id of ['a', 'missing']) {
+      const created = yield* Effect.exit(handle.create(id, { requestId: 'd', flags: { count: 1.5 } }))
+      expect(Exit.isFailure(created) && Cause.hasDies(created.cause)).toBe(true)
+      const sent = yield* Effect.exit(handle.send(id, { _tag: 'Add', n: 1.5 }, { requestId: 'e' }))
+      expect(Exit.isFailure(sent) && Cause.hasDies(sent.cause)).toBe(true)
+    }
     yield* die
   })))
 

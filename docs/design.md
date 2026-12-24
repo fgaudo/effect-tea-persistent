@@ -175,9 +175,8 @@ holds them in place: `["Order","o-1",["charge","line-7"],4]`.
 **An item inside an entity is a value of its state, with its work under a key with a parameter.** effect-tea's parent
 holds children, and a program here holds none. An item is inside an entity when a rule holds across it and the rest
 within one step, and its id is then the parameter. Any other item is an entity, and so is a concern two programs share.
-[`examples/cart`](../examples/cart) holds a line for each article in this way, and
-[the guide's page](guide/items.md) shows each piece. [Where it departs from effect-tea](#where-it-departs-from-effect-tea)
-says why.
+[`examples/cart`](../examples/cart) holds a line for each article so, and [the guide's page](guide/items.md) shows each
+piece. [Where it departs from effect-tea](#where-it-departs-from-effect-tea) says why.
 
 ### Incarnations
 
@@ -237,8 +236,8 @@ The runtime writes JSON through the program's schemas in its own tables, each ro
   `search_path`, and no statement names a schema. A launch dies where a schema further on holds the tables, since the
   database cannot tell a schema put in front on purpose from one made by chance.
 - **What JSON holds.** A schema whose encoded side is no JSON does not compile: a time is
-  `Schema.DateTimeUtcFromMillis`. A value that encodes to `NaN`, `Infinity` or an array with a hole cannot be stored,
-  and is a defect. Inbound messages and flags are used as given, and are their caller's defect where they do not encode.
+  `Schema.DateTimeUtcFromMillis`. A value that encodes to `NaN`, `Infinity` or an array with a hole is a defect. Inbound
+  messages and flags are used as given, and are their caller's defect, whatever the entity holds, if they do not encode.
 - **What is stored comes back the same.** A step decodes what it encoded of the state, new work, its own work's message,
   a reason and the projection, and goes on with that value, as after a crash: `-0` is `0`, and a field its schema lacks
   is gone. A value its schema does not decode back, as a date past the last one, that comes back with another JSON, or
@@ -267,7 +266,7 @@ flags, a sender or an inbound message, which only the outbox stores. The types o
 - **A program keeps every migration**, since a row is migrated only when written again, and a deployed migration is
   never changed. The migrations of `rejection` are kept while a reply of a version they read is stored. A test
   records cases of each migration, and `migrationViolations` checks them.
-- **A migration of `rejection` that gives null drops the reason.** Null is no reason, so no migration is given it.
+- **A migration of `rejection` that gives null drops the reason.** Null is no reason: no migration or case is given it.
 
 ### What a deploy may change
 
@@ -384,10 +383,11 @@ activates nothing. An entity not stored is `null`, and a row no migration reads 
 ## Reading
 
 `project(state)` is what callers read: the entity's status and the actions it allows, never one `update` rejects. A
-reply says only whether the message was accepted, so a caller learns how an operation ended from the projection. It is
-JSON, so `read`, a query, an index and the outbox read one shape, and a projection schema that decodes to anything else
-does not compile. It is the entity's one contract: a reader of the outbox needs nothing else, and a boundary leaves
-out what a caller is not shown. It shows what a caller acts on, not the whole state, since each change writes it.
+reply says only whether the message was accepted, so a caller learns how an operation ended from the projection. It
+shows what a caller acts on, not the whole state, since each change writes it. It is the entity's one contract: a reader
+of the outbox needs nothing else, and a boundary leaves out what a caller is not shown. So `read`, a query, an index and
+the outbox read one shape, its JSON. A projection schema that decodes to another type than it encodes to does not
+compile, and a projection that reads otherwise than its JSON, as a text held in Base64, is a defect.
 
 **`read`** gives the row of one entity, its projection with its `step`, and never calls `project`. It takes no sender,
 so the boundary decides who reads. After a deploy that changes `project`, a row stays until a step or `reindex` writes
@@ -450,9 +450,9 @@ Most of a program is pure, so most tests need no runtime: `update`'s rules, one 
 agreement with `update`, which `projectionViolations` checks as effect-tea's `dispatchViolations` checks a view; the
 migrations, which `migrationViolations` checks against their recorded cases; and the defects.
 
-`projectionViolations` asks the machine what each message does, in a step that stores nothing. An `update` that accepts
-a message is not enough for its caller, since the step may still die, as where the next state drops an operation under
-way. Such a message is a violation too, whether the projection allows it or not, since any caller may send it.
+`projectionViolations` asks the machine what each message does, in a step that stores nothing. A message that dies, as
+one its schema refuses or whose next state drops an operation under way, is a violation too, whether the projection
+allows it or not, since any caller may send it.
 
 **`rehearse`** runs a scenario on the runtime's own process, over SQLite in memory through `@effect/sql-sqlite-node`, an
 optional peer that only `./testing` imports. Nothing happens by itself: the test sends, answers an operation, fires a

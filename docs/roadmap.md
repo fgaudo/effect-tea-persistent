@@ -13,9 +13,9 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-The hunts of 2026-12-22 and 2026-12-23 found 24, 16, 12 and 14 bugs. Of the last 14, 189 to 202, the four of
-[`bugs.md`](bugs.md) are open, each of them Low. A second reading of the 14, on 2026-12-23, found
-that each but 202 belongs to a class, and that each class had bugs before.
+The hunts of 2026-12-22 and 2026-12-23 found 24, 16, 12 and 14 bugs. The last 14, 189 to 202, are fixed, and no bug
+is open. A second reading of the 14, on 2026-12-23, found that each but 202 belongs to a class, and that each class
+had bugs before.
 
 | Class | Bugs | Before | What closes it | What stays open |
 | ----- | ---- | ------ | -------------- | --------------- |
@@ -30,26 +30,12 @@ that each but 202 belongs to a class, and that each class had bugs before.
 Two of the 14, 192 and 196, are regressions of fixes that joined two things which look alike and ask different
 questions. So a step joins only what asks one question.
 
-Five rounds of review read the plan on 2026-12-23, and the owner then let the steps begin. Step 76 has a patch in
-[`spikes/fourth-hunt/`](../spikes/fourth-hunt), and [`spikes/fourth-hunt.md`](../spikes/fourth-hunt.md) says what lies
-behind it. The step reads its section there and the designs dropped for it, applies the patch, and moves the tests of the
-patch to the file of what they hold. It deletes the patch and `spikes/fourth-hunt.md`.
-
 A step that fixes bugs is done when their tests are each a `test` in the file of the tests of what they fix, their
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` has no line
 left, so a step cuts there before it adds. The next number is 83.
 
-- **Step 76. The checks of a program see what the runtime sees.** (Opus 5.6 · high) It depends on no step. Bugs 195,
-  196, 197 and 198.
-  - 195: `offered` of `src/machine.ts` checks what a caller gives, for `send`, `create` and `candidate`, before anything
-    is read. So a message that does not encode is a defect whatever the entity holds.
-  - 196: `candidate`, `keyOf` and `offered` are called outside a step, and give out the program's own defect, by a test
-    of each. `shownOf` goes on throwing the private error, by which `reindex` and `check` tell a program's death.
-  - 197: the type of a case refuses a null reason, and so the case `dropped` of `src/testing.test.ts` goes.
-  - 198: the projection is JSON and extends what its schema encodes to, so a class still does not compile. A type cannot
-    tell a text from its Base64, so `shownOf` also refuses a projection that is not its own JSON.
-- **Step 79. The parts that agree today are joined.** (Opus 5.6 · medium) It depends on step 76. No bug is
+- **Step 79. The parts that agree today are joined.** (Opus 5.6 · medium) It depends on no step. No bug is
   in them. A part is joined where the code gets shorter, and the commit says of each that it is joined, or why it stays.
   - `reconcile` and `take` of `src/machine.ts` each say which operation a program may not drop or change. `start` checks
     the flags that `create` has checked by `offered`.
@@ -67,6 +53,12 @@ left, so a step cuts there before it adds. The next number is 83.
   - The fourth hunt left these suspicions, with no test. In a rehearsal, an `advance` may pass a timer that a run beside
     it arms, in a program the round has read. In the runtime, a deploy that a newer launch refuses may leave a sweep
     running until its next interval. A call within the caller's own `Effect.tx` may hang.
+  - These are chosen so, and no fault. A send that a runner's fiber left, and that has no reply, fails no act of a
+    rehearsal, since its run has ended. The drain of a stopped process waits for the steps under way, and `drain` bounds
+    it. An `answer` given up may still be delivered. The projection's types let through a schema whose two sides have one
+    type, and the step refuses what it gives.
+  - `spikes/fourth-hunt.md` at `07c562c` lists what the reviews of the fourth hunt's fixes attacked and what held, and
+    what they never ran: SQLite 3.46.1 beside the whole library, and PostgreSQL 17, which only the CI has.
   - These stay apart, each for a reason. `settled` counts the facts, and a drain asks for one kind of run. The closing
     is no call, so it waits by no `until`. The four forms of a retry differ in who lives on through a drain. A deploy
     and the waker ask for other facts than `settled`. What SQL finds by an index the machine decides again under the

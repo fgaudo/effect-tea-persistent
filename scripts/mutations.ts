@@ -62,6 +62,33 @@ export const mutations: ReadonlyArray<Mutation> = [
       ['src/machine.test.ts', 'what a check of the machine refuses or keeps > keyOf refuses a key the program does not declare'],
     ],
   },
+  {
+    name: 'keyOf throws an error around the defect of the program',
+    file: machine,
+    from: 'told(() => keyBy(name, keys[name] ?? null, parameter))',
+    to: 'keyBy(name, keys[name] ?? null, parameter)',
+    killedBy: [
+      ['src/machine.test.ts', 'what a check of the machine refuses or keeps > a call outside a step throws the defect of the program as the step fails on it, and no error around it'],
+    ],
+  },
+  {
+    name: 'candidate throws an error around the defect of the program',
+    file: machine,
+    from: 'told(() => beginning(program, \'candidate\', given, request))',
+    to: 'beginning(program, \'candidate\', given, request)',
+    killedBy: [
+      ['src/machine.test.ts', 'what a check of the machine refuses or keeps > a call outside a step throws the defect of the program as the step fails on it, and no error around it'],
+    ],
+  },
+  {
+    name: 'candidate steps a message that does not encode',
+    file: machine,
+    from: '        offered(program, \'inbound\', message)\n',
+    to: '',
+    killedBy: [
+      ['src/testing.test.ts', 'projectionViolations steps a message as the runtime does > names a message that its schema refuses, whether update would accept it or not'],
+    ],
+  },
   // The checks of a piece of work.
   {
     name: 'a timer due at no time is admitted',
@@ -185,6 +212,15 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: '',
     killedBy: [
       ['src/machine.test.ts', 'what the program throws > a value nested deeper than the stack holds is a defect wherever a step stores it, at every depth'],
+    ],
+  },
+  {
+    name: 'a projection that reads otherwise than its JSON is admitted',
+    file: machine,
+    from: 'if (compared(projection as Json).text !== text) broken(',
+    to: 'if (false) broken(',
+    killedBy: [
+      ['src/machine.test.ts', 'what a runtime writes > a projection that reads otherwise than its JSON is a defect, though its schema gives it back'],
     ],
   },
   {
@@ -1274,11 +1310,12 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an inbound message that does not encode reaches the entity',
     file: process,
-    from: "    yield* Effect.sync(() => encode(d.program.schemas.inbound, message, 'inbound message'))\n",
+    from: "    yield* Effect.sync(() => Machine.offered(d.program, 'inbound', message))\n",
     to: '',
     killedBy: [
       ['examples/cart/scenarios.test.ts', 'cart > an article added with no unit, or a negative one, is refused, and adds no line'],
       ['src/rehearse.test.ts', 'a deploy > runs what follows it by the program deployed, whose schemas a message is checked by'],
+      ['src/runtime.test.ts', 'flags or a message that do not encode are the caller’s defect, whether the entity exists or not'],
     ],
   },
   {
@@ -1304,10 +1341,10 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'flags that do not encode reach the entity',
     file: process,
-    from: "    yield* Effect.sync(() => encode(d.program.schemas.flags, flags, 'value of the flags'))\n",
+    from: "    yield* Effect.sync(() => Machine.offered(d.program, 'flags', flags))\n",
     to: '',
     killedBy: [
-      ['src/runtime.test.ts', 'flags that do not encode are the caller’s defect, at an entity that exists too'],
+      ['src/runtime.test.ts', 'flags or a message that do not encode are the caller’s defect, whether the entity exists or not'],
     ],
   },
   {

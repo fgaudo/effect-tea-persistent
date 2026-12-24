@@ -80,6 +80,15 @@ const defectOf = (thrown: unknown): unknown => {
   throw thrown
 }
 
+/** `call`, for a caller outside a step: the program's defect is thrown as the program threw it. */
+const told = <A>(call: () => A): A => {
+  try {
+    return call()
+  } catch (thrown) {
+    throw defectOf(thrown)
+  }
+}
+
 /** A value encoded by one of the program's schemas: one it refuses, or that JSON does not hold, is its defect. */
 const encodeBy = <A>(codec: Schema.Codec<A, Json>, value: A, what: string): Json =>
   byProgram(() => encode(codec, value, what))
@@ -133,7 +142,7 @@ export const shownKey = (key: Key): string =>
 export const keyOf = <T extends Types>(program: Program<T>, name: T['key'], parameter?: unknown): Key => {
   const keys = declaredKeys(program)
   if (!Object.hasOwn(keys, name)) throw new Error(`the program '${program.name}' declares no key '${name}'`)
-  return keyBy(name, keys[name] ?? null, parameter)
+  return told(() => keyBy(name, keys[name] ?? null, parameter))
 }
 
 /**
@@ -302,8 +311,9 @@ const shown = new WeakMap<object, WeakMap<object, ShownRow>>()
 
 /**
  * What callers read of `state`, computed once for each program: a step compares its text with the one the step
- * before computed. A projection that does not come back from its JSON, an index that is neither of its type nor null,
- * an index that is a number JSON does not hold, or an index that is a string a database does not hold, is a defect.
+ * before computed. A projection that does not come back from its JSON, or that reads otherwise than its JSON, is a
+ * defect. So is an index that is neither of its type nor null, one that is a number JSON does not hold, and one that is
+ * a string a database does not hold.
  */
 export const shownOf = <T extends Types>(
   program: Program<T>,
@@ -312,6 +322,10 @@ export const shownOf = <T extends Types>(
   madeOnce(madeOnce(shown, program, () => new WeakMap<object, ShownRow>()), state, () => {
     const projected = byProgram(() => program.project(state))
     const { value: projection, json } = admitted(program.schemas.projection, projected, 'projection')
+    const { text } = compared(json)
+    // `read` gives the value, and the outbox holds the JSON. The types refuse a schema that tells the two apart, but for
+    // one whose two sides have one type, as a text held in Base64.
+    if (compared(projection as Json).text !== text) broken('the projection reads otherwise than its JSON')
     const indexes = byProgram(() => indexesOf(program, projection))
     const declared = declaredIndexes(program)
     for (const [name, value] of Object.entries(indexes)) {
@@ -330,7 +344,7 @@ export const shownOf = <T extends Types>(
         broken(`the index '${name}' is a string a database does not hold`)
       }
     }
-    return { projection: json, indexes, text: compared(json).text }
+    return { projection: json, indexes, text }
   })
 
 /**
@@ -926,6 +940,14 @@ export type Start<T extends Types> =
   /** The flags do not encode, or `init`, `work`, `project` or an index died on the first state: nothing is stored. */
   | Readonly<{ _tag: 'Defect'; cause: unknown }>
 
+/**
+ * Checks what a caller gave, before anything of the entity is read: a message or flags that do not encode are the
+ * caller's defect, whatever the entity holds. A `send`, a `create` and the checks of a program ask it alike.
+ */
+export const offered = <T extends Types, K extends 'inbound' | 'flags'>(program: Program<T>, of: K, value: T[K]): void => {
+  encode(program.schemas[of] as Schema.Codec<T[K], Json>, value, of === 'flags' ? 'value of the flags' : 'inbound message')
+}
+
 /** The entity `id` as it begins in `state`, which a program gives: the state admitted, with its first work. */
 const beginning = <T extends Types>(
   program: Program<T>,
@@ -941,16 +963,22 @@ const beginning = <T extends Types>(
 /**
  * An entity in the state `given`, as the storage gives it back, and what a caller's message does to it, which stores
  * nothing. The answer is that of the step the runtime would take, with its checks of the work, the projection and the
- * indexes the message leaves. A state no entity could hold throws, as one `work` or `project` dies on.
+ * indexes the message leaves, and a message that does not encode is `Failed`, as the send of it dies. A state no entity
+ * could hold throws, as one `work` or `project` dies on.
  */
 export const candidate = <T extends Types>(program: Program<T>, given: T['state'], at: DateTime.Utc) => {
   const request: Request = { _tag: 'Caller', id: 'candidate' }
   // Nothing runs of it: a step reads the work under way off what is stored.
-  const machine: Machine<T> = { stored: beginning(program, 'candidate', given, request), running: {} }
+  const machine: Machine<T> = { stored: told(() => beginning(program, 'candidate', given, request)), running: {} }
   return {
     state: machine.stored.state,
     answer: (message: T['inbound'], sender: T['sender']) => {
       const from: Origin<T['sender']> = { _tag: 'Caller', sender }
+      try {
+        offered(program, 'inbound', message)
+      } catch (cause) {
+        return { _tag: 'Failed', cause } as const
+      }
       const { outputs } = receive(program, machine, { _tag: 'Receive', request, from, message, reply: null, at })
       const answer = outputs.find((output) => output._tag === 'Failed' || output._tag === 'Replied')
       if (answer === undefined) throw new Error('the step of a message gave no answer to it')

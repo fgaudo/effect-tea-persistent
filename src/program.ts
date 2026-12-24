@@ -1047,15 +1047,17 @@ export const program = <
   State extends object,
   Flags,
   Inbound,
-  // The projection is JSON: what `read`, a query and an index read is one shape, and a schema that
-  // decodes to what JSON does not hold, a `DateTime`, is refused here.
-  Projection extends Json,
+  // The projection is JSON, and of the type its schema encodes to: what `read`, a query, an index and the outbox read
+  // is one shape. A schema that decodes to a `DateTime`, or a number from a text, is refused here. `Shown` alone would
+  // let through a class, whose instance has the fields of its JSON and getters beside them.
+  Projection extends Shown & Json,
   // A schema left out gives its type nothing to infer from, so the type is its default, the type of the schema
   // `filledSchemas` puts in its place.
   Internal = never,
   Operation extends Readonly<{ _tag: string }> = never,
   Rejection = never,
   Sender = null,
+  Shown extends Json = Json,
 >(
   schemas: Readonly<{
     state: Schema.Codec<State, Json>
@@ -1066,7 +1068,7 @@ export const program = <
     /** The schema of the reasons `rejectWith` gives. A schema that may encode a reason to null does not compile. */
     rejection?: Schema.Codec<Rejection, Exclude<Json, null>>
     sender?: Schema.Codec<Sender, Json>
-    projection: Schema.Codec<Projection, Json>
+    projection: Schema.Codec<Projection, Shown>
   }>,
 ) =>
 <

@@ -1585,6 +1585,28 @@ describe('what a runtime writes', () => {
     }
   })
 
+  // The types refuse a projection of another type than its JSON. In each of these the two sides have one type.
+  test('a projection that reads otherwise than its JSON is a defect, though its schema gives it back', () => {
+    const noted = <const Projection extends Schema.Codec<string | number, string | number>>(
+      projection: Projection,
+      shown: Projection['Type'],
+    ) => {
+      const base = tiny((message) => message, () => ({}))
+      const program = {
+        ...base,
+        schemas: { ...base.schemas, projection },
+        project: () => shown,
+        indexes: {},
+      } as unknown as Program<Tiny>
+      const started = Machine.start(program, 'tiny', null, epoch, by('creation'))
+      return started._tag === 'Defect' ? reasonOfCause(started.cause) : started._tag
+    }
+    const reason = 'the projection reads otherwise than its JSON'
+    expect(noted(Schema.String, 'hello')).toBe('Created')
+    expect(noted(Schema.StringFromBase64, 'hello')).toBe(reason)
+    expect(noted(Schema.Union([Schema.NumberFromString, Schema.Number]), 1)).toBe(reason)
+  })
+
   test('a first state that does not encode, or does not come back, stores nothing', () => {
     const base = tiny((message) => message, () => ({}))
     const Last = Schema.Struct({ last: Schema.String })
@@ -3138,6 +3160,29 @@ describe('what a check of the machine refuses or keeps', () => {
 
   test('keyOf refuses a key the program does not declare', () => {
     expect(() => Machine.keyOf(entity().program, 'nothing')).toThrow("the program 'Tiny' declares no key 'nothing'")
+  })
+
+  // A test of a program reads what these throw, and `send` gives it to the caller.
+  test('a call outside a step throws the defect of the program as the step fails on it, and no error around it', () => {
+    const base = entity().program
+    const program = { ...base, keys: { ...base.keys, line: Schema.Int } } as unknown as Program<Tiny>
+    for (
+      const [call, reason] of [
+        [() => Machine.offered(program, 'inbound', 1 as never), 'the inbound message does not encode'],
+        [() => Machine.offered(program, 'flags', 1 as never), 'the value of the flags does not encode'],
+        [() => Machine.keyOf(program, 'line', 1.5), "the parameter of the key 'line' does not encode"],
+        [() => Machine.candidate(program, { last: 1 as never }, at), 'the state does not encode'],
+      ] as const
+    ) {
+      let thrown: unknown
+      try {
+        call()
+      } catch (cause) {
+        thrown = cause
+      }
+      expect(thrown).toBeInstanceOf(InvariantDefect)
+      expect(reasonOfCause(thrown)).toStartWith(reason)
+    }
   })
 
   // A schema writes the fields of a struct in its own order, and those of a record in the value's.

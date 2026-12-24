@@ -42,6 +42,11 @@ docker run --rm -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:17
 POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres bun run test:postgres
 ```
 
+A host with no container needs no rights to run a server: PostgreSQL's packages unpacked in a folder, `initdb`, and
+`pg_ctl` with a port of `127.0.0.1` and `fsync=off`. A test reads the locks of the whole server, so files of tests that
+run at once each take a server of their own. On a loaded host a test may pass its time and fail, so look at the load
+before the failure.
+
 The site, with the guide, the examples and the API reference, is built into `site/dist/` by a package of its own:
 
 ```sh

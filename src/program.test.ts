@@ -134,6 +134,26 @@ test('a projection is JSON: a schema that decodes to a DateTime is refused where
   expect([json, decoded]).toHaveLength(2)
 })
 
+class Priced extends Schema.Class<Priced>('Priced')({ cents: Schema.Int }) {
+  get euros(): number {
+    return this.cents / 100
+  }
+}
+
+// `read` gives the value and the outbox its JSON, and the two are one shape.
+test('a projection is of the type its schema encodes to: a number written as a text, or a class, does not compile', () => {
+  const Cents = Schema.Int.pipe(Schema.brand('Cents'))
+  const plain = program({
+    ...schemas,
+    projection: Schema.Struct({ total: Cents, note: Schema.optionalKey(Schema.String), lines: Schema.Array(Cents) }),
+  })
+  // @ts-expect-error `read` would give `1`, and the outbox `"1"`
+  const text = program({ ...schemas, projection: Schema.Struct({ total: Schema.NumberFromString }) })
+  // @ts-expect-error `read` would give the instance with its getter, and the outbox its fields alone
+  const instance = program({ ...schemas, projection: Priced })
+  expect([plain, text, instance]).toHaveLength(3)
+})
+
 test('every schema of a program encodes to what JSON holds, and one that encodes to a DateTime does not compile', () => {
   const Instant = Schema.DateTimeUtc
   const json = program({ ...schemas, state: Schema.Struct({ at: Schema.DateTimeUtcFromMillis }) })

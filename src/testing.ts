@@ -38,7 +38,7 @@ export type Candidate<T extends Types> = Readonly<{ message: T['inbound']; sende
  * - `Rejected`: it allows a message that `update` rejects, so a caller who acts on what it reads is refused;
  * - `Missing`: `update` accepts a message that it does not allow, so no caller learns that it may;
  * - `Failed`: the step of a message dies, allowed or not, so a caller that sends it is given a defect. `update` throws on
- *   it, say, or the next state drops an operation under way.
+ *   it, say, or the next state drops an operation under way, or the inbound schema refuses the message.
  */
 export type ProjectionViolation<T extends Types> =
   | Readonly<{ _tag: 'Rejected' | 'Missing' } & Candidate<T>>
@@ -86,9 +86,12 @@ export const projectionViolations = <T extends Types>(program: Program<T>, allow
 /**
  * A case of a migration, recorded when the migration was written: version `from` wrote `written` of the kind `of`,
  * and version `from + 1` reads `read`. A migration that is deployed is never changed, so a case holds for as long
- * as the program carries the migration.
+ * as the program carries the migration. Null is no reason, so no migration of `rejection` is given it, and no case
+ * writes it.
  */
-export type MigrationCase = Readonly<{ from: number; of: Migrated; written: Json; read: Json }>
+export type MigrationCase =
+  | Readonly<{ from: number; of: Exclude<Migrated, 'rejection'>; written: Json; read: Json }>
+  | Readonly<{ from: number; of: 'rejection'; written: Exclude<Json, null>; read: Json }>
 
 /**
  * How a program breaks the cases a test recorded of its migrations:

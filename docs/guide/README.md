@@ -503,18 +503,20 @@ of the state, which a timer changes at that time.
 The projection shows the actions it allows, as `canEnd` and `canCancel`. It shows only actions `update` accepts,
 and every one it accepts. `projectionViolations(program, allows)` checks it for generated states, in
 [`ride.test.ts`](../../examples/rental/ride.test.ts). `allows` gives, for each inbound message, whether the
-projection allows it to its sender, as `{ EndRequested: (projection) => projection.canEnd }`. Each function is given
-the projection, the message and the sender, `(projection, message, sender) => boolean`. The function
-`projectionViolations` returns takes a state, the candidates as `{ message, sender }`, and a time, and gives every
-violation: `Rejected` for a message the projection allows and `update` rejects, `Missing` for the other way round.
-A message whose step is a defect is `Failed`, with the reason, whether the projection allows it or not. So the check
-also finds an action that would drop an operation before its completion. It throws on a state no entity could hold, as
-one its schema refuses.
-A projection that shows the actions of several senders says in `allows` whose each action is. In
-[`subscription.test.ts`](../../examples/subscription/subscription.test.ts), support's action is
-`CreditGranted: (projection, _, sender) => sender._tag === 'Support' && projection.canGrantCredit`. The test then
-sends every message from every sender, and a message from a sender who may not send it must be rejected. The
-projection is JSON, so a time is its milliseconds.
+projection allows it to its sender, as `{ EndRequested: (projection) => projection.canEnd }`. Each function is
+given the projection, the message and the sender, `(projection, message, sender) => boolean`. The function
+`projectionViolations` returns takes a state, the candidates as `{ message, sender }`, and a time, and gives
+every violation: `Rejected` for a message the projection allows and `update` rejects, `Missing` for the other
+way round. A message whose step is a defect, or that its schema refuses, is `Failed`, with the reason, whether
+the projection allows it or not. So the check also finds an action that would drop an operation before its
+completion. It throws on a state no entity could hold, as one its schema refuses. A projection that shows the
+actions of several senders says in `allows` whose each action is. In
+[`subscription.test.ts`](../../examples/subscription/subscription.test.ts), support's action is `CreditGranted:
+(projection, _, sender) => sender._tag === 'Support' && projection.canGrantCredit`. The test then sends every
+message from every sender, and a message from a sender who may not send it must be rejected.
+
+The projection is JSON, and its schema decodes to the type it encodes to, so that `read` and the outbox give one
+shape. So a time is its milliseconds, and a schema such as `Schema.NumberFromString` does not compile there.
 
 `update` trusts the timer in the same way. `CancellationClosed` is the fact that the time has passed, and
 `CancelRequested` checks only `cancellableUntil !== null`. It never compares `meta.at` with the window's end.

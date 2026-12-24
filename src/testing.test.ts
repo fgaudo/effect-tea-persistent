@@ -290,6 +290,28 @@ describe('projectionViolations steps a message as the runtime does', () => {
     expect(() => check({ size: Number.NaN, fault: null }, [], at)).toThrow('the state encodes to what JSON does not hold')
     expect(() => check({ size: 0, fault: 'work' }, [], at)).toThrow('work dies')
   })
+
+  // `send` checks the message before the step, so the runtime answers it by a defect too.
+  test('names a message that its schema refuses, whether update would accept it or not', () => {
+    const till = declareProgram({
+      state: Schema.Struct({ left: Schema.Int }),
+      flags: Schema.Null,
+      inbound: Schema.TaggedStruct('Refund', { cents: Schema.Int.check(Schema.isGreaterThan(0)) }),
+      projection: Schema.Struct({ canRefund: Schema.Boolean }),
+    })({
+      name: 'Till',
+      init: () => ({ left: 0 }),
+      update: ({ cents }) => ({ left }) => (cents <= left ? { left: left - cents } : rejectStep),
+      project: ({ left }) => ({ canRefund: left > 0 }),
+    })
+    const check = projectionViolations(till, { Refund: ({ canRefund }) => canRefund })
+    const refund = (cents: number) => ({ message: { _tag: 'Refund', cents } as const, sender: null })
+    const reason = expect.stringContaining('the inbound message does not encode')
+    expect(check({ left: 0 }, [refund(0), refund(0.5), refund(1)], at)).toEqual([
+      { _tag: 'Failed', reason, ...refund(0) },
+      { _tag: 'Failed', reason, ...refund(0.5) },
+    ])
+  })
 })
 
 describe('projectionViolations reads the projection as a caller does', () => {
@@ -363,10 +385,17 @@ describe('migrationViolations of a reason', () => {
   test('a case of a reason read as null breaks nothing, since a retry reads it', () => {
     const recorded: MigrationCase = { from: 1, of: 'rejection', written: 'shut', read: null }
     expect(migrationViolations(reasonless, [recorded])).toEqual([])
-    // A migration after it is given no null, neither the one a version before gave nor one a case records.
+    // A migration after it is not given the null that the version before gave.
     const reads = door([{ rejection: () => null }, { rejection: (json) => (json as string).toUpperCase() }])
-    const dropped: MigrationCase = { from: 2, of: 'rejection', written: null, read: null }
     const renamed: MigrationCase = { from: 2, of: 'rejection', written: 'shut', read: 'SHUT' }
-    expect(migrationViolations(reads, [recorded, dropped, renamed])).toEqual([])
+    expect(migrationViolations(reads, [recorded, renamed])).toEqual([])
+  })
+
+  // It would count the migration as recorded, and say nothing of it.
+  test('a case of a reason that is null does not compile, and one of any other kind does', () => {
+    // @ts-expect-error null is no reason, so no migration of `rejection` is given it
+    const reason: MigrationCase = { from: 1, of: 'rejection', written: null, read: null }
+    const projection: MigrationCase = { from: 1, of: 'projection', written: null, read: null }
+    expect([reason, projection]).toHaveLength(2)
   })
 })

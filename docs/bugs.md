@@ -23,23 +23,5 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 ## The list
 
-The fourth hunt, of 2026-12-23, found bugs 189 to 202 at `de49a56`, by a reviewer for each of four areas. The session
-that wrote them here ran each again. The number of a bug stands above its test, in `src/runtime.bugs.test.ts` and
-`src/testing.bugs.test.ts`. The steps of the [roadmap](roadmap.md) that fix them say what
-the bugs share.
-
-### Low
-
-- **195. `projectionViolations` passes a message that its schema refuses.** `send` of `src/process.ts` encodes the
-  message before the step, and `candidate` of `src/machine.ts` does not. A boundary refuses such a message first, so it
-  is Low. Step 76 fixes it. The test is `projectionViolations names a message that its schema refuses, as the send of it
-  dies`.
-- **196. `projectionViolations` throws an error around the defect of the program.** `candidate` lets out the private
-  `Defect` of `src/machine.ts`, which `defectOf` unwraps elsewhere. `cdd09d6` brought it. Step 76 fixes it. The test is
-  `projectionViolations throws the defect the runtime fails the step on, and no error around it`.
-- **197. A migration of `rejection` counts as recorded by a case that holds null.** No such migration is given null, so
-  the case records nothing of it. Step 76 fixes it. The test is `a migration of rejection whose only case holds null is
-  unrecorded`.
-- **198. A projection whose schema encodes to another JSON compiles.** With `Schema.NumberFromString`, `read` gives
-  `1` and the outbox holds `"1"`, where the design says that they read one shape. Step 76 fixes it by a type, and the
-  test then turns to a `@ts-expect-error`. The test is `a projection reads the same in the outbox and by read`.
+No bug is open. The fourth hunt, of 2026-12-23, found the last ones, 189 to 202, at `de49a56`. The
+[roadmap](roadmap.md) says which classes they belong to, and its step 77 hunts again.

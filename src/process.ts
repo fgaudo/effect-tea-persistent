@@ -28,7 +28,6 @@ import {
   checkProgram,
   type Creation,
   defect,
-  encode,
   Entities,
   type Flagged,
   type FlagsOf,
@@ -832,8 +831,7 @@ export const send = <T extends Types>(
   keep?: number,
 ): Effect.Effect<Answer<T['rejection']>> =>
   Effect.gen(function*() {
-    // A message that does not encode is its caller's defect, and reaches no entity.
-    yield* Effect.sync(() => encode(d.program.schemas.inbound, message, 'inbound message'))
+    yield* Effect.sync(() => Machine.offered(d.program, 'inbound', message))
     // An operation is given again the `NotFound` a run before it was given, so that a run after a crash acts alike.
     if (request._tag === 'Operation') {
       const kept = yield* d.storage.answer(id, 'Message', request)
@@ -873,7 +871,7 @@ export const create = <T extends Types>(
   request: Request,
 ): Effect.Effect<Creation<T['rejection']>> =>
   Effect.gen(function*() {
-    yield* Effect.sync(() => encode(d.program.schemas.flags, flags, 'value of the flags'))
+    yield* Effect.sync(() => Machine.offered(d.program, 'flags', flags))
     if (request._tag === 'Operation') {
       const kept = yield* d.storage.answer(id, 'Create', request)
       if (kept?._tag === 'Rejected') return kept
