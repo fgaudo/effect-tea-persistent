@@ -5,11 +5,13 @@
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { describe, expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
+import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
+import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 import { SqlClient, Statement } from 'effect/sql'
 import * as Machine from './machine.ts'
@@ -34,14 +36,19 @@ import {
   type Dialect,
   dialectOf,
   type Found,
+  keptForRuns,
   migrate,
   type Query,
   type Storage,
+  storage,
   tablesMade,
 } from './storage.ts'
 import { client, onEach, session } from './storage.test_databases.ts'
 import { writable } from './storage.test_writes.ts'
 import fc from 'fast-check'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 type T = {
   state: Readonly<{ last: string }>
@@ -935,8 +942,7 @@ test('a launch leaves alone the tables of an application named as the runtime on
     }).pipe(Effect.orDie)))
 
 // With `IF NOT EXISTS`, a launch took a table of the application under one of the runtime's names for its own. The
-// migration runs in one transaction, so the objects it made before the clash go with it. `Migrator` makes its own
-// table before the transaction, and records nothing in it.
+// migration runs in one transaction with the table of `Migrator`, so the objects made before the clash go with it.
 test('a launch on a database that holds a table named as one of the runtime’s dies, and leaves no object of its own', () =>
   onEach(['sqlite', 'pg'], (dialect) =>
     Effect.runPromise(
@@ -955,11 +961,46 @@ test('a launch on a database that holds a table named as one of the runtime’s 
             ORDER BY name
           `
         expect(names.map(({ name }) => name).filter((name) => !name.endsWith('_pkey') && !name.endsWith('_seq')))
-          .toEqual(['effecttea_answers', 'effecttea_migrations'])
-        expect(yield* sql`SELECT migration_id FROM effecttea_migrations`).toEqual([])
+          .toEqual(['effecttea_answers'])
         expect(yield* sql`SELECT name FROM effecttea_answers`).toEqual([{ name: 'Receiver' }])
       }).pipe(Effect.provide(client(dialect)), Effect.orDie),
     )))
+
+// `Migrator` makes `effecttea_migrations` before its own transaction. Left by a launch that died, it told a launch in a
+// schema put in front that the tables were in the schema behind.
+test('a launch that died on a name the application holds holds back no launch in another schema', () =>
+  Effect.runPromise(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`CREATE TABLE effecttea_answers (x TEXT)`
+    expect(Exit.isFailure(yield* Effect.exit(createTables([])))).toBe(true)
+    yield* sql`CREATE SCHEMA runtime`
+    yield* sql`SET search_path TO runtime, public`
+    yield* createTables([])
+    expect((yield* objectsIn(sql, 'runtime')).length).toBeGreaterThan(16)
+  }).pipe(Effect.provide(session), Effect.orDie)))
+
+// The transactions of the application may begin by a `BeginTransaction` of its own, which reached the runtime's writes.
+// Two connections of one file tell when a write takes the one writer: a write beside it is refused from then on.
+test('on SQLite a write takes the one writer as it begins, however its caller begins, and a reading never waits for it', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'effecttea-begin-'))
+  const opened = Effect.map(
+    Layer.build(SqliteClient.layer({ filename: join(folder, 'one.db'), busyTimeout: 1 })),
+    (context) => Context.get(context, SqlClient.SqlClient),
+  )
+  return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const one = yield* opened
+    const other = yield* opened
+    yield* Effect.provideService(createTables([]), SqlClient.SqlClient, one)
+    yield* one`CREATE TABLE beside (name TEXT)`
+    const beside = Effect.exit(other`INSERT INTO beside (name) VALUES ('other')`)
+    // The gate of a write only reads before it runs the body, so the writer is held by the beginning alone.
+    const written = storage(receiver, one).writing(Infinity, null, () => beside)
+    const refused = yield* Effect.provideService(written, SqlClient.BeginTransaction, 'BEGIN')
+    expect(Exit.isFailure(refused)).toBe(true)
+    expect(Exit.isSuccess(yield* beside)).toBe(true)
+    expect(yield* one.withTransaction(Effect.andThen(one`DELETE FROM beside`, storage(receiver, other).suspended))).toEqual([])
+  }))).finally(() => rmSync(folder, { recursive: true }))
+})
 
 // A table and an index share one namespace on both dialects, so a table of the application under the name of any
 // table or index the first migration makes must make the launch die, and not only under `effecttea_answers`.
@@ -1689,6 +1730,40 @@ test('a suspended entity lists the stored waits whose run holds, and its resumpt
       expect(yield* waiting).toEqual([['r', []]])
       const [left] = yield* sql<{ held: number }>`SELECT COUNT(*) AS held FROM effecttea_waiting`
       expect(Number(left?.held)).toBe(0)
+    }).pipe(Effect.orDie)))
+
+// No step deletes the wait of a run that ended, so a run that bounds its wait and asks again left one at each try.
+test('expire deletes the waits of runs that ended, more than a batch, and keeps those of runs that hold', () =>
+  database((sql) =>
+    Effect.gen(function*() {
+      const store = writable(receiver, sql)
+      const work = { _tag: 'Operation', operation: { _tag: 'Ask' } }
+      const run = { key: { name: 'ask' }, incarnation: 400, work, delivery: 'Idempotent', due: null } as const
+      yield* writable(asker, sql).write('a', created({ keys: [run], incarnations: 400 }), 0)
+      const wait = (incarnation: number): Machine.Wait => ({
+        asked: { name: 'Asker', id: 'a', key: { name: 'ask' }, incarnation },
+        name: 'want',
+      })
+      const suspension = { on: { _tag: 'Message' }, cause: 'broken' } as const
+      const waits = Array.from({ length: 400 }, (_, at) => wait(at + 1))
+      yield* store.write('r', created({ queued: [internal('one')], suspension, waits }), 0)
+      expect([yield* store.expire(0), yield* store.expire(0), yield* store.expire(0)]).toEqual([batch, 399 - batch, 0])
+      expect((yield* store.suspended).flatMap(({ waiting }) => waiting.map(({ incarnation }) => incarnation))).toEqual([400])
+    }).pipe(Effect.orDie)), 60_000)
+
+test('the sweep reads every table that holds a row for a run', () =>
+  database((sql) =>
+    Effect.gen(function*() {
+      const holding: Array<string> = []
+      const tables = dialectOf(sql) === 'sqlite'
+        ? yield* sql<{ name: string }>`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`
+        : yield* sql<{ name: string }>`
+          SELECT relname AS name FROM pg_class WHERE relkind = 'r' AND starts_with(relname, 'effecttea_') ORDER BY name
+        `
+      for (const { name } of tables) {
+        if ((yield* columnsOf(sql, name)).some((column) => column.name === 'sender_incarnation')) holding.push(name)
+      }
+      expect(holding).toEqual(Object.keys(keptForRuns).sort())
     }).pipe(Effect.orDie)))
 
 /**

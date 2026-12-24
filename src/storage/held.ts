@@ -86,7 +86,7 @@ export const heldOf = <T extends Types>(program: Program<T>, given: SqlClient.Sq
    * first. The level is read where the transaction is the outermost: inside a transaction the caller
    * left open, the statements read at the caller's level.
    */
-  const snapshot = <A, E, R>(effect: Effect.Effect<A, E, R>) => transaction(sql, effect, 'REPEATABLE READ')
+  const snapshot = <A, E, R>(effect: Effect.Effect<A, E, R>) => transaction(sql, effect, 'snapshot')
 
   /**
    * The clause that locks the rows a statement reads its condition from, on PostgreSQL. A statement that writes or

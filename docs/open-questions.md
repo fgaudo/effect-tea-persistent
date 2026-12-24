@@ -44,12 +44,6 @@ No question waits for the owner now.
   sessions of PostgreSQL that run `CREATE INDEX IF NOT EXISTS` for one name may leave one of them failed. Two launches
   are ordered by their number. It would be decided by:
   - a test of `src/postgres.test.ts` on a server, of two calls with an index missing.
-- **A connection of a pool whose `search_path` is another.** `onFirstSchema` reads one connection, and `Migrator` runs
-  its transaction on the connection the pool gives it next. A connection whose `search_path` a `SET` of a session or
-  a pooler changed is not seen by the check. The tests of `src/postgres.test.ts` set the `search_path` of the role,
-  which every connection shares. It would be decided by:
-  - whether the check runs inside the transaction of `Migrator`, which gives no hook for it at the version pinned;
-  - a test of `src/postgres.test.ts` on the CI's server, with one connection of the pool given another `search_path`.
 - **Generated cases of a migration.** A case of a migration is recorded by hand, with the JSON a version wrote and the
   JSON the next one reads, and `src/testing.ts` checks the cases. A changed migration that keeps every recorded case
   is not seen. That a row of an older version is still read at the program's version needs no recorded reading. A

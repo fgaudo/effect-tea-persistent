@@ -191,8 +191,8 @@ export interface Handle<T extends Types> {
    */
   readonly reindex: Effect.Effect<Reindexed, Unavailable>
   /**
-   * Deletes the callers' replies past their time, and the replies and the answers kept for work that has ended, and
-   * gives how many went. No step reads them again. The sweep runs it at an interval.
+   * Deletes the callers' replies past their time, and what is kept for work that has ended, its replies, its answers and
+   * its waits, and gives how many rows went. No step reads them again. The sweep runs it at an interval.
    */
   readonly expire: Effect.Effect<number, Unavailable>
   /** The suspended entities of the program, the longest suspended first, read from what is stored. */

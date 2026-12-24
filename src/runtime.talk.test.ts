@@ -7,15 +7,29 @@
 import { expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
+import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
+import * as Logger from 'effect/Logger'
+import * as Schema from 'effect/Schema'
 import * as Scheduler from 'effect/Scheduler'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { booking } from './fixtures/booking.ts'
 import { inventory } from './fixtures/inventory.ts'
-import { create, defect, type Entities, operation, type Program, rejectWith, send, type Types } from './program.ts'
+import {
+  create,
+  defect,
+  type Entities,
+  operation,
+  program,
+  type Program,
+  rejectWith,
+  send,
+  timer,
+  type Types,
+} from './program.ts'
 import { storage } from './storage.ts'
 import { counted, counter } from './runtime.test_counter.ts'
 import { launchProbed, type Options, type Probed } from './runtime.ts'
@@ -538,3 +552,69 @@ test('an operation that sends within a transaction of the client is refused, whe
     expect((yield* senders.read('s'))?.projection).toBe(1)
     yield* die
   })))
+
+/** Dies on the first ring of its bell. */
+const shop = program({
+  state: Schema.Struct({ ringAt: Schema.DateTimeUtcFromMillis }),
+  flags: Schema.Null,
+  inbound: Schema.TaggedStruct('Reserve', {}),
+  internal: Schema.TaggedStruct('Rang', {}),
+  projection: Schema.Null,
+})({
+  name: 'Shop',
+  keys: ['bell'],
+  init: (_, at) => ({ ringAt: at }),
+  update: (message) => (state) => {
+    if (message._tag === 'Rang') throw new Error('a bug of the shop')
+    return state
+  },
+  work: ({ ringAt }) => ({ bell: timer(ringAt, { _tag: 'Rang' } as const) }),
+  project: () => null,
+})
+
+/** Asks the shop, waits a few milliseconds for its answer, and asks again behind a timer. */
+const buyer = program({
+  state: Schema.Struct({ tries: Schema.Int, next: Schema.NullOr(Schema.DateTimeUtcFromMillis) }),
+  flags: Schema.Null,
+  inbound: Schema.Never,
+  internal: Schema.TaggedUnion({ Reserved: {}, NoAnswer: {}, Retry: {} }),
+  operation: Schema.TaggedStruct('Reserve', { attempt: Schema.Int }),
+  projection: Schema.Int,
+})({
+  name: 'Buyer',
+  keys: ['reserve', 'backoff'],
+  init: () => ({ tries: 1, next: null }),
+  update: (message, { at }) => ({ tries }) =>
+    message._tag === 'Retry' ? { tries: tries + 1, next: null } : { tries, next: DateTime.add(at, { milliseconds: 1 }) },
+  work: ({ tries, next }) =>
+    next === null
+      ? { reserve: { _tag: 'Reserve', attempt: tries } as const }
+      : { backoff: timer(next, { _tag: 'Retry' } as const) },
+  operations: {
+    Reserve: operation(() =>
+      send(shop, 's', { _tag: 'Reserve' }, 'reserve').pipe(
+        Effect.as({ _tag: 'Reserved' } as const),
+        Effect.timeoutOrElse({ duration: 5, orElse: () => Effect.succeed({ _tag: 'NoAnswer' } as const) }),
+      )),
+  },
+  project: ({ tries }) => tries,
+})
+
+// An operation that bounds its wait and asks again leaves a wait at each try, which no step deletes.
+test('the waits of runs that ended leave the storage while their receiver is suspended', () =>
+  onEach(dialects, (dialect) =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const runtime = yield* launchProbed()
+      const shops = yield* runtime.deploy(shop, { keep: 'forever' })
+      const buyers = yield* runtime.deploy(buyer, { keep: 'forever' })
+      yield* shops.create('s', { requestId: 'create' })
+      yield* runtime.settled
+      yield* buyers.create('b', { requestId: 'create' })
+      let seen = { step: 0, projection: 0 }
+      while (seen.projection < 10) seen = yield* buyers.readAfter('b', seen.step)
+      yield* shops.expire
+      const sql = yield* SqlClient.SqlClient
+      const waits = yield* Effect.orDie(sql`SELECT * FROM effecttea_waiting`)
+      // One operation is under way at most. A run may have asked since the sweep.
+      expect(waits.length).toBeLessThanOrEqual(2)
+    })).pipe(Effect.provide([clientOf(dialect), Logger.layer([])])))), 60_000)

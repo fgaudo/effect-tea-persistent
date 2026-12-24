@@ -19,7 +19,7 @@ import { heldOf } from './storage/held.ts'
 import { type Found, type Page, projectionsOf, type Query, type Reading } from './storage/projections.ts'
 import { gate, migrate, outside, type Replaced } from './storage/tables.ts'
 
-export { type Suspended, type Suspension, type Waiting } from './storage/entities.ts'
+export { keptForRuns, type Suspended, type Suspension, type Waiting } from './storage/entities.ts'
 export { batch } from './storage/rows.ts'
 export {
   type After,

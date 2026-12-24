@@ -630,4 +630,17 @@ describe('a suspended entity', () => {
         expect((yield* boxes.read('b'))?.projection).toBe(1)
       })
     ))
+
+  // A `sendFrom` stands for a run that no entity holds, whose incarnation is below 1.
+  test('keeps no wait of a sendFrom past an expire', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const one = yield* world.create(box, 'b')
+        const boxes = yield* world.handle(box, { keep: 'forever' })
+        yield* world.deploy(boxed(true))
+        yield* Effect.exit(one.sendFrom(put, { name: 'Elsewhere', id: 'e' }))
+        expect([yield* boxes.expire, yield* boxes.expire]).toEqual([1, 0])
+        expect((yield* boxes.suspended).map(({ id }) => id)).toEqual(['b'])
+      })
+    ))
 })

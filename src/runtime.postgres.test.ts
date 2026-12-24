@@ -9,13 +9,13 @@ import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Scope from 'effect/Scope'
-import { SqlClient } from 'effect/sql'
+import { SqlClient, SqlError } from 'effect/sql'
 import { check } from './check.ts'
 import { first, type T, toy } from './machine.test_histories.ts'
 import { index, InvariantDefect } from './program.ts'
 import { type Handle, launch } from './runtime.ts'
 import { createTables } from './storage.ts'
-import { client, server } from './storage.test_databases.ts'
+import { client, server, session } from './storage.test_databases.ts'
 import { quiet, quietly } from './runtime.test_shared.ts'
 
 /** `sql`, whose every transaction records its level in `levels` before its first statement. */
@@ -90,6 +90,35 @@ test.skipIf(server !== undefined)(
       yield* Scope.close(scope, Exit.void)
     }).pipe(Effect.provide(client('pg')), quietly)),
 )
+
+test.skipIf(server !== undefined)(
+  'on PostgreSQL a launch by a role that may make no table names createTables, where the tables are not made',
+  () =>
+    Effect.runPromise(Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql.unsafe('CREATE ROLE effecttea_rows NOLOGIN')
+      yield* sql.unsafe('REVOKE CREATE ON SCHEMA public FROM PUBLIC')
+      yield* sql.unsafe('SET ROLE effecttea_rows')
+      const refused = yield* Effect.exit(Effect.scoped(launch()))
+      expect(Exit.isFailure(refused) ? Cause.squash(refused.cause) : null).toEqual(
+        new InvariantDefect({
+          reason: "the tables are not made, and the client's role may not make them: "
+            + 'the owner of the schema makes them with createTables',
+        }),
+      )
+    }).pipe(Effect.provide(client('pg')), quietly)),
+)
+
+// `Migrator` looks for its table again once the server refused to make it. In a transaction that has failed, that look
+// failed too, and the launch died of `current transaction is aborted`.
+test('on PostgreSQL a launch dies of the reason for which the server refuses the table of the migrations', () =>
+  Effect.runPromise(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql.unsafe("CREATE TYPE effecttea_migrations AS ENUM ('a')")
+    const exit = yield* Effect.exit(Effect.scoped(launch()))
+    const thrown = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
+    expect(SqlError.isSqlError(thrown) && String(thrown.reason.cause)).toContain('type "effecttea_migrations" already exists')
+  }).pipe(Effect.provide(session), quietly)))
 
 /** The history's program under `name`, with an index. */
 const indexed = (name: string) =>

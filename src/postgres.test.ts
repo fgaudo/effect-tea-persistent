@@ -494,14 +494,85 @@ describe('the migrations of createTables', () => {
       expect(yield* sql`SELECT migration_id FROM effecttea_migrations`).toEqual([{ migration_id: 1 }])
     }))
 
-  onServer('two runs begun at once on a new database make its tables once, and both succeed', (url, sql) =>
+  /** What each launch dies of, or null, all begun at once, each on a pool of its own to the URL given. */
+  const launches = (urls: ReadonlyArray<string>, maxConnections?: number) =>
+    Effect.forEach(
+      urls,
+      (url) =>
+        Effect.gen(function*() {
+          const sql = yield* connect(url, { maxConnections })
+          const exit = yield* Effect.exit(Effect.scoped(on(sql)(launch())))
+          return Exit.isFailure(exit) ? String(Cause.squash(exit.cause)) : null
+        }),
+      { concurrency: 'unbounded' },
+    )
+  const times = <A>(count: number, one: A) => Array.from({ length: count }, () => one)
+
+  for (const connections of [1, 4]) {
+    onServer(`ten launches at once on a new database make its tables once, on pools of ${connections}`, (url, sql) =>
+      Effect.gen(function*() {
+        expect(yield* launches(times(10, url), connections)).toEqual(times(10, null))
+        expect(yield* sql`SELECT migration_id FROM effecttea_migrations`).toEqual([{ migration_id: 1 }])
+      }))
+  }
+
+  onServer('ten launches at once make the tables where the database begins at SERIALIZABLE', (url, sql) =>
     Effect.gen(function*() {
-      const other = yield* connect(url)
-      const runs = yield* Effect.all([Effect.exit(on(sql)(createTables([]))), Effect.exit(on(other)(createTables([])))], {
-        concurrency: 'unbounded',
-      })
-      expect(runs.every(Exit.isSuccess)).toBe(true)
-      expect(yield* sql`SELECT migration_id FROM effecttea_migrations`).toEqual([{ migration_id: 1 }])
+      yield* sql.unsafe(`ALTER DATABASE ${new URL(url).pathname.slice(1)} SET default_transaction_isolation TO serializable`)
+      expect(yield* launches(times(10, url))).toEqual(times(10, null))
+    }))
+
+  /** `url`, whose sessions begin with `path` as their `search_path`. */
+  const under = (url: string, path: string) => {
+    const located = new URL(url)
+    located.searchParams.set('options', `-c search_path=${path}`)
+    return located.toString()
+  }
+
+  onServer('launches at once in two schemas make the tables of each', (url, sql) =>
+    Effect.gen(function*() {
+      yield* sql`CREATE SCHEMA one`
+      yield* sql`CREATE SCHEMA two`
+      expect(yield* launches(['one', 'two', 'one', 'two'].map((path) => under(url, path)))).toEqual(times(4, null))
+    }))
+
+  for (const made of [false, true]) {
+    const tables = made ? 'the owner made are served' : 'nobody made are told of createTables'
+    onServer(`launches at once by a role that only reads and writes rows, on tables ${tables}`, (url, sql) =>
+      Effect.gen(function*() {
+        if (made) yield* on(sql)(createTables([]))
+        const role = `effecttea_role_${process.pid}_${roles++}`
+        yield* Effect.acquireRelease(
+          sql.unsafe(`CREATE ROLE ${role} LOGIN PASSWORD '${role}'`),
+          () => Effect.ignore(Effect.andThen(sql.unsafe(`DROP OWNED BY ${role}`), sql.unsafe(`DROP ROLE ${role}`))),
+        )
+        yield* sql.unsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${role}`)
+        const told = yield* launches(times(5, as(url, role)))
+        if (made) expect(told).toEqual(times(5, null))
+        else for (const one of told) expect(one).toContain('the owner of the schema makes them with createTables')
+      }))
+  }
+
+  // The history stands in `public` with a migration still to run, as at a release that adds one. The check of the
+  // `search_path` and the migration run on one connection. On two, the check passed on the first, and the migration made
+  // its tables in the schema that the second names before `public`.
+  onServer('a launch makes no tables on a connection of the pool that names another schema first', (url, sql) =>
+    Effect.gen(function*() {
+      yield* on(sql)(Migrator.make({})({ loader: Migrator.fromRecord({}), table: 'effecttea_migrations' }))
+      yield* sql`CREATE SCHEMA runtime`
+      const mixed = yield* connect(url, { minConnections: 2, maxConnections: 2 })
+      const both = yield* Deferred.make<void>()
+      let held = 0
+      const holding = (path: string) =>
+        mixed.withTransaction(Effect.gen(function*() {
+          yield* mixed.unsafe(`SET SESSION search_path TO ${path}`)
+          if (++held === 2) yield* Deferred.succeed(both, undefined)
+          yield* Deferred.await(both)
+        }))
+      yield* Effect.all([holding('public'), holding('runtime, public')], { concurrency: 'unbounded' })
+      yield* Effect.forEach(times(20, on(mixed)(migrate)), Effect.exit, { concurrency: 'unbounded' })
+      const made = sql`SELECT relname FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace WHERE nspname = 'runtime'`
+      expect(yield* made).toEqual([])
     }))
 })
 

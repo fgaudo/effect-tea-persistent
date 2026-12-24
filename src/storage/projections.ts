@@ -213,9 +213,11 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
   /**
    * A value as a query compares an index with it. On SQLite a boolean is stored as JSON's, which `json_extract`
    * gives as 1 or 0. On PostgreSQL the value is cast from its text, as the expression of an index reads a row of it.
-   * A number is bound by the digits a row of it holds.
+   * A number is bound by the digits a row of it holds, and read off them as a row's is: SQLite 3.46.1 and 3.51.2 read
+   * some digits as the double beside theirs, and would find no row by the double itself.
    */
   const bound = (value: Exclude<Scalar, null>): Statement.Fragment => {
+    if (dialect === 'sqlite' && typeof value === 'number') return sql`json_extract(${digitsOf(value)}, '$')`
     if (dialect === 'sqlite') return sql`${typeof value === 'boolean' ? (value ? 1 : 0) : value}`
     if (typeof value === 'string') return sql`CAST(${value} AS TEXT)`
     if (typeof value === 'boolean') return sql`CAST(${String(value)} AS BOOLEAN)`

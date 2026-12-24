@@ -24,17 +24,9 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 ## The list
 
 The fourth hunt, of 2026-12-23, found bugs 189 to 202 at `de49a56`, by a reviewer for each of four areas. The session
-that wrote them here ran each again. The number of a bug stands above its test, in `src/runtime.bugs.test.ts`,
-`src/storage.bugs.test.ts` and `src/testing.bugs.test.ts`. The steps of the [roadmap](roadmap.md) that fix them say what
+that wrote them here ran each again. The number of a bug stands above its test, in `src/runtime.bugs.test.ts` and
+`src/testing.bugs.test.ts`. The steps of the [roadmap](roadmap.md) that fix them say what
 the bugs share.
-
-### Medium
-
-- **193. A query by a number misses rows on an older SQLite, and a pager may give one row for ever.** A row's number is
-  read off its digits by `json_extract`, and `bound` of `src/storage/projections.ts` binds the double itself. SQLite
-  3.46.1 misreads the last bit of 78 numbers in 300,000 of six decimals, such as `109.336036`. The SQLite of the pinned
-  Bun, 3.54.1, misread none. Step 75 fixes it. The test is `SQLite compares a number as it reads the number of a row,
-  off its digits`.
 
 ### Low
 
@@ -51,12 +43,3 @@ the bugs share.
 - **198. A projection whose schema encodes to another JSON compiles.** With `Schema.NumberFromString`, `read` gives
   `1` and the outbox holds `"1"`, where the design says that they read one shape. Step 76 fixes it by a type, and the
   test then turns to a `@ts-expect-error`. The test is `a projection reads the same in the outbox and by read`.
-- **201. `effecttea_waiting` keeps a row for each run that ended, while its receiver is suspended.** A step and a sweep
-  delete what an ended run left in `effecttea_replies` and `effecttea_answers`, and not there. A runner that bounds its
-  wait and tries again adds a row at each try. Step 75 fixes it. The test is `the waits of runs that ended leave the
-  storage while their receiver is suspended`.
-- **202. A launch that dies on a name of the application leaves `effecttea_migrations`, which holds back a launch in
-  another schema.** `Migrator` makes that table before its transaction. The launch in a schema put in front then dies,
-  and says that the tables are in the older one. Step 75 fixes it. The test is `a launch that died on a name the
-  application holds holds back no launch in another schema`. Effect needs no report of it: its documentation puts only
-  the migrations in the transaction, and its next run uses the empty table.

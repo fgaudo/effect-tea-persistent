@@ -1,52 +1,43 @@
-# What lies behind steps 75 and 76
+# What lies behind step 76
 
-The steps are under Next of the [roadmap](../docs/roadmap.md), and fix the bugs of 189 to 202 that are still open.
-This file holds what a step does not say: the designs dropped, what was chosen, the measures, and what nobody checked. A
-step reads the lines of its number, and its section.
+The step is under Next of the [roadmap](../docs/roadmap.md), and fixes the bugs of 189 to 202 that are still open. This
+file holds what the step does not say: the designs dropped, what was chosen, the measures, and what nobody checked.
 
 Five rounds of review read the plan and its prototype on 2026-12-23. The last found no grave fault, and the owner then
 let the steps begin. Git keeps the table of the rounds and the brief of the reviewer, in this file at `ccde438`, and
-what stood here for step 73, which is done, at `96ec5bc`.
+what stood here for the steps done: for step 73 at `96ec5bc`, and for step 75 at `80d334b`.
 
-## The patches
+## The patch
 
-A step has a patch of its own in [`fourth-hunt/`](fourth-hunt), named by its number. Each applies on the one before, in
-the order 75, 76, which is the order of the roadmap:
+The patch is in [`fourth-hunt/`](fourth-hunt), and applies on the commit of step 75:
 
 ```bash
-git apply spikes/fourth-hunt/75.patch
+git apply spikes/fourth-hunt/76.patch
 ```
 
-The fifth round ran `bun run typecheck` and the suite at each patch of the series, on SQLite and PGlite and on a server. A
-patch may no longer apply once a step before it was built otherwise. Its hunks are then taken by hand.
+The fifth round ran `bun run typecheck` and the suite on it, on SQLite and PGlite and on a server, before step 75 was
+built.
 
-**What a patch lacks**, and its step adds:
+**What the patch lacks**, and the step adds:
 
 - the sentences of `docs/design.md`, of the guide and of `AGENTS.md`;
-- the spikes that the step names, and the mutations of its new rules. The patches hold the five mutations whose text they
-  move;
+- the mutations of its new rules. The patch holds those whose text it moves;
 - the tests that the step names and the table below does not;
 - a home for its tests, which move to the file of what they hold.
 
-**What fails with a patch applied**, and nothing else does:
+**What fails with the patch applied**, and nothing else does:
 
 - The `test.failing` of each bug that the step fixes, since it passes. The fix makes it a `test`.
-- With 75, `a launch on a database that holds a table named as one of the runtime's dies` of `src/storage.test.ts`. It
-  expects the empty `effecttea_migrations` that bug 202 leaves, and the step takes that out.
-- With 76, `bun run typecheck` at four places. Two are the test of bug 198 and one is that of bug 197, which must no
+- `bun run typecheck` at four places. Two are the test of bug 198 and one is that of bug 197, which must no
   longer compile. The fourth is the case `dropped` of `src/testing.test.ts`, which the step takes out.
 
 `src/runtime.interruption.test.ts` takes 80 s and `src/runtime.worlds.test.ts` 45 s, on `main` too. On a loaded host tests
 pass their time and fail. A search of worlds on such a host says that a process hangs. So look at the load before the failure.
 
-The new files of tests, by patch:
+The new files of tests:
 
 | File of the patch | What it holds | Step |
 | ----------------- | ------------- | ---- |
-| `src/runtime.regressions.sweep.test.ts` | A sweep over the wait of a `sendFrom`. It fails on `main`, which sweeps no wait | 75 |
-| `src/runtime.regressions.migrate.test.ts` | A launch by a role that may make no table, which fails on `main`, whose error names no remedy. The reason of a server that refuses the table | 75 |
-| `src/runtime.regressions.launches.test.ts` | Launches at once, on a server alone. Two of its tests fail on `main` | 75 |
-| `src/storage/regressions.begin.test.ts` | A write where the caller's transactions begin by `BEGIN`. It fails on `main` | 75 |
 | `src/runtime.regressions.projection.test.ts` | Two projections that a type cannot refuse, and a class that it does. It fails on `main` | 76 |
 | `src/runtime.regressions.checks.test.ts` | What `keyOf` throws. It fails on `main` | 76 |
 
@@ -57,13 +48,6 @@ last column names the round by whose end the design was dropped. Where it says `
 
 | Step | What was tried | Why it fell | How it is known | Round |
 | ---- | -------------- | ----------- | --------------- | ----- |
-| 75 | A `DROP TABLE` after a launch that died, for 202 | A launch beside it may have recorded its migrations and not committed them. The drop waits for that commit, and takes the table | Read | 1 or 2 |
-| 75 | The table of `Migrator` named with its schema, for 202 | `Migrator` splits a name at its dots, and a schema may hold one | Read | 1 or 2 |
-| 75 | `Migrator` in our transaction, with no savepoint around what it writes | It looks for its table again once the server refused to make it, in a transaction that has failed, and the refusal is lost | `src/runtime.regressions.migrate.test.ts` | 3 |
-| 75 | A look at the role before `Migrator` runs in our transaction | It covers one refusal of several. Where a type held the name, or the role was read-only, the server's reason was still lost | `src/runtime.regressions.migrate.test.ts` | 5 |
-| 75 | A deletion of the waits by the step that ends the run, for 201 | It needs an index by the sender, costs each operation a statement, and may lock two rows in the order opposite to a resumption's | Read | 1 |
-| 75 | The waits as rows of `effecttea_answers`, for 201 | It takes out a table, but the listing then needs an index of its own and the name of the request apart from its JSON | Read | 1 or 2 |
-| 75 | A sweep that reads a wait by the schema of the listing | That schema refuses the incarnation of a `sendFrom`, which is below 1 | `src/runtime.regressions.sweep.test.ts` | 3 |
 | 76 | The check of a message inside the machine's step, for 195 | A message that does not encode was answered `NotFound` or `Suspended`, by what the entity held | The test `flags that do not encode are the caller's defect, at an entity that exists too` | 1 or 2 |
 | 76 | `shownOf` that gives out the program's defect, as the other three, for 196 | `reindex` and `check` tell a program's death by the private error. Seven of their tests fail | Run | 1 or 2 |
 | 76 | `Projection extends Shown` alone, for 198 | A `Schema.Class` compiled, which `main` refuses. `read` gave an instance with its getters, and the outbox its JSON | `src/runtime.regressions.projection.test.ts` | 3 |
@@ -71,7 +55,6 @@ last column names the round by whose end the design was dropped. Where it says `
 ## Chosen so, and no fault
 
 - A send that a runner's fiber left, and that has no reply, fails no act of the test, since its run has ended.
-- A reading of SQLite begins as its client does. `BEGIN IMMEDIATE` would fail on a client that only reads.
 - The address of a `sendFrom` is checked by nothing. A program sees it in `meta.from`, and no behaviour is left undefined.
 - The drain of a stopped process waits for the steps under way. The option `drain` bounds the wait.
 - An `answer` given up may still be delivered. Its end is a fact of the process once it is recorded, and the next step of
@@ -107,23 +90,6 @@ PGlite has one session, so what two sessions do to each other shows on a server 
 machine: the packages of PostgreSQL unpacked in a folder, `initdb`, and `pg_ctl` with a port of `127.0.0.1` and
 `fsync=off`. `POSTGRES_URL` then names it, as `CONTRIBUTING.md` says. The files run in groups at once, each group on a
 cluster of its own, since a test reads the locks of the whole server. Four groups take about 70 s.
-
-## Step 75: the storage
-
-- **202, the lock.** Two launches that make one table at once end with a unique violation on PostgreSQL, which ends the
-  transaction. So the advisory lock comes first. Its key is `hashtext('effecttea_migrations')`, since the key of the gate
-  is the id of a table that is not made yet.
-- **202, the refusal.** `Migrator` looks for its table again once the server refused to make it. In our transaction that
-  look fails too, with `current transaction is aborted`, and the server's reason is lost. So each write of `Migrator` is a
-  savepoint, by its option `transformWrites`. A refusal to the role is told by naming `createTables`, as the refusal of an
-  index is, and any other keeps the server's reason.
-- **201, the key of a wait.** `Rows.waiting` asks for an incarnation of at least 0, and a `sendFrom` draws one below. A
-  listing joins the keys first and never reads such a row, but the sweep does. So the sweep has a schema of the key.
-- **The beginning of a write.** `BeginTransaction` is a reference of the caller's context, so an application that sets it
-  to `BEGIN` made the runtime's writes on SQLite begin with no lock. On PostgreSQL each already said its own.
-- **193.** 67 numbers of 300,000 with six decimals are misread by SQLite 3.46.1, and none is where both sides go through
-  `json_extract`. 3.53.4 and 3.54.1 read `109.336036` right. An index that 3.46.1 wrote and 3.54.1 reads misses the row,
-  corrupts nothing, and is mended by the next write of the row or by `REINDEX`.
 
 ## Step 76: the checks of a program
 

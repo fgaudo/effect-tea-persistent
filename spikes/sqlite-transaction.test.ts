@@ -1,13 +1,16 @@
 /**
  * What a step's transaction rests on, at `@effect/sql-sqlite-bun` 4.1.3 on a file in WAL mode: a transaction is
- * stored whole or not at all, whether it fails, is interrupted, or its process is killed inside it.
+ * stored whole or not at all, whether it fails, is interrupted, or its process is killed inside it. One that begins
+ * without the writer fails at its first write where another wrote after its first reading.
  */
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { expect, test } from 'bun:test'
+import * as Context from 'effect/Context'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
+import * as Layer from 'effect/Layer'
 import { SqlClient } from 'effect/sql'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -70,4 +73,25 @@ test('a process killed inside a transaction leaves what it committed before, and
     child.kill('SIGKILL')
     await child.exited
     expect(await names(filename)).toEqual(['committed'])
+  }))
+
+test('a transaction begun by `BEGIN` fails at once at its first write, where another wrote after its first reading', () =>
+  inDirectory(async (filename) => {
+    const opened = Effect.map(Layer.build(SqliteClient.layer({ filename })), (built) => Context.get(built, SqlClient.SqlClient))
+    await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const one = yield* opened
+      const other = yield* opened
+      yield* one`CREATE TABLE rows (name TEXT NOT NULL)`
+      const step = one.withTransaction(Effect.gen(function*() {
+        yield* one`SELECT name FROM rows`
+        const beside = yield* Effect.exit(other`INSERT INTO rows (name) VALUES ('beside')`)
+        const started = performance.now()
+        const written = yield* Effect.exit(one`INSERT INTO rows (name) VALUES ('step')`)
+        return { beside: Exit.isSuccess(beside), written: Exit.isSuccess(written), waited: performance.now() - started }
+      }))
+      const late = yield* Effect.provideService(step, SqlClient.BeginTransaction, 'BEGIN')
+      expect(late).toMatchObject({ beside: true, written: false })
+      expect(late.waited).toBeLessThan(500)
+    })))
+    expect(await names(filename)).toEqual(['beside'])
   }))

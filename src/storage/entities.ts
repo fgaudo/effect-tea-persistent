@@ -59,6 +59,20 @@ export type Due = Readonly<{
   next: number | null
 }>
 
+const sender = ['sender_name', 'sender_id', 'sender_key', 'sender_parameter', 'sender_incarnation']
+
+/**
+ * Every table that holds a row for a run of an operation, by the columns that tell its rows apart under one program. A
+ * sweep deletes a row whose run has ended from each. The step that ends the run deletes first what it finds by an index
+ * on the sender, from the tables marked `atEnd`. A wait has no such index, since the step would search it at the end of
+ * every operation, and few entities are ever suspended.
+ */
+export const keptForRuns = {
+  effecttea_replies: { keys: ['id', 'request'], decode: Rows.replyKey, atEnd: true },
+  effecttea_answers: { keys: ['id', 'request', 'kind'], decode: Rows.answerKey, atEnd: true },
+  effecttea_waiting: { keys: ['id', ...sender, 'request'], decode: Rows.waiting, atEnd: false },
+} as const
+
 /**
  * The part of the storage of one program that reads and writes its entities. `outbox` says whether a step writes
  * its row of the outbox.
@@ -359,7 +373,8 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
       }
       for (const { key, incarnation } of written.ended) {
         const ended = keyRow(key)
-        for (const table of ['effecttea_replies', 'effecttea_answers']) {
+        for (const [table, { atEnd }] of Object.entries(keptForRuns)) {
+          if (!atEnd) continue
           yield* sql`
             DELETE FROM ${sql(table)}
             WHERE sender_name = ${name} AND sender_id = ${id} AND sender_key = ${ended.key}
@@ -415,8 +430,8 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
         )
         RETURNING id
       `)
-      return replies.length + (yield* ended('effecttea_replies', ['id', 'request'], Rows.replyKey)) +
-        (yield* ended('effecttea_answers', ['id', 'request', 'kind'], Rows.answerKey))
+      const swept = yield* Effect.forEach(Object.keys(keptForRuns) as Array<keyof typeof keptForRuns>, ended)
+      return swept.reduce((sum, count) => sum + count, replies.length)
     }).pipe(Effect.orDie)
 
   const kept = (column: string) => sql.literal(`kept.sender_${column}`)
@@ -428,17 +443,14 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
     incarnation: kept('incarnation'),
   })
 
-  // The replies and the answers kept for work that has ended, which the asker's step did not see: on a pool its step
-  // and the receiver's run at once, and each reads the other's row only once committed. A work that ended never holds
-  // again, so a key absent from what is committed stays absent. The first statement locks a batch and skips the rows a
-  // step holds. The second deletes them on the condition read again from its own snapshot, taken once the rows are
-  // locked, so that a row whose sender was written again after the first snapshot is read as committed.
-  const ended = <K extends Readonly<{ id: string; request: string }>>(
-    table: 'effecttea_replies' | 'effecttea_answers',
-    keys: ReadonlyArray<string>,
-    decode: (held: unknown) => Effect.Effect<ReadonlyArray<K>, Schema.SchemaError>,
-  ) =>
+  // The rows of `table` kept for work that has ended, which the asker's step did not delete. That step deletes no wait.
+  // On a pool it runs at once with the receiver's step, and each reads the other's row only once committed. A work that
+  // ended never holds again, so a key absent from what is committed stays absent. The first statement locks a batch and
+  // skips the rows a step holds. The second deletes them on the condition read again from its own snapshot, taken once
+  // the rows are locked, so that a row whose sender was written again after the first snapshot is read as committed.
+  const ended = (table: keyof typeof keptForRuns) =>
     Effect.gen(function*() {
+      const { keys, decode } = keptForRuns[table]
       const locked = yield* rows(table, decode)(sql`
         SELECT ${sql.literal(keys.join(', '))} FROM ${sql(table)} AS kept
         WHERE name = ${name} AND sender_name IS NOT NULL AND ${keptEnded}
@@ -495,7 +507,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
   })
 
   // A wait is listed while the run that sent holds: a row whose run ended or was restarted under another
-  // incarnation is left out, and goes when the entity is taken out of its suspension.
+  // incarnation is left out, and goes at the next sweep, or when the entity is taken out of its suspension.
   const waitingOf = (id: string | null) =>
     Effect.map(
       rows('effecttea_waiting', Rows.waiting)(sql`

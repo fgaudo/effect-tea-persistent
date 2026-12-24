@@ -1,7 +1,8 @@
 /**
  * One mutation for each check of `src/machine.ts`, and for each region, lock and fork of `src/process.ts` and
  * `src/runtime.ts`, that a rule of `docs/design.md` rests on, each with the tests that must fail under it. What a
- * rehearsal does to its process and to a run, in `src/rehearse.ts`, has its own too. `scripts/mutate.ts` applies them
+ * rehearsal does to its process and to a run, in `src/rehearse.ts`, has its own too, and so has what the storage does as
+ * a transaction begins, for the rows of a run that ended and with a number of a query. `scripts/mutate.ts` applies them
  * one at a time.
  */
 export type Mutation = Readonly<{
@@ -22,6 +23,7 @@ const process = 'src/process.ts'
 const runtime = 'src/runtime.ts'
 const rehearse = 'src/rehearse.ts'
 const tables = 'src/storage/tables.ts'
+const entities = 'src/storage/entities.ts'
 
 /** What a deploy does from the making of its indexes to its look at the name. */
 const deployChecked = `    yield* writing(p, d, null, (to) => to.indexed)
@@ -1394,6 +1396,83 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: 'const again = SqlError.isSqlError(thrown) || ',
     killedBy: [
       ['src/runtime.unavailable.test.ts', 'each call of a handle fails with Unavailable where the failure passes, and dies of any other'],
+    ],
+  },
+  // The transactions of the storage, the rows it keeps for a run, and the numbers of a query.
+  {
+    name: 'a launch that dies leaves the table of the migrations',
+    file: tables,
+    from: '  yield* transaction(sql, Effect.gen(function*() {\n    // `Migrator`',
+    to: '  yield* Effect.suspend(() => Effect.gen(function*() {\n    // `Migrator`',
+    killedBy: [
+      ['src/storage.test.ts', 'a launch on a database that holds a table named as one of the runtime’s dies, and leaves no object of its own'],
+      ['src/storage.test.ts', 'a launch that died on a name the application holds holds back no launch in another schema'],
+    ],
+  },
+  {
+    name: 'a write of Migrator that the server refuses fails the transaction of the launch',
+    file: tables,
+    from: 'Effect.mapError(sql.withTransaction(write), (error) =>',
+    to: 'Effect.mapError(write, (error) =>',
+    killedBy: [
+      ['src/runtime.postgres.test.ts', 'on PostgreSQL a launch dies of the reason for which the server refuses the table of the migrations'],
+    ],
+  },
+  {
+    name: 'a role that may make no table is told nothing of createTables',
+    file: tables,
+    from: "!SqlError.isSqlError(error) || error.reason._tag !== 'AuthorizationError' ? error",
+    to: 'true ? error',
+    killedBy: [
+      ['src/runtime.postgres.test.ts', 'on PostgreSQL a launch by a role that may make no table names createTables, where the tables are not made'],
+    ],
+  },
+  {
+    name: 'a write of SQLite begins without the one writer',
+    file: tables,
+    from: "write: 'BEGIN IMMEDIATE'",
+    to: "write: 'BEGIN'",
+    killedBy: [
+      ['src/storage.test.ts', 'on SQLite a write takes the one writer as it begins, however its caller begins, and a reading never waits for it'],
+    ],
+  },
+  {
+    name: 'a reading of SQLite takes the one writer',
+    file: tables,
+    from: "snapshot: 'BEGIN' }",
+    to: "snapshot: 'BEGIN IMMEDIATE' }",
+    killedBy: [
+      ['src/storage.test.ts', 'on SQLite a write takes the one writer as it begins, however its caller begins, and a reading never waits for it'],
+    ],
+  },
+  {
+    name: 'a sweep leaves the waits of the runs that ended',
+    file: entities,
+    from: "  effecttea_waiting: { keys: ['id', ...sender, 'request'], decode: Rows.waiting, atEnd: false },\n",
+    to: '',
+    killedBy: [
+      ['src/storage.test.ts', 'expire deletes the waits of runs that ended, more than a batch, and keeps those of runs that hold'],
+      ['src/storage.test.ts', 'the sweep reads every table that holds a row for a run'],
+      ['src/runtime.talk.test.ts', 'the waits of runs that ended leave the storage while their receiver is suspended'],
+      ['src/rehearse.acts.test.ts', 'a suspended entity > keeps no wait of a sendFrom past an expire'],
+    ],
+  },
+  {
+    name: 'a wait of a sendFrom is no row of the storage',
+    file: 'src/storage/rows.ts',
+    from: '    sender_incarnation: Integer,',
+    to: '    sender_incarnation: Count,',
+    killedBy: [
+      ['src/rehearse.acts.test.ts', 'a suspended entity > keeps no wait of a sendFrom past an expire'],
+    ],
+  },
+  {
+    name: 'a query of SQLite binds the double of a number',
+    file: 'src/storage/projections.ts',
+    from: "    if (dialect === 'sqlite' && typeof value === 'number') return",
+    to: '    if (false) return',
+    killedBy: [
+      ['src/storage.values.test.ts', 'what comes back of a value at its end > SQLite compares a number as it reads the number of a row, off its digits'],
     ],
   },
   {

@@ -11,10 +11,10 @@ const filename = Bun.argv[2] ?? ''
 const held = Number(Bun.argv[3] ?? 0)
 
 await Effect.runPromise(Effect.gen(function*() {
-  const completed = yield* Migrator.make({})({
+  const sql = yield* SqlClient.SqlClient
+  const completed = yield* sql.withTransaction(Migrator.make({})({
     loader: Migrator.fromRecord({
       '0001_tables': Effect.gen(function*() {
-        const sql = yield* SqlClient.SqlClient
         yield* sql`CREATE TABLE effecttea_rows (name TEXT NOT NULL)`
         yield* sql`INSERT INTO effecttea_rows (name) VALUES ('first')`
         yield* Effect.sync(() => process.stdout.write('inside\n'))
@@ -22,6 +22,6 @@ await Effect.runPromise(Effect.gen(function*() {
       }),
     }),
     table: 'effecttea_migrations',
-  })
+  }))
   yield* Effect.sync(() => process.stdout.write(`completed ${JSON.stringify(completed)}\n`))
 }).pipe(Effect.provide(SqliteClient.layer({ filename }))))

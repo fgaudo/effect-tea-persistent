@@ -38,21 +38,26 @@ export const outside = <A, E, R>(sql: SqlClient.SqlClient, effect: Effect.Effect
     Option.isSome(open) ? defect('the call runs within a transaction of the client of the runtime') : effect)
 
 /**
- * Runs `effect` in a transaction of the runtime's. On PostgreSQL the transaction begins at `level` whatever level the
- * role or the database sets by default. A step's first statement waits for the lock of its entity, and at
- * `READ COMMITTED` each statement after it reads what the transaction that held the lock committed. At a higher level
- * the step would read the snapshot taken before it waited, and its write over a row the other transaction wrote would
- * fail with `SerializationError`. A reading of one snapshot begins its own transaction at `REPEATABLE READ` instead.
+ * Runs `effect` in a transaction of the runtime's, whose beginning says by name how it begins, whatever the role, the
+ * database or a `BeginTransaction` of the application sets.
+ *
+ * On PostgreSQL a write begins at `READ COMMITTED`. A step's first statement waits for the lock of its entity, and each
+ * statement after it then reads what the transaction that held the lock committed. At a higher level the step would read
+ * the snapshot taken before it waited, and its write over a row the other transaction wrote would fail with
+ * `SerializationError`. A snapshot begins at `REPEATABLE READ`.
+ *
+ * On SQLite a write takes the one writer as it begins, since one that takes it later fails where another wrote
+ * meanwhile. A snapshot never takes it, and so waits for no write. The client would take it for both.
  */
 export const transaction = <A, E, R>(
   sql: SqlClient.SqlClient,
   effect: Effect.Effect<A, E, R>,
-  level: 'READ COMMITTED' | 'REPEATABLE READ' = 'READ COMMITTED',
+  kind: 'write' | 'snapshot' = 'write',
 ): Effect.Effect<A, E | SqlError.SqlError, R> => {
-  const run = sql.withTransaction(effect)
-  return dialectOf(sql) === 'pg'
-    ? Effect.provideService(run, SqlClient.BeginTransaction, `BEGIN ISOLATION LEVEL ${level}`)
-    : run
+  const begins = dialectOf(sql) === 'pg'
+    ? { write: 'BEGIN ISOLATION LEVEL READ COMMITTED', snapshot: 'BEGIN ISOLATION LEVEL REPEATABLE READ' }
+    : { write: 'BEGIN IMMEDIATE', snapshot: 'BEGIN' }
+  return Effect.provideService(sql.withTransaction(effect), SqlClient.BeginTransaction, begins[kind])
 }
 
 /**
@@ -130,24 +135,37 @@ export const passes = (thrown: unknown): boolean =>
  * them: the name of the program and the id are the entity's address. Every table, index, trigger and function the
  * runtime makes is named with `effecttea_`, so that the tables of an application in the same database are never taken
  * for its own. The first migration creates each object without `IF NOT EXISTS`, so that a launch on a database that
- * already holds an object under one of those names dies, and leaves none of its own. `Migrator` runs the pending
- * migrations in one transaction, so that two launches on one database run each migration once. On SQLite the
- * transaction takes the file's write lock as it begins, which the driver does by default and this asks for by name,
- * since a transaction begun without it dies while another runs; on PostgreSQL `Migrator` locks its table.
+ * already holds an object under one of those names dies.
+ *
+ * `Migrator` makes `effecttea_migrations` before it begins its own transaction. So the runtime begins one around it, in
+ * which that of `Migrator` is a savepoint, and a launch that dies leaves nothing. Two launches at once run each migration
+ * once. On SQLite the second waits as its transaction begins. On PostgreSQL the second waits to make the table that the
+ * first makes, or for the lock `Migrator` takes on it, and then reads what the first recorded, as the statements of
+ * `READ COMMITTED` do.
  *
  * `createTables` runs it outside a transaction, and only a test within one, which holds each connection of a pool.
  */
 export const migrate: Effect.Effect<void, never, SqlClient.SqlClient> = Effect.gen(function*() {
   const sql = yield* client
-  const dialect = dialectOf(sql)
-  // `Migrator` looks for its table in every schema of the `search_path`. The guard dies where a schema further on
-  // holds it, so the table found unnamed is the first schema's. A name with the schema would be split at its dots.
-  if (dialect === 'pg') yield* onFirstSchema(sql)
-  const migrated = Migrator.make({})({ loader: Migrator.fromRecord(migrations), table: 'effecttea_migrations' })
-  const begun = dialect === 'sqlite'
-    ? Effect.provideService(migrated, SqlClient.BeginTransaction, 'BEGIN IMMEDIATE')
-    : migrated
-  yield* Effect.provideService(begun, SqlClient.SqlClient, sql)
+  // `Migrator` looks for its table again once the server refused to make it, since another launch may have made it. In a
+  // transaction that has failed, that look would fail too, and hide the server's reason. So each write of `Migrator` is a
+  // savepoint, which fails alone.
+  const transformWrites = <A, E, R>(write: Effect.Effect<A, E, R>) =>
+    Effect.mapError(sql.withTransaction(write), (error) =>
+      !SqlError.isSqlError(error) || error.reason._tag !== 'AuthorizationError' ? error : defect(
+        `the tables are not made, and the client's role may not make them: the owner of the schema makes them with ` +
+          `createTables`,
+      )) as Effect.Effect<A, E, R>
+  const migrated = Migrator.make({ transformWrites })({
+    loader: Migrator.fromRecord(migrations),
+    table: 'effecttea_migrations',
+  })
+  yield* transaction(sql, Effect.gen(function*() {
+    // `Migrator` looks for its table in every schema of the `search_path`. The guard dies where a schema further on
+    // holds it, so the table found unnamed is the first schema's. A name with the schema would be split at its dots.
+    if (dialectOf(sql) === 'pg') yield* onFirstSchema(sql)
+    yield* Effect.provideService(migrated, SqlClient.SqlClient, sql)
+  }))
 }).pipe(Effect.orDie)
 
 /**

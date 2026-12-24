@@ -233,7 +233,7 @@ The runtime writes JSON through the program's schemas in its own tables, each ro
 
 - **Names.** Every object of the runtime is named with the fixed prefix `effecttea_`, so an application's tables are
   never taken for its own, and an application uses no such name. A launch where an object holds one of the runtime's
-  names dies, and leaves none behind. On PostgreSQL the runtime makes every object in the first schema of the
+  names dies, and leaves nothing. On PostgreSQL the runtime makes every object in the first schema of the
   `search_path`, and no statement names a schema. A launch dies where a schema further on holds the tables, since the
   database cannot tell a schema put in front on purpose from one made by chance.
 - **What JSON holds.** A schema whose encoded side is no JSON does not compile: a time is
@@ -249,10 +249,10 @@ The runtime writes JSON through the program's schemas in its own tables, each ro
 ### The sweep
 
 The runtime runs `expire` on each program at the `sweep` of `launch`, `{ millis }`, 300 000 by default, or `'none'`.
-Anything else is the launcher's defect. A sweep that fails logs a warning, and a sweep changes no answer. It deletes
-the replies past their `keep`, and the replies and answers kept for work that ended, never a row of the outbox. It
-deletes in batches of one transaction each, to hold SQLite's one writer briefly. SQLite gives no room back, so a
-sweep bounds the file's growth and shrinks nothing. A test or a rehearsal calls `expire` itself.
+Anything else is the launcher's defect. A sweep that fails logs a warning, and a sweep changes no answer. It deletes the
+replies past their `keep`, and the replies, answers and waits kept for work that ended, never a row of the outbox. Under
+`'none'` the waits on a suspended entity stay until its resumption or an `expire`. A batch is a transaction, to hold
+SQLite's one writer briefly. A test or a rehearsal calls `expire` itself.
 
 ## Schemas that change
 
@@ -527,8 +527,8 @@ wants no `unknown`, and no operation run twice at once, stops the old process fi
 
 A launch runs the tables' migrations not yet recorded in `effecttea_migrations`, with Effect's `Migrator`, in one
 transaction, so two launches run each once. A deploy makes the indexes of its program that are missing.
-`createTables(programs)` makes both, for an owner whose server's role only reads and writes rows. An index missing under
-such a role is the deploy's defect, since a query by it would be slow in silence.
+`createTables(programs)` makes both, for an owner whose server's role only reads and writes rows. Under such a role the
+tables missing are the launch's defect, and an index missing the deploy's, since a query by it would be slow in silence.
 
 ### Databases
 
@@ -537,11 +537,11 @@ the same rows on both, so a test on SQLite says what PostgreSQL will answer. The
 SQLite needs no server, and gives a rehearsal its own database in milliseconds. The storage runs without the
 `transformQueryNames` and the `transformResultNames` of its client, which would rename its own tables.
 
-- **Levels.** On PostgreSQL every transaction of the runtime states its level. A write begins at `READ COMMITTED`,
-  so each statement after the lock reads what the lock's last holder committed. A page of a query, `inspect`,
-  `suspended` and each entity of `check` begin at `REPEATABLE READ`, so each reads one snapshot. Within a caller's
-  open transaction they run at its level, so a caller that needs one snapshot begins at `REPEATABLE READ`. The
-  migrations run at the role's level, since `Migrator` locks before it reads.
+- **Levels.** On PostgreSQL every transaction of the runtime states its level. A write, the migrations included, begins
+  at `READ COMMITTED`, so each statement after a lock reads what its last holder committed. A page of a query,
+  `inspect`, `suspended` and each entity of `check` begin at `REPEATABLE READ`, so each reads one snapshot. Within a
+  caller's open transaction they run at its level, so a caller that needs one snapshot begins at `REPEATABLE READ`. On
+  SQLite a write takes the one writer as it begins, and a reading never takes it, so it waits for no write.
 - **A call that writes or waits is a defect within a transaction of the runtime's client**, a runner's `send`,
   `createTables`, `settled` and `readAfter` included. What it stores would commit with the caller's transaction, or not at all,
   after the process acted on it, and its wait would hold the connection that a step needs.
@@ -625,14 +625,14 @@ too, so none writes without one. The gate alone gives what writes, so no entranc
 **What another entity was given** is deleted in the transaction that ends the work that asked, or in the one that stores
 it if that work has ended, since only the storage sees another entity's keys. An answer no entity stores lies in
 `effecttea_answers`, keyed by the receiver, the request and whether it was a creation, and is kept before the operation
-is given it. A wait for a resumption lies in `effecttea_waiting`, one row per run and name, written once.
+is given it. A wait for a resumption lies in `effecttea_waiting`, one row per run and name, written once. The step that
+ends the work leaves it to the sweep, since an index by the sender would cost every operation a search.
 
 **A statement that writes on a condition reads it from a row it has locked**, `FOR UPDATE` on PostgreSQL. On a pool it
-then reads the row committed, and not a snapshot that a commit has moved past. On a pool the receiver's step that stores
-a reply and the asker's step that ends the work may both leave the row. `expire` deletes in batches the rows whose
-asker's key, in the row's incarnation, is not stored. That condition is an absence and needs no lock, since an
-incarnation is never drawn again. A batch locks its rows by `FOR UPDATE SKIP LOCKED`, so a reply a retry is writing
-again with a new time is left to a later batch.
+then reads the row committed, and not a snapshot that a commit has moved past. There the receiver's step that stores a
+reply and the asker's step that ends the work may both leave the row. `expire` deletes, from every table that holds a
+row for a run, those whose asker's key is not stored in the row's incarnation. That absence needs no lock, since an
+incarnation is never drawn again. A batch leaves the rows that steps hold to a later one, by `SKIP LOCKED`.
 
 **A cause is stored as text**, by the machine's `render`, with each U+0000 and lone surrogate escaped as JSON escapes
 it, so every database holds it. A cause that `String` throws on is given a text that says so.
@@ -640,8 +640,8 @@ it, so every database holds it. A cause that `String` throws on is given a text 
 **Indexes.** A row holds each value under its index's name and type, so it holds no value of an index its version typed
 otherwise, and no cast dies on one. The database's index is one expression over that path, and its name ends with a
 digest, since SQLite compares names without case and PostgreSQL cuts a long one. An integer beyond 2^53 is written with
-the exact digits of its double, which both databases read as the number compared. No statement of PostgreSQL parses the
-program's JSON, which may escape U+0000.
+the exact digits of its double. A query binds a number by its digits, read as a row's are, since some versions of SQLite
+read a few as the double beside theirs. No statement of PostgreSQL parses the program's JSON, which may escape U+0000.
 
 ### Fibers and locks
 

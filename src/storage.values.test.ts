@@ -6,7 +6,7 @@
 import { describe, expect, test } from 'bun:test'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
-import { SqlClient } from 'effect/sql'
+import { SqlClient, Statement } from 'effect/sql'
 import { launch } from './index.ts'
 import * as Machine from './machine.ts'
 import { index, type Json, type Migration, noWork, program, type Scalar } from './program.ts'
@@ -148,6 +148,26 @@ describe('what comes back of a value at its end', () => {
     '\u2028', '\ud7ff', '\ue000', '\ufffd', '\ufffe', '\uffff', 'a\ufeff', '\u{10000}', '\u{1f600}', '\u{10ffff}',
     'e\u0301', 'é', 'E', 'e', 'ß', 'ss',
   ]
+
+  // SQLite 3.46.1 reads the text `109.336036` as the double beside it, and the SQLite of the pinned Bun reads it exactly.
+  // So the test holds the cause: a row's number is read off its digits, and no query binds a double.
+  test('SQLite compares a number as it reads the number of a row, off its digits', () =>
+    Effect.runPromise(Effect.gen(function*() {
+      yield* createTables([indexed])
+      const store = writable(indexed, yield* SqlClient.SqlClient)
+      const value = 109.336036
+      yield* store.write('a', created({ value, text: '' }), 0)
+      const doubles: Array<unknown> = []
+      const recorded = Effect.provideService(Statement.CurrentTransformer, (statement) =>
+        Effect.sync(() => {
+          doubles.push(...statement.compile()[1].filter((bound) => typeof bound === 'number' && !Number.isInteger(bound)))
+          return statement
+        }))
+      const [found] = yield* recorded(store.query({ where: [{ index: 'value', is: '=', value }], limit: 1 }))
+      expect(found?.id).toBe('a')
+      expect(yield* recorded(store.query({ order: { index: 'value' }, after: found, limit: 1 }))).toEqual([])
+      expect(doubles).toEqual([])
+    }).pipe(Effect.provide(client('sqlite')), Effect.orDie)))
 
   test('a text of any character is an id and an index that is read, found and paged by its bytes', () =>
     onEvery((sql) =>

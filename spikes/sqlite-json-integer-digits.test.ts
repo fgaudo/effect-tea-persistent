@@ -4,7 +4,8 @@
  * exact integer they spell, which is another number, so a comparison with the double bound misses the row. The exact
  * digits of the double, those of `BigInt(value)`, are read as the same number, within the range of an integer of
  * SQLite and beyond it, and `JSON.parse` reads them back as the double. A safe integer and a fraction are read as the
- * double `JSON.stringify` writes.
+ * double `JSON.stringify` writes, by the SQLite of the pinned Bun, 3.54.1. SQLite 3.46.1 reads `109.336036`, and 3.51.2
+ * reads `2.8783639510409984e-179`, as the double beside theirs. So a query binds the digits, which `json_extract` reads as it reads those of a row.
  */
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { expect, test } from 'bun:test'
@@ -68,3 +69,24 @@ test('the exact digits of an integer beyond 2^53 are read as the number, and rea
   expect(digits(2 ** 53)).toBe('9007199254740992')
   expect(digits(0.1)).toBe('0.1')
 })
+
+test('digits bound and read by json_extract equal the same digits in a row, and are found by the index', () =>
+  Effect.runPromise(
+    Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`CREATE TABLE projections (id INTEGER PRIMARY KEY, indexes TEXT NOT NULL)`
+      yield* sql.unsafe(`CREATE INDEX ranked ON projections (${column})`)
+      const values = [...new Set([109.336036, 2.8783639510409984e-179, ...sample()].map(digits))]
+      for (const [id, value] of values.entries()) yield* sql`INSERT INTO projections VALUES (${id}, ${`{"rank":${value}}`})`
+      const missed: Array<string> = []
+      for (const [id, value] of values.entries()) {
+        const found = yield* sql<{ id: number }>`SELECT id FROM projections WHERE ${sql.literal(column)} = json_extract(${value}, '$')`
+        if (!found.some((row) => row.id === id)) missed.push(value)
+      }
+      expect(missed).toEqual([])
+      const plan = yield* sql<{ detail: string }>`
+        EXPLAIN QUERY PLAN SELECT id FROM projections WHERE ${sql.literal(column)} > json_extract(${'0.1'}, '$')
+      `
+      expect(plan.map(({ detail }) => detail).join()).toContain('USING COVERING INDEX ranked (<expr>>?)')
+    }).pipe(Effect.provide(SqliteClient.layer({ filename: ':memory:' })), Effect.orDie),
+  ), 60_000)

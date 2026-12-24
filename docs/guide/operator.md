@@ -23,6 +23,7 @@ behind each rule.
 - [What a resume answers](#what-a-resume-answers)
 - [Stopping a process for a deploy](#stopping-a-process-for-a-deploy)
 - [The calls that keep the database small](#the-calls-that-keep-the-database-small)
+- [After a move of SQLite](#after-a-move-of-sqlite)
 - [How often a wait is tried again](#how-often-a-wait-is-tried-again)
 - [Tables made by their owner](#tables-made-by-their-owner)
 - [The rules, in one list](#the-rules-in-one-list)
@@ -286,7 +287,7 @@ these calls too, each from the handle of one program:
 
 | Call | What it does | Where it is explained |
 | --- | --- | --- |
-| `expire` | Deletes the callers' replies past the `keep` of the deploy. Under `keep: 'forever'` it deletes none of them. | [The first page](README.md) |
+| `expire` | Deletes the callers' replies past the `keep` of the deploy, and what is left of operations that ended. Under `keep: 'forever'` it deletes no caller's reply. | [The first page](README.md) |
 | `reindex` | Writes the read model again, after a deploy that added or changed an index. | [Schemas that change](schemas.md#how-a-stored-row-is-read) |
 
 Nothing else deletes the callers' replies. The sweep is an option of `launch`. `sweep: { millis: 60_000 }` sweeps every
@@ -301,11 +302,22 @@ expect(yield* bikes.expire).toBe(1)
 ```
 
 The option moves the sweep, and not every deletion. A step that ends an operation still deletes the replies kept for
-that operation's requests, which are few.
+that operation's requests, which are few. A row says that an operation waits for a suspended entity. Such a row stays
+after the operation ends, until the entity is resumed or `expire` runs. So a runner that bounds its wait and tries again
+adds a row at each try, and an operator who sweeps by hand also sweeps during a long suspension.
 
-A sweep that fails logs a warning, and the next one runs at the next
-interval. A sweep frees rows in the database, and SQLite gives no room back to the volume, so the file stops
-growing and does not shrink.
+A sweep that fails logs a warning, and the next one runs at the next interval. A sweep frees rows in the database, and
+SQLite gives no room back to the volume, so the file stops growing and does not shrink.
+
+## After a move of SQLite
+
+An index of a number holds what SQLite read off the digits of each row, and two versions of SQLite may read a few numbers
+apart, in their last bit. SQLite 3.46.1 reads `109.336036` so, and 3.54.1 reads it exactly. A query under the newer
+version then misses such a row by an index that the older one wrote. **An operator who moves a database to another
+version of SQLite, as a move of Bun or of Node may do, runs the statement `REINDEX` once**, by a client of the new
+version, before the server starts. The statement is SQLite's own, and builds the indexes again from the rows. It is not
+the `reindex` of a handle, which writes the rows of a program again. `SELECT sqlite_version()` gives the version of a
+client. PostgreSQL needs nothing of this.
 
 ## How often a wait is tried again
 
@@ -358,7 +370,7 @@ The server then calls `launch` and `deploy` as always, which find everything mad
 program adds. It runs outside any transaction of its client, and dies within one. The test takes the server's role
 with `SET ROLE` on `@effect/sql-pglite`, a PostgreSQL in memory with one session.
 
-Under such a role, a launch before the owner has made the tables dies. **So does the deploy of a program with an index
+Under such a role, a launch before the owner has made the tables dies, and names `createTables`. **So does the deploy of a program with an index
 the owner has not made**, with a defect that names the index and the program. The owner runs `createTables` with the
 program, and the server starts again. The rows stored before a new index hold no value for it until
 [`reindex`](schemas.md#how-a-stored-row-is-read) runs, which the server's role may do.

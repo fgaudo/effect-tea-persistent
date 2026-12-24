@@ -24,8 +24,9 @@ const inDirectory = async (body: (filename: string) => Promise<void>) => {
   }
 }
 
-// The second run's migration, which would fail on the table the first created if it ran after it.
-const second = Migrator.make({})({
+// The second run, whose migration would fail on the table the first created if it ran after it. Each run is within a
+// transaction, as a launch runs `Migrator`, so that of `Migrator` is a savepoint.
+const second = Effect.flatMap(SqlClient.SqlClient, (sql) => sql.withTransaction(Migrator.make({})({
   loader: Migrator.fromRecord({
     '0001_tables': Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
@@ -34,7 +35,7 @@ const second = Migrator.make({})({
     }),
   }),
   table: 'effecttea_migrations',
-})
+})))
 
 const contents = (filename: string) =>
   Effect.runPromise(Effect.gen(function*() {
@@ -98,17 +99,6 @@ test('on SQLite a second run that waits longer than its busy timeout dies, and r
     const { exit } = await timed(filename, second, 200)
     expect(await finished()).toContain('completed [[1,"tables"]]')
     expect(Exit.isFailure(exit) ? String(exit.cause) : null).toContain('LockTimeoutError')
-    expect(await contents(filename)).toEqual({ rows: ['first'], migrations: [1] })
-  }))
-
-test('on SQLite a second run that begins without the write lock dies at once, and runs nothing', () =>
-  inDirectory(async (filename) => {
-    const finished = await first(filename, 1000)
-    const deferred = second.pipe(Effect.provideService(SqlClient.BeginTransaction, 'BEGIN'))
-    const { exit, waited } = await timed(filename, deferred)
-    expect(await finished()).toContain('completed [[1,"tables"]]')
-    expect(Exit.isFailure(exit) ? String(exit.cause) : null).toContain('LockTimeoutError')
-    expect(waited).toBeLessThan(500)
     expect(await contents(filename)).toEqual({ rows: ['first'], migrations: [1] })
   }))
 

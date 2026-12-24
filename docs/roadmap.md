@@ -13,8 +13,8 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-The hunts of 2026-12-22 and 2026-12-23 found 24, 16, 12 and 14 bugs. Of the last 14, 189 to 202, the seven of
-[`bugs.md`](bugs.md) are open: one is Medium, and the others are Low. A second reading of the 14, on 2026-12-23, found
+The hunts of 2026-12-22 and 2026-12-23 found 24, 16, 12 and 14 bugs. Of the last 14, 189 to 202, the four of
+[`bugs.md`](bugs.md) are open, each of them Low. A second reading of the 14, on 2026-12-23, found
 that each but 202 belongs to a class, and that each class had bugs before.
 
 | Class | Bugs | Before | What closes it | What stays open |
@@ -22,7 +22,7 @@ that each but 202 belongs to a class, and that each class had bugs before.
 | A rule stands in one way in, and another way in lacks it | 189, 190, 195, 201 | 145 to 151, 177, 178, 181 to 183 | The rule moves to what every way passes: the act on a commit, one check of what a caller gives, the list of the sweep | A rehearsal misses the loops that `design.md` names under Testing. Nothing checks the address a test gives to `sendFrom`, which leaves no behaviour undefined |
 | An end is written by each way to end | 194, 199 | 162, 175, 180 | A phase only rises, one place cuts a run, and the end of a rehearsal stops its process | Nothing known |
 | A wait is right only beside a quiet process | 192 | 166, 167, 179, 187 | Each wait asks its own question, and `src/runtime.busy.test.ts` runs each beside work that never pauses | A wait added later needs its test in that file |
-| One value has two readings | 193, 197, 198 | 142, 143, 153, 154, 157, 159, 163, 176 | One parser reads a number, a type refuses a null reason, and a projection that is not its own JSON is a defect | An index that an older SQLite wrote |
+| One value has two readings | 193, 197, 198 | 142, 143, 153, 154, 157, 159, 163, 176 | One parser reads a number, a type refuses a null reason, and a projection that is not its own JSON is a defect | An index that another version of SQLite wrote, until the operator's `REINDEX` |
 | A failure crosses a border and loses what it says | 196, 200 | 144, 185, 186, 188 | The machine lets out the program's own defect. Effect 4.2.2 mended 200 | `reindex` and `check` need the private error |
 | A write lacks a guard that the gate gives | 191 | 137, 152, 156 | No process exists without the number of a launch | The migrations and `raise` make and move what the gate reads, and `createTables(programs)` passes it with no number |
 | None: a table is made outside the transaction of its migrations | 202 | | The migrations run in one transaction of ours | Nothing known |
@@ -30,33 +30,16 @@ that each but 202 belongs to a class, and that each class had bugs before.
 Two of the 14, 192 and 196, are regressions of fixes that joined two things which look alike and ask different
 questions. So a step joins only what asks one question.
 
-Five rounds of review read the plan on 2026-12-23, and the owner then let the steps begin. Steps 75 and 76 each have a
-patch in [`spikes/fourth-hunt/`](../spikes/fourth-hunt), which applies on the one before.
-[`spikes/fourth-hunt.md`](../spikes/fourth-hunt.md) says what lies behind each. Such a step reads its section there and
-the designs dropped for it, applies its patch, and moves the tests of the patch to the file of what they hold. It
-deletes its patch, and the last of them deletes `spikes/fourth-hunt.md`.
+Five rounds of review read the plan on 2026-12-23, and the owner then let the steps begin. Step 76 has a patch in
+[`spikes/fourth-hunt/`](../spikes/fourth-hunt), and [`spikes/fourth-hunt.md`](../spikes/fourth-hunt.md) says what lies
+behind it. The step reads its section there and the designs dropped for it, applies the patch, and moves the tests of the
+patch to the file of what they hold. It deletes the patch and `spikes/fourth-hunt.md`.
 
 A step that fixes bugs is done when their tests are each a `test` in the file of the tests of what they fix, their
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` has no line
 left, so a step cuts there before it adds. The next number is 83.
 
-- **Step 75. The storage has one transaction, one list and one parser.** (Opus 5.6 · high) It depends on no step. Bugs
-  193, 201 and 202.
-  - 202: `migrate` opens the transaction, takes an advisory lock on PostgreSQL, checks the schema and runs `Migrator`
-    in it, whose own transaction is then a savepoint. So a launch that dies leaves nothing, and a test of
-    `src/storage.test.ts` expects no `effecttea_migrations`. Each write of `Migrator` is a savepoint, so that a refusal
-    keeps the server's reason, and a role that may not make the tables is told of `createTables`. The design's sentence
-    on the level of the migrations changes, and so does the open question on a pool's `search_path`.
-  - `transaction` says by name how a write begins, and a snapshot on PostgreSQL. A reading of SQLite begins as its client
-    does. Today a `BeginTransaction` that the application sets reaches the runtime's writes.
-  - 201: the sweep takes the waits of runs that ended, by one list of the tables that hold a row for a run. The list
-    says which of them the step that ends the run deletes too, and the waits are not among them. A test finds every
-    table with a `sender_incarnation` in the list. Under `sweep: 'none'` they stay until the resumption or an `expire`.
-    The design's section The sweep and the operator's page say so.
-  - 193: a query binds the digits of a number, and `json_extract` reads them as it reads a row's, by a spike. SQLite
-    3.46.1 misreads some digits, and 3.53.0 wrote the reading anew. So an index of the older one is stale under the
-    newer one, and the guide tells an operator to run `REINDEX` after such a move.
 - **Step 76. The checks of a program see what the runtime sees.** (Opus 5.6 · high) It depends on no step. Bugs 195,
   196, 197 and 198.
   - 195: `offered` of `src/machine.ts` checks what a caller gives, for `send`, `create` and `candidate`, before anything
@@ -66,7 +49,7 @@ left, so a step cuts there before it adds. The next number is 83.
   - 197: the type of a case refuses a null reason, and so the case `dropped` of `src/testing.test.ts` goes.
   - 198: the projection is JSON and extends what its schema encodes to, so a class still does not compile. A type cannot
     tell a text from its Base64, so `shownOf` also refuses a projection that is not its own JSON.
-- **Step 79. The parts that agree today are joined.** (Opus 5.6 · medium) It depends on steps 75 and 76. No bug is
+- **Step 79. The parts that agree today are joined.** (Opus 5.6 · medium) It depends on step 76. No bug is
   in them. A part is joined where the code gets shorter, and the commit says of each that it is joined, or why it stays.
   - `reconcile` and `take` of `src/machine.ts` each say which operation a program may not drop or change. `start` checks
     the flags that `create` has checked by `offered`.

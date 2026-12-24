@@ -91,14 +91,17 @@ export const Rows = {
     suspended_cause: Schema.String,
     suspended_at: Integer,
   })),
-  /** An operation that waits for the resumption of the entity `id`: its run, and the name it sent under. */
+  /**
+   * An operation that waits for the resumption of the entity `id`: its run, and the name it sent under. A `sendFrom` of a
+   * rehearsal stands for a run that no entity holds, and draws its incarnation below 1.
+   */
   waiting: decoder(Schema.Struct({
     id: Schema.String,
     sender_name: Schema.String,
     sender_id: Schema.String,
     sender_key: Schema.String,
     sender_parameter: Schema.String,
-    sender_incarnation: Count,
+    sender_incarnation: Integer,
     request: Schema.String,
   })),
   /** A timer has no delivery. */
