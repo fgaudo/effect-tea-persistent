@@ -55,7 +55,7 @@ await Effect.runPromise(program)
 
 ### What is the expected behavior?
 
-I am not sure what iterating a closed set or map is meant to do, since the JSDoc does not say. I expected it to be empty, as its `size` is 0:
+The guide on [Tracking Fibers](https://effect.website/docs/v4/observability/tracking-fibers) says to inspect a `FiberSet` with `FiberSet.size` or by iterating over it directly. It does not say what to expect once the scope has closed. I expected the two to agree, and `size` is 0:
 
 ```
 open set: 1 / 1
@@ -92,10 +92,10 @@ Using a set or map after its scope has closed may be left undefined on purpose. 
   a workaround. The workaround's comment links the issue once it is posted.
 - **The cause, by reading alone.** `[Symbol.iterator]` of `FiberSet.ts` and of `FiberMap.ts` returns `Iterable.empty()`
   for a closed one, which is an iterable and no iterator.
-- **The best argument against it.** A set used after its scope has closed is used after its release, and no JSDoc
-  promises what iterating it gives. The argument is weak. `size` of a closed set gives 0, Effect's own tests read it
-  there, and a fiber of the set meets the fault while the scope is still closing. In 2.4.19 the closing emptied the set
-  with `clear`, so an empty one was meant.
+- **The best argument against it.** A set used after its scope has closed is used after its release, and neither the
+  JSDoc nor the guide says what iterating it gives. The argument is weak. `size` of a closed set gives 0, Effect's own
+  tests read it there, and a fiber of the set meets the fault while the scope is still closing. In 2.4.19 the closing
+  emptied the set with `clear`, so an empty one was meant.
 - **How serious it is.** It is small: nothing is lost, and a caller can read `state` first. It matters where code
   iterates a set beside a closing, since the throw comes in the middle of a cleanup.
 - **What was searched.** On 2026-12-24, the issues and the pull requests of the repository, open and closed, by the two
