@@ -1,73 +1,86 @@
-# Facts for a report to Effect
+# A draft for Effect
 
-What was measured of a fault of [Effect-TS/effect](https://github.com/Effect-TS/effect), for whoever judges it again and
-writes the issue. It is no draft. The owner chose on 2026-12-24 to have it judged anew and to write the draft, and only
-the owner posts it. This file goes once the issue is posted or dropped.
+An issue for [Effect-TS/effect](https://github.com/Effect-TS/effect), which only the owner posts. This file goes once
+the issue is posted or dropped.
 
-## Iterating a closed `FiberSet` or `FiberMap` throws
+On 2026-12-24 a session judged the fault anew and wrote the draft. A reviewer then judged the script alone, without the
+draft or an opinion, and called it a bug. The same reviewer checked each sentence of the draft against a run.
 
-**What happens.** Once the scope of a `FiberSet` is closed, iterating the set throws a `TypeError`. A `FiberMap` does
-the same. An open one gives its fibers.
+The draft says what happens, and holds no analysis of the cause or of a fix. The owner chose so, since Effect's own
+agents analyse each issue. Its lines are not wrapped, since GitHub keeps each break of an issue.
 
-**Why it seems wrong.**
+## The draft
 
-- Both types are declared `Iterable`, so `[...set]` compiles under `strict`, and nothing says that it may throw.
-- `FiberSet.size` and `FiberMap.size` give 0 for a closed one, and do not fail.
-- The code that iterates a set often does not know whether its scope has closed.
+Title: Iterating a `FiberSet` or `FiberMap` throws a `TypeError` once its scope is closed
 
-### The reproduction
+### What version of Effect is running?
 
-It needs Effect alone. Save it as `repro.mjs`, beside an install of `effect`.
+`effect@4.2.2`, on Bun 1.4.5 and Node 26.14.0.
+
+### What steps can reproduce the bug?
+
+Close the scope of a `FiberSet` or a `FiberMap`, then iterate the set or map. The script prints the `size` of each, then the number of elements that iterating it gives, or the error.
 
 ```js
 import { Effect, Exit, FiberMap, FiberSet, Scope } from "effect"
 
-const show = (what, f) => {
+const attempt = (f) => {
   try {
-    console.log(what, "->", f())
-  } catch (e) {
-    console.log(what, "->", String(e))
+    return f()
+  } catch (error) {
+    return String(error)
   }
 }
 
-await Effect.runPromise(Effect.gen(function*() {
+const program = Effect.gen(function*() {
   const scope = yield* Scope.make()
   const set = yield* Effect.provideService(FiberSet.make(), Scope.Scope, scope)
   const map = yield* Effect.provideService(FiberMap.make(), Scope.Scope, scope)
   yield* FiberSet.run(set, Effect.never)
-  yield* FiberMap.run(map, "a", Effect.never)
-  show("open set", () => [...set].length)
-  show("open map", () => [...map].length)
+  yield* FiberMap.run(map, "key", Effect.never)
+
+  console.log("open set:", yield* FiberSet.size(set), "/", attempt(() => [...set].length))
+  console.log("open map:", yield* FiberMap.size(map), "/", attempt(() => [...map].length))
+
   yield* Scope.close(scope, Exit.void)
-  show("closed set", () => [...set].length)
-  show("closed map", () => [...map].length)
-}))
+
+  console.log("closed set:", yield* FiberSet.size(set), "/", attempt(() => [...set].length))
+  console.log("closed map:", yield* FiberMap.size(map), "/", attempt(() => [...map].length))
+})
+
+await Effect.runPromise(program)
 ```
 
-| | Expected | On Bun 1.4.5 | On Node 26.14.0 |
-| - | -------- | ------------ | --------------- |
-| open set, open map | 1 | 1 | 1 |
-| closed set | 0 | `TypeError: undefined is not a function` | `TypeError: set is not iterable` |
-| closed map | 0 | `TypeError: undefined is not a function` | `TypeError: map is not iterable` |
+### What is the expected behavior?
 
-On a closed set, `for (const fiber of set)` and `Array.from(set)` throw too, with `undefined is not a function` on both.
-What `set[Symbol.iterator]()` gives has no `next`.
+A closed set or map iterates as an empty one, as its `size` says:
 
-### The versions
+```
+open set: 1 / 1
+open map: 1 / 1
+closed set: 0 / 0
+closed map: 0 / 0
+```
 
-- It throws alike on 4.2.2, 4.2.1, 4.0.0, 3.22.6 and 3.10.0, each run on Bun 1.4.5 and on Node 26.14.0. No older
-  version was run, so the first one with the fault is not known.
-- 4.2.2 is the latest on npm on 2026-12-24. The source on `main` at `dae59779ac`, of that day, reads the same there. It
-  was read, and not run.
+### What do you see instead?
 
-### What was searched
+On Node:
 
-On 2026-12-24, in the issues and the pull requests of the repository, open and closed: `FiberSet iterator`, `FiberMap
-iterator`, `FiberSet closed`, `FiberSet iterate`, `FiberMap closed iterate`, `FiberSet scope closed throws`, `FiberSet
-"not iterable"`, `FiberMap "not iterable"`, `FiberSet "undefined is not a function"` and `FiberMap "Iterable.empty"`.
-The discussions were searched for `FiberSet`. None is about this fault, by its title. Effect's
-[contributing guide](https://github.com/Effect-TS/.github/blob/main/CONTRIBUTING.md) asks for the latest version and a
-small reproduction, prefers an issue to a pull request, and says nothing against a report written with an AI.
+```
+open set: 1 / 1
+open map: 1 / 1
+closed set: 0 / TypeError: set is not iterable
+closed map: 0 / TypeError: map is not iterable
+```
+
+On Bun, both closed lines end with `TypeError: undefined is not a function`.
+
+### Additional information
+
+- `for...of` and `Array.from` throw a `TypeError` on a closed set or map too.
+- Code that runs while the scope is closing gets the same `TypeError`: the `onInterrupt` of a fiber in the set or map, and a finalizer added to the scope before the set or map was made.
+- Both types extend `Iterable`, so `[...set]` and `[...map]` compile under `strict`, and their JSDoc says nothing about iterating.
+- It is a regression of 3.0.0. `effect@2.4.19`, the release just before it, prints the expected output, and `effect@3.0.0` prints the errors. To run the script on these two, use the adapter of `Effect.gen`: `function*(_)`, and `yield* _(effect)` for each effect. The script runs as it is on 3.22.6, 4.0.0 and `main` at dae59779ac, and prints the errors there too.
 
 ## For us, and not for the issue
 
@@ -75,7 +88,17 @@ small reproduction, prefers an issue to a pull request, and says nothing against
   place of our own error. That is bug 214 of [`bugs.md`](bugs.md), which step 89 of the [roadmap](roadmap.md) fixes with
   a workaround. The workaround's comment links the issue once it is posted.
 - **The cause, by reading alone.** `[Symbol.iterator]` of `FiberSet.ts` and of `FiberMap.ts` returns `Iterable.empty()`
-  for a closed one, which is an iterable and no iterator. The issue leaves it out, since Effect's own agents analyse
-  each issue.
+  for a closed one, which is an iterable and no iterator.
+- **The best argument against it.** A set used after its scope has closed is used after its release, and no JSDoc
+  promises what iterating it gives. The argument is weak. `size` of a closed set gives 0, Effect's own tests read it
+  there, and a fiber of the set meets the fault while the scope is still closing.
 - **How serious it is.** It is small: nothing is lost, and a caller can read `state` first. It matters where code
   iterates a set beside a closing, since the throw comes in the middle of a cleanup.
+- **What was searched.** On 2026-12-24, the issues and the pull requests of the repository, open and closed, by the two
+  modules, the messages of the error, the iterator and the closing. Every issue that names `FiberSet` or `FiberMap` was
+  listed, and none is about this fault. The pull request
+  [Effect-TS/effect#12389](https://github.com/Effect-TS/effect/pull/12389), open that day, changes both files and leaves
+  the iterator as it is.
+- **What Effect asks of a report.** Its
+  [contributing guide](https://github.com/Effect-TS/.github/blob/main/CONTRIBUTING.md) asks for the latest version and a
+  small reproduction, prefers an issue to a pull request, and says nothing against a report written with an AI.
