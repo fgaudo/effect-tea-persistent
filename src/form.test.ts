@@ -373,10 +373,8 @@ describe('the form of src', () => {
     const named = [...text.matchAll(/^import (.*) from '\.\/process\.ts'$/gm)].map((match) => match[1])
     expect(named).toEqual(['* as Process', '{ type Deployment, type Handle, type Keep, keptFor, type Operated }'])
     expect([...new Set([...codeOf(text).matchAll(/\bProcess\.(\w+)/g)].map((match) => match[1]!))].sort()).toEqual([
-      'Life',
       'Process',
-      'Wait',
-      'acted',
+      'Sends',
       'create',
       'deployed',
       'finish',

@@ -245,8 +245,8 @@ const onRehearsal = (
           faults.push({ kind: `${name}: ${what} dies: ${textOf(thrown)}`, detail: Cause.pretty(exit.cause) })
         })
 
-      /** The end of `run`, by the act that ends it. Given an act that did nothing for `run`, `undone` does it again. */
-      const ending = (run: Begun, act: Effect.Effect<'Delivered' | 'Dropped'>, undone: () => void): Effect.Effect<void> =>
+      /** The end of `run`, by the act that ends it. */
+      const ending = (run: Begun, act: Effect.Effect<'Delivered' | 'Dropped'>): Effect.Effect<void> =>
         Effect.suspend(() => {
           const text = textOfRun(run)
           under.add(text)
@@ -259,17 +259,14 @@ const onRehearsal = (
             }
             const thrown = Cause.squash(exit.cause)
             if (thrown instanceof Unanswered) unanswered.push(run)
-            else if (thrown instanceof EntitySuspended) {
-              // The suspension of another entity may be told to this run before its runner is called.
-              if (thrown.entity.id !== members[run.on]!.id) undone()
-            } else if (!textOf(thrown).includes('no operation is running')) {
+            else if (!(thrown instanceof EntitySuspended) && !textOf(thrown).includes('no operation is running')) {
               faults.push({ kind: `${name}: a run dies: ${textOf(thrown)}`, detail: Cause.pretty(exit.cause) })
             }
           })
         })
 
       /** Runs an operation, as a fiber of the runtime does. */
-      const running = (run: Begun) => ending(run, entities[run.on]!.run(run.pending), () => begun.push(run))
+      const running = (run: Begun) => ending(run, entities[run.on]!.run(run.pending))
 
       /**
        * What the resumption of the entity `on` answers on the runtime. A rehearsal is stricter: where the message the
@@ -287,21 +284,18 @@ const onRehearsal = (
         })
 
       /**
-       * `call`, made again where it was told of an entity that another act suspended. The request is the same. A
-       * resumption is told of the entity `own` by its own act.
+       * `call` on the entity `id`, made again where it suspended that entity itself, as by its activation. The act fails,
+       * and the same request is then answered as the runtime answers it.
        */
-      const again = <A, E>(call: Effect.Effect<A, E>, own?: string): Effect.Effect<A, E> =>
+      const again = <A, E>(id: string, call: Effect.Effect<A, E>): Effect.Effect<A, E> =>
         Effect.catchDefect(call, (defect) =>
-          defect instanceof EntitySuspended && defect.entity.id !== own ? again(call, own) : Effect.die(defect))
+          defect instanceof EntitySuspended && defect.entity.id === id ? call : Effect.die(defect))
       const handles = yield* Effect.forEach(declared, (program) =>
         Effect.map(world.handle(program, { keep: 'forever' }), (handle): Handle<T> => ({
           ...handle,
-          create: (...args) => again(handle.create(...args)),
-          send: (...args) => again(handle.send(...args)),
-          resume: (id) => resuming(members.findIndex((one) => one.id === id), again(handle.resume(id), id)),
-          read: (...args) => again(handle.read(...args)),
-          reindex: again(handle.reindex),
-          expire: again(handle.expire),
+          create: (id, request) => again(id, handle.create(id, request)),
+          send: (id, message, request) => again(id, handle.send(id, message, request)),
+          resume: (id) => resuming(members.findIndex((one) => one.id === id), handle.resume(id)),
         })))
 
       const loose = new Set<Readonly<{ run: Begun; fiber: Fiber.Fiber<void> }>>()
@@ -315,7 +309,7 @@ const onRehearsal = (
         Effect.forEach(answers.splice(0), (one) => {
           const { run, fiber } = latest.get(one.text)!
           if (run.life !== stage.life) return Effect.void
-          const answered = ending(run, entities[run.on]!.answer(run.pending, one.message), () => answers.push(one))
+          const answered = ending(run, entities[run.on]!.answer(run.pending, one.message))
           return Effect.andThen(answered, Fiber.interrupt(fiber))
         }, { discard: true })
       )
@@ -398,7 +392,7 @@ const onRehearsal = (
           acted('time', firing === undefined ? world.advance(ticks * tick) : entities[firing]!.fire('alarm')),
         slow: () => Effect.void,
         resume: (on, own) =>
-          own ? resuming(on, again(entities[on]!.resume, members[on].id)) : handles[members[on].program]!.resume(members[on].id),
+          own ? resuming(on, entities[on]!.resume) : handles[members[on].program]!.resume(members[on].id),
         losing: () => Effect.void,
         quiet: calm,
         ended: () => false,

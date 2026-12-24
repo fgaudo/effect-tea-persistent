@@ -6,10 +6,8 @@
 import { describe, expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
 import * as DateTime from 'effect/DateTime'
-import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
-import * as Fiber from 'effect/Fiber'
 import * as Schema from 'effect/Schema'
 import * as SchemaTransformation from 'effect/SchemaTransformation'
 import {
@@ -19,14 +17,11 @@ import {
   noWork,
   operation,
   program as declare,
-  reference,
   reject,
-  send,
   timer,
 } from './program.ts'
-import { accepted, rehearse, rejected, type Watch, watched } from './rehearse.ts'
+import { accepted, rehearse, rejected } from './rehearse.ts'
 import { start, together } from './rehearse.test_shared.ts'
-import { scheduled } from './runtime.test_scheduler.ts'
 
 const plus = (milliseconds: number) => DateTime.add(start, { milliseconds })
 
@@ -96,7 +91,6 @@ const graph = (
     project: ({ name }) => name,
   })
 }
-const Graph = reference<ReturnType<typeof graph>>('Graph')
 
 const done = { _tag: 'Done' } as const
 const go = (to: string) => ({ _tag: 'Go', to }) as const
@@ -106,6 +100,20 @@ const payment = graph({ wait: { due: 20, then: 'pay' }, pay: { does: 'pay', then
 
 describe('a timer that fires twice in one state', () => {
   const refusal = 'in a state it fired in before, and would for ever'
+
+  // Bug 216. The client is given the reply stored, and nothing of its message is applied.
+  test('fails the test though a retry was given its stored reply between the two', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const one = yield* world.create(payment, 'one', 'wait')
+        const asking = one.send(go('wait'), { requestId: 'r' })
+        yield* asking
+        yield* one.fire('timer')
+        yield* one.answer('act', done)
+        expect(yield* asking).toEqual(accepted)
+        expect(yield* said(one.fire('timer'))).toContain(refusal)
+      })
+    ))
 
   // Bug 189. The runtime paid 441 times in 400 ms.
   test('fails the test where the end of an operation armed it again at the same time, by fire and by advance', () =>
@@ -399,40 +407,40 @@ describe('an operation that comes back the same', () => {
       })
     ))
 
-  // The run of `one` is given up once its end is a fact of the process, while a step of the other run holds the entity.
-  // The next send then steps the end and its own message in one transaction, in whatever order the fibers run.
-  test('passes where a message starts it again in the transaction that steps its end', () => {
-    const nodes = { ask: { does: 'ask', then: 'rest' }, pay: { does: 'pay', then: 'rest' }, rest: {} }
-    const asks = Effect.andThen(send(Graph, 'one', go('pay'), 'first'), send(Graph, 'one', go('pay'), 'second'))
-    for (let seed = 0; seed < 10; seed++) {
-      const held = Deferred.makeUnsafe<void>()
-      const shop = graph(nodes, (does) => does === 'ask' ? Effect.asVoid(asks) : Deferred.await(held))
-      const goes = Deferred.makeUnsafe<void>()
-      // The commits of the entity `one`: its creation, then a step for each send of the run, the first of which is held.
-      let commits = 0
-      const probe: Watch['probe'] = (point, { id }) =>
-        point === 'AfterCommit' && id === 'one' && ++commits === 2
-          ? Effect.andThen(Deferred.succeed(held, undefined), Deferred.await(goes))
-          : Effect.void
-      const exit = scheduled((idle) =>
-        watched(start, { probe }, (world) =>
-          Effect.gen(function*() {
-            const one = yield* world.create(shop, 'one', 'pay')
-            const two = yield* world.create(shop, 'two', 'ask')
-            const paying = yield* Effect.forkChild(one.run('act'))
-            yield* idle
-            const asking = yield* Effect.forkChild(two.run('act'))
-            yield* Deferred.await(held)
-            yield* idle
-            yield* Fiber.interrupt(paying)
-            yield* Deferred.succeed(goes, undefined)
-            expect(yield* Fiber.join(asking)).toBe('Delivered')
-            expect((yield* one.pending('act')).incarnation).toBe(2)
-          })), seed)
-      expect(exit).toEqual(Exit.void)
-      expect(commits).toBe(3)
-    }
-  })
+  // The resumption handles both ends in one transaction. The first ends the operation, and the second starts it again.
+  test('passes where the end of another operation starts it again in the transaction of its own', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const pair = (fixed: boolean) =>
+          declare({
+            state: Schema.Struct({ first: Schema.Boolean, second: Schema.Boolean }),
+            flags: Schema.Null,
+            inbound: Schema.Never,
+            internal: Schema.TaggedStruct('Ended', { key: Schema.String }),
+            operation: Schema.TaggedStruct('Act', {}),
+            projection: Schema.Null,
+          })({
+            name: 'Pair',
+            keys: ['first', 'second'],
+            init: () => ({ first: true, second: true }),
+            update: ({ key }) => ({ second }) =>
+              !fixed ? defect('not fixed') : key === 'first' ? { first: false, second } : { first: true, second: false },
+            work: ({ first, second }) => ({
+              ...(first ? { first: { _tag: 'Act' } as const } : {}),
+              ...(second ? { second: { _tag: 'Act' } as const } : {}),
+            }),
+            operations: { Act: operation(() => Effect.succeed({ _tag: 'Ended', key: 'none' } as const)) },
+            project: () => null,
+          })
+        const one = yield* world.create(pair(false), 'one')
+        for (const key of ['first', 'second'] as const) {
+          expect(yield* said(one.answer(key, { _tag: 'Ended', key }))).toContain('not fixed')
+        }
+        yield* world.deploy(pair(true))
+        expect(yield* one.resume).toEqual({ _tag: 'Resumed' })
+        expect((yield* one.pending('first')).incarnation).toBe(3)
+      })
+    ))
 
   test('is missed where two operations take turns, or where it says how often it was tried', () =>
     together((world) =>

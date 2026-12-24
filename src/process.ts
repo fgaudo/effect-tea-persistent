@@ -8,7 +8,7 @@
  * steps of an entity overlap in a process, and a fact of an entity changes only under its owner, save that a run has
  * ended, which the run's own fiber records. A step performs nothing itself: it changes the facts, tells the signals,
  * and leaves each run to start or to stop as a job to its host. The runtime and a rehearsal are the two hosts. Each
- * decides only when a run lives, when a round of the timers is taken, and how long a send with no reply waits.
+ * decides only when a run lives, a round of the timers is taken, a send is tried, and one with no reply is tried again.
  */
 import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
@@ -520,13 +520,12 @@ const held = <T extends Types, A>(
 }
 
 /**
- * The entity `id` as it is stored, with the runs the process holds of it, or null where none is stored. It is read under
- * the entity's owner. Between a commit and the act on it, the two would be of two moments.
+ * The entity `id` as it is stored, with the runs the process holds of it, or null where none is stored. A rehearsal reads
+ * it while no step is under way, since the two would be of two moments between a commit and the act on it.
  */
 export const machineOf = <T extends Types>(p: Process, d: Deployment<T>, id: string) =>
-  held(p, d, id, ({ owner }) =>
-    owner.withPermit(Effect.map(d.storage.load(id), (stored) =>
-      stored === null ? null : Machine.heldBy(stored, runsOf(p, { name: d.program.name, id })))))
+  Effect.map(d.storage.load(id), (stored) =>
+    stored === null ? null : Machine.heldBy(stored, runsOf(p, { name: d.program.name, id })))
 
 /** A transaction of the process that writes, through the gate of the storage. A process the gate refuses stops. */
 const writing = <T extends Types, A>(
@@ -681,12 +680,9 @@ const owned = <T extends Types, A>(
     return Effect.flatMap(Effect.onError(committed, () => lost), (result) => Effect.as(acted, result))
   })
 
-/** One life of a run, which its host may end before its runner does. A run whose life is over sends nothing more. */
-export type Life = { over: boolean }
-
 /**
  * The event one run of the operation `started` ends with: `Complete` with its message, or `Die` with its cause. The
- * runner is given the idempotency key its delivery asks for, and what it sends with, for as long as `life` lasts. A run
+ * runner is given the idempotency key its delivery asks for, and what it sends with, taken as `sends` says. A run
  * that ends interrupted by itself dies, since it neither completed nor died, and a run that ended with no event would be
  * held as running for ever. A runner is called only where the process still holds the run, with no yield between, and the
  * event of a run it no longer holds is recorded nowhere.
@@ -697,8 +693,7 @@ export const ran = <T extends Types>(
   id: string,
   started: Omit<Started<T>, '_tag'>,
   held: Held,
-  wait: Wait,
-  life: Life = { over: false },
+  sends: Sends,
 ): Effect.Effect<Machine.Event<T>, never, Exclude<T['services'], Entities>> => {
   const { key, incarnation, operation } = started
   const entity: Address = { name: d.program.name, id }
@@ -712,7 +707,7 @@ export const ran = <T extends Types>(
       ? runner.run(operation, started.idempotencyKey)
       : runner.run(operation)
   )
-  const entities = entitiesOf(p, entity, key, incarnation, runner.delivery === 'Droppable', wait, life)
+  const entities = entitiesOf(p, entity, key, incarnation, runner.delivery === 'Droppable', sends)
   const sent = Effect.provideService(run, Entities, entities)
   return Effect.flatMap(Effect.exit(sent), (exit): Effect.Effect<Machine.Event<T>> => {
     // The stop of the process ends the calls of the runner, so what the run ended with since may be the stop's doing.
@@ -744,12 +739,16 @@ export const finish = <T extends Types>(
     return Effect.map(step(p, d, id, () => Effect.void), () => run?.outputs ?? null)
   })
 
-/**
- * How long a send with no reply waits before it sends again, given the receiver's program and the mark of `resumed`
- * taken before the send. The runtime waits for its retry, or for a resumption or a deploy. A rehearsal ends the run,
- * and a send of a fiber that the run left waits for a resumption or a deploy.
- */
-export type Wait = (receiver: string, taken: Mark) => Effect.Effect<void>
+/** How a host takes the sends of a run. */
+export type Sends = Readonly<{
+  /** Takes one attempt of a send, a step of its receiver. A rehearsal takes it under the lock of its world. */
+  turn: <A>(attempt: Effect.Effect<A>) => Effect.Effect<A>
+  /**
+   * How long a send with no reply waits before it sends again, given the receiver's program and the mark of `resumed`
+   * taken before the send. The runtime waits for its retry, or for a resumption or a deploy. A rehearsal ends the run.
+   */
+  wait: (receiver: string, taken: Mark) => Effect.Effect<void>
+}>
 
 /**
  * One life of the run `run` of an operation: its runner, and the step of its end. The run takes a step that fails in the
@@ -762,12 +761,12 @@ export const life = <T extends Types>(
   id: string,
   started: Started<T>,
   run: Held,
-  wait: Wait,
+  sends: Sends,
 ): Effect.Effect<void, never, Exclude<T['services'], Entities>> => {
   const ended = (event: Machine.Event<T>): Effect.Effect<void> =>
     Effect.catchCauseIf(Effect.asVoid(finish(p, d, id, run, event)), failedInDatabase, (cause) =>
       Effect.andThen(retried(cause), Effect.sleep(`${p.retry} millis`)).pipe(Effect.andThen(() => ended(event))))
-  return Effect.flatMap(ran(p, d, id, started, run, wait), (event) =>
+  return Effect.flatMap(ran(p, d, id, started, run, sends), (event) =>
     alone(p, d, id, 'the end of an operation', ended(event), () =>
       change(p, (open) => {
         open(p)
@@ -886,7 +885,8 @@ export const send = <T extends Types>(
         })
         return answerOf(
           tx,
-          (output) => output._tag === 'Replied' ? output.reply : output._tag === 'Failed' ? output : undefined,
+          (output) =>
+            output._tag === 'Replied' || output._tag === 'Repeated' ? output.reply : output._tag === 'Failed' ? output : undefined,
         )
       }))
     // The defect is given once the transaction has committed, since the transaction may have activated the entity.
@@ -939,7 +939,7 @@ export const resume = <T extends Types>(p: Process, d: Deployment<T>, id: string
  * What one run of an operation sends with. Its request is the run's, with the name the operation gives, so a run
  * after a crash sends the same requests and is given the stored replies. A receiver that is suspended, or whose
  * program is not deployed, has no reply, and neither has a transaction that failed in the database: the run then
- * waits as `wait` says, and sends again. A receiver whose program dies on the message, or at the creation, gives its
+ * waits as its host says, and sends again. A receiver whose program dies on the message, or at the creation, gives its
  * defect to the run. The run dies of it unless its runner handles it, and its entity then suspends.
  */
 const entitiesOf = (
@@ -948,8 +948,7 @@ const entitiesOf = (
   key: Key,
   incarnation: number,
   droppable: boolean,
-  wait: Wait,
-  life: Life,
+  { turn, wait }: Sends,
 ) => {
   const used = new Set<string>()
   const requested = (kind: 'sent' | 'created', program: string, id: string, name: string) =>
@@ -974,13 +973,12 @@ const entitiesOf = (
     until(
       p,
       [p.resumed],
-      Effect.suspend((): Effect.Effect<Option.Option<A>> => {
-        if (life.over) return Effect.interrupt
+      turn(Effect.suspend((): Effect.Effect<Option.Option<A>> => {
         const d = p.deployments.get(program.name)
         if (d === undefined) return Effect.succeedNone
         // A commit that failed may have committed, and the attempt sent again is then given the reply it stored.
         return Effect.map(orRetried(attempt(d)), (answer) => answer === null ? Option.none() : Option.some(answer))
-      }),
+      })),
       () => Effect.interrupt,
       (taken) => wait(program.name, taken),
     )
@@ -1178,7 +1176,7 @@ export const restarted = <T extends Types>(p: Process, d: Deployment<T>): Effect
  * Ends once each step under way has acted on its commit. A step holds the owner of its entity until then, and an owner
  * serves its waiters in order, so this waits for every owner at once, and for no step that begins later.
  */
-export const acted = (p: Process): Effect.Effect<void> =>
+const acted = (p: Process): Effect.Effect<void> =>
   Effect.forEach([...p.entities.values()], ({ owner }) => owner.withPermit(Effect.void), { concurrency: 'unbounded', discard: true })
 
 /** Whether the process waits for the end of a run that `counts`. */

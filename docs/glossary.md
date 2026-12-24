@@ -45,7 +45,7 @@ so.
 - **Handle.** What `deploy` gives: `create`, `send`, `read`, `readAfter` and `query` for callers, `reindex` and
   `expire`, and `suspended`, `inspect` and `resume` for an operator.
 - **Host.** What runs a process: the runtime, or a rehearsal. A host decides only when a run of an operation lives,
-  when a round is taken, and how long a send with no reply waits. The process is the same under both.
+  when a round is taken, when a send is tried, and how long one with no reply waits. The process is the same under both.
 - **Idempotency key.** The entity's program and id, the operation's key and its incarnation, given to an idempotent
   operation, which passes it to the service it calls. A restarted operation gets the same one. Its *digest*, 43
   characters whatever the id's length, is given instead to a runner declared with `operation.digest`.

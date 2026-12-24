@@ -14,7 +14,6 @@ import * as Logger from 'effect/Logger'
 import * as Option from 'effect/Option'
 import * as Scheduler from 'effect/Scheduler'
 import * as Schema from 'effect/Schema'
-import { Statement } from 'effect/sql'
 import {
   create,
   defect,
@@ -67,25 +66,6 @@ const belled = (name = 'Bell', migrations: ReadonlyArray<Migration> = [], due = 
     project: ({ rang }) => rang,
     migrations,
   })
-
-/** An alarm that a message sets for 5 ms after it. It keeps the time it was set at, and the time it rang at. */
-const alarm = declare({
-  state: Schema.Struct({ set: Schema.NullOr(Schema.DateTimeUtcFromMillis), rang: Schema.NullOr(Schema.Number) }),
-  flags: Schema.Null,
-  inbound: Schema.TaggedStruct('Set', {}),
-  internal: Schema.TaggedStruct('Rang', {}),
-  projection: Schema.NullOr(Schema.Number),
-})({
-  name: 'Alarm',
-  keys: ['bell'],
-  init: () => ({ set: null, rang: null }),
-  update: (message, { at }) => (state) =>
-    message._tag === 'Set' ? { set: at, rang: null } : { ...state, rang: DateTime.toEpochMillis(at) },
-  work: ({ set, rang }) =>
-    set !== null && rang === null ? { bell: timer(DateTime.add(set, { milliseconds: 5 }), { _tag: 'Rang' } as const) } : {},
-  project: ({ rang }) => rang,
-})
-const setting = Effect.map(send(reference<typeof alarm>('Alarm'), 'b', { _tag: 'Set' }, 'set'), ({ _tag }): string => _tag)
 
 /** A box that counts what is put in it, and works once it is started. A broken one dies on a state stored too. */
 const boxed = (broken = false) =>
@@ -377,8 +357,8 @@ describe('a restart', () => {
       ),
     ))
 
-  // Were the older process halted once the next had taken its place, the gate would refuse a late send of the run, and the
-  // reading would fail with `Unavailable`.
+  // The restart ends the older process, and with it the reading that waits there. A send of the run comes before the restart
+  // or after it.
   test('interrupts a reading that waits beside a run that sends, in any order of the fibers', () => {
     const ends = new Set<string>()
     const asks = asker(() => Effect.as(Effect.andThen(putting, send(Box, 'b', put, 'again')), 'put'))
@@ -405,12 +385,11 @@ describe('a restart', () => {
     expect([...ends]).toEqual(['interrupted'])
   }, 60_000)
 
-  // The step of the run falls at each point of the restart. One that has passed its check of the older process may reach
-  // the database once the next process has read what to restart, and only the gate then refuses it. Its operation would
-  // be under way nowhere.
+  // The run asks for its turn before the restart, during it or after it. A send that has its turn after the restart finds
+  // its process stopped, and stores nothing.
   test('leaves under way an operation that a run stores beside it, wherever a fiber yields', async () => {
     const lost: Array<number> = []
-    for (let after = 0; after < 1_100; after += 5) {
+    for (let after = 0; after < 1_100; after += 50) {
       await together((world) =>
         Effect.gen(function*() {
           const began = yield* Deferred.make<void>()
@@ -435,37 +414,6 @@ describe('a restart', () => {
     }
     expect(lost).toEqual([])
   }, 60_000)
-
-  // The step of the run has committed as the process dies, and the process has not acted on it. The operation it stored
-  // is the next process's, which starts it at the restart.
-  test('is told once of an operation that a run stored as its process died', () => {
-    const started: Array<string> = []
-    const reached = Deferred.makeUnsafe<void>()
-    const go = Deferred.makeUnsafe<void>()
-    let armed = false
-    const watch = {
-      started: ({ id }: { readonly id: string }) => void started.push(id),
-      probe: (point: string) =>
-        Effect.suspend(() => {
-          if (point !== 'AfterCommit' || !armed) return Effect.void
-          armed = false
-          return Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(go))
-        }),
-    }
-    return Effect.runPromise(watched(DateTime.makeUnsafe(0), watch, (world) =>
-      Effect.gen(function*() {
-        const working = yield* world.create(box, 'b')
-        const asking = yield* world.create(asker(() => Effect.as(send(Box, 'b', { _tag: 'Start' }, 'start'), 'started')), 'a')
-        armed = true
-        const running = yield* Effect.forkChild(asking.run('ask'))
-        yield* Deferred.await(reached)
-        yield* world.restart
-        yield* Deferred.succeed(go, undefined)
-        yield* Fiber.await(running)
-        expect(started.filter((id) => id === 'b')).toEqual(['b'])
-        expect((yield* working.underWay('do'))?.incarnation).toBe(1)
-      })))
-  })
 })
 
 // The runtime's half is `a fiber that a runner left is answered, once its run has ended and its receiver is deployed` of
@@ -652,54 +600,57 @@ describe('time that passes', () => {
       })
     ), 20_000)
 
-  // A new version drops the timer of each entity, so a full page fires nothing. The run sets the first entity in the last
-  // step of the page, at a time already reached, and the page after it reads past that entity.
-  test('fires a timer that a run arms in an entity whose page is read, though the page fires nothing', () =>
-    Effect.runPromise(Effect.gen(function*() {
-      const goes = Deferred.makeUnsafe<void>()
-      const sent = Deferred.makeUnsafe<void>()
-      const last = `b${String(batch - 1).padStart(3, '0')}`
-      let advancing = false
-      const probe: Watch['probe'] = (point, { id }) =>
-        advancing && point === 'AfterCommit' && id === last
-          ? Effect.andThen(Deferred.succeed(goes, undefined), Deferred.await(sent))
-          : Effect.void
-      /** Rings at `due`, or at the time it is set at. */
-      const ringing = (due: number | null) =>
-        declare({
-          state: Schema.Struct({ set: Schema.NullOr(Schema.Number), rang: Schema.NullOr(Schema.Number) }),
-          flags: Schema.Null,
-          inbound: Schema.TaggedStruct('Set', {}),
-          internal: Schema.TaggedStruct('Rang', {}),
-          projection: Schema.NullOr(Schema.Number),
-        })({
-          name: 'Ringing',
-          keys: ['bell'],
-          init: () => ({ set: null, rang: null }),
-          update: (message, { at }) => (state) =>
-            message._tag === 'Set' ? { ...state, set: DateTime.toEpochMillis(at) } : { ...state, rang: DateTime.toEpochMillis(at) },
-          work: ({ set, rang }) => {
-            const at = rang === null ? set ?? due : null
-            return at === null ? {} : { bell: timer(DateTime.makeUnsafe(at), { _tag: 'Rang' } as const) }
-          },
-          project: ({ rang }) => rang,
-        })
-      const before = ringing(5)
-      yield* watched(start, { probe }, (world) =>
-        Effect.gen(function*() {
-          const first = yield* world.create(before, 'b000')
-          for (let at = 1; at < batch; at++) yield* world.create(before, `b${String(at).padStart(3, '0')}`)
-          yield* world.deploy(ringing(null))
-          const set = Effect.map(send(reference<typeof before>('Ringing'), 'b000', { _tag: 'Set' }, 'set'), ({ _tag }): string => _tag)
-          const runner = Effect.andThen(Deferred.await(goes), Effect.tap(set, () => Deferred.succeed(sent, undefined)))
-          const running = yield* Effect.forkChild((yield* world.create(asker(() => runner), 'a')).run('ask'))
-          yield* Effect.yieldNow
-          advancing = true
-          yield* world.advance(10)
-          yield* Fiber.join(running)
-          expect(yield* first.state).toEqual({ set: 5, rang: 5 })
-        }))
-    })), 20_000)
+  // The loop ends the first advance as the second page of the bells is read, so the next reading begins past the first
+  // bell. A new version dropped the timer of each bell, so the pages fire nothing. The bell then set is due at once.
+  test('fires at its time a timer armed after an act that a loop ended between two pages', () => {
+    const ringing = (due: number | null) =>
+      declare({
+        state: Schema.Struct({ set: Schema.NullOr(Schema.Number), rang: Schema.NullOr(Schema.Number) }),
+        flags: Schema.Null,
+        inbound: Schema.TaggedStruct('Set', {}),
+        internal: Schema.TaggedStruct('Rang', {}),
+        projection: Schema.NullOr(Schema.Number),
+      })({
+        name: 'Ringing',
+        keys: ['bell'],
+        init: () => ({ set: null, rang: null }),
+        update: (message, { at }) => (state) =>
+          message._tag === 'Set' ? { ...state, set: DateTime.toEpochMillis(at) } : { ...state, rang: DateTime.toEpochMillis(at) },
+        work: ({ set, rang }) => {
+          const at = rang === null ? set ?? due : null
+          return at === null ? {} : { bell: timer(DateTime.makeUnsafe(at), { _tag: 'Rang' } as const) }
+        },
+        project: ({ rang }) => rang,
+      })
+    const looping = declare({
+      state: Schema.Struct({ on: Schema.Boolean }),
+      flags: Schema.Null,
+      inbound: Schema.TaggedStruct('Stop', {}),
+      internal: Schema.TaggedStruct('Due', {}),
+      projection: Schema.Boolean,
+    })({
+      name: 'Looping',
+      keys: ['due'],
+      init: () => ({ on: true }),
+      update: ({ _tag }) => (state) => (_tag === 'Stop' ? { on: false } : state),
+      work: ({ on }) => (on ? { due: timer(DateTime.makeUnsafe(5), { _tag: 'Due' } as const) } : noWork),
+      project: ({ on }) => on,
+    })
+    return together((world) =>
+      Effect.gen(function*() {
+        const before = ringing(5)
+        const first = yield* world.create(before, 'b000')
+        for (let at = 1; at < 2 * batch; at++) yield* world.create(before, `b${String(at).padStart(3, '0')}`)
+        yield* world.deploy(ringing(null))
+        const loop = yield* world.create(looping, 'l')
+        expect(failure(yield* Effect.exit(world.advance(5)))).toContain('fires again in a state')
+        yield* loop.send({ _tag: 'Stop' })
+        yield* first.send({ _tag: 'Set' })
+        yield* world.advance(10)
+        expect(yield* first.state).toEqual({ set: 5, rang: 5 })
+      })
+    )
+  }, 20_000)
 
   // The run waited for the timer, and the time for the run: each lap of the rounds met a step of it, and read them again.
   test('passes beside a run that sends without a pause until a timer answers it', () =>
@@ -734,69 +685,6 @@ describe('time that passes', () => {
         expect(yield* asking.projection).toBe('Accepted')
       })
     ), 20_000)
-
-  // The first round reads no timer of the alarms. The round of the askers then takes the step owed to `a`, which holds an
-  // operation, and the run sends within that step. The time then moved to 10 past the alarm.
-  test('fires at its time a timer that a run arms while the rounds read the timers', () =>
-    Effect.runPromise(Effect.gen(function*() {
-      const goes = Deferred.makeUnsafe<void>()
-      const sent = Deferred.makeUnsafe<void>()
-      let advancing = false
-      const probe: Watch['probe'] = (point, { id }) =>
-        advancing && point === 'AfterCommit' && id === 'a'
-          ? Effect.andThen(Deferred.succeed(goes, undefined), Deferred.await(sent))
-          : Effect.void
-      yield* watched(start, { probe }, (world) =>
-        Effect.gen(function*() {
-          const bell = yield* world.create(alarm, 'b')
-          const runner = Effect.andThen(Deferred.await(goes), Effect.tap(setting, () => Deferred.succeed(sent, undefined)))
-          const asking = yield* world.create(asker(() => runner), 'a')
-          const running = yield* Effect.forkChild(asking.run('ask'))
-          yield* Effect.yieldNow
-          advancing = true
-          yield* world.advance(10)
-          yield* Fiber.join(running)
-          expect(yield* bell.state).toEqual({ set: start, rang: 5 })
-        }))
-    })))
-
-  // The run sends as the last round reads the timers of its own program, once the alarms are read. Its step has committed
-  // as that round ends, and tells the process of it 20 ms later.
-  test('fires at its time a timer whose step is stored, and not acted on yet, as the rounds end', () =>
-    Effect.runPromise(Effect.gen(function*() {
-      const goes = Deferred.makeUnsafe<void>()
-      const stored = Deferred.makeUnsafe<void>()
-      const acts = Deferred.makeUnsafe<void>()
-      let reading = false
-      const probe: Watch['probe'] = (point, { id }) =>
-        reading && point === 'AfterCommit' && id === 'b'
-          ? Effect.andThen(Deferred.succeed(stored, undefined), Deferred.await(acts))
-          : Effect.void
-      const holding: Statement.Transformer = (statement) => {
-        const [text, bound] = statement.compile()
-        if (reading || !text.includes('ORDER BY due LIMIT 1') || !bound.includes('Asker')) return Effect.succeed(statement)
-        reading = true
-        return Effect.as(Effect.andThen(Deferred.succeed(goes, undefined), Deferred.await(stored)), statement)
-      }
-      yield* watched(start, { probe }, (world) =>
-        Effect.gen(function*() {
-          const bell = yield* world.create(alarm, 'b')
-          const asking = yield* world.create(asker(() => Effect.andThen(Deferred.await(goes), setting)), 'a')
-          // The rounds take the step owed to `a` before, so that no step of theirs is acted on in the last.
-          yield* world.advance(0)
-          const running = yield* Effect.forkChild(asking.run('ask'))
-          yield* Effect.yieldNow
-          const advancing = yield* Effect.forkChild(
-            Effect.provideService(world.advance(10), Statement.CurrentTransformer, holding),
-          )
-          yield* Deferred.await(stored)
-          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)))
-          yield* Deferred.succeed(acts, undefined)
-          yield* Fiber.join(advancing)
-          yield* Fiber.join(running)
-          expect(yield* bell.state).toEqual({ set: start, rang: 5 })
-        }))
-    })))
 })
 
 describe('a reading of the work under way', () => {

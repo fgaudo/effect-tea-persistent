@@ -33,15 +33,6 @@ const deployChecked = `    yield* writing(p, d, null, (to) => to.indexed)
       if (p.phase !== 'Running') return defect(\`the runtime closes, and does not deploy '\${program.name}'\`)
       if (p.deployments.has(program.name)) return`
 
-/** What a restart of a rehearsal does from the end of the older process until the next takes its place. */
-const halted = '      yield* Process.halt(older)\n'
-const restarted = `${halted}      const next = yield* making()
-      for (const { program } of older.deployments.values()) {
-        yield* Process.deployed(next, program.name === deployed?.name ? deployed : program, false)
-      }
-      process = next
-`
-
 export const mutations: ReadonlyArray<Mutation> = [
   // The checks of a key.
   {
@@ -518,7 +509,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a request with a stored reply is handled again',
     file: machine,
-    from: "  if (reply !== null) return { machine, outputs: [{ _tag: 'Replied', request, reply }] }\n",
+    from: "  if (reply !== null) return { machine, outputs: [{ _tag: 'Repeated', request, reply }] }\n",
     to: '',
     killedBy: [
       ['src/machine.test.ts', 'a suspended entity > gives the replies it stored, and answers anything else Suspended'],
@@ -876,7 +867,6 @@ export const mutations: ReadonlyArray<Mutation> = [
       ['src/runtime.launch.test.ts', 'a newer launch holds the database: the older process is refused at its next step and stops, and the newer is served'],
       ['src/runtime.launch.test.ts', 'a timer that comes due after a newer launch fires once, in the newer process, and the fire of the older stops it'],
       ['src/runtime.interruption.test.ts', 'a newer launch at each yield of a step: alone'],
-      ['src/rehearse.acts.test.ts', 'a restart > leaves under way an operation that a run stores beside it, wherever a fiber yields'],
     ],
   },
   {
@@ -966,9 +956,9 @@ export const mutations: ReadonlyArray<Mutation> = [
   },
   {
     name: 'a run whose host ended its life sends on',
-    file: process,
-    from: '        if (life.over) return Effect.interrupt\n',
-    to: '',
+    file: rehearse,
+    from: 'cut ? Effect.interrupt : attempt',
+    to: 'attempt',
     killedBy: [
       ['src/rehearse.acts.test.ts', 'a run > with no reply sends nothing from its finalizers'],
       ['src/rehearse.acts.test.ts', 'a run > that the test interrupts sends nothing from its finalizers'],
@@ -976,28 +966,121 @@ export const mutations: ReadonlyArray<Mutation> = [
   },
   // What a rehearsal does to its process, and to a run.
   {
-    name: 'a restart halts the older process once the next has taken its place',
-    file: rehearse,
-    from: restarted,
-    to: restarted.replace(halted, '') + halted,
-    killedBy: [
-      ['src/rehearse.acts.test.ts', 'a restart > interrupts a reading that waits beside a run that sends, in any order of the fibers'],
-    ],
-  },
-  {
     name: 'the end of a rehearsal halts no process',
     file: rehearse,
-    from: 'Effect.ensuring(body(world), world.ended)',
-    to: 'body(world)',
+    from: '.pipe(Effect.ensuring(world.ended))',
+    to: '',
     killedBy: [
       ['src/rehearse.acts.test.ts', 'a fiber that a runner left > is interrupted in its wait once the rehearsal has ended'],
       ['src/rehearse.acts.test.ts', 'a fiber that a runner left > is interrupted at its send once the rehearsal has ended'],
     ],
   },
   {
+    name: 'a send of a run in a rehearsal takes no turn',
+    file: rehearse,
+    from: 'turn: (attempt) => turn(mine, Effect.suspend(() => cut ? Effect.interrupt : attempt))',
+    to: 'turn: (attempt) => Effect.suspend(() => cut ? Effect.interrupt : attempt)',
+    killedBy: [
+      ['src/rehearse.turns.test.ts', 'a run by a key > runs the work under the key beside a run whose sends replace it, in any order of the fibers'],
+    ],
+  },
+  {
+    name: 'an interruption divides a turn of a rehearsal',
+    file: rehearse,
+    from: 'lock.withPermit(Effect.uninterruptible(Effect.suspend(',
+    to: 'lock.withPermit(Effect.flatten(Effect.sync(',
+    killedBy: [
+      ['src/rehearse.turns.test.ts', 'an act that the test interrupts > is done whole, so that the next one finds no timer passed over'],
+    ],
+  },
+  {
+    name: 'an act tells what fell in its own turn alone',
+    file: rehearse,
+    from: '({ over }) => over)',
+    to: '(by, mine) => by === mine)',
+    killedBy: [
+      ['src/rehearse.turns.test.ts', 'an act that the test interrupts > is told by the next act where it suspended an entity, once'],
+      ['src/rehearse.turns.test.ts', 'a suspension that a fiber left by a runner caused > is told by the next act once the run has ended, and by the run while it goes on'],
+      ['src/rehearse.turns.test.ts', 'a suspension that a fiber left by a runner caused > is told by the next act where it waited for its turn as the run ended, or as the test gave the run up'],
+    ],
+  },
+  {
+    name: 'an act tells what fell in the turns of a run under way',
+    file: rehearse,
+    from: '({ over }) => over)',
+    to: '() => true)',
+    killedBy: [
+      ['src/rehearse.turns.test.ts', 'a suspension that a send of a run caused > fails the run, and no act that another fiber takes before the run has ended'],
+    ],
+  },
+  {
+    name: 'a run tells what the test interrupted',
+    file: rehearse,
+    from: '= (by, mine) => by === mine,',
+    to: '= ({ over }) => over,',
+    killedBy: [
+      ['src/rehearse.turns.test.ts', 'an act that the test interrupts > is not told by a run under way, whose sends touched no such entity'],
+    ],
+  },
+  {
+    name: 'a run or an act that the test interrupts is never over',
+    file: rehearse,
+    from: 'const over = Effect.sync(() => void (mine.over = true))',
+    to: 'const over = Effect.void',
+    killedBy: [
+      ['src/rehearse.turns.test.ts', 'an act that the test interrupts > is told by the next act where it suspended an entity, once'],
+      ['src/rehearse.turns.test.ts', 'a suspension that a send of a run caused > is told by the next act once the test interrupts the run, or by the end of the scenario'],
+    ],
+  },
+  {
+    name: 'the end of a scenario tells nothing of a run under way',
+    file: rehearse,
+    from: 'turn(mine, Effect.void), () => true)',
+    to: 'turn(mine, Effect.void), ({ over }) => over)',
+    killedBy: [
+      ['src/rehearse.turns.test.ts', 'a suspension that a send of a run caused > is told by the end of the scenario where the run is still under way'],
+    ],
+  },
+  {
+    name: 'the end of a scenario waits for no turn under way',
+    file: rehearse,
+    from: 'telling((mine) => turn(mine, Effect.void), () => true)',
+    to: 'telling(() => Effect.void, () => true)',
+    killedBy: [
+      ['src/rehearse.turns.test.ts', 'an act that the test interrupts > is told by the end of the scenario, which waits for it'],
+    ],
+  },
+  {
+    name: 'a loop that an interrupted act met ends the rounds of the next',
+    file: rehearse,
+    from: 'loops && by === teller',
+    to: 'loops',
+    killedBy: [
+      ['src/rehearse.turns.test.ts', 'an act that the test interrupts > ends no later advance by the loop it met'],
+    ],
+  },
+  {
+    name: 'a resumption that leaves the entity suspended drops what another turn suspended',
+    file: rehearse,
+    from: 'by !== teller || !isSame(entity, address)',
+    to: '!isSame(entity, address)',
+    killedBy: [
+      ['src/rehearse.turns.test.ts', 'a suspension that a send of a run caused > fails the run, though a resumption leaves the entity suspended meanwhile'],
+    ],
+  },
+  {
+    name: 'a reply given again forgets the timers that fired',
+    file: rehearse,
+    from: "output._tag === 'Replied' && output.reply._tag === 'Accepted') firings",
+    to: "(output._tag === 'Replied' || output._tag === 'Repeated') && output.reply._tag === 'Accepted') firings",
+    killedBy: [
+      ['src/rehearse.loops.test.ts', 'a timer that fires twice in one state > fails the test though a retry was given its stored reply between the two'],
+    ],
+  },
+  {
     name: 'a rehearsal cuts a run whose life goes on',
     file: rehearse,
-    from: '              life.over = true\n',
+    from: '              cut = true\n',
     to: '',
     killedBy: [
       ['src/rehearse.acts.test.ts', 'a run > with no reply sends nothing from its finalizers'],
@@ -1096,16 +1179,16 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: '        next = Math.min(next, armed)\n',
     to: '',
     killedBy: [
-      ['src/rehearse.acts.test.ts', 'time that passes > fires at its time a timer that a run arms while the rounds read the timers'],
+      ['src/rehearse.test.ts', 'a rehearsal is a host of the process the runtime runs > advance fires at its time a timer a new version moves later'],
     ],
   },
   {
-    name: 'a rehearsal forgets between two pages a timer that a step armed',
+    name: 'a rehearsal forgets between two rounds a timer that a step armed',
     file: rehearse,
     from: '        let again = false\n',
     to: '        armed = Infinity\n        let again = false\n',
     killedBy: [
-      ['src/rehearse.acts.test.ts', 'time that passes > fires a timer that a run arms in an entity whose page is read, though the page fires nothing'],
+      ['src/rehearse.acts.test.ts', 'time that passes > fires at its time a timer armed after an act that a loop ended between two pages'],
     ],
   },
   {
@@ -1115,24 +1198,6 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: 'if (done.more) again = true',
     killedBy: [
       ['src/rehearse.test.ts', 'time that passes > fires two timers of an entity due at one time in the order of their keys'],
-    ],
-  },
-  {
-    name: 'the time of a rehearsal moves while a step stored is not acted on',
-    file: rehearse,
-    from: '        yield* Process.acted(process)\n',
-    to: '',
-    killedBy: [
-      ['src/rehearse.acts.test.ts', 'time that passes > fires at its time a timer whose step is stored, and not acted on yet, as the rounds end'],
-    ],
-  },
-  {
-    name: 'the storage and the runs of an entity are read as of two moments',
-    file: process,
-    from: 'owner.withPermit(Effect.map(d.storage.load(id)',
-    to: 'Effect.andThen(Effect.sync(() => owner), Effect.map(d.storage.load(id)',
-    killedBy: [
-      ['src/rehearse.acts.test.ts', 'a reading of the work under way > finds the work that the step of a run beside it stores'],
     ],
   },
   {
@@ -1214,7 +1279,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: '!Machine.isSame(program, key, work, next)',
     to: "!outputs.some((one) => one._tag === 'Started' && Machine.isSame(program, key, work, one.operation))",
     killedBy: [
-      ['src/rehearse.loops.test.ts', 'an operation that comes back the same > passes where a message starts it again in the transaction that steps its end'],
+      ['src/rehearse.loops.test.ts', 'an operation that comes back the same > passes where the end of another operation starts it again in the transaction of its own'],
     ],
   },
   {
@@ -2351,7 +2416,6 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: '',
     killedBy: [
       ['src/runtime.stop.test.ts', 'a process that stopped acts on no commit that answers late'],
-      ['src/rehearse.acts.test.ts', 'a restart > is told once of an operation that a run stored as its process died'],
     ],
   },
   {

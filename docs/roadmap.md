@@ -14,8 +14,8 @@ that fix bugs come first, since no feature is built while more than ten bugs are
 
 ## Next
 
-The hunts of 2026-12-22 to 2026-12-24 found 24, 16, 12, 14, 10 and 5 bugs. The last 5 are 213 to 217, with one High
-and no Medium, and 215 to 217 are open. So the sixth hunt did not meet its measure, which was no bug above Low, and no
+The hunts of 2026-12-22 to 2026-12-24 found 24, 16, 12, 14, 10 and 5 bugs, and all are fixed. The last 5 are 213 to
+217, with one High and no Medium. So the sixth hunt did not meet its measure, which was no bug above Low, and no
 regression. It found no regression of the steps 83 to 85. But 213 came with `1278e3f`, of 2026-12-23, and the fourth
 and the fifth hunt missed it. The storage and the pure core had no bug.
 
@@ -39,27 +39,6 @@ and `bun run mutations` pass. A step takes out each fix in a copy and sees its t
 of the runtime are at their budgets, and a fix raises neither, so a step cuts there before it adds. The next number is
 92.
 
-Step 90 is designed. On 2026-12-24 two reviewers read the design with its code, and their findings are mended. Its
-patch is in [`spikes/sixth-hunt/`](../spikes/sixth-hunt), with its tests, its mutations and its sentences of the design.
-The step applies its patch, runs the checks, closes its bugs and deletes the patch. At the patch the suite passed on
-SQLite and PGlite, with every mutation and `bun run test:postgres` on PostgreSQL 18.
-
-- **Step 90. A turn of a rehearsal.** (Opus 5.6 · high) It depends on no step, and fixes 215, 216 and 217.
-  - What 215 and 217 share: an act of the test holds the lock of the world, and a send of a run did not. So a send
-    stepped an entity in the middle of an act, and what fell was told by whichever act ended next.
-  - Every step of the world is taken in a turn, under the lock: an act, or one attempt of a send. The host gives `ran` a
-    `turn` beside its `wait`. A turn happens whole, though the test interrupts it.
-  - What falls is marked with who took the turn. An act and a run tell their own. The next act tells what is left by one
-    that is over: interrupted, or a run whose runner left a fiber. The end of the scenario tells the rest.
-  - 216: a stored reply given again is an output of its own of the machine, `Repeated`, which forgets no timer fired.
-  - It mends two faults found on the way. An `advance` interrupted in a full page of due timers left 255 of 256 silent
-    after the next one. A suspension with no act after it was lost.
-  - What it costs: no send of a run comes between two timers of one `advance`, and `Effect.timeout` no longer cuts an
-    act short. Five tests go, of orders that cannot happen now, and so do the wait of `fireBy` for the steps under way
-    and the owner in `machineOf`.
-  - Dropped: to join the two acts of `run` alone, since a send still comes between two readings of one act; a service in
-    the context of the fibers that says who began a step, since the class would stay; and to read the stored reply
-    before the machine, since a rule of the contract would leave the pure core.
 - **Step 87. A trial, which begins from a need.** (Opus 5.6 · medium, and so each of its agents) It depends on no step.
   A hunt and a review begin from the code, so neither says whether the library serves what an application asks. The one
   trial so far wrote `examples/parcel` from the documents alone. It used no child, and children then left the library.
@@ -82,9 +61,10 @@ SQLite and PGlite, with every mutation and `bun run test:postgres` on PostgreSQL
   [`promise-reading`](../.claude/skills/promise-reading/SKILL.md), read `5d67967`, of 2026-12-13. Most of the design and
   of the guide changed since, and `docs/guide/items.md` and `docs/guide/screen.md` are new. The step is done when each
   gap has its test, its bug, its cut or its line in a step of this file, and the skill names the commit read.
-- **Step 91. A seventh hunt, as the measure.** (Opus 5.6 · high) It depends on steps 87 to 90, and follows the skill
+- **Step 91. A seventh hunt, as the measure.** (Opus 5.6 · high) It depends on steps 87 and 88, and follows the skill
   [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md). Its areas are the process with the runtime, and the rehearsal. The
-  storage and the pure core held in the sixth, and are areas only if a step changed them. The step is done when the hunt
+  storage and the pure core held in the sixth, and are areas only if a step changed them. Step 90 only split an output
+  of the pure core, `Repeated` from `Replied`, and the area of the rehearsal reads that. The step is done when the hunt
   finds no bug above Low, and no regression.
 
 ## Later

@@ -277,9 +277,8 @@ No question waits for the owner now.
   or a projection may be another JSON. It would be decided by:
   - whether the migration of `state` alone is given an object, or each kind the JSON its schema encodes to.
 - **An act of a rehearsal interrupted in the instant it tells.** A test that interrupts an act as the act is about to
-  fail with a suspension is told by neither the act nor the next one. In 15,000 drawn orders 3 lost one, and 2 with the
-  patch of step 90. A mending that puts back what the exit of the act does not hold lost none, and no gate held it in a
-  test. It would be decided by:
+  fail with a suspension is told by neither the act nor the next one. In 15,000 drawn orders 2 lost one. A mending that
+  puts back what the exit of the act does not hold lost none, and no gate held it in a test. It would be decided by:
   - a test that a gate decides, or a user whose test loses a suspension so.
 - **A rehearsal's crash and an operation that sends another message after it.** A run of an operation after a crash
   that sends another message under a name it used is given the first message's reply, and the receiver holds the

@@ -83,8 +83,6 @@ tried. Leave your files in the worktree.
 - A launch with a migration to run waits for a `pg_dump`, as the lock of `Migrator` asks.
 - A launch on the tables of a newer release looks for no migration. An open question asks whether it should die.
 - A migration that gives `undefined` under a field, past the types, is refused, though the schema would drop the field.
-- A step of a run may read the time of a rehearsal just before an `advance` moves it, and arm a timer already past. None
-  of 10,000 orders of the fibers showed it.
 - Two corners are left alone: a state nested at the very edge of the stack, and `-Number.MAX_VALUE` in an index on
   SQLite 3.46.1, which reads it as `-Infinity`.
 

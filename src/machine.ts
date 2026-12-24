@@ -532,7 +532,9 @@ export type Offered<T extends Types> =
   | Omit<Extract<Event<T>, Readonly<{ _tag: 'Receive' }>>, 'reply' | 'at'>
 
 export type Output<T extends Types> =
-  /** A message's request answered: by the reply its step stored, by the one stored before it, or `Suspended`. */
+  /** A message's request answered by the reply stored before the step, which applies nothing of the message. */
+  | Readonly<{ _tag: 'Repeated'; request: Request; reply: StoredReply<T['rejection']> }>
+  /** A message's request answered: by the reply its step stores, or `Suspended`. */
   | Readonly<{
     _tag: 'Replied'
     request: Request
@@ -1066,7 +1068,7 @@ const receive = <T extends Types>(
   event: Extract<Event<T>, { _tag: 'Receive' }>,
 ): Moved<T> => {
   const { request, reply, message, from } = event
-  if (reply !== null) return { machine, outputs: [{ _tag: 'Replied', request, reply }] }
+  if (reply !== null) return { machine, outputs: [{ _tag: 'Repeated', request, reply }] }
   if (machine.stored.suspension !== null) {
     return { machine, outputs: [{ _tag: 'Replied', request, reply: { _tag: 'Suspended' } }] }
   }

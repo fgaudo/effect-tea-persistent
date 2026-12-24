@@ -128,7 +128,7 @@ const onMachine = (): Target => {
       Effect.sync((): Answer => {
         const { key, outputs } = receive(requestId, message)
         for (const output of outputs) {
-          if (output._tag === 'Replied' && Machine.requestKey(output.request) === key) return output.reply
+          if ((output._tag === 'Replied' || output._tag === 'Repeated') && Machine.requestKey(output.request) === key) return output.reply
           // The caller is given the program's defect: the toy's is an invariant broken, with its reason.
           if (output._tag === 'Failed' && Machine.requestKey(output.request) === key) {
             if (!(output.cause instanceof InvariantDefect)) throw output.cause

@@ -606,7 +606,7 @@ describe('the machine', () => {
     property(({ trace }) => {
       for (const { event, before, after, outputs, written } of trace) {
         if (event._tag !== 'Receive' || event.reply === null) continue
-        expect(outputs).toEqual([{ _tag: 'Replied', request: event.request, reply: event.reply }])
+        expect(outputs).toEqual([{ _tag: 'Repeated', request: event.request, reply: event.reply }])
         expect(after).toBe(before)
         expect(written).toBeNull()
       }
@@ -616,7 +616,7 @@ describe('the machine', () => {
     property(({ trace }) => {
       for (const { event, outputs } of trace) {
         if (event._tag !== 'Receive') continue
-        const answers = outputs.filter((output) => output._tag === 'Replied' || output._tag === 'Failed')
+        const answers = outputs.filter(({ _tag }) => _tag === 'Replied' || _tag === 'Repeated' || _tag === 'Failed')
         expect(answers).toEqual([expect.objectContaining({ request: event.request })])
       }
     }))
@@ -984,7 +984,7 @@ describe('the machine', () => {
           reached.add(
             output._tag === 'Dropped'
               ? `Dropped on ${event._tag}`
-              : output._tag === 'Replied' || output._tag === 'CreationReplied'
+              : output._tag === 'Replied' || output._tag === 'Repeated' || output._tag === 'CreationReplied'
               ? `${output._tag} ${output.reply._tag}`
               : output._tag === 'Started'
               ? `Started ${runnerOf(program, output.operation)?.delivery}`
@@ -1003,6 +1003,8 @@ describe('the machine', () => {
       'Dropped on Handle',
       'Failed',
       'Recorded',
+      'Repeated Accepted',
+      'Repeated Rejected',
       'Replied Accepted',
       'Replied Rejected',
       'Replied Suspended',
@@ -2097,7 +2099,7 @@ describe('a suspended entity', () => {
   test('gives the replies it stored, and answers anything else Suspended', () => {
     const machine = suspended()
     expect(stepped(machine, { _tag: 'Receive', request: by('first'), message: 'ok' }).outputs)
-      .toEqual([expect.objectContaining({ _tag: 'Replied', request: by('first'), reply: { _tag: 'Accepted' } })])
+      .toEqual([expect.objectContaining({ _tag: 'Repeated', request: by('first'), reply: { _tag: 'Accepted' } })])
     expect(stepped(machine, { _tag: 'Receive', request: by('third'), message: 'ok' }).outputs)
       .toEqual([expect.objectContaining({ _tag: 'Replied', request: by('third'), reply: { _tag: 'Suspended' } })])
     expect(stepped(machine, { _tag: 'Create', request: by('creation') }).outputs)
@@ -2440,7 +2442,7 @@ describe('who a request belongs to', () => {
       message: 'two',
     })
     expect(again.machine).toBe(first.machine)
-    expect(again.outputs.map((output) => output._tag === 'Replied' && output.reply)).toEqual([{ _tag: 'Accepted' }])
+    expect(again.outputs.map((output) => output._tag === 'Repeated' && output.reply)).toEqual([{ _tag: 'Accepted' }])
   })
 
   // Two callers that send under one request id are one request: the second is answered the first one's reply.
@@ -2467,7 +2469,7 @@ describe('who a request belongs to', () => {
         from: { _tag: 'Caller', sender: 'bob' as never },
         message: 'two',
       })
-      expect(other.outputs).toEqual([{ _tag: 'Replied', request: by(message), reply }])
+      expect(other.outputs).toEqual([{ _tag: 'Repeated', request: by(message), reply }])
       expect(other.machine).toBe(first.machine)
       expect(other.written).toBeNull()
       expect(updated).toEqual([])
@@ -2488,7 +2490,7 @@ describe('who a request belongs to', () => {
       at,
     })
     expect(given.machine).toBe(machine)
-    expect(given.outputs).toEqual([{ _tag: 'Replied', request: by('r'), reply: accepted }])
+    expect(given.outputs).toEqual([{ _tag: 'Repeated', request: by('r'), reply: accepted }])
     expect(given.written).toBeNull()
     const none = Machine.step(machine.program, machine, {
       _tag: 'Receive',
@@ -2712,7 +2714,7 @@ describe('how long a reply is kept', () => {
     ])
     expect(rejected.written?.entity).toBeNull()
     expect(stepped(rejected.machine, { _tag: 'Receive', request: by('r'), message: 'go' }).outputs)
-      .toEqual([{ _tag: 'Replied', request: by('r'), reply: { _tag: 'Rejected', reason: null } }])
+      .toEqual([{ _tag: 'Repeated', request: by('r'), reply: { _tag: 'Rejected', reason: null } }])
   })
 
   // A reply is read before its time alone, so one kept for no time is one no retry reads.
@@ -3172,7 +3174,7 @@ describe("a run after a crash that sends another message under an operation's re
   test('is given the reply stored for the first message, which alone was applied', () => {
     const first = handled(checked((message) => message, () => ({})), { _tag: 'Receive', request: ran('Booking', 'hold'), message: 'one' })
     const again = stepped(first.machine, { _tag: 'Receive', request: ran('Booking', 'hold'), message: 'two' })
-    expect(again.outputs).toContainEqual(expect.objectContaining({ _tag: 'Replied', request: ran('Booking', 'hold'), reply: accepted }))
+    expect(again.outputs).toContainEqual(expect.objectContaining({ _tag: 'Repeated', request: ran('Booking', 'hold'), reply: accepted }))
     expect(again.machine.stored.state).toEqual({ last: 'one' })
   })
 })

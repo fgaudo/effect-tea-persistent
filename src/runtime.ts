@@ -161,8 +161,10 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
       stop: () => [clocking, working].forEach(({ state }) =>
         state._tag === 'Open' && [...state.backing].forEach((fiber) => fiber.interruptUnsafe())),
     })
-    // A send with no reply is sent again after `retry`, or sooner once an entity is resumed or a program deployed.
-    const wait: Process.Wait = (_, taken) => Effect.race(Process.moved(taken), Effect.sleep(`${retry} millis`))
+    const sends: Process.Sends = {
+      turn: (attempt) => attempt,
+      wait: (_, taken) => Effect.race(Process.moved(taken), Effect.sleep(`${retry} millis`)),
+    }
     // One finalizer closes the two scopes in its order, whatever order the launcher's scope runs its finalizers in. The
     // timers and the sweeps stop first, so that the wait is for what already runs. A reading that waits runs on its
     // caller's fiber, which `halt` interrupts.
@@ -195,7 +197,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
       if (job._tag === 'Stop') return void job.fiber.interruptUnsafe()
       const entity: Address = { name: job.d.program.name, id: job.id }
       // The fiber is forked with the context of the deploy, which holds the program's services.
-      const life = Process.life(p, job.d, job.id, job.started, job.run, wait) as Effect.Effect<void>
+      const life = Process.life(p, job.d, job.id, job.started, job.run, sends) as Effect.Effect<void>
       job.run.fiber = forks.get(job.d)?.(life) ?? null
       // The run goes on this stack to its first yield, and a step it made may have dropped it, with no fiber to stop.
       if (!Process.holds(p, entity, job.run)) job.run.fiber?.interruptUnsafe()
