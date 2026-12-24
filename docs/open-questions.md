@@ -11,12 +11,10 @@ What only the owner decides, as [`AGENTS.md`](../AGENTS.md) lists under Deciding
 first, what each answer changes for a user of the library, and whether it can be undone. It names the step of the
 roadmap that waits for it.
 
-- **Is the iterator of a closed `FiberSet` reported to Effect?** The agent's choice is yes, by an issue. In Effect
-  4.2.2, the latest, `[...set]` throws `TypeError: undefined is not a function` once the scope of the `FiberSet` is closed, and
-  a `FiberMap` does the same. An open one gives its fibers. It is behind bug 214. A search of the issues and of the pull
-  requests on 2026-12-24 found no report, and Effect's rules allow one written with an AI. A yes changes nothing for a
-  user of the library, which works around it in step 89, and an issue sent cannot be unsent. No step waits for the
-  answer: the draft follows it, and is sent once the owner approves its text.
+- **An issue for Effect, on a closed `FiberSet` that throws where it is iterated.** [`upstream.md`](upstream.md) holds the
+  facts. The owner chose on 2026-12-24 to have them judged anew and to write the draft, so no session drafts or posts it
+  unasked. Posting changes nothing for a user of the library, and an issue posted cannot be taken back, only closed. No
+  step waits for it.
 
 ## Storage and reading
 

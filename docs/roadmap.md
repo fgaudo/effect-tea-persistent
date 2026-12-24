@@ -46,8 +46,8 @@ of the runtime are at their budgets, and a fix raises neither, so a step cuts th
     launches. No one has reviewed it. The step asks too whether `ran` can tell the interruption of the stop from the
     operation's own.
   - 214: `stop` reaches every fiber still running, whatever sets are closed, and `replaced` gives its refusal whatever
-    `stop` does. The iterator is Effect's fault, in `FiberMap` too, so a workaround says so in a comment, with the link
-    to the report once there is one.
+    `stop` does. The iterator is Effect's fault, as [`upstream.md`](upstream.md) shows, so a workaround says so in a
+    comment, with the link to the report once there is one.
   - No drawn world follows a `Drain` with a new version of a program. The step gives the `Drain` of
     `src/runtime.test_worlds.ts` one, as a `Deploy` has, so that `bun run test:worlds` draws a planned stop into a
     deploy.
