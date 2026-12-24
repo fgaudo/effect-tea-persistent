@@ -53,8 +53,8 @@ PostgreSQL 18.
     of another program clean up, as each did, for as long as they took.
   - What a run ends with once its process has stopped is no event, by a check of `ran`. The one stop is not enough: the
     finalizer of a run may let another run go before the stop reaches its fiber.
-  - `stop` reads the `state` of a `FiberSet`, which a spike holds. Its comment takes the link to the report once there
-    is one, as [`upstream.md`](upstream.md) says.
+  - `stop` reads the `state` of a `FiberSet`, which a spike holds. Its comment takes the link to the report,
+    [Effect-TS/effect#12403](https://github.com/Effect-TS/effect/issues/12403).
   - A `Drain` of the drawn worlds may give a program a new version.
   - Dropped: to tell the interruption of the stop from the run's own, since a runner may turn it into a message; and a
     `finish` that writes no end, since the three paths would stay.

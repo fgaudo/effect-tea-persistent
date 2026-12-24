@@ -11,11 +11,7 @@ What only the owner decides, as [`AGENTS.md`](../AGENTS.md) lists under Deciding
 first, what each answer changes for a user of the library, and whether it can be undone. It names the step of the
 roadmap that waits for it.
 
-- **Is the issue on a closed `FiberSet` posted to Effect?** Iterating a closed `FiberSet` or `FiberMap` throws, and
-  [`upstream.md`](upstream.md) holds the draft, which a reviewer has checked. The agent's choice is to post it: no issue
-  tells of the fault, and a release that mends it lets step 89's workaround go. Not posting it leaves the workaround
-  until someone else reports it. Either answer changes nothing for a user of the library. An issue posted cannot be
-  taken back, only closed. No step waits for it.
+No question waits for the owner now.
 
 ## Storage and reading
 
