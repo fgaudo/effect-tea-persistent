@@ -4,7 +4,9 @@ An issue for [Effect-TS/effect](https://github.com/Effect-TS/effect), which only
 the issue is posted or dropped.
 
 On 2026-12-24 a session judged the fault anew and wrote the draft. A reviewer then judged the script alone, without the
-draft or an opinion, and called it a bug. The same reviewer checked each sentence of the draft against a run.
+draft or an opinion, and called it a bug. The same reviewer checked each sentence of the draft against a run. The owner
+then chose a more cautious wording, which holds the same facts: the draft reports what looks odd, and does not say what
+Effect should do, since using a closed resource may be left undefined.
 
 The draft says what happens, and holds no analysis of the cause or of a fix. The owner chose so, since Effect's own
 agents analyse each issue. Its lines are not wrapped, since GitHub keeps each break of an issue.
@@ -53,7 +55,7 @@ await Effect.runPromise(program)
 
 ### What is the expected behavior?
 
-A closed set or map iterates as an empty one, as its `size` says:
+I am not sure what iterating a closed set or map is meant to do, since the JSDoc does not say. I expected it to be empty, as its `size` is 0:
 
 ```
 open set: 1 / 1
@@ -73,14 +75,15 @@ closed set: 0 / TypeError: set is not iterable
 closed map: 0 / TypeError: map is not iterable
 ```
 
-On Bun, both closed lines end with `TypeError: undefined is not a function`.
+On Bun, both closed lines end with `TypeError: undefined is not a function`. `for...of` and `Array.from` throw a `TypeError` too.
 
 ### Additional information
 
-- `for...of` and `Array.from` throw a `TypeError` on a closed set or map too.
-- Code that runs while the scope is closing gets the same `TypeError`: the `onInterrupt` of a fiber in the set or map, and a finalizer added to the scope before the set or map was made.
-- Both types extend `Iterable`, so `[...set]` and `[...map]` compile under `strict`, and their JSDoc says nothing about iterating.
-- It is a regression of 3.0.0. `effect@2.4.19`, the release just before it, prints the expected output, and `effect@3.0.0` prints the errors. To run the script on these two, use the adapter of `Effect.gen`: `function*(_)`, and `yield* _(effect)` for each effect. The script runs as it is on 3.22.6, 4.0.0 and `main` at dae59779ac, and prints the errors there too.
+Using a set or map after its scope has closed may be left undefined on purpose. It still looked odd to me, for these reasons:
+
+- `size` gives 0 for the same closed set or map, while iterating it throws an error that does not say it is closed.
+- Code that runs while the scope is still closing meets it too: the `onInterrupt` of a fiber in the set or map, and a finalizer added to the scope before the set or map was made.
+- It changed in 3.0.0. `effect@2.4.19`, the release just before it, prints the output I expected, and `effect@3.0.0` prints the errors. To run the script on these two, use the adapter of `Effect.gen`: `function*(_)`, and `yield* _(effect)` for each effect. The script runs as it is on 3.22.6, 4.0.0 and `main` at dae59779ac, and prints the errors there too.
 
 ## For us, and not for the issue
 
@@ -91,7 +94,8 @@ On Bun, both closed lines end with `TypeError: undefined is not a function`.
   for a closed one, which is an iterable and no iterator.
 - **The best argument against it.** A set used after its scope has closed is used after its release, and no JSDoc
   promises what iterating it gives. The argument is weak. `size` of a closed set gives 0, Effect's own tests read it
-  there, and a fiber of the set meets the fault while the scope is still closing.
+  there, and a fiber of the set meets the fault while the scope is still closing. In 2.4.19 the closing emptied the set
+  with `clear`, so an empty one was meant.
 - **How serious it is.** It is small: nothing is lost, and a caller can read `state` first. It matters where code
   iterates a set beside a closing, since the throw comes in the middle of a cleanup.
 - **What was searched.** On 2026-12-24, the issues and the pull requests of the repository, open and closed, by the two
