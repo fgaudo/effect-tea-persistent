@@ -23,8 +23,10 @@ import * as Machine from './machine.ts'
 import {
   type Address,
   addressText,
+  canonical,
   checkProgram,
   type Creation,
+  encode,
   Entities,
   type Flagged,
   type FlagsOf,
@@ -155,7 +157,10 @@ interface Acts<T extends Types> {
   }
   /** The entity's suspension, as `Handle.suspended` lists it, or null for an entity that is not suspended. */
   readonly suspension: Effect.Effect<Suspended | null>
-  /** An operator resumes the entity, as `Handle.resume` does, and is told what the resumption did. */
+  /**
+   * An operator resumes the entity, as `Handle.resume` does, and is told what the resumption did. It fails the test, as
+   * `answer` does, where the end of an operation that the suspension kept returns the same operation.
+   */
   readonly resume: Effect.Effect<Operated>
 }
 
@@ -179,9 +184,10 @@ export interface Rehearsal<T extends Types> extends Acts<T> {
   /**
    * Time passes by `duration`. Each timer due within it fires at its time, in the order of the times, and its
    * message is handled before the next one fires. Of two timers of one entity due at one time, the one whose key
-   * comes first by the JSON of its name and its parameter fires first, as in the runtime. At one time, a key fires again only with a due time later than
-   * the one it last fired with, or the test fails. A defect suspends its entity alone, and fails the act once time
-   * has passed.
+   * comes first by the JSON of its name and its parameter fires first, as in the runtime. It fails the test where a
+   * timer fires twice in one state with no message accepted between, whatever time has passed, or where an entity arms
+   * 1,000 timers due no later than one that fired, since the runtime would go on for ever. A defect suspends its entity
+   * alone, and fails the act once time has passed.
    */
   readonly advance: (duration: Duration.Input) => Effect.Effect<void>
 }
@@ -259,8 +265,11 @@ export interface World {
   readonly advance: (duration: Duration.Input) => Effect.Effect<void>
 }
 
-/** What a library's test watches of a world: each run a committed step started. */
-export type Watch = Readonly<{ started?: (entity: Address, pending: Pending) => void }>
+/** What a library's test watches of a world: each run a committed step started, and the points of each transaction. */
+export type Watch = Readonly<{
+  started?: (entity: Address, pending: Pending) => void
+  probe?: Process.Process['probe']
+}>
 
 const isSame = (one: Address, other: Address) => addressText(one) === addressText(other)
 
@@ -273,6 +282,64 @@ const isRun = (one: Run, other: Run) => Machine.runText(one) === Machine.runText
 const invariant = (reason: string) => Effect.die(new InvariantDefect({ reason }))
 
 const millisOf = DateTime.toEpochMillis
+
+/** How many timers an entity arms, each due no later than one that fired, until a rehearsal says they never end. */
+const mostArmed = 1_000
+
+/**
+ * The strict rule of a world, which hears what each committed step gave: a program that the runtime would run round
+ * without end fails the test.
+ */
+const makeStrict = () => {
+  // By entity, the latest due time that a timer of it fired with. From then on, the states its timers fired in, and how
+  // many timers it armed due no later.
+  const firings = new Map<string, { due: number; states: Set<string>; armed: number }>()
+  // The runs that ended by `unknown`, whose message a suspension may keep past its step.
+  const unknown = new Set<string>()
+  return {
+    /**
+     * Why the program never stops after `outputs`, or undefined. It is pure, and its state alone says when a timer is
+     * due. So a timer that fires twice in one state, with no message accepted between, fires for as long as the
+     * operations answer alike, whatever the time. States that never come back end at `mostArmed`. An operation loops
+     * where the step of its own end returns it.
+     */
+    loop: (entity: Address, program: Program<any>, outputs: ReadonlyArray<Machine.Output<any>>): string | undefined => {
+      const which = addressText(entity)
+      const shown = (key: Key) => `under '${Machine.shownKey(key)}' of ${entity.name} '${entity.id}'`
+      for (const output of outputs) {
+        if (output._tag === 'Recorded' && output.unknown === true) unknown.add(which + Machine.runText(output))
+        else if (output._tag === 'Replied' && output.reply._tag === 'Accepted') firings.delete(which)
+        else if (output._tag === 'Armed') {
+          const last = firings.get(which)
+          if (last !== undefined && millisOf(output.timer.at) <= last.due) last.armed++
+        } else if (output._tag === 'Delivered') {
+          const { key, work, before, next } = output
+          if (!isTimer(work)) {
+            // The run was cut and did not end, so what the program starts again may end this time.
+            if (unknown.delete(which + Machine.runText(output)) || !Machine.isSame(program, key, work, next)) continue
+            return `the operation ${shown(key)} came back the same on its completion, and runs again at once`
+          }
+          const due = millisOf(work.at)
+          let last = firings.get(which)
+          // A due time later than every one before is no loop, as of a timer that catches up.
+          if (last === undefined || due > last.due) firings.set(which, last = { due, states: new Set(), armed: 0 })
+          const state = canonical(encode(program.schemas.state, before, 'state'))
+          const met = last.states.has(state)
+          last.states.add(state)
+          if (!met && last.armed < mostArmed) continue
+          return `the timer ${shown(key)}, due at ${DateTime.formatIso(work.at)}, fires ` +
+            (met
+              ? 'again in a state it fired in before, and would for ever: where it is due at the time of a step, move ' +
+                'the time between the two'
+              : `after ${mostArmed} timers armed due no later, and time would never pass`)
+        }
+      }
+      return undefined
+    },
+    /** A process that starts anew forgets the firings, since `unknown` may send an entity back to one of them. */
+    restarted: () => firings.clear(),
+  }
+}
 
 /** A rehearsal starts at a whole millisecond, as `advance` moves by whole milliseconds. */
 const startsAt = (at: DateTime.Utc): Effect.Effect<void> =>
@@ -300,8 +367,9 @@ type Made = World & {
  */
 const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: DateTime.Utc, watch: Watch) {
   let now = millisOf(at)
-  // The entities that fell since the last act: each that a step suspended, and each that a round passed over.
-  let fallen: Array<Readonly<{ entity: Address; cause: Cause.Cause<never> }>> = []
+  // What fails the next act to end: each entity that a step suspended or a round passed over, and each that `loops`.
+  let fallen: Array<Readonly<{ entity: Address; cause: Cause.Cause<never>; loops: boolean }>> = []
+  const strict = makeStrict()
   // The request ids the test named, which a drawn one never is.
   const named = new Set<string>()
   let requests = 0
@@ -315,17 +383,21 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
       sql,
       retry: 1,
       now: Effect.sync(() => DateTime.makeUnsafe(now)),
-      probe: () => Effect.void,
-      perform: (job) => {
-        if (job._tag !== 'Start') return
-        const { key, incarnation, idempotencyKey, operation } = job.started
-        watch.started?.({ name: job.d.program.name, id: job.id }, { key, incarnation, idempotencyKey, work: operation })
+      probe: watch.probe ?? (() => Effect.void),
+      perform: () => {},
+      stepped: (entity, program, outputs) => {
+        for (const output of outputs) {
+          if (output._tag === 'Suspended') {
+            fallen.push({ entity, cause: Cause.die(new EntitySuspended(entity, output.cause)), loops: false })
+          } else if (output._tag === 'Started') {
+            const { key, incarnation, idempotencyKey, operation } = output
+            watch.started?.(entity, { key, incarnation, idempotencyKey, work: operation })
+          }
+        }
+        const loop = strict.loop(entity, program, outputs)
+        if (loop !== undefined) fallen.push({ entity, cause: Cause.die(loop), loops: true })
       },
-      fell: (entity, fall) =>
-        void fallen.push({
-          entity,
-          cause: fall._tag === 'Passed' ? fall.cause : Cause.die(new EntitySuspended(entity, fall.cause)),
-        }),
+      passed: (entity, cause) => void fallen.push({ entity, cause, loops: false }),
       stop: () => {},
     })
   let process = yield* making()
@@ -378,6 +450,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
         yield* Process.deployed(next, program.name === deployed?.name ? deployed : program, false)
       }
       process = next
+      strict.restarted()
       // The new process steps the entities that hold an operation, as a launch's deploy does. Any other entity is
       // activated at its next transaction, by a test's act or a timer's time.
       for (const d of process.deployments.values()) yield* Process.owing(process, d)
@@ -386,13 +459,12 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
   /**
    * Fires the timers of the world due by `until`, in the order of their times, and moves the time to `until`. The
    * timers due by the time reached fire at it, by rounds of the process, as the waker takes them: one timer of each
-   * entity in a round, each entity's in the machine's order. `each` hears each timer fired. At one time, a key fires
-   * again only with a due time later than the one it last fired with, or the test fails: a key armed again at a due
-   * time not later would fire for ever.
+   * entity in a round, each entity's in the machine's order. `each` hears each timer fired. An entity that fell holds
+   * back no other, and one that loops ends the act, since the time would never pass.
    */
   const fireBy = (until: number, each: (entity: Address, timer: Machine.Due) => void = () => {}): Effect.Effect<void> =>
     Effect.gen(function*() {
-      const fired = new Map<string, DateTime.Utc>()
+      const looping = () => fallen.some(({ loops }) => loops)
       // A round that read an entity as due and fired nothing of it is taken once more: its step may have armed the
       // timer anew, later, as a new version does.
       let idle = false
@@ -400,23 +472,12 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
         let any = false
         let ready = false
         let next: number | null = null
-        let again: string | undefined
         for (const d of [...process.deployments.values()]) {
           const done = yield* Process.round(process, d, (id, timer) => {
-            const entity = { name: d.program.name, id }
-            const which = addressText(entity) + Machine.keyText(timer.key)
-            const last = fired.get(which)
-            if (last !== undefined && !DateTime.isGreaterThan(timer.at, last)) {
-              again = `the timer under '${Machine.shownKey(timer.key)}' of ${d.program.name} '${id}' fires again at ` +
-                `${DateTime.formatIso(DateTime.makeUnsafe(now))}, due at ${DateTime.formatIso(timer.at)}, no ` +
-                `later than its last firing's ${DateTime.formatIso(last)}, and time would never pass`
-              return true
-            }
-            fired.set(which, timer.at)
-            each(entity, timer)
-            return false
+            each({ name: d.program.name, id }, timer)
+            return looping()
           })
-          if (again !== undefined) return yield* Effect.die(again)
+          if (looping()) return
           if (done === null) continue
           if (done.fired > 0 || done.more) any = true
           if (done.ready > 0) ready = true
@@ -427,12 +488,8 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
           continue
         }
         idle = false
-        if (next === null || next > until) {
-          now = Math.max(now, until)
-          return
-        }
-        now = next
-        fired.clear()
+        now = Math.max(now, next === null || next > until ? until : next)
+        if (next === null || next > until) return
       }
     })
 
@@ -505,7 +562,6 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
     const complete = (pending: Pending, event: Machine.Event<T>) =>
       Effect.gen(function*() {
         const { key, incarnation } = pending
-        const before = (yield* machine).stored.keys[Machine.keyText(key)]?.work
         const run = Process.runOf(process, address, key, incarnation)
         // A run the process does not hold has ended, or never began: the entity is stepped, and the end is dropped.
         const outputs = (yield* Process.finish(process, d(), id, run, event)) ?? []
@@ -519,19 +575,6 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
           if (found !== null && found.suspension !== null) {
             return yield* Effect.die(new EntitySuspended(address, found.suspension.cause))
           }
-        }
-        // The runtime cannot tell an operation that loops on its completion from a program that wants it, so the
-        // rehearsal fails, stricter than the runtime.
-        const again = outputs.find((output) =>
-          output._tag === 'Started' && Machine.keyText(output.key) === Machine.keyText(key)
-        )
-        if (
-          delivered === 'Delivered' && again?._tag === 'Started' && before !== undefined &&
-          Machine.isSame(program(), key, before, again.operation)
-        ) {
-          return yield* Effect.die(
-            `the operation under '${Machine.shownKey(key)}' came back the same on its completion, and runs again at once`,
-          )
         }
         return delivered
       })

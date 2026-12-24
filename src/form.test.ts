@@ -372,6 +372,7 @@ describe('the form of src', () => {
     expect(named).toEqual(['* as Process', '{ type Deployment, type Handle, type Keep, keptFor, type Operated }'])
     expect([...new Set([...codeOf(text).matchAll(/\bProcess\.(\w+)/g)].map((match) => match[1]!))].sort()).toEqual([
       'Life',
+      'Process',
       'Wait',
       'create',
       'deployed',

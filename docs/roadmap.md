@@ -13,13 +13,13 @@ come first, since no feature is built while more than ten bugs are open.
 
 ## Next
 
-The hunts of 2026-12-22 and 2026-12-23 found 24, 16, 12 and 14 bugs. Of the last 14, 189 to 202, the nine of
-[`bugs.md`](bugs.md) are open: one is High and two are Medium. A second reading of the 14, on 2026-12-23, found that
-each but 202 belongs to a class, and that each class had bugs before.
+The hunts of 2026-12-22 and 2026-12-23 found 24, 16, 12 and 14 bugs. Of the last 14, 189 to 202, the seven of
+[`bugs.md`](bugs.md) are open: one is Medium, and the others are Low. A second reading of the 14, on 2026-12-23, found
+that each but 202 belongs to a class, and that each class had bugs before.
 
 | Class | Bugs | Before | What closes it | What stays open |
 | ----- | ---- | ------ | -------------- | --------------- |
-| A rule stands in one way in, and another way in lacks it | 189, 190, 195, 201 | 145 to 151, 177, 178, 181 to 183 | The rule moves to what every way passes: the act on a commit, one check of what a caller gives, the list of the sweep | A rehearsal misses the loops that step 73 names. Nothing checks the address a test gives to `sendFrom`, which leaves no behaviour undefined |
+| A rule stands in one way in, and another way in lacks it | 189, 190, 195, 201 | 145 to 151, 177, 178, 181 to 183 | The rule moves to what every way passes: the act on a commit, one check of what a caller gives, the list of the sweep | A rehearsal misses the loops that `design.md` names under Testing. Nothing checks the address a test gives to `sendFrom`, which leaves no behaviour undefined |
 | An end is written by each way to end | 194, 199 | 162, 175, 180 | A phase only rises, one place cuts a run, and the end of a rehearsal stops its process | Nothing known |
 | A wait is right only beside a quiet process | 192 | 166, 167, 179, 187 | Each wait asks its own question, and `src/runtime.busy.test.ts` runs each beside work that never pauses | A wait added later needs its test in that file |
 | One value has two readings | 193, 197, 198 | 142, 143, 153, 154, 157, 159, 163, 176 | One parser reads a number, a type refuses a null reason, and a projection that is not its own JSON is a defect | An index that an older SQLite wrote |
@@ -30,8 +30,8 @@ each but 202 belongs to a class, and that each class had bugs before.
 Two of the 14, 192 and 196, are regressions of fixes that joined two things which look alike and ask different
 questions. So a step joins only what asks one question.
 
-Five rounds of review read the plan on 2026-12-23, and the owner then let the steps begin. Steps 73, 75 and 76 each have
-a patch in [`spikes/fourth-hunt/`](../spikes/fourth-hunt), which applies on the one before.
+Five rounds of review read the plan on 2026-12-23, and the owner then let the steps begin. Steps 75 and 76 each have a
+patch in [`spikes/fourth-hunt/`](../spikes/fourth-hunt), which applies on the one before.
 [`spikes/fourth-hunt.md`](../spikes/fourth-hunt.md) says what lies behind each. Such a step reads its section there and
 the designs dropped for it, applies its patch, and moves the tests of the patch to the file of what they hold. It
 deletes its patch, and the last of them deletes `spikes/fourth-hunt.md`.
@@ -41,20 +41,6 @@ entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run ty
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` has no line
 left, so a step cuts there before it adds. The next number is 83.
 
-- **Step 73. The world of a rehearsal hears each commit.** (Opus 5.6 · xhigh) It depends on no step. Bugs 189 and 190.
-  - The process tells its host what each committed step gave, by the hook `stepped`, inside the act of `change`. The
-    world holds its strict rules there, whichever act took the step. `stepped` and `passed` take the place of `fell`:
-    the second tells of an entity that a round passes over, which no committed step does.
-  - A timer fails the test where it fires twice in one state, compared as it is stored, with no message accepted between.
-    A program is pure, so the timer fires on for as long as its operations answer alike. The world forgets at a restart
-    or a deploy. An entity that arms 1,000 timers due no later than one that fired fails too, so that a chain ends.
-  - An operation fails the test only where the step of its own end returns it. The machine says so: `Delivered` holds
-    the work of the next state. An `unknown` is no end. The world remembers its run, which a suspension may keep.
-  - A key whose second deadline is earlier than its first now passes, which a test refuses today. A queue that a timer
-    empties at the time of each step fails by choice, since an operation takes no time in a rehearsal.
-  - The design names what a rehearsal refuses by choice: that queue, a retry whose due time stands, and the 1,000 timers.
-    It names the loops that a rehearsal misses: one through a message, one whose operation counts its tries, and two
-    operations that take turns. The open question on a chain of keys closes.
 - **Step 75. The storage has one transaction, one list and one parser.** (Opus 5.6 · high) It depends on no step. Bugs
   193, 201 and 202.
   - 202: `migrate` opens the transaction, takes an advisory lock on PostgreSQL, checks the schema and runs `Migrator`
@@ -80,7 +66,7 @@ left, so a step cuts there before it adds. The next number is 83.
   - 197: the type of a case refuses a null reason, and so the case `dropped` of `src/testing.test.ts` goes.
   - 198: the projection is JSON and extends what its schema encodes to, so a class still does not compile. A type cannot
     tell a text from its Base64, so `shownOf` also refuses a projection that is not its own JSON.
-- **Step 79. The parts that agree today are joined.** (Opus 5.6 · medium) It depends on steps 73, 75 and 76. No bug is
+- **Step 79. The parts that agree today are joined.** (Opus 5.6 · medium) It depends on steps 75 and 76. No bug is
   in them. A part is joined where the code gets shorter, and the commit says of each that it is joined, or why it stays.
   - `reconcile` and `take` of `src/machine.ts` each say which operation a program may not drop or change. `start` checks
     the flags that `create` has checked by `offered`.

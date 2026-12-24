@@ -305,10 +305,7 @@ and ask the other entities again. A parameter whose type changes and whose JSON 
 an operation otherwise declares the new key beside the old one, and its state says which work is under which.
 
 **A stored value that still decodes is read as the new version reads it.** So a tag given another meaning needs a
-migration. A case of the table is a test, or holds by the reason its cell gives. The tests are those of
-`a new program` and of `keys with a parameter` in [`src/machine.test.ts`](../src/machine.test.ts), of `a deploy` and
-`a retry after a deploy` in [`src/rehearse.test.ts`](../src/rehearse.test.ts), of
-[`src/check.test.ts`](../src/check.test.ts), and of the migrations in [`src/storage.test.ts`](../src/storage.test.ts).
+migration. A case of the table has a test, or holds by the reason its cell gives.
 
 ### Checking a program before its deploy
 
@@ -339,9 +336,6 @@ integer under 2^53, and 0 gives the counts alone. The failures of each kind come
 - **A timer** is fired by the deployment's waker, in a transaction of its entity. The waker sleeps until the earliest
   time stored, or until a step arms an earlier one. Of two timers of one entity due at one time, the key whose JSON
   comes first fires first, by the machine's order. A suspended entity's timers wait for its resumption.
-
-These rules are a pure state machine, [`src/machine.ts`](../src/machine.ts), whose outputs a runtime interprets. A
-deploy is an activation by the new program, so the machine never sees two programs.
 
 ## What survives a crash
 
@@ -464,10 +458,18 @@ way. Such a message is a violation too, whether the projection allows it or not,
 optional peer that only `./testing` imports. Nothing happens by itself: the test sends, answers an operation, fires a
 timer, advances time, restarts and deploys. Each act holds the world's lock, so two fibers act in turn.
 
-- **Time** stands until `advance` moves it by whole milliseconds, or `fire` to a timer's time. Both fire every timer due
-  by then, in the runtime's order, so no act comes between two timers due at one time, as one may in the runtime. A
-  runner waits on the test's own `Clock`. A key armed again at no later time, and an `answer` whose step returns the
-  same operation, fail the test, since the runtime would loop on either.
+- **Time** stands until `advance` moves it by whole milliseconds, or `fire` to a timer's time. Both fire every timer
+  due by then, in the runtime's order. No act comes between two timers due at one time, as one may in the runtime. A
+  runner waits on the test's `Clock`.
+- **A loop** fails the test, since the runtime would go round it without end. A timer may not fire twice in one state
+  with no message accepted between, however much time passed: a program is pure, and its state alone says when a timer
+  is due, so the timer fires on while its operations answer alike. An entity may not arm 1,000 timers due no later
+  than one that fired, since states that count never come back. The step of an operation's own end may not return the
+  same operation. A crash is no loop, so a restart or a deploy forgets what fired, and `unknown` is no end.
+- **The rule on loops is a choice**, since a rehearsal cannot know how an operation will answer next, and an operation
+  takes no time in it. It refuses three programs that may end: a queue that a timer empties at the time of each step,
+  unless time moves between two takes; a retry whose due time stands; and a chain of 1,000 timers. It misses a loop
+  through a message, one whose operation counts its tries, and two operations that take turns.
 - **A request** with a request id keeps its reply for ever, so a retry gets it across restarts.
 - **A suspension** fails the act that caused it with `EntitySuspended`, and so does a send to a suspended entity. An
   `answer` or a `run` whose end the suspension keeps for the resumption fails alike, and so does a `resume` whose
@@ -609,8 +611,9 @@ A program, its boundary and its tests rely on none of this section.
 
 ### What the storage writes
 
-**The machine decides, and the storage writes.** A transition gives the rows it writes, encoded: the state, the keys
-that changed, the mailbox, the replies, the work that ended, the read model's row and the outbox's. The machine holds no
+**The machine decides, and the storage writes.** The rules of the contract are a pure state machine,
+[`src/machine.ts`](../src/machine.ts). A transition gives the rows it writes, encoded: the state, the keys that
+changed, the mailbox, the replies, the work that ended, the read model's row and the outbox's. The machine holds no
 reply: the runtime reads the one stored under a message's request before the step. A reply's row is keyed by its
 request's text, which no version writes, so it outlives a deploy, and its `version` says how its reason is read.
 
@@ -750,10 +753,7 @@ the sweep first, the operations last, and a scope closes once. A crossing orders
 The machine's properties ([`src/machine.test.ts`](../src/machine.test.ts)) check that what an event writes takes the
 rows before it to the rows after it, and the storage's tests that it writes them. The histories of
 [`src/machine.test_histories.ts`](../src/machine.test_histories.ts) play one entity on the machine. The worlds of
-[`src/runtime.test_worlds.ts`](../src/runtime.test_worlds.ts) hold three entities of two programs that send to each
-other, and `bun test` draws some at each run. They play every call of a handle and of the runtime, on a client that may
-hear of a commit late. The runtime over SQLite, the runtime over PostgreSQL and a rehearsal must show a caller and a
-runner the same after each act, until acts forked at once whose order may change what they do, or a commit given as
-failed. The promises are checked after every act. `bun run test:orders` plays worlds in orders of the fibers that a seed
-decides, and checks the promises alone. [`src/runtime.crash.test.ts`](../src/runtime.crash.test.ts) kills a process at
-each line of [what survives a crash](#what-survives-a-crash).
+[`src/runtime.test_worlds.ts`](../src/runtime.test_worlds.ts) hold three entities of two programs that talk. They play
+every call of a handle and of the runtime, on a client that may hear of a commit late. The runtime over SQLite, the
+runtime over PostgreSQL and a rehearsal must show a caller and a runner the same after each act, until acts forked at
+once whose order may change what they do, or a commit given as failed. The promises are checked after every act.

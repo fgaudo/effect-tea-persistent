@@ -725,7 +725,7 @@ describe('the machine', () => {
           const incarnation = before.stored.keys[text]?.incarnation ?? -1
           const kept = next[text] !== undefined && after.stored.keys[text]?.incarnation === incarnation
           if (isTimer(work) || kept) continue
-          expect(outputs).toContainEqual({ _tag: 'Delivered', key, incarnation })
+          expect(outputs).toContainEqual(expect.objectContaining({ _tag: 'Delivered', key, incarnation }))
         }
       }
     }))
@@ -1829,7 +1829,7 @@ describe('what a suspension stops', () => {
     expect(resumed.machine.running[Machine.keyText({ name: 'mail' })]).toEqual({ kind: 'Operation', incarnation: 2 })
     const after = stepped(resumed.machine, { _tag: 'Handle', at })
     expect(after.machine.stored.state).toEqual({ last: 'charged' })
-    expect(after.outputs).toContainEqual({ _tag: 'Delivered', key: { name: 'charge' }, incarnation: 1 })
+    expect(after.outputs).toContainEqual(expect.objectContaining({ _tag: 'Delivered', key: { name: 'charge' }, incarnation: 1 }))
   })
 
   test('an operation that dies while the entity is suspended leaves the suspension as it is, and runs again once resumed', () => {
@@ -1878,7 +1878,7 @@ describe('a fix', () => {
     expect(resumed.outputs.filter((output) => output._tag === 'Started')).toEqual([])
     const after = stepped(resumed.machine, { _tag: 'Handle', at })
     expect(after.machine.stored.state).toEqual({ last: 'done' })
-    expect(after.outputs).toContainEqual({ _tag: 'Delivered', key: { name: 'charge' }, incarnation: 1 })
+    expect(after.outputs).toContainEqual(expect.objectContaining({ _tag: 'Delivered', key: { name: 'charge' }, incarnation: 1 }))
   })
 
   test('a fixed program gets the entity past the firing it died on', () => {
@@ -1891,7 +1891,7 @@ describe('a fix', () => {
     expect(resumed.outputs.filter((output) => output._tag === 'Armed')).toEqual([])
     const after = stepped(resumed.machine, { _tag: 'Handle', at })
     expect(after.machine.stored.state).toEqual({ last: 'rang' })
-    expect(after.outputs).toContainEqual({ _tag: 'Delivered', key: { name: 'deadline' }, incarnation: 1 })
+    expect(after.outputs).toContainEqual(expect.objectContaining({ _tag: 'Delivered', key: { name: 'deadline' }, incarnation: 1 }))
   })
 })
 
@@ -2091,7 +2091,7 @@ describe('a suspended entity', () => {
     const resumed = resumedBy(machine, fix(machine))
     const transition = stepped(resumed.machine, { _tag: 'Handle', at })
     expect(transition.machine.stored.state).toEqual({ last: 'rang' })
-    expect(transition.outputs).toContainEqual({ _tag: 'Delivered', key: reminder, incarnation: 1 })
+    expect(transition.outputs).toContainEqual(expect.objectContaining({ _tag: 'Delivered', key: reminder, incarnation: 1 }))
   })
 
   test('stays suspended when the fixed program dies on its state', () => {
@@ -2220,7 +2220,7 @@ describe('a new program', () => {
     expect(transition.machine.stored.mailbox).toEqual([])
     // The run of the new delivery may have acted: a crash after it records its `unknown`, and runs nothing.
     const crashed = stepped(transition.machine, { _tag: 'Restart' })
-    expect(crashed.outputs).toEqual([{ _tag: 'Recorded', key: { name: 'charge' }, incarnation: 2 }])
+    expect(crashed.outputs).toEqual([{ _tag: 'Recorded', key: { name: 'charge' }, incarnation: 2, unknown: true }])
   })
 
   test('a key it names otherwise is another key: a timer is armed anew, and an operation under way is dropped', () => {
@@ -2605,7 +2605,7 @@ describe('a defect on an inbound message', () => {
     expect(next.machine.stored.state).toEqual({ last: 'ok' })
     const completed = handled(next.machine, { _tag: 'Complete', key: { name: 'charge' }, incarnation: 1, message: 'done' })
     expect(completed.machine.stored.suspension).toBeNull()
-    expect(completed.outputs).toContainEqual({ _tag: 'Delivered', key: { name: 'charge' }, incarnation: 1 })
+    expect(completed.outputs).toContainEqual(expect.objectContaining({ _tag: 'Delivered', key: { name: 'charge' }, incarnation: 1 }))
   })
 
   test('fails the operation of another entity that sent it, which no wait is stored for', () => {

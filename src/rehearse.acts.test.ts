@@ -558,7 +558,7 @@ describe('fire', () => {
         const one = yield* world.create(reminding, 'r')
         expect(failure(yield* Effect.exit(one.fire('reminder')))).toContain('time would never pass')
       })
-    ))
+    ), 30_000)
 })
 
 describe('time that passes', () => {

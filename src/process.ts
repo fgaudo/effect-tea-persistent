@@ -353,11 +353,6 @@ type Entity = {
   holders: number
 }
 
-/** How an entity fell: a committed step suspended it, or a round passed it over, as its step or its fire died. */
-export type Fall =
-  | Readonly<{ _tag: 'Suspended'; cause: unknown }>
-  | Readonly<{ _tag: 'Passed'; cause: Cause.Cause<never> }>
-
 export interface Process {
   readonly sql: SqlClient.SqlClient
   /** The number the launch raised the database's to. A step that reads a higher one is a newer launch's to do. */
@@ -371,8 +366,10 @@ export interface Process {
    * act may drop a run after its job to start, and `ran` then calls no runner.
    */
   readonly perform: (job: Job) => void
-  /** Hears that an entity fell, in the act that makes it a fact of the process. */
-  readonly fell: (entity: Address, fall: Fall) => void
+  /** Hears what a committed step gave, whoever began it, in the act that makes it facts of the process. */
+  readonly stepped: (entity: Address, program: Program<any>, outputs: ReadonlyArray<Machine.Output<any>>) => void
+  /** Hears that a round passed an entity over, as its step or its fire died, in the act that makes it a fact. */
+  readonly passed: (entity: Address, cause: Cause.Cause<never>) => void
   /** Interrupts the fibers of the process, and waits for none: the fiber that calls it may be one of them. */
   readonly stop: () => void
   // The types of each deployment are those of its program, which a map by name cannot say.
@@ -406,7 +403,7 @@ export interface Process {
 
 /** A process with no deployment, which holds the database from then on: it takes the number of a launch. */
 export const make = (
-  given: Pick<Process, 'sql' | 'retry' | 'now' | 'probe' | 'perform' | 'fell' | 'stop'>,
+  given: Pick<Process, 'sql' | 'retry' | 'now' | 'probe' | 'perform' | 'stepped' | 'passed' | 'stop'>,
 ): Effect.Effect<Process> => Effect.map(Effect.provideService(raise, SqlClient.SqlClient, given.sql), (launch) => ({
   ...given,
   launch,
@@ -627,8 +624,7 @@ const owned = <T extends Types, A>(
             const holding = operations.get(address) ?? new Map<string, Held>()
             operations.set(address, holding.set(Machine.runText(run), run))
             p.perform({ _tag: 'Start', d, id, started: output, run })
-          } else if (output._tag === 'Suspended') p.fell(entity, output)
-          else if (output._tag === 'Armed') {
+          } else if (output._tag === 'Armed') {
             const at = DateTime.toEpochMillis(output.timer.at)
             if (d.next === null || at < d.next) told.add(d.poked)
           }
@@ -649,6 +645,7 @@ const owned = <T extends Types, A>(
           published = true
         }
         if (published) told.add(mine.published)
+        p.stepped(entity, d.program, outputs)
       })
       return Effect.andThen(act, Effect.forEach(told, tell, { discard: true }))
     })
@@ -1048,7 +1045,7 @@ const guarded = <T extends Types, A>(
       change(p, (open) => {
         open(d).passed.set(id, cause)
         open(d).owed.delete(id)
-        p.fell(entity, { _tag: 'Passed', cause })
+        p.passed(entity, cause)
       }),
       waited === undefined ? Effect.void : tell(waited.published),
     )

@@ -24,24 +24,12 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 ## The list
 
 The fourth hunt, of 2026-12-23, found bugs 189 to 202 at `de49a56`, by a reviewer for each of four areas. The session
-that wrote them here ran each again. The number of a bug stands above its test, in `src/rehearse.bugs.test.ts`,
-`src/runtime.bugs.test.ts`, `src/storage.bugs.test.ts` and `src/testing.bugs.test.ts`. The steps of the
-[roadmap](roadmap.md) that fix them say what the bugs share.
-
-### High
-
-- **189. A rehearsal passes a timer that is armed again at the same time by the end of an operation.** `fireBy` of
-  `src/rehearse.ts` holds the last firing of each key for one act alone. A payment that fails, and leaves the time of
-  its next try as it was, passes any number of turns of `fire` and `answer`, or of `run` and `advance`. The runtime
-  paid 441 times in 400 ms. Step 73 fixes it. The test is `a timer armed again at the same time by the end of an
-  operation fails the test, by fire and by advance`.
+that wrote them here ran each again. The number of a bug stands above its test, in `src/runtime.bugs.test.ts`,
+`src/storage.bugs.test.ts` and `src/testing.bugs.test.ts`. The steps of the [roadmap](roadmap.md) that fix them say what
+the bugs share.
 
 ### Medium
 
-- **190. `resume` of a rehearsal passes a message that returns the same operation.** `answer` and `run` fail on it, by
-  the check in `complete` of `src/rehearse.ts`. A resumption steps the completion that the suspension kept, and checks
-  nothing. The runtime ran the operation 918 times in 300 ms. Step 73 fixes it. The test is `a resume whose message
-  returns the same operation fails the test, as an answer does`.
 - **193. A query by a number misses rows on an older SQLite, and a pager may give one row for ever.** A row's number is
   read off its digits by `json_extract`, and `bound` of `src/storage/projections.ts` binds the double itself. SQLite
   3.46.1 misreads the last bit of 78 numbers in 300,000 of six decimals, such as `109.336036`. The SQLite of the pinned

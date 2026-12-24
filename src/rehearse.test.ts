@@ -393,7 +393,7 @@ describe('a rehearsal', () => {
       }),
     ))
     expect(Exit.isFailure(exit) && Cause.squash(exit.cause))
-      .toBe("the operation under 'charge' came back the same on its completion, and runs again at once")
+      .toBe("the operation under 'charge' of Order 'rehearsal' came back the same on its completion, and runs again at once")
   })
 
   test('takes an operation its completion returns changed, as a new attempt', () =>
@@ -1562,10 +1562,10 @@ describe('time that passes', () => {
       }),
     ))
     expect(failure(looping)).toBe(
-      "the timer under 'a' of Meter 'rehearsal' fires again at 2026-10-30T11:00:00.000Z, due at " +
-        "2026-10-30T11:00:00.000Z, no later than its last firing's 2026-10-30T11:00:00.000Z, and time would never pass",
+      "the timer under 'a' of Meter 'rehearsal', due at 2026-10-30T11:00:00.000Z, fires after 1000 timers armed due " +
+        'no later, and time would never pass',
     )
-  })
+  }, 30_000)
 
   // Two timers that arm each other at one time loop as one timer does, though neither arms itself.
   test('fails on two timers that arm each other again at a time already reached', async () => {
@@ -1578,10 +1578,10 @@ describe('time that passes', () => {
       }),
     ))
     expect(failure(looping)).toBe(
-      "the timer under 'a' of Meter 'rehearsal' fires again at 2026-10-30T11:00:00.000Z, due at " +
-        "2026-10-30T11:00:00.000Z, no later than its last firing's 2026-10-30T11:00:00.000Z, and time would never pass",
+      "the timer under 'a' of Meter 'rehearsal', due at 2026-10-30T11:00:00.000Z, fires after 1000 timers armed due " +
+        'no later, and time would never pass',
     )
-  })
+  }, 30_000)
 
   // A key fires again at a later time: each firing arms the other key an hour on, and three hours pass.
   test('fires two timers that arm each other later, each at its time', () =>
@@ -1909,26 +1909,17 @@ describe('a repeating timer that catches up', () => {
         ]),
     )))
 
-  // Two keys that arm each other at two times already passed would alternate for ever, though neither fires twice
-  // in a row, and neither due time is the time reached.
-  test('fails on two keys that arm each other at two times already passed, turn after turn', async () => {
-    const exit = await Effect.runPromiseExit(
-      plan([[{ key: 'k', hours: 5 }], [{ key: 'l', hours: 3 }], [{ key: 'k', hours: 5 }], [{ key: 'l', hours: 3 }]]),
-    )
-    expect(failure(exit)).toBe(
-      "the timer under 'k' of Planned 'rehearsal' fires again at 2026-10-30T20:00:00.000Z, due at " +
-        "2026-10-30T15:00:00.000Z, no later than its last firing's 2026-10-30T15:00:00.000Z, and time would never pass",
-    )
-  })
-
-  // The decision refuses a program that ends: one key's second deadline, from another start, is earlier than its
-  // first, and both have passed. A rule that caught every loop of a finite set of keys refuses some such program.
-  test('fails on a key whose second deadline is earlier than its first, both passed', async () => {
-    const exit = await Effect.runPromiseExit(plan([[{ key: 'k', hours: 7 }], [{ key: 'k', hours: 5 }]]))
-    expect(failure(exit)).toBe(
-      "the timer under 'k' of Planned 'rehearsal' fires again at 2026-10-30T20:00:00.000Z, due at " +
-        "2026-10-30T15:00:00.000Z, no later than its last firing's 2026-10-30T17:00:00.000Z, and time would never pass",
-    )
+  // Neither plan loops, though each arms a key again at a due time no later than its last, both passed.
+  test('a key armed again at a due time already passed fires, where its state is another', async () => {
+    const at = DateTime.formatIso(hours(10))
+    const fired = async (stages: Planned['inbound']['stages']) => {
+      let all: ReadonlyArray<string> = []
+      await Effect.runPromise(plan(stages, (seen) => void (all = seen)))
+      return all
+    }
+    expect(await fired([[{ key: 'k', hours: 7 }], [{ key: 'k', hours: 5 }]])).toEqual([`k@${at}`, `k@${at}`])
+    const turns = [[{ key: 'k', hours: 5 }], [{ key: 'l', hours: 3 }]] as const
+    expect(await fired([...turns, ...turns])).toEqual([`k@${at}`, `l@${at}`, `k@${at}`, `l@${at}`])
   })
 })
 

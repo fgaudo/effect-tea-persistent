@@ -145,7 +145,8 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
       now: DateTime.now,
       probe: options.probe ?? (() => Effect.void),
       perform: (job) => void Queue.offerUnsafe(jobs, job),
-      fell: () => {},
+      stepped: () => {},
+      passed: () => {},
       stop: () => sets.forEach((set) => [...set].forEach((fiber) => fiber.interruptUnsafe())),
     })
     // A send with no reply is sent again after `retry`, or sooner once an entity is resumed or a program deployed.

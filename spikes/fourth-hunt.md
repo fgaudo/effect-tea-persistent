@@ -1,19 +1,20 @@
-# What lies behind steps 73, 75 and 76
+# What lies behind steps 75 and 76
 
 The steps are under Next of the [roadmap](../docs/roadmap.md), and fix the bugs of 189 to 202 that are still open.
 This file holds what a step does not say: the designs dropped, what was chosen, the measures, and what nobody checked. A
 step reads the lines of its number, and its section.
 
 Five rounds of review read the plan and its prototype on 2026-12-23. The last found no grave fault, and the owner then
-let the steps begin. Git keeps the table of the rounds and the brief of the reviewer, in this file at `ccde438`.
+let the steps begin. Git keeps the table of the rounds and the brief of the reviewer, in this file at `ccde438`, and
+what stood here for step 73, which is done, at `96ec5bc`.
 
 ## The patches
 
 A step has a patch of its own in [`fourth-hunt/`](fourth-hunt), named by its number. Each applies on the one before, in
-the order 73, 75, 76, which is the order of the roadmap:
+the order 75, 76, which is the order of the roadmap:
 
 ```bash
-git apply spikes/fourth-hunt/73.patch
+git apply spikes/fourth-hunt/75.patch
 ```
 
 The fifth round ran `bun run typecheck` and the suite at each patch of the series, on SQLite and PGlite and on a server. A
@@ -42,20 +43,12 @@ The new files of tests, by patch:
 
 | File of the patch | What it holds | Step |
 | ----------------- | ------------- | ---- |
-| `src/runtime.regressions.rehearse.test.ts` | Six correct programs that an early rule failed, and three of them on the runtime. A timer that a crash sends back, and one that fires 1,200 times | 73 |
-| `src/runtime.regressions.rule.test.ts` | Four more, which the second review found | 73 |
-| `src/runtime.regressions.chosen.test.ts` | The queue and the payment that the rule refuses by choice, a loop that it misses, and a chain that it ends | 73 |
-| `src/runtime.regressions.timers.test.ts` | Bug 189 where the time moves, and where a message is rejected. Two timers that arm each other for ever, and two that end. 1,001 timers armed for one time, and one armed once an hour for 1,001 hours | 73 |
-| `src/runtime.regressions.merged.test.ts` | A message that starts an operation again, in the transaction that steps its end | 73 |
 | `src/runtime.regressions.sweep.test.ts` | A sweep over the wait of a `sendFrom`. It fails on `main`, which sweeps no wait | 75 |
 | `src/runtime.regressions.migrate.test.ts` | A launch by a role that may make no table, which fails on `main`, whose error names no remedy. The reason of a server that refuses the table | 75 |
 | `src/runtime.regressions.launches.test.ts` | Launches at once, on a server alone. Two of its tests fail on `main` | 75 |
 | `src/storage/regressions.begin.test.ts` | A write where the caller's transactions begin by `BEGIN`. It fails on `main` | 75 |
 | `src/runtime.regressions.projection.test.ts` | Two projections that a type cannot refuse, and a class that it does. It fails on `main` | 76 |
 | `src/runtime.regressions.checks.test.ts` | What `keyOf` throws. It fails on `main` | 76 |
-
-The patches also change tests that are on `main`. For step 73 they are three of `src/rehearse.test.ts`, which hold the
-words or the choice of the older rule on timers.
 
 ## What was tried and dropped
 
@@ -64,15 +57,6 @@ last column names the round by whose end the design was dropped. Where it says `
 
 | Step | What was tried | Why it fell | How it is known | Round |
 | ---- | -------------- | ----------- | --------------- | ----- |
-| 73 | The state read from the storage before and after a resumption | It is a third copy of one check, and each way in would need another | Read | 1 or 2 |
-| 73 | A search of a step's outputs for the operation started again, up to the next `Delivered` | An inbound message has no `Delivered`. An end and then a message, stepped by one transaction, looked like a loop | `src/runtime.regressions.merged.test.ts` | 3 |
-| 73 | The same search, up to the first output of any other event | It held in 4,000 orders. The machine knows the answer, and needs no search | Run | 3 |
-| 73 | A flag of the machine that says whether the work came back the same | It encodes two works at each message of the entity's own, in the runtime too, for a test alone | Read | 3 |
-| 73 | A rule on timers that reads the due time of each key's last firing, and forgets it as the time moves | Bug 189 passed once the time moved. The rule guessed a loop from what fired, and each correct program found gave it one more case | `src/runtime.regressions.timers.test.ts` | 4 |
-| 73 | The same rule, which keeps the states as the time moves | It closes the first fault, and is a fourth mend of one guess. It still refuses two timers due at one time | The same file | 4 |
-| 73 | A bound on what fires at one time, counted anew as the time moves | It refuses a timer that catches up on 1,000 periods at one time. The count now begins anew at a later due time | Read | 4 |
-| 73 | A bound on what fires, each due no later than one before | It refuses 1,001 timers armed for one time, which each fire once. The bound now counts what is armed, since a chain without end arms a timer at each turn | `src/runtime.regressions.timers.test.ts` | 5 |
-| 73 | The key beside the state that a timer fired in | A state gives the order of its timers, so the same one fires first | Read | 4 |
 | 75 | A `DROP TABLE` after a launch that died, for 202 | A launch beside it may have recorded its migrations and not committed them. The drop waits for that commit, and takes the table | Read | 1 or 2 |
 | 75 | The table of `Migrator` named with its schema, for 202 | `Migrator` splits a name at its dots, and a schema may hold one | Read | 1 or 2 |
 | 75 | `Migrator` in our transaction, with no savepoint around what it writes | It looks for its table again once the server refused to make it, in a transaction that has failed, and the refusal is lost | `src/runtime.regressions.migrate.test.ts` | 3 |
@@ -86,27 +70,12 @@ last column names the round by whose end the design was dropped. Where it says `
 
 ## Chosen so, and no fault
 
-- A queue that a timer empties is refused in a rehearsal, for step 73, and so is a long poll. The section of the step says
-  why.
-- A payment or a poll whose timer never moves is refused, whatever time passes: it is the program of bug 189. It is
-  refused too where its next answer would end it, or where `update` gives up by `meta.at`. An `answer` that returns the
-  same operation is refused alike.
-- An entity that arms 1,000 timers due no later than one that fired is refused, though it might end. They take about a
-  second, so the test hears of it within its own time.
 - A send that a runner's fiber left, and that has no reply, fails no act of the test, since its run has ended.
 - A reading of SQLite begins as its client does. `BEGIN IMMEDIATE` would fail on a client that only reads.
 - The address of a `sendFrom` is checked by nothing. A program sees it in `meta.from`, and no behaviour is left undefined.
 - The drain of a stopped process waits for the steps under way. The option `drain` bounds the wait.
 - An `answer` given up may still be delivered. Its end is a fact of the process once it is recorded, and the next step of
   the entity steps it, on `main` too, as in the runtime.
-
-## Leads that nobody tried
-
-- **For the queue of step 73.** The functions of a program are pure, so a world could step an operation's end again at a
-  later time, and see whether the timer's due time moves. That would tell the queue from bug 189.
-- **For the operations of step 73.** The rule on states could take the ends of operations too, and catch two operations
-  that take turns. It would also refuse a program whose next answer differs.
-- **For step 73.** `stepped` could be given the outputs event by event, as `owned` cuts them already.
 
 ## Attacked, and held
 
@@ -138,47 +107,6 @@ PGlite has one session, so what two sessions do to each other shows on a server 
 machine: the packages of PostgreSQL unpacked in a folder, `initdb`, and `pg_ctl` with a port of `127.0.0.1` and
 `fsync=off`. `POSTGRES_URL` then names it, as `CONTRIBUTING.md` says. The files run in groups at once, each group on a
 cluster of its own, since a test reads the locks of the whole server. Four groups take about 70 s.
-
-## Step 73: the rule on what comes back the same
-
-The rule, as a user is told it: a timer may not fire twice in one state, unless its entity accepted a message between. An
-entity may not arm 1,000 timers due no later than one that fired. The step of an operation's own end may not return the
-operation.
-
-**Why the state.** A program is pure, and its state alone says when a timer is due. So a state that comes back brings its
-timer back, already due, and the round begins again for as long as the operations answer alike. The rules before this one
-guessed the same from due times. They needed a case for each correct program found, and fell in four rounds.
-
-**Why a bound beside it.** A state that counts never comes back, and `advance` would never return. The bound counts what
-is armed, since many timers may be due at one time, and only a chain without end arms one at each turn. A timer due later
-than every one before begins the count anew.
-
-Each part of the rule stands for a program that is judged wrong without it:
-
-| Part | The program |
-| ---- | ----------- |
-| The state is compared as its schema encodes it | A state with a bigint, on which `JSON.stringify` throws inside the act. A state that counts in a `Map`, which prints as `{}` |
-| An accepted message clears, whoever sent it | Two products that touch one index |
-| A rejected message clears nothing | Bug 189, beside a message that its entity rejects |
-| Time that passes clears nothing | Bug 189, where the test moves the time before the payment ends |
-| A restart or a deploy clears | A check at most once, whose `unknown` sends the entity back to its timer |
-| A timer armed for later does not count | 1,001 subscriptions that renew at one time, each for an hour later |
-| A later due time begins the count anew | A timer armed at the time of another, once an hour for 1,001 hours |
-| An `unknown` is no end | An at-most-once operation that is started again after a restart |
-| The world remembers an `unknown` past its step | The same, where the first version dies on the `unknown` and a fix resumes it |
-| Only the step of the end counts | Two ends that a suspension kept, stepped by one `resume`. An end and then a message that starts the operation again, stepped by one transaction |
-
-- **Refused by choice, as the design must say.** A payment tried again behind a timer whose due time stands, whatever its
-  next answer. A queue that a timer empties, with the next take due at `meta.at`, and a long poll built alike.
-  The time stands in a rehearsal, so the state comes back. In the runtime the take lasts, and the state is another. The
-  test moves the time between two takes, and the defect says so. Bug 189 still fails then, since its due time stands.
-- **Missed, as the design must say.** A loop through an operation whose state counts its tries, one through a message, as
-  between two entities, and two operations that take turns.
-- **The hooks.** `stepped` is called at the end of the act of `change`, once the runs are set. Before `change` a fiber may
-  yield, and `watch.started` would name a run that the process does not hold.
-- `passed` is a hook of its own, since a round passes an entity over in no committed step.
-- The machine tells more for this: `Recorded` marks an `unknown`, and `Delivered` carries the work, the state before, and
-  the work of the next state. The world compares the two works, so a step of the runtime pays nothing for it.
 
 ## Step 75: the storage
 

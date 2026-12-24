@@ -283,13 +283,6 @@ No question waits for the owner now.
   least cost. A rehearsal that failed the test would refuse what the runtime allows. It would be decided by:
   - whether the maintainer wants a rehearsal to be stricter than the runtime on what it can see;
   - whether a program has a use for a message rebuilt otherwise after a crash, as one built from the clock.
-- **A chain of keys that loops in a rehearsal.** A timer under a key with a parameter that arms the next parameter at
-  the time reached never fires one key twice, so the loop of `advance` in `src/rehearse.ts` never ends. A rule on the
-  key's name alone would refuse three reminders of three parameters due at one time, and a catch-up that moves to the
-  next parameter. It would be decided by:
-  - a rule that fails a key's name only when a firing at the time reached armed it, which needs the rehearsal to keep
-    what each firing armed;
-  - whether a program needs a chain of parameters at one time at all.
 - **A source that gives each item once.** A boundary acknowledges an item once its answer is stored, and the source
   gives the item again until then. A source that keeps nothing, as a socket, gives no item again, so an item in flight
   at a crash of the boundary is lost whatever the boundary does. It would be decided by:

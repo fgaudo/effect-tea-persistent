@@ -326,7 +326,8 @@ test('settled waits for a run that a step started beside its look, before the st
         holding = true
         Deferred.doneUnsafe(started, Effect.void)
       },
-      fell: () => {},
+      stepped: () => {},
+      passed: () => {},
       stop: () => {},
     })
     const deployment = yield* Process.deployed(process, counter(() => Effect.never), false)

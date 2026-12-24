@@ -525,9 +525,19 @@ export type Output<T extends Types> =
    */
   | Readonly<{ _tag: 'CreationReplied'; request: Request; reply: Creation }>
   /** A completion, a firing or an `unknown` written to the mailbox. */
-  | Readonly<{ _tag: 'Recorded'; key: Key; incarnation: number }>
-  /** An internal message `update` handled. */
-  | Readonly<{ _tag: 'Delivered'; key: Key; incarnation: number }>
+  | Readonly<{ _tag: 'Recorded'; key: Key; incarnation: number; unknown?: true }>
+  /**
+   * An internal message `update` handled: the work that sent it, the state it was handled in, and the work that the next
+   * state holds under its key.
+   */
+  | Readonly<{
+    _tag: 'Delivered'
+    key: Key
+    incarnation: number
+    work: Piece<T['operation'], T['internal']>
+    before: T['state']
+    next: Piece<T['operation'], T['internal']> | undefined
+  }>
   /** An internal message dropped, since its work is not under way in that incarnation. */
   | Readonly<{ _tag: 'Dropped'; key: Key; incarnation: number }>
   | Readonly<{
@@ -893,7 +903,7 @@ const activate = <T extends Types>(
         const what = `unknown of the operation under '${shownKey(key)}'`
         const message = admitted(program.schemas.internal, unknown, what).value
         mailbox.push({ _tag: 'Internal', key, incarnation, message })
-        outputs.push({ _tag: 'Recorded', key, incarnation })
+        outputs.push({ _tag: 'Recorded', key, incarnation, unknown: true })
       } else {
         running[text] = { kind: kindOf(work), incarnation }
         outputs.push(startWork(stored, key, incarnation, work))
@@ -1114,9 +1124,13 @@ const take = <T extends Types>(
 
     const { keys, incarnations } = renew(program, stored, previous, after)
     const running = { ...machine.running }
-    const outputs: Array<Output<T>> = taken._tag === 'Internal'
-      ? [{ _tag: 'Delivered', key: taken.key, incarnation: taken.incarnation }]
-      : []
+    const outputs: Array<Output<T>> = []
+    if (taken._tag === 'Internal') {
+      const { key, incarnation } = taken
+      const text = keyText(key)
+      const { work } = stored.keys[text]!
+      outputs.push({ _tag: 'Delivered', key, incarnation, work, before: stored.state, next: after[text]?.work })
+    }
     for (const [text, { key, work }] of Object.entries(previous)) {
       if (isSame(program, key, work, after[text]?.work)) continue
       // An operation leaves only through its completion, and does not change while it runs; a timer has done nothing yet, and a droppable operation acts on nothing.

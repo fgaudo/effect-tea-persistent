@@ -978,6 +978,125 @@ export const mutations: ReadonlyArray<Mutation> = [
       ['src/rehearse.acts.test.ts', 'a run > with a crash whose runner dies suspends its entity, and restarts nothing'],
     ],
   },
+  // What a rehearsal says of a program that the runtime would run round without end.
+  {
+    name: 'a timer that fires twice in one state passes a rehearsal',
+    file: rehearse,
+    from: 'if (!met && last.armed < mostArmed) continue',
+    to: 'if (last.armed < mostArmed) continue',
+    killedBy: [
+      ['src/rehearse.loops.test.ts', 'a timer that fires twice in one state > fails the test where the end of an operation armed it again at the same time, by fire and by advance'],
+    ],
+  },
+  {
+    name: 'a rehearsal compares the states of its timers as JSON writes them',
+    file: rehearse,
+    from: "canonical(encode(program.schemas.state, before, 'state'))",
+    to: 'JSON.stringify(before)',
+    killedBy: [
+      ['src/rehearse.loops.test.ts', 'a timer that fires twice in one state > compares the states as they are stored'],
+    ],
+  },
+  {
+    name: 'a message accepted between two firings clears nothing in a rehearsal',
+    file: rehearse,
+    from: "output.reply._tag === 'Accepted') firings.delete(which)",
+    to: "output.reply._tag === 'Accepted') continue",
+    killedBy: [
+      ['src/rehearse.loops.test.ts', 'a timer that fires twice in one state > passes where the entity accepted a message between, of a caller or of another entity'],
+    ],
+  },
+  {
+    name: 'a message rejected between two firings clears them in a rehearsal',
+    file: rehearse,
+    from: "output._tag === 'Replied' && output.reply._tag === 'Accepted'",
+    to: "output._tag === 'Replied'",
+    killedBy: [
+      ['src/rehearse.loops.test.ts', 'a timer that fires twice in one state > fails the test though the time moved between the two, or a message was rejected'],
+    ],
+  },
+  {
+    name: 'a restart of a rehearsal keeps the firings of its timers',
+    file: rehearse,
+    from: '      strict.restarted()\n',
+    to: '',
+    killedBy: [
+      ['src/rehearse.loops.test.ts', 'a timer that fires twice in one state > passes where a crash sent the entity back to it, by the `unknown` of an operation'],
+    ],
+  },
+  {
+    name: 'a rehearsal lets an entity arm 2,000 timers due no later than one that fired',
+    file: rehearse,
+    from: 'const mostArmed = 1_000',
+    to: 'const mostArmed = 2_000',
+    killedBy: [
+      ['src/rehearse.loops.test.ts', 'an entity whose states never come back > fails the test once it armed 1,000 timers due no later than one that fired, each under a new key'],
+    ],
+  },
+  {
+    name: 'a rehearsal counts the timers that fire, and not those armed',
+    file: rehearse,
+    from: 'last.states.add(state)',
+    to: 'last.states.add(state), last.armed++',
+    killedBy: [
+      ['src/rehearse.loops.test.ts', 'an entity whose states never come back > passes where more than 1,000 timers fire at one time, of which fewer were armed since'],
+    ],
+  },
+  {
+    name: 'a rehearsal counts a timer armed for later',
+    file: rehearse,
+    from: 'if (last !== undefined && millisOf(output.timer.at) <= last.due) last.armed++',
+    to: 'if (last !== undefined) last.armed++',
+    killedBy: [
+      ['src/rehearse.loops.test.ts', 'an entity whose states never come back > passes with 1,000 timers armed for a later time'],
+    ],
+  },
+  {
+    name: 'a rehearsal counts on from a later due time',
+    file: rehearse,
+    from: 'if (last === undefined || due > last.due) firings',
+    to: 'if (last !== undefined && due > last.due) last.due = due\n          if (last === undefined) firings',
+    killedBy: [
+      ['src/rehearse.loops.test.ts', 'an entity whose states never come back > counts the timers it arms anew from a later due time'],
+    ],
+  },
+  {
+    name: 'an operation that comes back the same on its own end passes a rehearsal',
+    file: rehearse,
+    from: 'if (unknown.delete(which + Machine.runText(output)) || !Machine.isSame(program, key, work, next)) continue\n',
+    to: 'continue\n',
+    killedBy: [
+      ['src/rehearse.loops.test.ts', 'an operation that comes back the same > fails the resume whose message returns it, by the member and by the handle'],
+      ['src/rehearse.test.ts', 'a rehearsal > fails when a completion returns the same operation, which would run again at once'],
+    ],
+  },
+  {
+    name: 'an `unknown` is the end of a run in a rehearsal',
+    file: rehearse,
+    from: 'unknown.delete(which + Machine.runText(output)) || ',
+    to: '',
+    killedBy: [
+      ['src/rehearse.loops.test.ts', 'an operation that comes back the same > passes where its `unknown` returns it, at a restart and at the resumption that a fix allows'],
+    ],
+  },
+  {
+    name: 'a rehearsal forgets an `unknown` that a suspension keeps',
+    file: rehearse,
+    from: '      const which = addressText(entity)\n',
+    to: '      const which = addressText(entity)\n      unknown.clear()\n',
+    killedBy: [
+      ['src/rehearse.loops.test.ts', 'an operation that comes back the same > passes where its `unknown` returns it, at a restart and at the resumption that a fix allows'],
+    ],
+  },
+  {
+    name: 'a rehearsal reads the operation that comes back off all that a transaction started',
+    file: rehearse,
+    from: '!Machine.isSame(program, key, work, next)',
+    to: "!outputs.some((one) => one._tag === 'Started' && Machine.isSame(program, key, work, one.operation))",
+    killedBy: [
+      ['src/rehearse.loops.test.ts', 'an operation that comes back the same > passes where a message starts it again in the transaction that steps its end'],
+    ],
+  },
   {
     name: 'the refusal of a process replaced is a defect of the call',
     file: process,
