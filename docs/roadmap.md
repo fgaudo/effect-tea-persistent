@@ -39,25 +39,41 @@ and `bun run mutations` pass. A step takes out each fix in a copy and sees its t
 of the runtime are at their budgets, and a fix raises neither, so a step cuts there before it adds. The next number is
 92.
 
-- **Step 89. The stop of a process.** (Opus 5.6 · high) It depends on no step, and fixes 213 and 214. The ways named
-  here are proposals.
-  - 213 is the fourth bug of its class, so the step takes out the cause and not the case: nothing records the end of a
-    run once the process has stopped. In a copy, `finish` that writes no `run.end` then passed the test and a load of
-    launches. No one has reviewed it. The step asks too whether `ran` can tell the interruption of the stop from the
-    operation's own.
-  - 214: `stop` reaches every fiber still running, whatever sets are closed, and `replaced` gives its refusal whatever
-    `stop` does. The iterator is Effect's fault, as [`upstream.md`](upstream.md) shows, so a workaround says so in a
-    comment, with the link to the report once there is one.
-  - No drawn world follows a `Drain` with a new version of a program. The step gives the `Drain` of
-    `src/runtime.test_worlds.ts` one, as a `Deploy` has, so that `bun run test:worlds` draws a planned stop into a
-    deploy.
-- **Step 90. A rehearsal beside a run, again.** (Opus 5.6 · high) It depends on no step, and fixes 215, 216 and 217.
-  - 215: `run` finds the work and begins the run in one act, as `answer` and `fire` do.
-  - 216: the rule on loops forgets the firings at a message accepted now, and not at a reply given again.
-  - 217: a suspension belongs to the act or the run that caused it. `onRehearsal` of `src/runtime.test_hosts.ts` then
-    needs no second call of an act that failed for another's. The step decides what becomes of one whose act the
-    test interrupts, which fails the next act today. It also reads whether an `advance` interrupted after a full page of
-    due timers leaves the next one past them. Neither has a test.
+Steps 89 and 90 are designed. On 2026-12-24 two reviewers read the design with its code, and their findings are mended.
+Each step has its patch in [`spikes/sixth-hunt/`](../spikes/sixth-hunt), with its tests, its mutations and its sentences
+of the design, and 90 applies on 89. A step applies its patch, runs the checks, closes its bugs and deletes the patch.
+At each patch the suite passed on SQLite and PGlite, and with both every mutation and `bun run test:postgres` on
+PostgreSQL 18.
+
+- **Step 89. The stop of a process.** (Opus 5.6 · high) It depends on no step, and fixes 213 and 214.
+  - What the two share: the stop was three paths, a closing, a closing within a transaction and a newer launch, each
+    made of pieces in an order of its own. Each deployment had two sets of fibers. So a fiber could meet half a stop.
+  - The stop is one. `halt` moves the phase, forgets the runs, ends the waits and then interrupts every fiber, whoever
+    asks for it. A closing then only waits. The runtime has two sets of fibers in all, so no run goes on while the runs
+    of another program clean up, as each did, for as long as they took.
+  - What a run ends with once its process has stopped is no event, by a check of `ran`. The one stop is not enough: the
+    finalizer of a run may let another run go before the stop reaches its fiber.
+  - `stop` reads the `state` of a `FiberSet`, which a spike holds. Its comment takes the link to the report once there
+    is one, as [`upstream.md`](upstream.md) says.
+  - A `Drain` of the drawn worlds may give a program a new version.
+  - Dropped: to tell the interruption of the stop from the run's own, since a runner may turn it into a message; and a
+    `finish` that writes no end, since the three paths would stay.
+- **Step 90. A turn of a rehearsal.** (Opus 5.6 · high) It depends on step 89, and fixes 215, 216 and 217.
+  - What 215 and 217 share: an act of the test holds the lock of the world, and a send of a run did not. So a send
+    stepped an entity in the middle of an act, and what fell was told by whichever act ended next.
+  - Every step of the world is taken in a turn, under the lock: an act, or one attempt of a send. The host gives `ran` a
+    `turn` beside its `wait`. A turn happens whole, though the test interrupts it.
+  - What falls is marked with who took the turn. An act and a run tell their own. The next act tells what is left by one
+    that is over: interrupted, or a run whose runner left a fiber. The end of the scenario tells the rest.
+  - 216: a stored reply given again is an output of its own of the machine, `Repeated`, which forgets no timer fired.
+  - It mends two faults found on the way. An `advance` interrupted in a full page of due timers left 255 of 256 silent
+    after the next one. A suspension with no act after it was lost.
+  - What it costs: no send of a run comes between two timers of one `advance`, and `Effect.timeout` no longer cuts an
+    act short. Five tests go, of orders that cannot happen now, and so do the wait of `fireBy` for the steps under way
+    and the owner in `machineOf`.
+  - Dropped: to join the two acts of `run` alone, since a send still comes between two readings of one act; a service in
+    the context of the fibers that says who began a step, since the class would stay; and to read the stored reply
+    before the machine, since a rule of the contract would leave the pure core.
 - **Step 87. A trial, which begins from a need.** (Opus 5.6 · medium, and so each of its agents) It depends on no step.
   A hunt and a review begin from the code, so neither says whether the library serves what an application asks. The one
   trial so far wrote `examples/parcel` from the documents alone. It used no child, and children then left the library.

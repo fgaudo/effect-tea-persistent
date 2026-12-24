@@ -163,6 +163,12 @@ roadmap that waits for it.
   - a test of the runtime whose operation sends to one entity, crashes, and sends to another once run again;
   - whether an operator is misled by such a wait, or reads it as the history of the run;
   - whether a run's wait could be dropped by the run's next send, at the cost of a write per send.
+- **A run that closes the scope of its own runtime.** The closing waits for the fibers of the runs, the one that asked
+  for it among them. So a runner that closes the scope after its first yield hangs the closing for ever, as a fiber of
+  Effect that closes a scope it lives in. A review showed it on 2026-12-24, before and after step 89. It would be
+  decided by:
+  - a program with an operation that stops its own server, where a signal of the host does not serve;
+  - whether the finalizer interrupts the fiber that asked and does not wait for it, or a line of `design.md` forbids it.
 - **A send given up while it waits for its lock.** A send that waits for another step of its entity in the process ends
   as its caller gives up. The wait for the lock of the database is inside the region no interruption divides, in
   `step` of `src/process.ts`. On 2026-12-22 `Effect.timeoutOption(send, 200)` ended after three seconds, while a
@@ -274,6 +280,11 @@ roadmap that waits for it.
   `examples/rental/bike.ts` and `examples/parcel/parcel-migrations.ts`. A state is always an object, and an operation
   or a projection may be another JSON. It would be decided by:
   - whether the migration of `state` alone is given an object, or each kind the JSON its schema encodes to.
+- **An act of a rehearsal interrupted in the instant it tells.** A test that interrupts an act as the act is about to
+  fail with a suspension is told by neither the act nor the next one. In 15,000 drawn orders 3 lost one, and 2 with the
+  patch of step 90. A mending that puts back what the exit of the act does not hold lost none, and no gate held it in a
+  test. It would be decided by:
+  - a test that a gate decides, or a user whose test loses a suspension so.
 - **A rehearsal's crash and an operation that sends another message after it.** A run of an operation after a crash
   that sends another message under a name it used is given the first message's reply, and the receiver holds the
   first message alone. An operation that reports what it sent in its completion then says what the receiver does not

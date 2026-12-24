@@ -32,10 +32,12 @@ that wrote them here ran each again. The number of a bug stands above its test, 
 - **213. A closing suspends an entity whose operation is sending, until an operator resumes it.** The stop of the
   process ends a `send` that waits for its reply by an interruption of its own. `ran` of `src/process.ts` takes it for
   an operation that ended interrupted by itself, and `finish` records a death. A step of the entity that began before
-  the stop then commits the suspension. The closing interrupts the runs of one program after those of another, so the
-  run goes on for as long as a program deployed later takes to end its own. Under load, some entities of two programs
-  were left so by closings alone. `1278e3f` brought it. Step 89 fixes it. The test is `a closing beside a step of an
-  entity whose operation sends suspends nothing`.
+  the stop then commits the suspension. A runner that handles the end of its send completes instead, and the step
+  commits that message. The state then says that the send failed, no one is told, and the next process does not send
+  again. The closing interrupts the runs of one program after those of another, so the run goes on for as long as a
+  program deployed later takes to end its own. Under load, some entities of two programs were left so by closings alone.
+  `1278e3f` brought it. Step 89 fixes it. The test is `a closing beside a step of an entity whose operation sends
+  suspends nothing`.
 
 ### Low
 

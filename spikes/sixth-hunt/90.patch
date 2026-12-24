@@ -1,0 +1,1763 @@
+diff --git a/docs/design.md b/docs/design.md
+index bb5bd49..b4deeff 100644
+--- a/docs/design.md
++++ b/docs/design.md
+@@ -456,11 +456,10 @@ allows it or not, since any caller may send it.
+ 
+ **`rehearse`** runs a scenario on the runtime's own process, over SQLite in memory through `@effect/sql-sqlite-node`, an
+ optional peer that only `./testing` imports. Nothing happens by itself: the test sends, answers an operation, fires a
+-timer, advances time, restarts and deploys. Each act holds the world's lock, so two fibers act in turn.
++timer, advances time, restarts and deploys. An act, or a send of a run, holds the world's lock, and so happens whole.
+ 
+-- **Time** stands until `advance` moves it by whole milliseconds, or `fire` to a timer's time. Both fire every timer
+-  due by then, in the runtime's order, one that a run beside the act arms included. No act comes between two timers due
+-  at one time, as one may in the runtime. A runner waits on the test's `Clock`.
++- **Time** stands until `advance` moves it by whole milliseconds, or `fire` to a timer's time. Both fire all timers due
++  by then, in the runtime's order, and no act or send comes between. A runner waits on the test's `Clock`.
+ - **A loop** fails the test, since the runtime would go round it without end. A timer may not fire twice in one state
+   with no message accepted between, however much time passed: a program is pure, and its state alone says when a timer
+   is due, so the timer fires on while its operations answer alike. An entity may not arm 1,000 timers due no later
+@@ -471,9 +470,10 @@ timer, advances time, restarts and deploys. Each act holds the world's lock, so
+   unless time moves between two takes; a retry whose due time stands; and a chain of 1,000 timers. It misses a loop
+   through a message, one whose operation counts its tries, and two operations that take turns.
+ - **A request** with a request id keeps its reply for ever, so a retry gets it across restarts.
+-- **A suspension** fails the act that caused it with `EntitySuspended`, and so does a send to a suspended entity. An
+-  `answer` or a `run` whose end the suspension keeps for the resumption fails alike, and so does a `resume` whose
+-  message suspends the entity again. `StillSuspended` is an answer. An act that fails by itself too gives both causes.
++- **A suspension** fails the act or the run that caused it with `EntitySuspended`, and so does a send to a suspended
++  entity. An `answer` or a `run` whose end the suspension keeps fails alike, as does a `resume` whose message suspends
++  again. `StillSuspended` is an answer. An act that fails by itself too gives both causes. One that the test interrupted
++  is told by the next act, or by the scenario's end.
+ - **The programs** a world runs are those its test names, by `create`, `handle` or `deploy`, since the runtime deploys
+   nothing by itself. A run that sends to any other program has no reply, as one that sends to a suspended entity. The
+   run then fails, its runner is told nothing, and its operation stays under way, where the runtime would send again.
+@@ -483,7 +483,7 @@ timer, advances time, restarts and deploys. Each act holds the world's lock, so
+   on, until a restart or the end. `sendFrom(message, address)` delivers a message as an operation of the entity at
+   `address` would, whether or not it exists. A run asks for every service of its program's runners. The effect
+   `world.handle(program, { keep })` gives the runtime's `Handle`, for a boundary run against the world.
+-  [`examples/booking`](../examples/booking/scenarios.test.ts) rehearses one. An act reads an entity between two of its steps.
++  [`examples/booking`](../examples/booking/scenarios.test.ts) rehearses one.
+ 
+ ## Where it departs from effect-tea
+ 
+diff --git a/scripts/mutations.ts b/scripts/mutations.ts
+index efe6356..aa0fa91 100644
+--- a/scripts/mutations.ts
++++ b/scripts/mutations.ts
+@@ -34,14 +34,6 @@ const deployChecked = `    yield* writing(p, d, null, (to) => to.indexed)
+       if (p.deployments.has(program.name)) return`
+ 
+ /** What a restart of a rehearsal does from the end of the older process until the next takes its place. */
+-const halted = '      yield* Process.halt(older)\n'
+-const restarted = `${halted}      const next = yield* making()
+-      for (const { program } of older.deployments.values()) {
+-        yield* Process.deployed(next, program.name === deployed?.name ? deployed : program, false)
+-      }
+-      process = next
+-`
+-
+ export const mutations: ReadonlyArray<Mutation> = [
+   // The checks of a key.
+   {
+@@ -518,7 +510,7 @@ export const mutations: ReadonlyArray<Mutation> = [
+   {
+     name: 'a request with a stored reply is handled again',
+     file: machine,
+-    from: "  if (reply !== null) return { machine, outputs: [{ _tag: 'Replied', request, reply }] }\n",
++    from: "  if (reply !== null) return { machine, outputs: [{ _tag: 'Repeated', request, reply }] }\n",
+     to: '',
+     killedBy: [
+       ['src/machine.test.ts', 'a suspended entity > gives the replies it stored, and answers anything else Suspended'],
+@@ -876,7 +868,6 @@ export const mutations: ReadonlyArray<Mutation> = [
+       ['src/runtime.launch.test.ts', 'a newer launch holds the database: the older process is refused at its next step and stops, and the newer is served'],
+       ['src/runtime.launch.test.ts', 'a timer that comes due after a newer launch fires once, in the newer process, and the fire of the older stops it'],
+       ['src/runtime.interruption.test.ts', 'a newer launch at each yield of a step: alone'],
+-      ['src/rehearse.acts.test.ts', 'a restart > leaves under way an operation that a run stores beside it, wherever a fiber yields'],
+     ],
+   },
+   {
+@@ -957,9 +948,9 @@ export const mutations: ReadonlyArray<Mutation> = [
+   },
+   {
+     name: 'a run whose host ended its life sends on',
+-    file: process,
+-    from: '        if (life.over) return Effect.interrupt\n',
+-    to: '',
++    file: rehearse,
++    from: 'cut ? Effect.interrupt : attempt',
++    to: 'attempt',
+     killedBy: [
+       ['src/rehearse.acts.test.ts', 'a run > with no reply sends nothing from its finalizers'],
+       ['src/rehearse.acts.test.ts', 'a run > that the test interrupts sends nothing from its finalizers'],
+@@ -967,28 +958,94 @@ export const mutations: ReadonlyArray<Mutation> = [
+   },
+   // What a rehearsal does to its process, and to a run.
+   {
+-    name: 'a restart halts the older process once the next has taken its place',
++    name: 'the end of a rehearsal halts no process',
+     file: rehearse,
+-    from: restarted,
+-    to: restarted.replace(halted, '') + halted,
++    from: 'Effect.ensuring(Effect.tap(body(world), world.told), world.ended)',
++    to: 'Effect.tap(body(world), world.told)',
+     killedBy: [
+-      ['src/rehearse.acts.test.ts', 'a restart > interrupts a reading that waits beside a run that sends, in any order of the fibers'],
++      ['src/rehearse.acts.test.ts', 'a fiber that a runner left > is interrupted in its wait once the rehearsal has ended'],
++      ['src/rehearse.acts.test.ts', 'a fiber that a runner left > is interrupted at its send once the rehearsal has ended'],
+     ],
+   },
+   {
+-    name: 'the end of a rehearsal halts no process',
++    name: 'a send of a run in a rehearsal takes no turn',
+     file: rehearse,
+-    from: 'Effect.ensuring(body(world), world.ended)',
+-    to: 'body(world)',
++    from: 'turn: (attempt) => turn(mine, Effect.suspend(() => cut ? Effect.interrupt : attempt))',
++    to: 'turn: (attempt) => Effect.suspend(() => cut ? Effect.interrupt : attempt)',
+     killedBy: [
+-      ['src/rehearse.acts.test.ts', 'a fiber that a runner left > is interrupted in its wait once the rehearsal has ended'],
+-      ['src/rehearse.acts.test.ts', 'a fiber that a runner left > is interrupted at its send once the rehearsal has ended'],
++      ['src/rehearse.turns.test.ts', 'a run by a key > runs the work under the key beside a run whose sends replace it, in any order of the fibers'],
++    ],
++  },
++  {
++    name: 'an interruption divides a turn of a rehearsal',
++    file: rehearse,
++    from: 'lock.withPermit(Effect.uninterruptible(Effect.suspend(',
++    to: 'lock.withPermit(Effect.flatten(Effect.sync(',
++    killedBy: [
++      ['src/rehearse.turns.test.ts', 'an act that the test interrupts > is done whole, so that the next one finds no timer passed over'],
++    ],
++  },
++  {
++    name: 'an act tells what fell in its own turn alone',
++    file: rehearse,
++    from: '({ over }) => over)',
++    to: '(by, mine) => by === mine)',
++    killedBy: [
++      ['src/rehearse.turns.test.ts', 'an act that the test interrupts > is told by the next act where it suspended an entity, once'],
++      ['src/rehearse.turns.test.ts', 'a suspension that a fiber left by a runner caused > is told by the next act once the run has ended, and by the run while it goes on'],
++      ['src/rehearse.turns.test.ts', 'a suspension that a fiber left by a runner caused > is told by the next act where it waited for its turn as the run ended, or as the test gave the run up'],
++    ],
++  },
++  {
++    name: 'an act tells what fell in the turns of a run under way',
++    file: rehearse,
++    from: '({ over }) => over)',
++    to: '() => true)',
++    killedBy: [
++      ['src/rehearse.turns.test.ts', 'a suspension that a send of a run caused > fails the run, and no act that another fiber takes before the run has ended'],
++    ],
++  },
++  {
++    name: 'a run tells what the test interrupted',
++    file: rehearse,
++    from: '= (by, mine) => by === mine,',
++    to: '= ({ over }) => over,',
++    killedBy: [
++      ['src/rehearse.turns.test.ts', 'an act that the test interrupts > is not told by a run under way, whose sends touched no such entity'],
++    ],
++  },
++  {
++    name: 'a run or an act that the test interrupts is never over',
++    file: rehearse,
++    from: 'const over = Effect.sync(() => void (mine.over = true))',
++    to: 'const over = Effect.void',
++    killedBy: [
++      ['src/rehearse.turns.test.ts', 'an act that the test interrupts > is told by the next act where it suspended an entity, once'],
++      ['src/rehearse.turns.test.ts', 'a suspension that a send of a run caused > is told by the next act once the test interrupts the run, or by the end of the scenario'],
++    ],
++  },
++  {
++    name: 'the end of a scenario tells nothing of a run under way',
++    file: rehearse,
++    from: 'telling(() => Effect.void, () => true)',
++    to: 'act(Effect.void)',
++    killedBy: [
++      ['src/rehearse.turns.test.ts', 'a suspension that a send of a run caused > is told by the end of the scenario where the run is still under way'],
++    ],
++  },
++  {
++    name: 'a reply given again forgets the timers that fired',
++    file: rehearse,
++    from: "output._tag === 'Replied' && output.reply._tag === 'Accepted') firings",
++    to: "(output._tag === 'Replied' || output._tag === 'Repeated') && output.reply._tag === 'Accepted') firings",
++    killedBy: [
++      ['src/rehearse.loops.test.ts', 'a timer that fires twice in one state > fails the test though a retry was given its stored reply between the two'],
+     ],
+   },
+   {
+     name: 'a rehearsal cuts a run whose life goes on',
+     file: rehearse,
+-    from: '              life.over = true\n',
++    from: '              cut = true\n',
+     to: '',
+     killedBy: [
+       ['src/rehearse.acts.test.ts', 'a run > with no reply sends nothing from its finalizers'],
+@@ -1087,16 +1144,7 @@ export const mutations: ReadonlyArray<Mutation> = [
+     from: '        next = Math.min(next, armed)\n',
+     to: '',
+     killedBy: [
+-      ['src/rehearse.acts.test.ts', 'time that passes > fires at its time a timer that a run arms while the rounds read the timers'],
+-    ],
+-  },
+-  {
+-    name: 'a rehearsal forgets between two pages a timer that a step armed',
+-    file: rehearse,
+-    from: '        let again = false\n',
+-    to: '        armed = Infinity\n        let again = false\n',
+-    killedBy: [
+-      ['src/rehearse.acts.test.ts', 'time that passes > fires a timer that a run arms in an entity whose page is read, though the page fires nothing'],
++      ['src/rehearse.test.ts', 'a rehearsal is a host of the process the runtime runs > advance fires at its time a timer a new version moves later'],
+     ],
+   },
+   {
+@@ -1108,24 +1156,6 @@ export const mutations: ReadonlyArray<Mutation> = [
+       ['src/rehearse.test.ts', 'time that passes > fires two timers of an entity due at one time in the order of their keys'],
+     ],
+   },
+-  {
+-    name: 'the time of a rehearsal moves while a step stored is not acted on',
+-    file: rehearse,
+-    from: '        yield* Process.acted(process)\n',
+-    to: '',
+-    killedBy: [
+-      ['src/rehearse.acts.test.ts', 'time that passes > fires at its time a timer whose step is stored, and not acted on yet, as the rounds end'],
+-    ],
+-  },
+-  {
+-    name: 'the storage and the runs of an entity are read as of two moments',
+-    file: process,
+-    from: 'owner.withPermit(Effect.map(d.storage.load(id)',
+-    to: 'Effect.andThen(Effect.sync(() => owner), Effect.map(d.storage.load(id)',
+-    killedBy: [
+-      ['src/rehearse.acts.test.ts', 'a reading of the work under way > finds the work that the step of a run beside it stores'],
+-    ],
+-  },
+   {
+     name: 'a restart of a rehearsal keeps the firings of its timers',
+     file: rehearse,
+@@ -1205,7 +1235,7 @@ export const mutations: ReadonlyArray<Mutation> = [
+     from: '!Machine.isSame(program, key, work, next)',
+     to: "!outputs.some((one) => one._tag === 'Started' && Machine.isSame(program, key, work, one.operation))",
+     killedBy: [
+-      ['src/rehearse.loops.test.ts', 'an operation that comes back the same > passes where a message starts it again in the transaction that steps its end'],
++      ['src/rehearse.loops.test.ts', 'an operation that comes back the same > passes where the end of another operation starts it again in the transaction of its own'],
+     ],
+   },
+   {
+@@ -2342,7 +2372,6 @@ export const mutations: ReadonlyArray<Mutation> = [
+     to: '',
+     killedBy: [
+       ['src/runtime.stop.test.ts', 'a process that stopped acts on no commit that answers late'],
+-      ['src/rehearse.acts.test.ts', 'a restart > is told once of an operation that a run stored as its process died'],
+     ],
+   },
+   {
+diff --git a/src/form.test.ts b/src/form.test.ts
+index d0a2a66..60e73fa 100644
+--- a/src/form.test.ts
++++ b/src/form.test.ts
+@@ -373,10 +373,8 @@ describe('the form of src', () => {
+     const named = [...text.matchAll(/^import (.*) from '\.\/process\.ts'$/gm)].map((match) => match[1])
+     expect(named).toEqual(['* as Process', '{ type Deployment, type Handle, type Keep, keptFor, type Operated }'])
+     expect([...new Set([...codeOf(text).matchAll(/\bProcess\.(\w+)/g)].map((match) => match[1]!))].sort()).toEqual([
+-      'Life',
+       'Process',
+-      'Wait',
+-      'acted',
++      'Sends',
+       'create',
+       'deployed',
+       'finish',
+diff --git a/src/machine.histories.test.ts b/src/machine.histories.test.ts
+index 1d99311..a86a3eb 100644
+--- a/src/machine.histories.test.ts
++++ b/src/machine.histories.test.ts
+@@ -128,7 +128,7 @@ const onMachine = (): Target => {
+       Effect.sync((): Answer => {
+         const { key, outputs } = receive(requestId, message)
+         for (const output of outputs) {
+-          if (output._tag === 'Replied' && Machine.requestKey(output.request) === key) return output.reply
++          if ((output._tag === 'Replied' || output._tag === 'Repeated') && Machine.requestKey(output.request) === key) return output.reply
+           // The caller is given the program's defect: the toy's is an invariant broken, with its reason.
+           if (output._tag === 'Failed' && Machine.requestKey(output.request) === key) {
+             if (!(output.cause instanceof InvariantDefect)) throw output.cause
+diff --git a/src/machine.test.ts b/src/machine.test.ts
+index ea6c859..3a47825 100644
+--- a/src/machine.test.ts
++++ b/src/machine.test.ts
+@@ -606,7 +606,7 @@ describe('the machine', () => {
+     property(({ trace }) => {
+       for (const { event, before, after, outputs, written } of trace) {
+         if (event._tag !== 'Receive' || event.reply === null) continue
+-        expect(outputs).toEqual([{ _tag: 'Replied', request: event.request, reply: event.reply }])
++        expect(outputs).toEqual([{ _tag: 'Repeated', request: event.request, reply: event.reply }])
+         expect(after).toBe(before)
+         expect(written).toBeNull()
+       }
+@@ -616,7 +616,7 @@ describe('the machine', () => {
+     property(({ trace }) => {
+       for (const { event, outputs } of trace) {
+         if (event._tag !== 'Receive') continue
+-        const answers = outputs.filter((output) => output._tag === 'Replied' || output._tag === 'Failed')
++        const answers = outputs.filter(({ _tag }) => _tag === 'Replied' || _tag === 'Repeated' || _tag === 'Failed')
+         expect(answers).toEqual([expect.objectContaining({ request: event.request })])
+       }
+     }))
+@@ -984,7 +984,7 @@ describe('the machine', () => {
+           reached.add(
+             output._tag === 'Dropped'
+               ? `Dropped on ${event._tag}`
+-              : output._tag === 'Replied' || output._tag === 'CreationReplied'
++              : output._tag === 'Replied' || output._tag === 'Repeated' || output._tag === 'CreationReplied'
+               ? `${output._tag} ${output.reply._tag}`
+               : output._tag === 'Started'
+               ? `Started ${runnerOf(program, output.operation)?.delivery}`
+@@ -1003,6 +1003,8 @@ describe('the machine', () => {
+       'Dropped on Handle',
+       'Failed',
+       'Recorded',
++      'Repeated Accepted',
++      'Repeated Rejected',
+       'Replied Accepted',
+       'Replied Rejected',
+       'Replied Suspended',
+@@ -2097,7 +2099,7 @@ describe('a suspended entity', () => {
+   test('gives the replies it stored, and answers anything else Suspended', () => {
+     const machine = suspended()
+     expect(stepped(machine, { _tag: 'Receive', request: by('first'), message: 'ok' }).outputs)
+-      .toEqual([expect.objectContaining({ _tag: 'Replied', request: by('first'), reply: { _tag: 'Accepted' } })])
++      .toEqual([expect.objectContaining({ _tag: 'Repeated', request: by('first'), reply: { _tag: 'Accepted' } })])
+     expect(stepped(machine, { _tag: 'Receive', request: by('third'), message: 'ok' }).outputs)
+       .toEqual([expect.objectContaining({ _tag: 'Replied', request: by('third'), reply: { _tag: 'Suspended' } })])
+     expect(stepped(machine, { _tag: 'Create', request: by('creation') }).outputs)
+@@ -2440,7 +2442,7 @@ describe('who a request belongs to', () => {
+       message: 'two',
+     })
+     expect(again.machine).toBe(first.machine)
+-    expect(again.outputs.map((output) => output._tag === 'Replied' && output.reply)).toEqual([{ _tag: 'Accepted' }])
++    expect(again.outputs.map((output) => output._tag === 'Repeated' && output.reply)).toEqual([{ _tag: 'Accepted' }])
+   })
+ 
+   // Two callers that send under one request id are one request: the second is answered the first one's reply.
+@@ -2467,7 +2469,7 @@ describe('who a request belongs to', () => {
+         from: { _tag: 'Caller', sender: 'bob' as never },
+         message: 'two',
+       })
+-      expect(other.outputs).toEqual([{ _tag: 'Replied', request: by(message), reply }])
++      expect(other.outputs).toEqual([{ _tag: 'Repeated', request: by(message), reply }])
+       expect(other.machine).toBe(first.machine)
+       expect(other.written).toBeNull()
+       expect(updated).toEqual([])
+@@ -2488,7 +2490,7 @@ describe('who a request belongs to', () => {
+       at,
+     })
+     expect(given.machine).toBe(machine)
+-    expect(given.outputs).toEqual([{ _tag: 'Replied', request: by('r'), reply: accepted }])
++    expect(given.outputs).toEqual([{ _tag: 'Repeated', request: by('r'), reply: accepted }])
+     expect(given.written).toBeNull()
+     const none = Machine.step(machine.program, machine, {
+       _tag: 'Receive',
+@@ -2712,7 +2714,7 @@ describe('how long a reply is kept', () => {
+     ])
+     expect(rejected.written?.entity).toBeNull()
+     expect(stepped(rejected.machine, { _tag: 'Receive', request: by('r'), message: 'go' }).outputs)
+-      .toEqual([{ _tag: 'Replied', request: by('r'), reply: { _tag: 'Rejected', reason: null } }])
++      .toEqual([{ _tag: 'Repeated', request: by('r'), reply: { _tag: 'Rejected', reason: null } }])
+   })
+ 
+   // A reply is read before its time alone, so one kept for no time is one no retry reads.
+@@ -3172,7 +3174,7 @@ describe("a run after a crash that sends another message under an operation's re
+   test('is given the reply stored for the first message, which alone was applied', () => {
+     const first = handled(checked((message) => message, () => ({})), { _tag: 'Receive', request: ran('Booking', 'hold'), message: 'one' })
+     const again = stepped(first.machine, { _tag: 'Receive', request: ran('Booking', 'hold'), message: 'two' })
+-    expect(again.outputs).toContainEqual(expect.objectContaining({ _tag: 'Replied', request: ran('Booking', 'hold'), reply: accepted }))
++    expect(again.outputs).toContainEqual(expect.objectContaining({ _tag: 'Repeated', request: ran('Booking', 'hold'), reply: accepted }))
+     expect(again.machine.stored.state).toEqual({ last: 'one' })
+   })
+ })
+diff --git a/src/machine.ts b/src/machine.ts
+index 48a8e81..3ca0f68 100644
+--- a/src/machine.ts
++++ b/src/machine.ts
+@@ -532,7 +532,9 @@ export type Offered<T extends Types> =
+   | Omit<Extract<Event<T>, Readonly<{ _tag: 'Receive' }>>, 'reply' | 'at'>
+ 
+ export type Output<T extends Types> =
+-  /** A message's request answered: by the reply its step stored, by the one stored before it, or `Suspended`. */
++  /** A message's request answered by the reply stored before the step, which applies nothing of the message. */
++  | Readonly<{ _tag: 'Repeated'; request: Request; reply: StoredReply<T['rejection']> }>
++  /** A message's request answered: by the reply its step stores, or `Suspended`. */
+   | Readonly<{
+     _tag: 'Replied'
+     request: Request
+@@ -1066,7 +1068,7 @@ const receive = <T extends Types>(
+   event: Extract<Event<T>, { _tag: 'Receive' }>,
+ ): Moved<T> => {
+   const { request, reply, message, from } = event
+-  if (reply !== null) return { machine, outputs: [{ _tag: 'Replied', request, reply }] }
++  if (reply !== null) return { machine, outputs: [{ _tag: 'Repeated', request, reply }] }
+   if (machine.stored.suspension !== null) {
+     return { machine, outputs: [{ _tag: 'Replied', request, reply: { _tag: 'Suspended' } }] }
+   }
+diff --git a/src/process.ts b/src/process.ts
+index 787de3a..f6d2f01 100644
+--- a/src/process.ts
++++ b/src/process.ts
+@@ -520,13 +520,12 @@ const held = <T extends Types, A>(
+ }
+ 
+ /**
+- * The entity `id` as it is stored, with the runs the process holds of it, or null where none is stored. It is read under
+- * the entity's owner. Between a commit and the act on it, the two would be of two moments.
++ * The entity `id` as it is stored, with the runs the process holds of it, or null where none is stored. A rehearsal reads
++ * it while no step is under way, since the two would be of two moments between a commit and the act on it.
+  */
+ export const machineOf = <T extends Types>(p: Process, d: Deployment<T>, id: string) =>
+-  held(p, d, id, ({ owner }) =>
+-    owner.withPermit(Effect.map(d.storage.load(id), (stored) =>
+-      stored === null ? null : Machine.heldBy(stored, runsOf(p, { name: d.program.name, id })))))
++  Effect.map(d.storage.load(id), (stored) =>
++    stored === null ? null : Machine.heldBy(stored, runsOf(p, { name: d.program.name, id })))
+ 
+ /** A transaction of the process that writes, through the gate of the storage. A process the gate refuses stops. */
+ const writing = <T extends Types, A>(
+@@ -681,12 +680,9 @@ const owned = <T extends Types, A>(
+     return Effect.flatMap(Effect.onError(committed, () => lost), (result) => Effect.as(acted, result))
+   })
+ 
+-/** One life of a run, which its host may end before its runner does. A run whose life is over sends nothing more. */
+-export type Life = { over: boolean }
+-
+ /**
+  * The event one run of the operation `started` ends with: `Complete` with its message, or `Die` with its cause. The
+- * runner is given the idempotency key its delivery asks for, and what it sends with, for as long as `life` lasts. A run
++ * runner is given the idempotency key its delivery asks for, and what it sends with, taken as `sends` says. A run
+  * that ends interrupted by itself dies, since it neither completed nor died, and a run that ended with no event would be
+  * held as running for ever. A runner is called only where the process still holds the run, with no yield between, and the
+  * event of a run it no longer holds is recorded nowhere.
+@@ -697,8 +693,7 @@ export const ran = <T extends Types>(
+   id: string,
+   started: Omit<Started<T>, '_tag'>,
+   held: Held,
+-  wait: Wait,
+-  life: Life = { over: false },
++  sends: Sends,
+ ): Effect.Effect<Machine.Event<T>, never, Exclude<T['services'], Entities>> => {
+   const { key, incarnation, operation } = started
+   const entity: Address = { name: d.program.name, id }
+@@ -712,7 +707,7 @@ export const ran = <T extends Types>(
+       ? runner.run(operation, started.idempotencyKey)
+       : runner.run(operation)
+   )
+-  const entities = entitiesOf(p, entity, key, incarnation, runner.delivery === 'Droppable', wait, life)
++  const entities = entitiesOf(p, entity, key, incarnation, runner.delivery === 'Droppable', sends)
+   const sent = Effect.provideService(run, Entities, entities)
+   return Effect.flatMap(Effect.exit(sent), (exit): Effect.Effect<Machine.Event<T>> => {
+     // The stop of the process ends the calls of the runner, so what the run ended with since may be the stop's doing.
+@@ -744,12 +739,16 @@ export const finish = <T extends Types>(
+     return Effect.map(step(p, d, id, () => Effect.void), () => run?.outputs ?? null)
+   })
+ 
+-/**
+- * How long a send with no reply waits before it sends again, given the receiver's program and the mark of `resumed`
+- * taken before the send. The runtime waits for its retry, or for a resumption or a deploy. A rehearsal ends the run,
+- * and a send of a fiber that the run left waits for a resumption or a deploy.
+- */
+-export type Wait = (receiver: string, taken: Mark) => Effect.Effect<void>
++/** How a host takes the sends of a run. */
++export type Sends = Readonly<{
++  /** Takes one attempt of a send, a step of its receiver. A rehearsal takes it under the lock of its world. */
++  turn: <A>(attempt: Effect.Effect<A>) => Effect.Effect<A>
++  /**
++   * How long a send with no reply waits before it sends again, given the receiver's program and the mark of `resumed`
++   * taken before the send. The runtime waits for its retry, or for a resumption or a deploy. A rehearsal ends the run.
++   */
++  wait: (receiver: string, taken: Mark) => Effect.Effect<void>
++}>
+ 
+ /**
+  * One life of the run `run` of an operation: its runner, and the step of its end. The run takes a step that fails in the
+@@ -762,12 +761,12 @@ export const life = <T extends Types>(
+   id: string,
+   started: Started<T>,
+   run: Held,
+-  wait: Wait,
++  sends: Sends,
+ ): Effect.Effect<void, never, Exclude<T['services'], Entities>> => {
+   const ended = (event: Machine.Event<T>): Effect.Effect<void> =>
+     Effect.catchCauseIf(Effect.asVoid(finish(p, d, id, run, event)), failedInDatabase, (cause) =>
+       Effect.andThen(retried(cause), Effect.sleep(`${p.retry} millis`)).pipe(Effect.andThen(() => ended(event))))
+-  return Effect.flatMap(ran(p, d, id, started, run, wait), (event) =>
++  return Effect.flatMap(ran(p, d, id, started, run, sends), (event) =>
+     alone(p, d, id, 'the end of an operation', ended(event), () =>
+       change(p, (open) => {
+         open(p)
+@@ -886,7 +885,8 @@ export const send = <T extends Types>(
+         })
+         return answerOf(
+           tx,
+-          (output) => output._tag === 'Replied' ? output.reply : output._tag === 'Failed' ? output : undefined,
++          (output) =>
++            output._tag === 'Replied' || output._tag === 'Repeated' ? output.reply : output._tag === 'Failed' ? output : undefined,
+         )
+       }))
+     // The defect is given once the transaction has committed, since the transaction may have activated the entity.
+@@ -939,7 +939,7 @@ export const resume = <T extends Types>(p: Process, d: Deployment<T>, id: string
+  * What one run of an operation sends with. Its request is the run's, with the name the operation gives, so a run
+  * after a crash sends the same requests and is given the stored replies. A receiver that is suspended, or whose
+  * program is not deployed, has no reply, and neither has a transaction that failed in the database: the run then
+- * waits as `wait` says, and sends again. A receiver whose program dies on the message, or at the creation, gives its
++ * waits as its host says, and sends again. A receiver whose program dies on the message, or at the creation, gives its
+  * defect to the run. The run dies of it unless its runner handles it, and its entity then suspends.
+  */
+ const entitiesOf = (
+@@ -948,8 +948,7 @@ const entitiesOf = (
+   key: Key,
+   incarnation: number,
+   droppable: boolean,
+-  wait: Wait,
+-  life: Life,
++  { turn, wait }: Sends,
+ ) => {
+   const used = new Set<string>()
+   const requested = (kind: 'sent' | 'created', program: string, id: string, name: string) =>
+@@ -974,13 +973,12 @@ const entitiesOf = (
+     until(
+       p,
+       [p.resumed],
+-      Effect.suspend((): Effect.Effect<Option.Option<A>> => {
+-        if (life.over) return Effect.interrupt
++      turn(Effect.suspend((): Effect.Effect<Option.Option<A>> => {
+         const d = p.deployments.get(program.name)
+         if (d === undefined) return Effect.succeedNone
+         // A commit that failed may have committed, and the attempt sent again is then given the reply it stored.
+         return Effect.map(orRetried(attempt(d)), (answer) => answer === null ? Option.none() : Option.some(answer))
+-      }),
++      })),
+       () => Effect.interrupt,
+       (taken) => wait(program.name, taken),
+     )
+@@ -1178,7 +1176,7 @@ export const restarted = <T extends Types>(p: Process, d: Deployment<T>): Effect
+  * Ends once each step under way has acted on its commit. A step holds the owner of its entity until then, and an owner
+  * serves its waiters in order, so this waits for every owner at once, and for no step that begins later.
+  */
+-export const acted = (p: Process): Effect.Effect<void> =>
++const acted = (p: Process): Effect.Effect<void> =>
+   Effect.forEach([...p.entities.values()], ({ owner }) => owner.withPermit(Effect.void), { concurrency: 'unbounded', discard: true })
+ 
+ /** Whether the process waits for the end of a run that `counts`. */
+diff --git a/src/rehearse.acts.test.ts b/src/rehearse.acts.test.ts
+index 61c1cf1..2ac0508 100644
+--- a/src/rehearse.acts.test.ts
++++ b/src/rehearse.acts.test.ts
+@@ -435,37 +435,6 @@ describe('a restart', () => {
+     }
+     expect(lost).toEqual([])
+   }, 60_000)
+-
+-  // The step of the run has committed as the process dies, and the process has not acted on it. The operation it stored
+-  // is the next process's, which starts it at the restart.
+-  test('is told once of an operation that a run stored as its process died', () => {
+-    const started: Array<string> = []
+-    const reached = Deferred.makeUnsafe<void>()
+-    const go = Deferred.makeUnsafe<void>()
+-    let armed = false
+-    const watch = {
+-      started: ({ id }: { readonly id: string }) => void started.push(id),
+-      probe: (point: string) =>
+-        Effect.suspend(() => {
+-          if (point !== 'AfterCommit' || !armed) return Effect.void
+-          armed = false
+-          return Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(go))
+-        }),
+-    }
+-    return Effect.runPromise(watched(DateTime.makeUnsafe(0), watch, (world) =>
+-      Effect.gen(function*() {
+-        const working = yield* world.create(box, 'b')
+-        const asking = yield* world.create(asker(() => Effect.as(send(Box, 'b', { _tag: 'Start' }, 'start'), 'started')), 'a')
+-        armed = true
+-        const running = yield* Effect.forkChild(asking.run('ask'))
+-        yield* Deferred.await(reached)
+-        yield* world.restart
+-        yield* Deferred.succeed(go, undefined)
+-        yield* Fiber.await(running)
+-        expect(started.filter((id) => id === 'b')).toEqual(['b'])
+-        expect((yield* working.underWay('do'))?.incarnation).toBe(1)
+-      })))
+-  })
+ })
+ 
+ // The runtime's half is `a fiber that a runner left is answered, once its run has ended and its receiver is deployed` of
+@@ -652,55 +621,6 @@ describe('time that passes', () => {
+       })
+     ), 20_000)
+ 
+-  // A new version drops the timer of each entity, so a full page fires nothing. The run sets the first entity in the last
+-  // step of the page, at a time already reached, and the page after it reads past that entity.
+-  test('fires a timer that a run arms in an entity whose page is read, though the page fires nothing', () =>
+-    Effect.runPromise(Effect.gen(function*() {
+-      const goes = Deferred.makeUnsafe<void>()
+-      const sent = Deferred.makeUnsafe<void>()
+-      const last = `b${String(batch - 1).padStart(3, '0')}`
+-      let advancing = false
+-      const probe: Watch['probe'] = (point, { id }) =>
+-        advancing && point === 'AfterCommit' && id === last
+-          ? Effect.andThen(Deferred.succeed(goes, undefined), Deferred.await(sent))
+-          : Effect.void
+-      /** Rings at `due`, or at the time it is set at. */
+-      const ringing = (due: number | null) =>
+-        declare({
+-          state: Schema.Struct({ set: Schema.NullOr(Schema.Number), rang: Schema.NullOr(Schema.Number) }),
+-          flags: Schema.Null,
+-          inbound: Schema.TaggedStruct('Set', {}),
+-          internal: Schema.TaggedStruct('Rang', {}),
+-          projection: Schema.NullOr(Schema.Number),
+-        })({
+-          name: 'Ringing',
+-          keys: ['bell'],
+-          init: () => ({ set: null, rang: null }),
+-          update: (message, { at }) => (state) =>
+-            message._tag === 'Set' ? { ...state, set: DateTime.toEpochMillis(at) } : { ...state, rang: DateTime.toEpochMillis(at) },
+-          work: ({ set, rang }) => {
+-            const at = rang === null ? set ?? due : null
+-            return at === null ? {} : { bell: timer(DateTime.makeUnsafe(at), { _tag: 'Rang' } as const) }
+-          },
+-          project: ({ rang }) => rang,
+-        })
+-      const before = ringing(5)
+-      yield* watched(start, { probe }, (world) =>
+-        Effect.gen(function*() {
+-          const first = yield* world.create(before, 'b000')
+-          for (let at = 1; at < batch; at++) yield* world.create(before, `b${String(at).padStart(3, '0')}`)
+-          yield* world.deploy(ringing(null))
+-          const set = Effect.map(send(reference<typeof before>('Ringing'), 'b000', { _tag: 'Set' }, 'set'), ({ _tag }): string => _tag)
+-          const runner = Effect.andThen(Deferred.await(goes), Effect.tap(set, () => Deferred.succeed(sent, undefined)))
+-          const running = yield* Effect.forkChild((yield* world.create(asker(() => runner), 'a')).run('ask'))
+-          yield* Effect.yieldNow
+-          advancing = true
+-          yield* world.advance(10)
+-          yield* Fiber.join(running)
+-          expect(yield* first.state).toEqual({ set: 5, rang: 5 })
+-        }))
+-    })), 20_000)
+-
+   // The run waited for the timer, and the time for the run: each lap of the rounds met a step of it, and read them again.
+   test('passes beside a run that sends without a pause until a timer answers it', () =>
+     together((world) =>
+@@ -734,69 +654,6 @@ describe('time that passes', () => {
+         expect(yield* asking.projection).toBe('Accepted')
+       })
+     ), 20_000)
+-
+-  // The first round reads no timer of the alarms. The round of the askers then takes the step owed to `a`, which holds an
+-  // operation, and the run sends within that step. The time then moved to 10 past the alarm.
+-  test('fires at its time a timer that a run arms while the rounds read the timers', () =>
+-    Effect.runPromise(Effect.gen(function*() {
+-      const goes = Deferred.makeUnsafe<void>()
+-      const sent = Deferred.makeUnsafe<void>()
+-      let advancing = false
+-      const probe: Watch['probe'] = (point, { id }) =>
+-        advancing && point === 'AfterCommit' && id === 'a'
+-          ? Effect.andThen(Deferred.succeed(goes, undefined), Deferred.await(sent))
+-          : Effect.void
+-      yield* watched(start, { probe }, (world) =>
+-        Effect.gen(function*() {
+-          const bell = yield* world.create(alarm, 'b')
+-          const runner = Effect.andThen(Deferred.await(goes), Effect.tap(setting, () => Deferred.succeed(sent, undefined)))
+-          const asking = yield* world.create(asker(() => runner), 'a')
+-          const running = yield* Effect.forkChild(asking.run('ask'))
+-          yield* Effect.yieldNow
+-          advancing = true
+-          yield* world.advance(10)
+-          yield* Fiber.join(running)
+-          expect(yield* bell.state).toEqual({ set: start, rang: 5 })
+-        }))
+-    })))
+-
+-  // The run sends as the last round reads the timers of its own program, once the alarms are read. Its step has committed
+-  // as that round ends, and tells the process of it 20 ms later.
+-  test('fires at its time a timer whose step is stored, and not acted on yet, as the rounds end', () =>
+-    Effect.runPromise(Effect.gen(function*() {
+-      const goes = Deferred.makeUnsafe<void>()
+-      const stored = Deferred.makeUnsafe<void>()
+-      const acts = Deferred.makeUnsafe<void>()
+-      let reading = false
+-      const probe: Watch['probe'] = (point, { id }) =>
+-        reading && point === 'AfterCommit' && id === 'b'
+-          ? Effect.andThen(Deferred.succeed(stored, undefined), Deferred.await(acts))
+-          : Effect.void
+-      const holding: Statement.Transformer = (statement) => {
+-        const [text, bound] = statement.compile()
+-        if (reading || !text.includes('ORDER BY due LIMIT 1') || !bound.includes('Asker')) return Effect.succeed(statement)
+-        reading = true
+-        return Effect.as(Effect.andThen(Deferred.succeed(goes, undefined), Deferred.await(stored)), statement)
+-      }
+-      yield* watched(start, { probe }, (world) =>
+-        Effect.gen(function*() {
+-          const bell = yield* world.create(alarm, 'b')
+-          const asking = yield* world.create(asker(() => Effect.andThen(Deferred.await(goes), setting)), 'a')
+-          // The rounds take the step owed to `a` before, so that no step of theirs is acted on in the last.
+-          yield* world.advance(0)
+-          const running = yield* Effect.forkChild(asking.run('ask'))
+-          yield* Effect.yieldNow
+-          const advancing = yield* Effect.forkChild(
+-            Effect.provideService(world.advance(10), Statement.CurrentTransformer, holding),
+-          )
+-          yield* Deferred.await(stored)
+-          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)))
+-          yield* Deferred.succeed(acts, undefined)
+-          yield* Fiber.join(advancing)
+-          yield* Fiber.join(running)
+-          expect(yield* bell.state).toEqual({ set: start, rang: 5 })
+-        }))
+-    })))
+ })
+ 
+ describe('a reading of the work under way', () => {
+diff --git a/src/rehearse.bugs.test.ts b/src/rehearse.bugs.test.ts
+deleted file mode 100644
+index 1f21736..0000000
+--- a/src/rehearse.bugs.test.ts
++++ /dev/null
+@@ -1,165 +0,0 @@
+-/**
+- * The open bugs of the rehearsal, by the number each has in `docs/bugs.md`. The fix of a bug moves its test to the file
+- * of the tests of what it fixes.
+- */
+-import { describe, expect, test } from 'bun:test'
+-import * as Cause from 'effect/Cause'
+-import * as Deferred from 'effect/Deferred'
+-import * as Effect from 'effect/Effect'
+-import * as Exit from 'effect/Exit'
+-import * as Fiber from 'effect/Fiber'
+-import * as Schema from 'effect/Schema'
+-import { defect, type Entities, noWork, operation, program as declare, reference, send, timer } from './program.ts'
+-import { accepted, type Watch, watched } from './rehearse.ts'
+-import { start, together } from './rehearse.test_shared.ts'
+-
+-/** What an act gave, or each of the texts it failed with. */
+-const said = (act: Effect.Effect<unknown, unknown>) =>
+-  Effect.map(Effect.exit(act), (exit) =>
+-    Exit.isSuccess(exit)
+-      ? exit.value
+-      : exit.cause.reasons.map((one) => (Cause.isDieReason(one) ? String(one.defect) : one._tag)).join(' and '))
+-
+-/** Looks up the way to a station. Another station changes the look-up, which is droppable, and so starts it anew. */
+-const route = declare({
+-  state: Schema.Struct({ to: Schema.String, minutes: Schema.NullOr(Schema.Int) }),
+-  flags: Schema.Null,
+-  inbound: Schema.TaggedStruct('Set', { to: Schema.String }),
+-  internal: Schema.TaggedStruct('Found', { minutes: Schema.Int }),
+-  operation: Schema.TaggedStruct('Find', { to: Schema.String }),
+-  projection: Schema.NullOr(Schema.Int),
+-})({
+-  name: 'Route',
+-  keys: ['route'],
+-  init: () => ({ to: 'one', minutes: null }),
+-  update: (message) => (state) =>
+-    message._tag === 'Set' ? { to: message.to, minutes: null } : { ...state, minutes: message.minutes },
+-  work: ({ to, minutes }) => (minutes === null ? { route: { _tag: 'Find', to } as const } : noWork),
+-  operations: { Find: operation.droppable(() => Effect.succeed({ _tag: 'Found', minutes: 5 } as const)) },
+-  project: ({ minutes }) => minutes,
+-})
+-
+-describe('a run by a key', () => {
+-  // 215. `run` finds the work under the key in one act, and begins the run in another. The send waits for the first of
+-  // them too, and comes between the two. Work is under way under the key at every moment.
+-  test.failing('runs the work under the key, though another fiber of the test replaces it as the run begins', () =>
+-    Effect.runPromise(Effect.gen(function*() {
+-      const goes = Deferred.makeUnsafe<void>()
+-      let holding = false
+-      const probe: Watch['probe'] = (point, { id }) =>
+-        holding && point === 'AfterCommit' && id === 'other' ? Deferred.await(goes) : Effect.void
+-      yield* watched(start, { probe }, (world) =>
+-        Effect.gen(function*() {
+-          const one = yield* world.create(route, 'one')
+-          const other = yield* world.create(route, 'other')
+-          holding = true
+-          // An act holds the lock of the world, and the run and the send wait for it in turn.
+-          const acts = [other.send({ _tag: 'Set', to: 'two' }), one.run('route'), one.send({ _tag: 'Set', to: 'two' })]
+-          const running = yield* Effect.forkChild(Effect.all(acts.map(said), { concurrency: 'unbounded' }))
+-          yield* Effect.yieldNow
+-          yield* Deferred.succeed(goes, undefined)
+-          const [, ran, sent] = yield* Fiber.join(running)
+-          expect(sent).toEqual(accepted)
+-          expect(['Delivered', 'Dropped']).toContain(ran as string)
+-        }))
+-    })))
+-})
+-
+-/** Pays at the start. The mistake: a payment that fails leaves the time of its next try as it was. */
+-const payment = declare({
+-  state: Schema.Struct({ paying: Schema.Boolean }),
+-  flags: Schema.Null,
+-  inbound: Schema.TaggedStruct('Order', {}),
+-  internal: Schema.TaggedUnion({ Due: {}, Failed: {} }),
+-  operation: Schema.TaggedStruct('Pay', {}),
+-  projection: Schema.Boolean,
+-})({
+-  name: 'Payment',
+-  keys: ['due', 'pay'],
+-  init: () => ({ paying: false }),
+-  update: ({ _tag }) => (state) => (_tag === 'Order' ? state : { paying: _tag === 'Due' }),
+-  work: ({ paying }) =>
+-    paying ? { pay: { _tag: 'Pay' } as const } : { due: timer(start, { _tag: 'Due' } as const) },
+-  operations: { Pay: operation(() => Effect.succeed({ _tag: 'Failed' } as const)) },
+-  project: ({ paying }) => paying,
+-})
+-
+-describe('a timer that fires twice in one state', () => {
+-  // 216. The client is given the reply stored, and nothing of its message is applied: no message was accepted between.
+-  test.failing('fails the test though a retry was given its stored reply between the two', () =>
+-    together((world) =>
+-      Effect.gen(function*() {
+-        const one = yield* world.create(payment, 'p')
+-        const order = one.send({ _tag: 'Order' }, { requestId: 'r' })
+-        yield* order
+-        const turns: Array<unknown> = []
+-        for (let turn = 0; turn < 3; turn++) {
+-          turns.push(yield* said(one.fire('due')))
+-          expect(yield* order).toEqual(accepted)
+-          yield* said(one.run('pay'))
+-        }
+-        expect(turns.join()).toContain('fires again in a state it fired in before')
+-      })
+-    ))
+-})
+-
+-/** Counts what it is sent. A broken one dies on a state stored too. */
+-const boxed = (broken: boolean) =>
+-  declare({
+-    state: Schema.Struct({ got: Schema.Int }),
+-    flags: Schema.Null,
+-    inbound: Schema.TaggedStruct('Put', {}),
+-    projection: Schema.Int,
+-  })({
+-    name: 'Box',
+-    keys: [],
+-    init: () => ({ got: 0 }),
+-    update: () => ({ got }) => ({ got: got + 1 }),
+-    project: ({ got }) => (broken ? defect('the box is broken') : got),
+-  })
+-
+-const asker = (runner: Effect.Effect<string, never, Entities>) =>
+-  declare({
+-    state: Schema.Struct({ told: Schema.NullOr(Schema.String) }),
+-    flags: Schema.Null,
+-    inbound: Schema.Never,
+-    internal: Schema.TaggedStruct('Told', { what: Schema.String }),
+-    operation: Schema.TaggedStruct('Ask', {}),
+-    projection: Schema.NullOr(Schema.String),
+-  })({
+-    name: 'Asker',
+-    keys: ['ask'],
+-    init: () => ({ told: null }),
+-    update: ({ what }) => () => ({ told: what }),
+-    work: ({ told }) => (told === null ? { ask: { _tag: 'Ask' } as const } : noWork),
+-    operations: { Ask: operation(() => Effect.map(runner, (what) => ({ _tag: 'Told', what }) as const)) },
+-    project: ({ told }) => told,
+-  })
+-
+-describe('a suspension that a send of a run caused', () => {
+-  // 217. The finalizer of the runner takes time. The reading begins once the box is suspended, and touches neither the
+-  // box nor the run.
+-  test.failing('fails the run, and no act that another fiber takes before the run has ended', () =>
+-    together((world) =>
+-      Effect.gen(function*() {
+-        const cutting = Deferred.makeUnsafe<void>()
+-        const ends = Deferred.makeUnsafe<void>()
+-        const putting = send(reference<ReturnType<typeof boxed>>('Box'), 'b', { _tag: 'Put' }, 'put').pipe(
+-          Effect.map(({ _tag }): string => _tag),
+-          Effect.ensuring(Effect.andThen(Deferred.succeed(cutting, undefined), Deferred.await(ends))),
+-        )
+-        yield* world.create(boxed(false), 'b')
+-        const asking = yield* world.create(asker(putting), 'a')
+-        const reading = yield* world.create(payment, 'p')
+-        yield* world.deploy(boxed(true))
+-        const running = yield* Effect.forkChild(said(asking.run('ask')))
+-        yield* Deferred.await(cutting)
+-        const read = yield* said(reading.projection)
+-        yield* Deferred.succeed(ends, undefined)
+-        expect({ read, ran: yield* Fiber.join(running) }).toEqual({
+-          read: false,
+-          ran: expect.stringContaining("Box 'b' is suspended"),
+-        })
+-      })
+-    ))
+-})
+diff --git a/src/rehearse.loops.test.ts b/src/rehearse.loops.test.ts
+index 95d11cf..3fef5ed 100644
+--- a/src/rehearse.loops.test.ts
++++ b/src/rehearse.loops.test.ts
+@@ -107,6 +107,20 @@ const payment = graph({ wait: { due: 20, then: 'pay' }, pay: { does: 'pay', then
+ describe('a timer that fires twice in one state', () => {
+   const refusal = 'in a state it fired in before, and would for ever'
+ 
++  // Bug 216. The client is given the reply stored, and nothing of its message is applied.
++  test('fails the test though a retry was given its stored reply between the two', () =>
++    together((world) =>
++      Effect.gen(function*() {
++        const one = yield* world.create(payment, 'one', 'wait')
++        const asking = one.send(go('wait'), { requestId: 'r' })
++        yield* asking
++        yield* one.fire('timer')
++        yield* one.answer('act', done)
++        expect(yield* asking).toEqual(accepted)
++        expect(yield* said(one.fire('timer'))).toContain(refusal)
++      })
++    ))
++
+   // Bug 189. The runtime paid 441 times in 400 ms.
+   test('fails the test where the end of an operation armed it again at the same time, by fire and by advance', () =>
+     together((world) =>
+@@ -399,40 +413,40 @@ describe('an operation that comes back the same', () => {
+       })
+     ))
+ 
+-  // The run of `one` is given up once its end is a fact of the process, while a step of the other run holds the entity.
+-  // The next send then steps the end and its own message in one transaction, in whatever order the fibers run.
+-  test('passes where a message starts it again in the transaction that steps its end', () => {
+-    const nodes = { ask: { does: 'ask', then: 'rest' }, pay: { does: 'pay', then: 'rest' }, rest: {} }
+-    const asks = Effect.andThen(send(Graph, 'one', go('pay'), 'first'), send(Graph, 'one', go('pay'), 'second'))
+-    for (let seed = 0; seed < 10; seed++) {
+-      const held = Deferred.makeUnsafe<void>()
+-      const shop = graph(nodes, (does) => does === 'ask' ? Effect.asVoid(asks) : Deferred.await(held))
+-      const goes = Deferred.makeUnsafe<void>()
+-      // The commits of the entity `one`: its creation, then a step for each send of the run, the first of which is held.
+-      let commits = 0
+-      const probe: Watch['probe'] = (point, { id }) =>
+-        point === 'AfterCommit' && id === 'one' && ++commits === 2
+-          ? Effect.andThen(Deferred.succeed(held, undefined), Deferred.await(goes))
+-          : Effect.void
+-      const exit = scheduled((idle) =>
+-        watched(start, { probe }, (world) =>
+-          Effect.gen(function*() {
+-            const one = yield* world.create(shop, 'one', 'pay')
+-            const two = yield* world.create(shop, 'two', 'ask')
+-            const paying = yield* Effect.forkChild(one.run('act'))
+-            yield* idle
+-            const asking = yield* Effect.forkChild(two.run('act'))
+-            yield* Deferred.await(held)
+-            yield* idle
+-            yield* Fiber.interrupt(paying)
+-            yield* Deferred.succeed(goes, undefined)
+-            expect(yield* Fiber.join(asking)).toBe('Delivered')
+-            expect((yield* one.pending('act')).incarnation).toBe(2)
+-          })), seed)
+-      expect(exit).toEqual(Exit.void)
+-      expect(commits).toBe(3)
+-    }
+-  })
++  // The resumption handles both ends in one transaction. The first ends the operation, and the second starts it again.
++  test('passes where the end of another operation starts it again in the transaction of its own', () =>
++    together((world) =>
++      Effect.gen(function*() {
++        const pair = (fixed: boolean) =>
++          declare({
++            state: Schema.Struct({ first: Schema.Boolean, second: Schema.Boolean }),
++            flags: Schema.Null,
++            inbound: Schema.Never,
++            internal: Schema.TaggedStruct('Ended', { key: Schema.String }),
++            operation: Schema.TaggedStruct('Act', {}),
++            projection: Schema.Null,
++          })({
++            name: 'Pair',
++            keys: ['first', 'second'],
++            init: () => ({ first: true, second: true }),
++            update: ({ key }) => ({ second }) =>
++              !fixed ? defect('not fixed') : key === 'first' ? { first: false, second } : { first: true, second: false },
++            work: ({ first, second }) => ({
++              ...(first ? { first: { _tag: 'Act' } as const } : {}),
++              ...(second ? { second: { _tag: 'Act' } as const } : {}),
++            }),
++            operations: { Act: operation(() => Effect.succeed({ _tag: 'Ended', key: 'none' } as const)) },
++            project: () => null,
++          })
++        const one = yield* world.create(pair(false), 'one')
++        for (const key of ['first', 'second'] as const) {
++          expect(yield* said(one.answer(key, { _tag: 'Ended', key }))).toContain('not fixed')
++        }
++        yield* world.deploy(pair(true))
++        expect(yield* one.resume).toEqual({ _tag: 'Resumed' })
++        expect((yield* one.pending('first')).incarnation).toBe(3)
++      })
++    ))
+ 
+   test('is missed where two operations take turns, or where it says how often it was tried', () =>
+     together((world) =>
+diff --git a/src/rehearse.ts b/src/rehearse.ts
+index dd95c2a..cd4aeeb 100644
+--- a/src/rehearse.ts
++++ b/src/rehearse.ts
+@@ -229,7 +229,10 @@ export interface Member<T extends Types> extends Acts<T> {
+   }
+ }
+ 
+-/** Entities on one process together, with one time for all of them. */
++/**
++ * Entities on one process together, with one time for all of them. An act happens whole, as each send of a run does. So
++ * one that the test interrupts, as by `Effect.timeout`, goes on to its end, and the next act tells what it suspended.
++ */
+ export interface World {
+   /**
+    * Creates an entity of `program`, which the world runs under its name from then on. It fails the test when the
+@@ -283,6 +286,12 @@ const invariant = (reason: string) => Effect.die(new InvariantDefect({ reason })
+ 
+ const millisOf = DateTime.toEpochMillis
+ 
++/** An act, or a run with its sends: whoever takes turns, and tells what fell in them. Once over, it tells nothing more. */
++type Teller = { over: boolean }
++
++/** An entity that fell in a turn of `by`: a step suspended it, a round passed it over, or it `loops`. */
++type Fall = Readonly<{ entity: Address; cause: Cause.Cause<never>; loops: boolean; by: Teller }>
++
+ /** How many timers an entity arms, each due no later than one that fired, until a rehearsal says they never end. */
+ const mostArmed = 1_000
+ 
+@@ -359,6 +368,8 @@ const outcome = (pending: Pending, outputs: ReadonlyArray<Machine.Output<Types>>
+ /** What `makeWorld` gives: the world, a member by its address, and the end of its process. */
+ type Made = World & {
+   readonly memberOf: <T extends Types>(address: Address) => Member<T>
++  /** Tells whatever fell and no one has told, as the scenario ends, a run under way included. */
++  readonly told: Effect.Effect<void>
+   /** Halts the process of the world, as a restart does, so that a fiber that outlives the scenario sends nothing more. */
+   readonly ended: Effect.Effect<void>
+   /** Begins to close the process, as the closing of a runtime does, until a restart. No act of the public API does. */
+@@ -372,15 +383,18 @@ type Made = World & {
+  */
+ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: DateTime.Utc, watch: Watch) {
+   let now = millisOf(at)
+-  // What fails the next act to end: each entity that a step suspended or a round passed over, and each that `loops`.
+-  let fallen: Array<Readonly<{ entity: Address; cause: Cause.Cause<never>; loops: boolean }>> = []
++  // What fell and no one has told, and who takes the turn under way.
++  let fallen: Array<Fall> = []
++  let teller: Teller = { over: true }
++  const fell = (entity: Address, cause: Cause.Cause<never>, loops = false) =>
++    void fallen.push({ entity, cause, loops, by: teller })
+   const strict = makeStrict()
+   // The request ids the test named, which a drawn one never is.
+   const named = new Set<string>()
+   let requests = 0
+   // The incarnations of the runs a `sendFrom` stands for, drawn down from 0, which no entity draws.
+   let forged = 0
+-  // The earliest time of a timer that a step armed since an act last moved the time. The timer may be gone since.
++  // The earliest time of a timer that a step armed since the last rounds began. The timer may be gone since.
+   let armed = Infinity
+ 
+   // The world holds a database of its own, and kills the process before it makes the next. A process queues no job
+@@ -394,17 +408,16 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
+       perform: () => {},
+       stepped: (entity, program, outputs) => {
+         for (const output of outputs) {
+-          if (output._tag === 'Suspended') {
+-            fallen.push({ entity, cause: Cause.die(new EntitySuspended(entity, output.cause)), loops: false })
+-          } else if (output._tag === 'Started') {
++          if (output._tag === 'Suspended') fell(entity, Cause.die(new EntitySuspended(entity, output.cause)))
++          else if (output._tag === 'Started') {
+             const { key, incarnation, idempotencyKey, operation } = output
+             watch.started?.(entity, { key, incarnation, idempotencyKey, work: operation })
+           } else if (output._tag === 'Armed') armed = Math.min(armed, millisOf(output.timer.at))
+         }
+         const loop = strict.loop(entity, program, outputs)
+-        if (loop !== undefined) fallen.push({ entity, cause: Cause.die(loop), loops: true })
++        if (loop !== undefined) fell(entity, Cause.die(loop), true)
+       },
+-      passed: (entity, cause) => void fallen.push({ entity, cause, loops: false }),
++      passed: (entity, cause) => fell(entity, cause),
+       stop: () => {},
+     })
+   let process = yield* making()
+@@ -418,34 +431,54 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
+ 
+   const lock = Semaphore.makeUnsafe(1)
+   /**
+-   * One act of the test, under the lock, with the test's time. Each entity that fell fails it, whichever act it is, and
+-   * the act's own failure comes after them, save one that says again that such an entity is suspended.
++   * One turn of `by`: an act of the test, or a send of a run. Every step of the world is taken in a turn, under the lock,
++   * so what falls in one is its own doing. The wait for the lock is the caller's to give up. From the lock on, no
++   * interruption divides the turn, so it happens whole or not at all.
+    */
+-  const act = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+-    lock.withPermit(Effect.flatMap(Effect.exit(effect), (exit) => {
+-      const fell = fallen.splice(0)
+-      if (fell.length === 0) return exit
+-      const own = Exit.isFailure(exit) ? exit.cause : Cause.empty
+-      const thrown = Cause.squash(own)
+-      const again = thrown instanceof EntitySuspended && fell.some(({ entity }) => isSame(entity, thrown.entity))
+-      const causes = fell.map(({ cause }): Cause.Cause<E> => cause)
+-      return Effect.failCause([...causes, again ? Cause.empty : own].reduce((all, one) => Cause.combine(all, one)))
+-    }))
++  const turn = <A, E, R>(by: Teller, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
++    lock.withPermit(Effect.uninterruptible(Effect.suspend(() => {
++      teller = by
++      return effect
++    })))
++
++  /**
++   * What `turns` gives, which fails with each fall that is its own to tell, by default those of its own turns. Its own
++   * failure comes after them, save one that says again that such an entity is suspended.
++   */
++  const telling = <A, E, R>(
++    turns: (mine: Teller) => Effect.Effect<A, E, R>,
++    tells: (by: Teller, mine: Teller) => boolean = (by, mine) => by === mine,
++  ): Effect.Effect<A, E, R> =>
++    Effect.suspend(() => {
++      const mine: Teller = { over: false }
++      const over = Effect.sync(() => void (mine.over = true))
++      return Effect.ensuring(Effect.flatMap(Effect.exit(turns(mine)), (exit) => {
++        mine.over = true
++        const told = fallen.filter(({ by }) => tells(by, mine))
++        if (told.length === 0) return exit
++        fallen = fallen.filter((one) => !told.includes(one))
++        const own = Exit.isFailure(exit) ? exit.cause : Cause.empty
++        const thrown = Cause.squash(own)
++        const again = thrown instanceof EntitySuspended && told.some(({ entity }) => isSame(entity, thrown.entity))
++        const causes = told.map(({ cause }): Cause.Cause<E> => cause)
++        return Effect.failCause([...causes, again ? Cause.empty : own].reduce((all, one) => Cause.combine(all, one)))
++      }), over)
++    })
++
++  /** One act of the test. It tells too what fell by whoever is over: a run that the test cut, or a fiber that one left. */
++  const act = <A, E, R>(effect: Effect.Effect<A, E, R>) => telling((mine) => turn(mine, effect), ({ over }) => over)
+ 
+   /** An operator's act on `address`, whose answer `StillSuspended` tells the suspension the act would fail with. */
+   const resuming = <E>(address: Address, resume: Effect.Effect<Operated, E>): Effect.Effect<Operated, E> =>
+     Effect.tap(resume, ({ _tag }) =>
+       Effect.sync(() => {
+-        if (_tag === 'StillSuspended') fallen = fallen.filter(({ entity }) => !isSame(entity, address))
++        if (_tag === 'StillSuspended') fallen = fallen.filter(({ entity, by }) => by !== teller || !isSame(entity, address))
+       }))
+ 
+-  // A run may restart the world, by a service of its runner, and the restart then interrupts the fiber it runs on. So no
+-  // interruption divides it. The older process halts before the next takes its number. A late send of a run is then
+-  // interrupted. The gate would refuse it otherwise, and a reading that waits would fail with `Unavailable`. The next
+-  // process takes the older one's place once every program is deployed in it, and a reading asked for until then is
+-  // interrupted, since it holds no act's lock.
++  // The next process takes the older one's place once every program is deployed in it. A reading asked for until then is
++  // interrupted, since it takes no turn. A send of a run waits for its turn, and then finds its process stopped.
+   const restart = (deployed?: Program<any>): Effect.Effect<void> =>
+-    Effect.uninterruptible(Effect.gen(function*() {
++    Effect.gen(function*() {
+       const older = process
+       yield* Process.halt(older)
+       const next = yield* making()
+@@ -457,7 +490,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
+       // The new process steps the entities that hold an operation, as a launch's deploy does. Any other entity is
+       // activated at its next transaction, by a test's act or a timer's time.
+       for (const d of process.deployments.values()) yield* Process.owing(process, d)
+-    }))
++    })
+ 
+   /**
+    * Fires the timers of the world due by `until`, in the order of their times, and moves the time to `until`. The
+@@ -467,8 +500,9 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
+    */
+   const fireBy = (until: number, each: (entity: Address, timer: Machine.Due) => void = () => {}): Effect.Effect<void> =>
+     Effect.gen(function*() {
+-      const looping = () => fallen.some(({ loops }) => loops)
++      const looping = () => fallen.some(({ loops, by }) => loops && by === teller)
+       while (true) {
++        armed = Infinity
+         let again = false
+         let next = Infinity
+         for (const d of [...process.deployments.values()]) {
+@@ -482,13 +516,10 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
+           if (done.fired > 0 || done.more) again = true
+           next = Math.min(next, done.next ?? Infinity)
+         }
+-        // A step may have armed a timer in a program read before it: a step of a round, or of a run beside this act, which
+-        // holds no act's lock. It may also be of an entity whose page is read. So once each step under way has acted, the
++        // A step of a round may arm a timer that the round has read past, as where a new version moves one later. So the
+         // time moves no further than such a timer.
+-        yield* Process.acted(process)
+         if (again) continue
+         next = Math.min(next, armed)
+-        armed = Infinity
+         now = Math.max(now, Math.min(next, until))
+         if (next > until) return
+       }
+@@ -603,39 +634,47 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
+         return Effect.succeed('Dropped')
+       })
+ 
+-    const run = (pending: Pending, options?: Readonly<{ crash: true }>) =>
+-      Effect.gen(function*() {
++    /** What a run begins from, as one turn reads it. */
++    const beginning = (pending: Pending) =>
++      Effect.flatMap(machine, (held) => {
+         const { key, incarnation } = pending
+-        const { began, ...started } = yield* act(Effect.flatMap(machine, (held) => {
+-          // A send of another run holds no act's lock, so its step may have dropped the run since the machine was read.
+-          const run = Process.runOf(process, address, key, incarnation)
+-          if (kindOf(held, pending) !== 'Operation' || run === undefined) {
+-            return invariant(`no operation is running under '${Machine.shownKey(key)}' in incarnation ${incarnation}`)
+-          }
+-          const operation = held.stored.keys[Machine.keyText(key)]?.work as T['operation']
+-          const idempotencyKey = Machine.idempotencyKeyOf(held, key, incarnation)
+-          return Effect.succeed({ began: process, d: d(), run, work: { key, incarnation, operation, idempotencyKey } })
+-        }))
++        const run = Process.runOf(process, address, key, incarnation)
++        if (kindOf(held, pending) !== 'Operation' || run === undefined) {
++          return invariant(`no operation is running under '${Machine.shownKey(key)}' in incarnation ${incarnation}`)
++        }
++        const operation = held.stored.keys[Machine.keyText(key)]?.work as T['operation']
++        const idempotencyKey = Machine.idempotencyKeyOf(held, key, incarnation)
++        return Effect.succeed({ began: process, d: d(), run, work: { key, incarnation, operation, idempotencyKey } })
++      })
++
++    const run = (args: ReadonlyArray<unknown>) =>
++      telling((mine) => Effect.gen(function*() {
++        const { pending, options, began, ...started } = yield* turn(mine, Effect.flatMap(given(args), ([pending, [options]]) =>
++          Effect.map(beginning(pending), (one) => ({ ...one, pending, options: options as Readonly<{ crash: true }> | undefined }))))
+         // The run lives in the process it began in. A send of it with no reply ends the run beside its runner, with
+         // `Unanswered`, where the runtime would send again: no step records it, and its runner is told of nothing.
+         const unanswered = Deferred.makeUnsafe<never>()
+-        const life: Process.Life = { over: false }
+-        const wait: Process.Wait = (receiver, taken) =>
+-          Effect.suspend(() => {
+-            const reason = process.deployments.has(receiver)
+-              ? `a receiver of ${receiver} has no reply yet`
+-              : `the world runs no program '${receiver}', which 'world.deploy' deploys`
+-            // The send may stand in a region no interruption reaches, and the end of the run waits for its runner. The
+-            // send of a fiber that a runner left ends no run, so it waits for the signals of the runtime's wait.
+-            return Effect.andThen(
+-              Deferred.die(unanswered, new Unanswered(reason)),
+-              Effect.interruptible(Process.moved(taken)),
+-            )
+-          })
++        // A run that is cut sends nothing more. A fiber that a runner left sends on once the run has ended.
++        let cut = false
++        const sends: Process.Sends = {
++          turn: (attempt) => turn(mine, Effect.suspend(() => cut ? Effect.interrupt : attempt)),
++          wait: (receiver, taken) =>
++            Effect.suspend(() => {
++              const reason = process.deployments.has(receiver)
++                ? `a receiver of ${receiver} has no reply yet`
++                : `the world runs no program '${receiver}', which 'world.deploy' deploys`
++              // The send may stand in a region no interruption reaches, and the end of the run waits for its runner. The
++              // send of a fiber that a runner left ends no run, so it waits for the signals of the runtime's wait.
++              return Effect.andThen(
++                Deferred.die(unanswered, new Unanswered(reason)),
++                Effect.interruptible(Process.moved(taken)),
++              )
++            }),
++        }
+         // The death of the process interrupts the run, as it interrupts a fiber of the runtime.
+         const killed = Process.until(began, [], Effect.succeedNone, () => Effect.interrupt)
+         // The runner runs outside the lock, so its sends step their receivers one transaction at a time.
+-        const ran = Process.ran(began, started.d, id, started.work, started.run, wait, life)
++        const ran = Process.ran(began, started.d, id, started.work, started.run, sends)
+         // The run lives on a fiber of its own, and this is the one place that cuts it, whatever asks for it: its life is
+         // over first, so that the finalizers of its runner send nothing. A runner that ended by itself was not cut, and
+         // a fiber it left may still send, as in the runtime.
+@@ -643,22 +682,21 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
+           Effect.gen(function*() {
+             // Forks from the scenario's context: the world alone is given its client, so it holds no transaction of it.
+             const runner = yield* Effect.forkChild(restore(ran), { startImmediately: true })
+-            const cut = Effect.raceFirst(Deferred.await(unanswered), killed)
+-            const exit = yield* Effect.exit(restore(Effect.raceFirst(Fiber.join(runner), cut)))
++            const ends = Effect.raceFirst(Deferred.await(unanswered), killed)
++            const exit = yield* Effect.exit(restore(Effect.raceFirst(Fiber.join(runner), ends)))
+             if (runner.pollUnsafe() === undefined) {
+-              life.over = true
++              cut = true
+               yield* Fiber.interrupt(runner)
+             }
+             return exit
+           }))
+-        // The end is an act too, so that a suspension a send of the run made fails this run, and no later act.
+-        return yield* act(Effect.flatMap(exit, (event): Effect.Effect<'Delivered' | 'Dropped' | void> =>
++        return yield* turn(mine, Effect.flatMap(exit, (event): Effect.Effect<'Delivered' | 'Dropped' | void> =>
+           began !== process
+             ? Effect.interrupt
+             : options?.crash === true && event._tag === 'Complete'
+             ? restart()
+             : complete(pending, event)))
+-      })
++      }))
+ 
+     /**
+      * An operator's act. The entity was suspended, so a step that leaves it suspended fails no act: `StillSuspended`
+@@ -714,9 +752,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
+         >['answer'],
+       fire: ((...args: ReadonlyArray<unknown>) =>
+         act(Effect.flatMap(given(args), ([found]) => fire(found)))) as Member<T>['fire'],
+-      run: ((...args: ReadonlyArray<unknown>) =>
+-        Effect.flatMap(act(given(args)), ([found, [options]]) =>
+-          run(found, options as Readonly<{ crash: true }> | undefined))) as Member<T>['run'],
++      run: ((...args: ReadonlyArray<unknown>) => run(args)) as Member<T>['run'],
+       suspension: act(Effect.map(Effect.suspend(() => d().storage.inspect(id)), (found) => found?.suspension ?? null)),
+       resume: act(resumed),
+     }
+@@ -760,6 +796,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
+ 
+   const world: Made = {
+     memberOf,
++    told: telling(() => Effect.void, () => true),
+     ended: Effect.suspend(() => Process.halt(process)),
+     closing: Effect.suspend(() => Process.halt(process, 'Closing')),
+     handle: (program, options) =>
+@@ -817,7 +854,7 @@ const inWorld = <A, E, R>(
+           const sql = Context.get(context, SqlClient.SqlClient)
+           return Effect.andThen(
+             Effect.provideService(createTables([]), SqlClient.SqlClient, sql),
+-            Effect.flatMap(makeWorld(sql, at, watch), (world) => Effect.ensuring(body(world), world.ended)),
++            Effect.flatMap(makeWorld(sql, at, watch), (world) => Effect.ensuring(Effect.tap(body(world), world.told), world.ended)),
+           )
+         }),
+       (scope, exit) => Scope.close(scope, exit),
+diff --git a/src/rehearse.turns.test.ts b/src/rehearse.turns.test.ts
+new file mode 100644
+index 0000000..41751e5
+--- /dev/null
++++ b/src/rehearse.turns.test.ts
+@@ -0,0 +1,340 @@
++/**
++ * What a turn of a rehearsal is. An act of the test and a send of a run each take the lock of the world, so neither
++ * finds the other half done, each happens whole though the test interrupts it, and what falls in one is told by the act
++ * or the run that caused it.
++ */
++import { describe, expect, test } from 'bun:test'
++import * as Cause from 'effect/Cause'
++import * as DateTime from 'effect/DateTime'
++import * as Deferred from 'effect/Deferred'
++import * as Effect from 'effect/Effect'
++import * as Exit from 'effect/Exit'
++import * as Fiber from 'effect/Fiber'
++import * as Schema from 'effect/Schema'
++import { defect, type Entities, noWork, operation, program as declare, reference, send, timer } from './program.ts'
++import { accepted, rehearse, type Watch, watched } from './rehearse.ts'
++import { start, together } from './rehearse.test_shared.ts'
++import { scheduled } from './runtime.test_scheduler.ts'
++import { batch } from './storage.ts'
++
++/** What an act gave, or each of the texts it failed with. */
++const said = (act: Effect.Effect<unknown, unknown>) =>
++  Effect.map(Effect.exit(act), (exit) =>
++    Exit.isSuccess(exit)
++      ? exit.value
++      : exit.cause.reasons.map((one) => (Cause.isDieReason(one) ? String(one.defect) : one._tag)).join(' and '))
++
++/** Looks up the way to a station. Another station changes the look-up, which is droppable, and so starts it anew. */
++const route = declare({
++  state: Schema.Struct({ to: Schema.String, minutes: Schema.NullOr(Schema.Int) }),
++  flags: Schema.Null,
++  inbound: Schema.TaggedStruct('Set', { to: Schema.String }),
++  internal: Schema.TaggedStruct('Found', { minutes: Schema.Int }),
++  operation: Schema.TaggedStruct('Find', { to: Schema.String }),
++  projection: Schema.NullOr(Schema.Int),
++})({
++  name: 'Route',
++  keys: ['route'],
++  init: () => ({ to: 'one', minutes: null }),
++  update: (message) => (state) =>
++    message._tag === 'Set' ? { to: message.to, minutes: null } : { ...state, minutes: message.minutes },
++  work: ({ to, minutes }) => (minutes === null ? { route: { _tag: 'Find', to } as const } : noWork),
++  operations: { Find: operation.droppable(() => Effect.succeed({ _tag: 'Found', minutes: 5 } as const)) },
++  project: ({ minutes }) => minutes,
++})
++const Route = reference<typeof route>('Route')
++
++/** Counts what it is sent. A broken one dies on a state stored too. */
++const boxed = (broken: boolean) =>
++  declare({
++    state: Schema.Struct({ got: Schema.Int }),
++    flags: Schema.Null,
++    inbound: Schema.TaggedStruct('Put', {}),
++    projection: Schema.Int,
++  })({
++    name: 'Box',
++    keys: [],
++    init: () => ({ got: 0 }),
++    update: () => ({ got }) => ({ got: got + 1 }),
++    project: ({ got }) => (broken ? defect('the box is broken') : got),
++  })
++const put = { _tag: 'Put' } as const
++const putting = Effect.map(send(reference<ReturnType<typeof boxed>>('Box'), 'b', put, 'put'), ({ _tag }): string => _tag)
++const broken = "Box 'b' is suspended"
++
++const asker = (runner: Effect.Effect<string, never, Entities>) =>
++  declare({
++    state: Schema.Struct({ told: Schema.NullOr(Schema.String) }),
++    flags: Schema.Null,
++    inbound: Schema.TaggedStruct('Look', {}),
++    internal: Schema.TaggedStruct('Told', { what: Schema.String }),
++    operation: Schema.TaggedStruct('Ask', {}),
++    projection: Schema.NullOr(Schema.String),
++  })({
++    name: 'Asker',
++    keys: ['ask'],
++    init: () => ({ told: null }),
++    update: (message) => (state) => (message._tag === 'Look' ? state : { told: message.what }),
++    work: ({ told }) => (told === null ? { ask: { _tag: 'Ask' } as const } : noWork),
++    operations: { Ask: operation(() => Effect.map(runner, (what) => ({ _tag: 'Told', what }) as const)) },
++    project: ({ told }) => told,
++  })
++
++/** Rings once at 5, and keeps the time it rang at. */
++const alarm = declare({
++  state: Schema.Struct({ rang: Schema.NullOr(Schema.Number) }),
++  flags: Schema.Null,
++  inbound: Schema.Never,
++  internal: Schema.TaggedStruct('Rang', {}),
++  projection: Schema.NullOr(Schema.Number),
++})({
++  name: 'Alarm',
++  keys: ['bell'],
++  init: () => ({ rang: null }),
++  update: (_, { at }) => () => ({ rang: DateTime.toEpochMillis(at) }),
++  work: ({ rang }) => (rang === null ? { bell: timer(DateTime.makeUnsafe(5), { _tag: 'Rang' } as const) } : noWork),
++  project: ({ rang }) => rang,
++})
++
++/** A probe that holds the first transaction `on` an entity once it is told to, until the test lets it go. */
++const holding = (on: string, at: 'BeforeCommit' | 'AfterCommit' = 'BeforeCommit') => {
++  const reached = Deferred.makeUnsafe<void>()
++  const goes = Deferred.makeUnsafe<void>()
++  const gate = { holds: false }
++  const probe: Watch['probe'] = (point, { id }) => {
++    if (!gate.holds || point !== at || id !== on) return Effect.void
++    gate.holds = false
++    return Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(goes))
++  }
++  return { gate, reached, goes, probe }
++}
++
++/** Interrupts `act` as its step on the entity of `gate` is held, and lets the step go. */
++const givingUp = ({ gate, reached, goes }: ReturnType<typeof holding>, act: Effect.Effect<unknown, unknown>) =>
++  Effect.gen(function*() {
++    gate.holds = true
++    const fiber = yield* Effect.forkChild(act)
++    yield* Deferred.await(reached)
++    fiber.interruptUnsafe()
++    yield* Deferred.succeed(goes, undefined)
++    yield* Fiber.await(fiber)
++  })
++
++/** A run of the asker that has suspended the box, and whose runner cleans up until it is let go. */
++const cleaning = () => {
++  const sent = Deferred.makeUnsafe<void>()
++  const ends = Deferred.makeUnsafe<void>()
++  const cleans = Effect.andThen(Deferred.succeed(sent, undefined), Deferred.await(ends))
++  return { sent, ends, program: asker(Effect.ensuring(putting, cleans)) }
++}
++
++describe('a run by a key', () => {
++  // Bug 215. The first act holds the lock, and the run and the send wait for it in turn.
++  test('runs the work under the key, though another fiber of the test replaces it as the run begins', () => {
++    const held = holding('other', 'AfterCommit')
++    return Effect.runPromise(watched(start, { probe: held.probe }, (world) =>
++      Effect.gen(function*() {
++        const one = yield* world.create(route, 'one')
++        const other = yield* world.create(route, 'other')
++        held.gate.holds = true
++        const acts = [other.send({ _tag: 'Set', to: 'two' }), one.run('route'), one.send({ _tag: 'Set', to: 'two' })]
++        const running = yield* Effect.forkChild(Effect.all(acts.map(said), { concurrency: 'unbounded' }))
++        yield* Deferred.await(held.reached)
++        yield* Deferred.succeed(held.goes, undefined)
++        const [, ran, sent] = yield* Fiber.join(running)
++        expect(sent).toEqual(accepted)
++        expect(['Delivered', 'Dropped']).toContain(ran as string)
++      })))
++  })
++
++  test('runs the work under the key beside a run whose sends replace it, in any order of the fibers', () => {
++    const ends = new Set<unknown>()
++    for (let seed = 0; seed < 200; seed++) {
++      const setting = Effect.forEach([1, 2, 3, 4, 5, 6], (at) => send(Route, 'one', { _tag: 'Set', to: `to-${at}` }, `${at}`))
++      const exit = scheduled(() =>
++        rehearse.together(start, (world) =>
++          Effect.gen(function*() {
++            const one = yield* world.create(route, 'one')
++            const asking = yield* world.create(asker(Effect.as(setting, 'set')), 'a')
++            const running = yield* Effect.forkChild(asking.run('ask'))
++            ends.add(yield* said(one.run('route')))
++            yield* Fiber.join(running)
++          })), seed)
++      if (exit === undefined || Exit.isFailure(exit)) ends.add(`seed ${seed}: ${exit ?? 'waits for ever'}`)
++    }
++    expect([...ends].filter((end) => end !== 'Delivered' && end !== 'Dropped')).toEqual([])
++  }, 20_000)
++})
++
++describe('an act that the test interrupts', () => {
++  test('is done whole, so that the next one finds no timer passed over', () => {
++    const held = holding('b000')
++    return Effect.runPromise(watched(start, { probe: held.probe }, (world) =>
++      Effect.gen(function*() {
++        const ids = Array.from({ length: batch }, (_, at) => `b${String(at).padStart(3, '0')}`)
++        const bells = yield* Effect.forEach(ids, (id) => world.create(alarm, id))
++        yield* givingUp(held, world.advance(5))
++        yield* world.advance(5)
++        const rang = yield* Effect.forEach(bells, (one) => one.projection)
++        expect([...new Set(rang)]).toEqual([5])
++      })))
++  }, 20_000)
++
++  test('is told by the next act where it suspended an entity, once', () => {
++    const held = holding('b')
++    return Effect.runPromise(watched(start, { probe: held.probe }, (world) =>
++      Effect.gen(function*() {
++        const box = yield* world.create(boxed(false), 'b')
++        const other = yield* world.create(route, 'r')
++        yield* world.deploy(boxed(true))
++        yield* givingUp(held, box.sendFrom(put, { name: 'Elsewhere', id: 'e' }))
++        expect(yield* said(other.projection)).toContain(broken)
++        expect(yield* said(other.projection)).toBeNull()
++      })))
++  })
++
++  test('is not told by a run under way, whose sends touched no such entity', () => {
++    const held = holding('b')
++    const go = Deferred.makeUnsafe<void>()
++    const setting = Effect.andThen(Deferred.await(go), send(Route, 'r', { _tag: 'Set', to: 'two' }, 'set'))
++    return Effect.runPromise(watched(start, { probe: held.probe }, (world) =>
++      Effect.gen(function*() {
++        const box = yield* world.create(boxed(false), 'b')
++        const other = yield* world.create(route, 'r')
++        const asking = yield* world.create(asker(Effect.as(setting, 'set')), 'a')
++        yield* world.deploy(boxed(true))
++        const running = yield* Effect.forkChild(asking.run('ask'))
++        yield* calm
++        yield* givingUp(held, box.sendFrom(put, { name: 'Elsewhere', id: 'e' }))
++        yield* Deferred.succeed(go, undefined)
++        expect(yield* Fiber.join(running)).toBe('Delivered')
++        expect(yield* said(other.projection)).toContain(broken)
++      })))
++  })
++})
++
++/** A runner that leaves a fiber, which sends to the box once `go` is done, and ends once `ends` is. */
++const leaving = () => {
++  const go = Deferred.makeUnsafe<void>()
++  const ends = Deferred.makeUnsafe<void>()
++  const left = Effect.forkDetach(Effect.andThen(Deferred.await(go), putting))
++  return { go, ends, program: asker(Effect.as(Effect.andThen(left, Deferred.await(ends)), 'left')) }
++}
++
++/** Ends once every fiber that can go on has. */
++const calm = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 10)))
++
++describe('a suspension that a fiber left by a runner caused', () => {
++  test('is told by the next act once the run has ended, and by the run while it goes on', () =>
++    together((world) =>
++      Effect.gen(function*() {
++        const { go, ends, program } = leaving()
++        yield* world.create(boxed(false), 'b')
++        const asking = yield* world.create(program, 'a')
++        yield* world.deploy(boxed(true))
++        yield* Deferred.succeed(ends, undefined)
++        expect(yield* asking.run('ask')).toBe('Delivered')
++        yield* Deferred.succeed(go, undefined)
++        yield* calm
++        expect(yield* said(asking.projection)).toContain(broken)
++        expect(yield* said(asking.projection)).toBe('left')
++      })
++    ))
++
++  // The run ends while an act of another fiber holds the lock, and the send of the fiber waits behind the run's end.
++  test('is told by the next act where it waited for its turn as the run ended, or as the test gave the run up', async () => {
++    for (const interrupted of [false, true]) {
++      const held = holding('o', 'AfterCommit')
++      await Effect.runPromise(watched(start, { probe: held.probe }, (world) =>
++        Effect.gen(function*() {
++          const { go, ends, program } = leaving()
++          yield* world.create(boxed(false), 'b')
++          const asking = yield* world.create(program, 'a')
++          const other = yield* world.create(route, 'o')
++          yield* world.deploy(boxed(true))
++          const running = yield* Effect.forkChild(said(asking.run('ask')))
++          held.gate.holds = true
++          const setting = yield* Effect.forkChild(other.send({ _tag: 'Set', to: 'two' }))
++          yield* Deferred.await(held.reached)
++          yield* Deferred.succeed(ends, undefined)
++          yield* calm
++          if (interrupted) running.interruptUnsafe()
++          yield* Deferred.succeed(go, undefined)
++          yield* calm
++          yield* Deferred.succeed(held.goes, undefined)
++          yield* Fiber.join(setting)
++          const ran = yield* Fiber.await(running)
++          if (!interrupted) expect(ran).toEqual(Exit.succeed('Delivered'))
++          yield* calm
++          expect(yield* said(other.projection)).toContain(broken)
++        })))
++    }
++  })
++})
++
++describe('a suspension that a send of a run caused', () => {
++  // Bug 217. The reading touches neither the box nor the run.
++  test('fails the run, and no act that another fiber takes before the run has ended', () =>
++    together((world) =>
++      Effect.gen(function*() {
++        const { sent, ends, program } = cleaning()
++        yield* world.create(boxed(false), 'b')
++        const asking = yield* world.create(program, 'a')
++        const other = yield* world.create(route, 'r')
++        yield* world.deploy(boxed(true))
++        const running = yield* Effect.forkChild(said(asking.run('ask')))
++        yield* Deferred.await(sent)
++        expect(yield* said(other.projection)).toBeNull()
++        yield* Deferred.succeed(ends, undefined)
++        expect(yield* Fiber.join(running)).toContain(broken)
++      })
++    ))
++
++  test('fails the run that a restart cuts, and not the restart', () =>
++    together((world) =>
++      Effect.gen(function*() {
++        const { sent, ends, program } = cleaning()
++        yield* world.create(boxed(false), 'b')
++        const asking = yield* world.create(program, 'a')
++        yield* world.deploy(boxed(true))
++        const running = yield* Effect.forkChild(said(asking.run('ask')))
++        yield* Deferred.await(sent)
++        yield* world.restart
++        yield* Deferred.succeed(ends, undefined)
++        expect(yield* Fiber.join(running)).toContain(broken)
++        expect(yield* said(asking.projection)).toBeNull()
++      })
++    ))
++
++  test('is told by the next act once the test interrupts the run, or by the end of the scenario', async () => {
++    const scenario = (reads: boolean) =>
++      Effect.runPromiseExit(rehearse.together(start, (world) =>
++        Effect.gen(function*() {
++          const { sent, ends, program } = cleaning()
++          yield* world.create(boxed(false), 'b')
++          const asking = yield* world.create(program, 'a')
++          yield* world.deploy(boxed(true))
++          const running = yield* Effect.forkChild(asking.run('ask'))
++          yield* Deferred.await(sent)
++          running.interruptUnsafe()
++          yield* Deferred.succeed(ends, undefined)
++          yield* Fiber.await(running)
++          if (reads) expect(yield* said(asking.projection)).toContain(broken)
++        })))
++    expect(await scenario(true)).toEqual(Exit.void)
++    expect(String(await scenario(false))).toContain(broken)
++  })
++
++  test('is told by the end of the scenario where the run is still under way', async () => {
++    const exit = await Effect.runPromiseExit(rehearse.together(start, (world) =>
++      Effect.gen(function*() {
++        const { sent, program } = cleaning()
++        yield* world.create(boxed(false), 'b')
++        const asking = yield* world.create(program, 'a')
++        yield* world.deploy(boxed(true))
++        yield* Effect.forkDetach(asking.run('ask'))
++        yield* Deferred.await(sent)
++      })))
++    expect(String(exit)).toContain(broken)
++  })
++})
+diff --git a/src/runtime.test_hosts.ts b/src/runtime.test_hosts.ts
+index 522ef7d..185975c 100644
+--- a/src/runtime.test_hosts.ts
++++ b/src/runtime.test_hosts.ts
+@@ -245,8 +245,8 @@ const onRehearsal = (
+           faults.push({ kind: `${name}: ${what} dies: ${textOf(thrown)}`, detail: Cause.pretty(exit.cause) })
+         })
+ 
+-      /** The end of `run`, by the act that ends it. Given an act that did nothing for `run`, `undone` does it again. */
+-      const ending = (run: Begun, act: Effect.Effect<'Delivered' | 'Dropped'>, undone: () => void): Effect.Effect<void> =>
++      /** The end of `run`, by the act that ends it. */
++      const ending = (run: Begun, act: Effect.Effect<'Delivered' | 'Dropped'>): Effect.Effect<void> =>
+         Effect.suspend(() => {
+           const text = textOfRun(run)
+           under.add(text)
+@@ -259,17 +259,14 @@ const onRehearsal = (
+             }
+             const thrown = Cause.squash(exit.cause)
+             if (thrown instanceof Unanswered) unanswered.push(run)
+-            else if (thrown instanceof EntitySuspended) {
+-              // The suspension of another entity may be told to this run before its runner is called.
+-              if (thrown.entity.id !== members[run.on]!.id) undone()
+-            } else if (!textOf(thrown).includes('no operation is running')) {
++            else if (!(thrown instanceof EntitySuspended) && !textOf(thrown).includes('no operation is running')) {
+               faults.push({ kind: `${name}: a run dies: ${textOf(thrown)}`, detail: Cause.pretty(exit.cause) })
+             }
+           })
+         })
+ 
+       /** Runs an operation, as a fiber of the runtime does. */
+-      const running = (run: Begun) => ending(run, entities[run.on]!.run(run.pending), () => begun.push(run))
++      const running = (run: Begun) => ending(run, entities[run.on]!.run(run.pending))
+ 
+       /**
+        * What the resumption of the entity `on` answers on the runtime. A rehearsal is stricter: where the message the
+@@ -287,21 +284,18 @@ const onRehearsal = (
+         })
+ 
+       /**
+-       * `call`, made again where it was told of an entity that another act suspended. The request is the same. A
+-       * resumption is told of the entity `own` by its own act.
++       * `call` on the entity `id`, made again where it suspended that entity itself, as by its activation. The act fails,
++       * and the same request is then answered as the runtime answers it.
+        */
+-      const again = <A, E>(call: Effect.Effect<A, E>, own?: string): Effect.Effect<A, E> =>
++      const again = <A, E>(id: string, call: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+         Effect.catchDefect(call, (defect) =>
+-          defect instanceof EntitySuspended && defect.entity.id !== own ? again(call, own) : Effect.die(defect))
++          defect instanceof EntitySuspended && defect.entity.id === id ? call : Effect.die(defect))
+       const handles = yield* Effect.forEach(declared, (program) =>
+         Effect.map(world.handle(program, { keep: 'forever' }), (handle): Handle<T> => ({
+           ...handle,
+-          create: (...args) => again(handle.create(...args)),
+-          send: (...args) => again(handle.send(...args)),
+-          resume: (id) => resuming(members.findIndex((one) => one.id === id), again(handle.resume(id), id)),
+-          read: (...args) => again(handle.read(...args)),
+-          reindex: again(handle.reindex),
+-          expire: again(handle.expire),
++          create: (id, request) => again(id, handle.create(id, request)),
++          send: (id, message, request) => again(id, handle.send(id, message, request)),
++          resume: (id) => resuming(members.findIndex((one) => one.id === id), handle.resume(id)),
+         })))
+ 
+       const loose = new Set<Readonly<{ run: Begun; fiber: Fiber.Fiber<void> }>>()
+@@ -315,7 +309,7 @@ const onRehearsal = (
+         Effect.forEach(answers.splice(0), (one) => {
+           const { run, fiber } = latest.get(one.text)!
+           if (run.life !== stage.life) return Effect.void
+-          const answered = ending(run, entities[run.on]!.answer(run.pending, one.message), () => answers.push(one))
++          const answered = ending(run, entities[run.on]!.answer(run.pending, one.message))
+           return Effect.andThen(answered, Fiber.interrupt(fiber))
+         }, { discard: true })
+       )
+@@ -398,7 +392,7 @@ const onRehearsal = (
+           acted('time', firing === undefined ? world.advance(ticks * tick) : entities[firing]!.fire('alarm')),
+         slow: () => Effect.void,
+         resume: (on, own) =>
+-          own ? resuming(on, again(entities[on]!.resume, members[on].id)) : handles[members[on].program]!.resume(members[on].id),
++          own ? resuming(on, entities[on]!.resume) : handles[members[on].program]!.resume(members[on].id),
+         losing: () => Effect.void,
+         quiet: calm,
+         ended: () => false,
+diff --git a/src/runtime.ts b/src/runtime.ts
+index f111b1c..73182fe 100644
+--- a/src/runtime.ts
++++ b/src/runtime.ts
+@@ -161,7 +161,10 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
+         state._tag === 'Open' && [...state.backing].forEach((fiber) => fiber.interruptUnsafe())),
+     })
+     // A send with no reply is sent again after `retry`, or sooner once an entity is resumed or a program deployed.
+-    const wait: Process.Wait = (_, taken) => Effect.race(Process.moved(taken), Effect.sleep(`${retry} millis`))
++    const sends: Process.Sends = {
++      turn: (attempt) => attempt,
++      wait: (_, taken) => Effect.race(Process.moved(taken), Effect.sleep(`${retry} millis`)),
++    }
+     // One finalizer closes the two scopes in its order, whatever order the launcher's scope runs its finalizers in. The
+     // timers and the sweeps stop first, so that the wait is for what already runs. A reading that waits runs on its
+     // caller's fiber, which `halt` interrupts.
+@@ -194,7 +197,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
+       if (job._tag === 'Stop') return void job.fiber.interruptUnsafe()
+       const entity: Address = { name: job.d.program.name, id: job.id }
+       // The fiber is forked with the context of the deploy, which holds the program's services.
+-      const life = Process.life(p, job.d, job.id, job.started, job.run, wait) as Effect.Effect<void>
++      const life = Process.life(p, job.d, job.id, job.started, job.run, sends) as Effect.Effect<void>
+       job.run.fiber = forks.get(job.d)?.(life) ?? null
+       // The run goes on this stack to its first yield, and a step it made may have dropped it, with no fiber to stop.
+       if (!Process.holds(p, entity, job.run)) job.run.fiber?.interruptUnsafe()
