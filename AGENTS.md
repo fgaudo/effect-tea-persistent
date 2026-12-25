@@ -8,7 +8,7 @@ again from the pure core, and what the owner chose then. The review calls the ow
 
 ## Deciding
 
-The owner leaves the decisions of the project to the agent that does the work, and keeps the two kinds listed below.
+The owner leaves the decisions of the project to the agent that does the work, and keeps the kinds listed below.
 A decision is not put to the owner because it is hard, or because it breaks something. The agent takes it by the
 values of this section, says it in one line in the report of its step and in the commit, and the owner may undo it.
 
@@ -36,9 +36,9 @@ changing a rule of the design or the API if that is what it takes.
 
 ### What may change
 
-Everything but this section may change when the change ranks higher by its values: a rule of `docs/design.md`, a rule
-of this file but Budgets, a rule of a skill, a name or a shape of the API. Before 1.0 a breaking change is welcome where
-it makes the API right.
+Everything but this section may change when the change ranks higher by its values: a rule of `docs/design.md`, a rule of
+this file but Budgets and the rule on audits, a rule of a skill, a name or a shape of the API. Before 1.0 a breaking
+change is welcome where it makes the API right.
 
 ### What the owner decides
 
@@ -47,6 +47,7 @@ it makes the API right.
   pushes them.
 - What the project is: its purpose and its users, a dependency or a peer added or removed, a new bridge to a system
   outside the library, as a database, its licence, and 1.0.
+- The model and the effort of a step that analyses the report of an audit.
 
 ### How a decision is taken and kept
 
@@ -57,7 +58,8 @@ it makes the API right.
 - A decision the owner undoes is written beside its rule in `docs/design.md`, with the owner's reason.
 - What is the owner's is asked as one question, under "For the owner" of `docs/open-questions.md`, in the form
   that section gives. The step that waits for the answer says so in the roadmap, and the work goes on with the next
-  step that does not wait.
+  step that does not wait. A step that analyses a report asks for its level in the roadmap alone, and no other step
+  begins before it is done.
 
 ## A run with no one to ask
 
@@ -66,7 +68,7 @@ their order, and asks no one. An agent does a step on the model and effort the s
 write the step then reviews its commits against the step's "It is done when", the checks and the values, before the
 next step begins. Opus reviews a step, and Fable one that the roadmap marks a hard design, before the steps that build
 it. A finding is mended by a new commit and reviewed again. The run stops when a step is not done by its third agent
-or fails its third review, or when every open step waits for the owner.
+or fails its third review, or when no open step can be done without the owner.
 
 ## The rules of work
 
@@ -86,10 +88,21 @@ or fails its third review, or when every open step waits for the owner.
   number of lines, which `budgets` of `src/form.test.ts` holds. A change that does not fit first takes out what serves
   no more. It then raises the number, and never cuts an explanation that a reader needs only to fit. Its commit says in
   a line what the lines buy.
-- **No feature while more than ten bugs are open.** A hunt for bugs follows
-  [`.claude/skills/bug-hunt/SKILL.md`](.claude/skills/bug-hunt/SKILL.md), with its brief.
+- **No feature while more than ten bugs are open.**
 - **What a session finds is a failing test, a bug of `docs/bugs.md`, a question of `docs/open-questions.md` or a
-  step of the roadmap.** A finding is never left in a report or in the chat alone.
+  step of the roadmap.** A finding is never left in the chat alone, nor in a report other than an audit's.
+- **An audit collects, and decides nothing.** An audit looks for what is wrong or missing in the library. The skills
+  [`bug-hunt`](.claude/skills/bug-hunt/SKILL.md), [`promise-reading`](.claude/skills/promise-reading/SKILL.md) and
+  [`guide-reader`](.claude/skills/guide-reader/SKILL.md) are audits, and so is a trial of the library. A review of what
+  a step itself wrote is no audit, as a reader's check of its new page: whoever wrote it mends it.
+  - The session that runs an audit fixes no bug, adds no test, changes no promise and plans no fix, whatever Deciding
+    says. It checks each finding, and writes all of them in a report in `docs/reports/`. A finding it holds false stays
+    in the report, with the reason, since to discard is to decide.
+  - It mends by itself only a typo, a broken link, or a wrong name or path in a document. It never touches the code, a
+    test or the meaning of a promise. In doubt, it writes the finding in the report.
+  - An audit is done once its report is committed, whatever the report holds. The same commit puts first in the
+    roadmap a step that analyses the report, and that waits for the owner to name its model and effort.
+  - The step that analyses the report decides each finding, plans the steps that it needs, and deletes the report.
 - **A step under way can be continued by a session that knows nothing of the one before it.** Before a session stops
   inside a step, the step in the roadmap names the parts done and the part next, and what only the conversation held
   is written there: a premise found, a test still red, a choice the owner made in chat.
@@ -111,9 +124,7 @@ or fails its third review, or when every open step waits for the owner.
 - Every document and comment is written for a person who reads it for the first time, and is understood on one
   reading. A pronoun, `one` or `its` names something in the same sentence. A sentence held together by a colon and a
   dash is two sentences. A noun left out for the reader to supply is written.
-- A page of the guide is checked by a reader who has not seen the code, who builds a program for a requirement no
-  example holds from the README and `docs/` alone. The reader is a subagent, and
-  [`.claude/skills/guide-reader/SKILL.md`](.claude/skills/guide-reader/SKILL.md) is the procedure, with its brief.
+- A page of the guide is checked by a reader who has not seen the code, as the skill `guide-reader` says.
 - A comment stands where the code alone does not say why: a wait, a lock, a fork, an order of statements that
   matters, a guard against a case a reader would not think of. It says what the code keeps and why, in a sentence.
   A line a reader understands from its names gets none.

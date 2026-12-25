@@ -67,6 +67,7 @@ bun run build
 - [`docs/glossary.md`](docs/glossary.md): the words of the design, each defined once.
 - [`docs/open-questions.md`](docs/open-questions.md): what is not decided yet, and what would decide it.
 - [`docs/bugs.md`](docs/bugs.md): the bugs open on `main`, numbered, each with the test that fails while it holds.
+- `docs/reports/`: the reports of the audits that no step has analysed yet. It is there only while one waits.
 - [`docs/roadmap.md`](docs/roadmap.md): the steps from this design to a library, in order.
 - [`docs/cluster.md`](docs/cluster.md): a study of Effect Cluster as the runtime meets it, at the last version of
   Effect it names.

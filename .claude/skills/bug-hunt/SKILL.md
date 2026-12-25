@@ -1,12 +1,13 @@
 ---
 name: bug-hunt
-description: Hunt for bugs in @fgaudo/effect-tea-persistent — reviewers in copies of their own, one for each area of src/, look for a program or an order of events that breaks what docs/design.md promises, and show each bug by a test that fails. Holds the brief of a reviewer, what was chosen so and is no bug, what earlier hunts attacked in vain, and what becomes of the findings. Use when a step of the roadmap asks for a hunt, or when the owner asks for one.
+description: Hunt for bugs in @fgaudo/effect-tea-persistent — reviewers in copies of their own, one for each area of src/, look for a program or an order of events that breaks what docs/design.md promises, and show each bug by a test that fails. Holds the brief of a reviewer, what was chosen so and is no bug, what earlier hunts attacked in vain, and what becomes of the findings, which the session that hunts writes in a report and never fixes. Use when a step of the roadmap asks for a hunt, or when the owner asks for one.
 ---
 
 # A hunt for bugs
 
 A hunt reads the code for what the tests miss. A finding is a test that fails, and never a reading alone. The step of
-[`docs/roadmap.md`](../../../docs/roadmap.md) that asks for a hunt names its areas, and says when it is done.
+[`docs/roadmap.md`](../../../docs/roadmap.md) that asks for a hunt names its areas. A hunt is an audit, as
+[`AGENTS.md`](../../../AGENTS.md) calls it: the session that runs it collects, and decides nothing.
 
 ## Before it starts
 
@@ -18,8 +19,8 @@ A hunt reads the code for what the tests miss. A finding is a test that fails, a
    classes of bugs that the roadmap lists. Give the reviewers one server of PostgreSQL, by `POSTGRES_URL`, and tell
    each to bound its connections and to touch no database but its own.
 
-**The last hunt, the sixth, read `ab3b76e`**, on 2026-12-24. A hunt names here the commit it read, in the commit that
-writes its bugs.
+**The last hunt, the sixth, read `ab3b76e`**, on 2026-12-24. A hunt names here the commit it read, in the commit of
+its report.
 
 ## The brief of a reviewer
 
@@ -57,18 +58,34 @@ GRADE each bug High, Medium or Low by its likeness to the bugs that earlier hunt
 
 YOUR REPORT: the commit you read; each bug with its test, the rule it breaks, its cause in the code, how a user meets
 it, and its grade; each suspicion with what would show it; and what you attacked in vain, with how many cases you
-tried. Leave your files in the worktree.
+tried. Leave in the worktree your tests and the edits of the code that they need, and put back every other edit. Say
+which test needs which edit. Commit nothing.
 ```
 
-## What to do with the reports
+## What the session does with the reports
 
-- Run each test again on `main` before you believe it. A test that fails for a mistake of its own is no bug.
+It opens no bug, fixes none, and plans no step. It leaves the three lists below as they are.
+
+1. Run each test again in a copy of `main`, with the edits of the code that it needs, and note what it showed. A test
+   that fails for a mistake of its own stays in the report, with the mistake.
+2. Write `docs/reports/<date>-hunt.md`. It opens with the commit and the areas read, and with the measure, where the
+   step names one. It then copies the report of each reviewer whole. Each bug is given a name by its area and a number,
+   as `process-1`, and beside it stands what the run on `main` showed. The grade is the reviewer's.
+3. Keep each worktree's tests and edits beside the report, as a patch. In the worktree, run `git add -A`, then
+   `git diff --cached --binary <the commit> > <the main checkout>/docs/reports/<date>-hunt.<area>.patch`. Nothing runs a
+   patch, so a test that fails breaks no check, and `git apply` gives it back.
+4. Name above the commit that the hunt read, and put first in the roadmap the step that analyses the report. Commit.
+5. Remove the worktrees of the hunt, once their patches are committed.
+
+## What the step that analyses the report does
+
+- Decide each finding: a bug, a choice, a question, or none. The reviewer's grade is a proposal.
 - Write each bug in [`docs/bugs.md`](../../../docs/bugs.md) as that file says, with its number above its `test.failing`.
-- Plan the fixes in the roadmap by cause, and not by bug.
+- Plan the fixes in the roadmap by cause, and not by bug, and mend the table of the classes there.
 - A suspicion that nothing shows goes in [`docs/open-questions.md`](../../../docs/open-questions.md), with what would
   decide it.
-- Mend the three lists below, in the commit that writes the bugs.
-- Remove the worktrees of the hunt once their tests are on `main`.
+- Say in the roadmap whether the hunt met its measure, and whether another one follows.
+- Mend the three lists below, and delete the report with its patches, in the commit that writes the bugs.
 
 ## Chosen so, and no bug
 

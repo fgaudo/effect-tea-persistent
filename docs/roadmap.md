@@ -9,8 +9,10 @@ true.
 
 Each step names its model and effort, what it depends on, and how to tell it is done. A hard design is a step of its
 own, before the steps that build it, and is marked so beside its level, as (Opus 5.6 · xhigh, a hard design). The step
-to do is the first of Next whose dependencies have left this file, and that waits for no answer of the owner. The steps
-that fix bugs come first, since no feature is built while more than ten bugs are open.
+to do is the first of Next whose dependencies have left this file, and that waits for no answer of the owner. While
+`docs/reports/` holds a report, the only step to do is the audit that still writes it, or the step that analyses it once
+the owner has named its model and effort. The steps that fix bugs come next, since no feature is built while more than
+ten bugs are open.
 
 ## Next
 
@@ -59,8 +61,8 @@ guide](guide/rows.md) teaches it. The promises were read against the tests on 20
   `src/process.ts` tells apart by `afterCommit`, and the race of `until` between a check and the stop. The
   storage and the pure core held in the sixth, and are areas only if a step changed them. Step 90 only split an output
   of the pure core, `Repeated` from `Replied`, and step 93 only gave `init` the `meta` of the creation. The area of the
-  rehearsal reads both. The step is done when the hunt
-  finds no bug above Low, and no regression.
+  rehearsal reads both. The step is done when its report is committed, whatever the hunt found. The measure is no
+  bug above Low, and no regression. The report names it, and the step that analyses the report says whether it is met.
 
 ## Later
 

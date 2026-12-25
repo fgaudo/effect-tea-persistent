@@ -78,12 +78,18 @@ section Deciding says what you decide and what is the owner's. Never push, never
 request, never publish, never write to anyone, and never add or remove a dependency. Change no file outside this
 repository, and no memory file.`
 
+const AUDIT = `Where the step is an audit, as AGENTS.md calls it, its commits hold the report of the audit, the step
+that analyses the report and waits for the owner, what the audit's skill records, and the small mends of documents that
+AGENTS.md allows. They hold no fix, no bug opened, no promise changed and no plan. The report holds every finding.`
+
 const FIRST_OPEN = `Read docs/roadmap.md. Take the steps under "Next" in the order of the file. The step to do is the
 first one such that every step it depends on has left the file, and that does not say it waits for the owner. A step
-that depends on a count of open bugs can be done only while docs/bugs.md lists that many at most. Give the step's
-number, its title, and the model and effort it names, as opus and high for "(Opus 5.6 · high)". Say in design whether
-the step is marked a hard design, as "(Opus 5.6 · xhigh, a hard design)". List in waiting the number of each step of
-Next that waits for the owner. Where no step can be done, found is false.`
+that depends on a count of open bugs can be done only while docs/bugs.md lists that many at most. While docs/reports/
+holds a report, the only step that can be done is the audit that still writes it, or else the step that analyses it.
+Where the step that analyses it waits for the owner, found is false. Give the step's number, its title, and the model
+and effort it names, as opus and high for "(Opus 5.6 · high)". Say in design whether the step is marked a hard design,
+as "(Opus 5.6 · xhigh, a hard design)". List in waiting the number of each step of Next that waits for the owner. Where
+no step can be done, found is false.`
 
 const CLOSING = `Commit on main, as AGENTS.md says of a commit, with a line of the body for each decision. A commit
 ends with the trailer "Assisted-by: <your model>" and holds no Co-Authored-By. Commit only what passes the checks
@@ -91,7 +97,7 @@ that AGENTS.md and CONTRIBUTING.md name for what you changed. Never amend a comm
 working tree clean.
 
 What you find and do not fix is a failing test, a bug of docs/bugs.md, a question of docs/open-questions.md or a
-step of the roadmap, never a line of your report alone.
+step of the roadmap, never a line of your summary alone. In an audit it is an entry of the audit's report instead.
 
 Report the status, the hash of HEAD before your first commit, the hashes of your commits, each decision in a line,
 what waits for the owner's push, as the job of PostgreSQL where no POSTGRES_URL names a server, and a summary.`
@@ -104,6 +110,7 @@ Do step ${step.number} of docs/roadmap.md, "${step.title}", to its end. You are 
   and keep what is sound.
 - Read the step and what it names. Take each decision of the step by the values of AGENTS.md, in their order, and
   keep a line for each.
+- ${AUDIT} You then decide nothing. The status is done once the report is committed.
 - The step is done as its "It is done when" says, and no sooner.
 - Close the step as the roadmap says. The step leaves docs/roadmap.md, and what a later step needs and the code
   does not show is written on that later step.
@@ -127,7 +134,7 @@ Its decisions: ${JSON.stringify(work.decisions)}
 Its answers to an earlier review: ${JSON.stringify(work.answers || [])}
 
 Check each point, and give each failure as a finding.
-1. What the step's "It is done when" asks holds.
+1. What the step's "It is done when" asks holds. ${AUDIT}
 2. bun run typecheck, bun test and bun run links pass. A change of the runtime passes bun run test:release too, and
    a change of src/, of the guide or of an example builds the site. A test that fails by its timeout alone is run
    again by itself: where it passes, the host was loaded, as CONTRIBUTING.md says, and it is no finding.
@@ -137,9 +144,9 @@ Check each point, and give each failure as a finding.
    does not name. A decision is a finding only where another ranks higher by a value, and the finding names the
    value. A matter of taste is no finding.
 5. Nothing in the code added fails in silence, and nothing added could be taken out.
-6. docs/roadmap.md, docs/bugs.md and docs/open-questions.md are true of the code, and a session that knows nothing
-   of this run could do the next step from them. A commit that raised a budget of src/form.test.ts says what the
-   lines buy, and left nothing there that serves no more.
+6. docs/roadmap.md, docs/bugs.md and docs/open-questions.md are true of the code, and a session that knows nothing of
+   this run could do the next step from them. A bug that waits in the report of an audit is no finding. A commit that
+   raised a budget of src/form.test.ts says what the lines buy, and left nothing there that serves no more.
 7. Nothing left this machine, and no dependency was added or removed: read git status -sb, package.json and bun.lock.
 ${
   step.design
@@ -153,8 +160,8 @@ ${
   last
     ? `
 This is the last review of the step in this run. If it does not pass, write each finding where the next session
-looks, as a bug of docs/bugs.md with its test.failing or as a question of docs/open-questions.md, commit those files
-alone as AGENTS.md says of a commit, and still report the findings.`
+looks, as a bug of docs/bugs.md with its test.failing, as a question of docs/open-questions.md or, for an audit, in
+its report, commit those files alone as AGENTS.md says of a commit, and still report the findings.`
     : ''
 }`
 
@@ -162,7 +169,7 @@ const mending = (step, base, review) => `${ALONE}
 
 A review of step ${step.number} of the roadmap, "${step.title}", read the commits ${base}..HEAD and found what
 follows. You are ${NAMES[step.model]}. Mend each finding by a new commit. Where a finding is none, by a value of
-AGENTS.md you name, say so in a line of answers, and mend nothing for it.
+AGENTS.md you name, say so in a line of answers, and mend nothing for it. ${AUDIT}
 
 The findings: ${JSON.stringify(review.findings, null, 2)}
 
@@ -264,7 +271,7 @@ while (step !== null && run.stopped === null && run.done.length + run.waiting.le
     break
   }
   if (!review.pass) {
-    run.stopped = `${name}: failed its review ${REVIEWS_OF_A_STEP} times, and its findings are bugs or questions now`
+    run.stopped = `${name}: failed its review ${REVIEWS_OF_A_STEP} times, and its findings are written in the repository now`
     run.findings = review.findings
     break
   }
@@ -276,7 +283,7 @@ while (step !== null && run.stopped === null && run.done.length + run.waiting.le
 if (run.stopped === null) {
   run.stopped =
     step === null
-      ? 'no step of Next can be done: each is done, waits for the owner, or depends on one that does'
+      ? 'no step of Next can be done: each is done, waits for the owner or for the analysis of a report, or depends on one that does'
       : `the run did its ${STEPS} steps, and step ${step.number} is next`
 }
 log(run.stopped)

@@ -1,12 +1,18 @@
 ---
 name: guide-reader
-description: Check the guide, or pages of it, by a reader who has never seen the code — a subagent that builds a program for a requirement no example holds, from the README and docs/ alone, and reports every gap. Use when the owner asks for a reader's check of the documentation, or when a step of the roadmap names one.
+description: Check the guide, or pages of it, by a reader who has never seen the code — a subagent that builds a program for a requirement no example holds, from the README and docs/ alone, and reports every gap, which the session writes in a report and never mends itself. Use when the owner asks for a reader's check of the documentation, or when a step of the roadmap names one.
 ---
 
 # A reader's check of the guide
 
 A reader who has not seen the code builds a program from the documents alone, and what the reader gets wrong is
-what the documents lack. The reader is a subagent of the session, as [`AGENTS.md`](../../../AGENTS.md) says.
+what the documents lack. The reader is a subagent of the session. The check is an audit, as
+[`AGENTS.md`](../../../AGENTS.md) calls it: the session that runs it collects, and decides nothing.
+
+A step that writes a page may check that page so before it ends. The check is then a review of the step's own work, and
+no audit, and it writes no report. The step runs the reader's program and checks each gap, does at once what "What the
+step that analyses the report does" says, names the requirement in the list below, and deletes `scratch/`. A finding on
+what the step did not write goes where `AGENTS.md` says a finding goes.
 
 ## Before it starts
 
@@ -52,13 +58,26 @@ the program compiles and how many tests pass, list the files you wrote, and list
 surprised you, as possible bugs. Say too if you read anything the rules forbid.
 ```
 
-## What to do with the report
+## What the session does with the report
 
-- Check each possible bug against `src/` and `docs/design.md` before acting on it. A defect of the code is fixed as any
-  other, with its test. A choice of the API that the reader found awkward is decided by the values of `AGENTS.md`,
-  or goes in [`docs/open-questions.md`](../../../docs/open-questions.md), with what would decide it.
-- Put each gap of (a) and (b) into the page where the reader looked for it. Check each sentence added against
+It fixes no defect, adds nothing to a page, and decides nothing on the API.
+
+1. Run `bun test scratch/<name>` and the typecheck of the brief, to see that the program does what the reader says.
+2. Check each gap against the page, and each possible bug against `src/` and `docs/design.md`. Note what the check
+   showed. A gap that the page does fill stays in the report, with the sentence that fills it.
+3. Write `docs/reports/<date>-guide.md`: the requirement, the pages checked, and the reader's report whole, with what
+   each check showed beside its finding. Keep the reader's program beside it, as a patch: `git add -N scratch`, then
+   `git diff --binary -- scratch > docs/reports/<date>-guide.patch`, then `git reset -q -- scratch`.
+4. Name the requirement in the list of requirements taken above, and put first in the roadmap the step that analyses the
+   report. Run `bun run links`, and commit the documents and the patch, never `scratch/`.
+5. Delete `scratch/`, once the patch is committed.
+
+## What the step that analyses the report does
+
+- Decide each possible bug. A defect of the code becomes a bug of [`docs/bugs.md`](../../../docs/bugs.md), with its
+  `test.failing`. A choice of the API that the reader found awkward is decided by the values of `AGENTS.md`, or goes in
+  [`docs/open-questions.md`](../../../docs/open-questions.md), with what would decide it.
+- Put each gap of (a) and (b) that holds into the page where the reader looked for it. Check each sentence added against
   `src/` or with the compiler before it is committed, since a reader's guess may have passed by luck.
-- Run `bun run typecheck`, `bun test` and `bun run links`. `bun test` runs the reader's tests in `scratch/` too.
-- Commit the documents alone, never `scratch/`. Delete `scratch/` once its gaps are in the pages.
-- Name the requirement in step 1's list of requirements taken, in the same commit.
+- Write a step of the roadmap for what the step does not do itself, and delete the report with its patch.
+- Run `bun run typecheck`, `bun test` and `bun run links`.

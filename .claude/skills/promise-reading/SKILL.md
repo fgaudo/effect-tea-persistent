@@ -1,6 +1,6 @@
 ---
 name: promise-reading
-description: Read what @fgaudo/effect-tea-persistent promises against its tests — readers that change no file list each sentence that says what the library does, in docs/design.md before "How the runtime keeps it", in README.md, in docs/guide/ and in the doc comments of the three entries, and name the test that fails if the sentence is false. Then what becomes of a sentence with no test, and of one false of the code. Use before a release, over what changed since the last reading, or when the owner asks whether the tests hold what the documents promise.
+description: Read what @fgaudo/effect-tea-persistent promises against its tests — readers that change no file list each sentence that says what the library does, in docs/design.md before "How the runtime keeps it", in README.md, in docs/guide/ and in the doc comments of the three entries, and name the test that fails if the sentence is false. The session writes what they find in a report, and a later step decides what becomes of a sentence with no test, and of one false of the code. Use before a release, over what changed since the last reading, or when the owner asks whether the tests hold what the documents promise.
 ---
 
 # A reading of the promises against the tests
@@ -9,8 +9,11 @@ A promise is a sentence, and what holds it is the body of a test, so no tool can
 sentence with no test, or take away the test of one, and every check passes. This reading finds both. It comes from
 effect-tea's skill of the same name, whose first reading found 65 of 488 sentences with no test, and one false.
 
+A reading is an audit, as [`AGENTS.md`](../../../AGENTS.md) calls it: the session that runs it collects, and decides
+nothing.
+
 **The last reading read `84a7d3a`**, "docs/guide: teach rows with entities, loading, telling and waiting". A reading
-names the commit it read here, in the commit that ends it.
+names the commit it read here, in the commit of its report.
 
 ## What is read
 
@@ -41,8 +44,8 @@ reading of everything, and so is a reading where no last one is named.
 
 ## The origin of a sentence
 
-A sentence is weighed before its test is looked for, since a test holds a sentence that only says what the code did
-as well as one that was chosen. A sentence has one of three origins:
+The step that analyses the report weighs a sentence before it asks for a test, since a test holds a sentence that
+only says what the code did as well as one that was chosen. A sentence has one of three origins:
 
 - The owner chose it, in `docs/review-2026-11.md`, in `AGENTS.md`, or in an answer that `docs/open-questions.md` or a
   commit records.
@@ -110,11 +113,26 @@ the tests you read for it, and the test that would hold it; the notes of step 6,
 sentences you could not sort, each with why; and what you did not read.
 ```
 
-## What to do with the reports
+## What the session does with the reports
 
-- Check each gap before it counts: search the tests for it yourself, in the files the reader did not name.
-- Settle a match you doubt by the code: change the code so that the sentence is false, run the test named, which must
-  fail, and put the code back.
+It cuts no sentence, writes none again, and adds no test.
+
+1. Check each gap before it counts: search the tests for it yourself, in the files the reader did not name. A gap that
+   the search closes stays in the report, with the test that closes it.
+2. Settle a match you doubt by the code, in a copy of the repository: change the code so that the sentence is false, and
+   run the test named, which must fail. A test that passes makes the sentence a gap.
+3. Write `docs/reports/<date>-promises.md`. It copies the report of each reader whole, but the rows of the sentences
+   that have a test, and beside each finding stands what your check showed. It holds:
+   - the commit and the places read, how many sentences, and how many gaps of each kind;
+   - each gap, with its sentence and place, its kind, its use, and the test that the reader proposes;
+   - each match you doubted, with what the run showed;
+   - each sentence false of the code, with what shows it, and never which of the two is wrong;
+   - each two places that differ, with both quoted, and the other notes of step 6 of the brief;
+   - the sentences that no reader could sort, and what was not read.
+4. Name above the commit that the reading read, and put first in the roadmap the step that analyses the report. Commit.
+
+## What the step that analyses the report does
+
 - **A sentence with no test** is weighed first as a sentence, by its origin: in doubt, a behaviour is no promise.
   One that stays gets its test, beside its module, seen to fail once as above. A part that none checks is a case
   added to the test that has the others. A negative gets the test of a case only where a user would try that case. A
@@ -122,6 +140,5 @@ sentences you could not sort, each with why; and what you did not read.
 - **A sentence false of the code** is a bug of one of the two. Where it is the code's, it is a bug of `docs/bugs.md`,
   with its `test.failing`. Where it is the sentence's, the sentence is written again.
 - **Two places that differ**: `docs/design.md` rules, and the other is set to it or cut for a link.
-- What the reading does not close is a step of `docs/roadmap.md`, which lists each gap left. The commit that ends a
-  reading says in its body how many sentences were read, the gaps of each kind and what became of them. It sets the
-  line above that names the last reading to the commit it read.
+- What the step does not do itself is a step of `docs/roadmap.md`, which lists each gap left. The commit that ends the
+  analysis deletes the report, and says in its body what became of the gaps of each kind.
