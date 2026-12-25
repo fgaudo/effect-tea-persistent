@@ -47,11 +47,11 @@ a step commits with no row of the application, and with no other entity. Step 92
 since what it changes would be read and hunted again.
 
 - **Step 92. A step and the application's rows in one transaction.** (Opus 5.6 · xhigh, a hard design) It depends on no
-  step, is under way, and waits for the owner's answer. Fable reviewed the design on 2026-12-25 and broke its first
-  choice. The choice below is corrected by that review and by a second one, and its prototype is left. The piano
-  technicians needed marks, a daily reconciliation and a reader of the outbox only to keep records and entities in step,
-  and one check of theirs raced. The cemeteries wrote a saga over three programs to place, move and give back one
-  burial.
+  step, and is under way. The owner chose on 2026-12-25 that the library is also for an application whose records and
+  entities change together. Fable reviewed the design on 2026-12-25 and broke its first choice. The choice below is
+  corrected by that review and by a second one, and its prototype is left. The piano technicians needed marks, a daily
+  reconciliation and a reader of the outbox only to keep records and entities in step, and one check of theirs raced.
+  The cemeteries wrote a saga over three programs to place, move and give back one burial.
   - **Chosen: the runtime opens the transaction.** `runtime.transaction(effect)` runs `effect` in a transaction of the
     runtime's client, and a `create` or a `send` of a handle within it joins it. What the call stores commits with the
     caller's rows and with the steps of other entities, or not at all. Within any other transaction of the client all
@@ -139,10 +139,11 @@ since what it changes would be read and hunted again.
     since a savepoint that rolls back drops it. Its tests pass on SQLite, PGlite and PostgreSQL 18, but `src/attack.*` and `src/rev.*`,
     the budget of the runtime and the texts of `scripts/mutations.ts`. Its last searches found no fault, in 256 worlds
     and 1,527 orders.
-  - **Next**: once the owner answers yes to the question of [`open-questions.md`](open-questions.md), a prototype of the
-    corrected choice, with a test of each rule above, and the attacks written on `transaction`. The attack on a closing
-    and the one on SQLite's readings stay as costs. Fable reads what changed. The runtime's part and the rehearsal's
-    then each become a step before step 94, and `docs/design.md` says the choice in the commit that builds it.
+  - **Next**: a prototype of the corrected choice, with a test of each rule above, and the attacks written on
+    `transaction`. The attack on a closing and the one on SQLite's readings stay as costs. Fable reads what changed. The
+    runtime's part and the rehearsal's then each become a step before step 94, and `docs/design.md` says the choice in
+    the commit that builds it. In that commit two points leave What it is not for in the README, the application that is
+    mostly records and the decision over several entities in one transaction.
 - **Step 93. The sender of a creation.** (Opus 5.6 · medium) It depends on no step. The types of `create` ask for the
   `sender` of a program that has one, and nothing reads it: `init` is given the flags and the time, and the `create` of
   `handleOf` in `src/process.ts` drops the sender. The doc comment of `Handle` says that it reaches `update`. The trial

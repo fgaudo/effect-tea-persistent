@@ -11,17 +11,7 @@ What only the owner decides, as [`AGENTS.md`](../AGENTS.md) lists under Deciding
 first, what each answer changes for a user of the library, and whether it can be undone. It names the step of the
 roadmap that waits for it.
 
-- **Is the library also for an application whose records and entities change together?** The agent's choice is yes. Both
-  trials of 2026-12-25 refused the library first of all since a row and an entity, or two entities, change in two
-  transactions. A yes adds `runtime.transaction`, within which a `create` and a `send` commit with the application's own
-  rows, and two lines leave What it is not for in the README. A user then writes no mark, no reconciliation and no saga
-  for what a caller asks. The user writes in the boundary the rule that joins two entities. The user also keeps each
-  transaction short, since its entities wait for it, and on SQLite the whole application. The user writes the rows so
-  that a transaction run again does not double them, and may meet a deadlock on PostgreSQL. A no leaves the library as
-  it is, and the guide teaches the mark, a column that says that the entity of a row is still to be told. Before the
-  first release a yes can be undone, and after it only by breaking who uses it. A no can be reopened at any time. Step
-  92 of the [roadmap](roadmap.md) waits for the answer. Fable has reviewed the design, and what its review broke is
-  corrected there, but not built yet.
+No question waits for the owner now.
 
 ## Storage and reading
 
