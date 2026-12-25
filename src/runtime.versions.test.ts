@@ -342,6 +342,36 @@ test('an operation under way that the new schema refuses fails the check on Load
     }
   })))
 
+// A deploy restarts no suspended entity, so nothing but the check tells of the operation before a call meets it.
+test('an operation of a suspended entity that the new schema refuses fails the check on Load and each call that loads the entity, and no deploy', () =>
+  run(Effect.gen(function*() {
+    const runs: Runs = []
+    const first = yield* process
+    yield* (yield* first.deploy(parcel(runs), { keep })).create('p', { requestId: 'c' })
+    yield* quiet
+    yield* first.die
+    const second = yield* process
+    const astray = yield* second.deploy(relabelled(runs, () => 'Paris'), { keep })
+    yield* quiet
+    expect((yield* astray.suspended).map(({ id }) => id)).toEqual(['p'])
+    yield* second.die
+    const next = { ...relabelled(runs, (to) => to), migrations: [{}] }
+    const { active, suspended } = yield* check(next, { limit: 10 })
+    expect(active.checked).toBe(0)
+    expect(suspended).toEqual({
+      checked: 1,
+      failing: 1,
+      failed: [{ id: 'p', on: 'Load', cause: expect.stringContaining('["address"]') }],
+    })
+    const third = yield* process
+    const parcels = yield* third.deploy(next, { keep })
+    for (const call of [parcels.resume('p'), parcels.inspect('p'), parcels.send('p', { _tag: 'Ping' }, { requestId: 's' })]) {
+      expect(yield* defect(call)).toContain('["address"]')
+    }
+    expect((yield* parcels.suspended).map(({ id }) => id)).toEqual(['p'])
+    yield* third.die
+  })))
+
 test('read gives the defect of a migration that dies on the row', () =>
   run(Effect.gen(function*() {
     const first = yield* process

@@ -28,7 +28,7 @@
  * `Raised and lowered by two fibers:` and why. It is a test, so that `bun test` runs it.
  */
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, posix, relative, sep } from 'node:path'
 import { refusals } from '../scripts/mutate.ts'
@@ -445,6 +445,26 @@ describe('the form of src', () => {
     )
     expect(found.filter((line) => !/: (node|bun)(:|$)/.test(line)).map((line) => relative(import.meta.dir, line)))
       .toEqual([])
+  })
+  // The README tells a user which modules of Effect may change in a minor release, and that the pure core uses none.
+  test('src imports one unstable module of the package effect, the one the README names, and the pure core imports none', () => {
+    const sources = join(import.meta.dir, '..', 'node_modules', 'effect', 'src')
+    const isUnstable = (specifier: string) => {
+      const path = join(sources, specifier.slice('effect/'.length))
+      const file = [`${path}.ts`, join(path, 'index.ts')].find((candidate) => existsSync(candidate))
+      return !file || /@stability (\w+)/.exec(readFileSync(file, 'utf8'))?.[1] !== 'stable'
+    }
+    const found = modules.map((module) => ({
+      module,
+      unstable: importsOf(readFileSync(join(import.meta.dir, module), 'utf8'))
+        .filter((specifier) => specifier.startsWith('effect/') && isUnstable(specifier)),
+    }))
+    expect([...new Set(found.flatMap(({ unstable }) => unstable))]).toEqual(['effect/sql'])
+    expect(found.filter(({ module }) => module === 'machine.ts' || module === 'program.ts')).toEqual([
+      { module: 'machine.ts', unstable: [] },
+      { module: 'program.ts', unstable: [] },
+    ])
+    expect(readFileSync(join(import.meta.dir, '../README.md'), 'utf8')).toContain("depends on Effect's unstable module `effect/sql`,")
   })
   test('the main entry gives every value of the entry of a program, as it is', async () => {
     const main: Readonly<Record<string, unknown>> = await import('./index.ts')

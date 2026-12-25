@@ -120,12 +120,13 @@ email is under way holds `EmailStart` under the key `email`. A version 2 that ad
 would migrate the stored operation to the same `subject` its `work` computes. A migration that gives anything
 else suspends the entity when it is activated, since the runtime would otherwise run a second, different email.
 
-A timer has done nothing yet, and a droppable operation acts on nothing. So one that the new `work` computes
-differently is new work, which starts again, and one that the new `work` leaves out ends. Both are still read before
-they are compared. So a stored timer's message or a droppable operation that the new schema cannot decode needs its
-migration as any other does. **An operation under way that does not decode makes the deploy die**, since the deploy
-reads each entity that holds one, and the process then has no handle of the program. The launcher lets the defect end
-the process. `check` gives it before the deploy, [as a failure on
+A timer has done nothing yet, and a droppable operation acts on nothing. So one that the new `work` computes differently
+is new work, which starts again, and one that the new `work` leaves out ends. Both are still read before they are
+compared. So a stored timer's message or a droppable operation that the new schema cannot decode needs its migration as
+any other does. **An operation under way that does not decode makes the deploy die**, since the deploy reads each entity
+that holds one, and the process then has no handle of the program. The launcher lets the defect end the process. The
+deploy reads no suspended entity. Each call that loads a suspended entity with such an operation dies instead, as its
+`resume` or a `send` to it. `check` gives both before the deploy, [as a failure on
 `Load`](operator.md#checking-a-fix-before-its-deploy).
 
 A migration of `operation` or of `internal` is given the JSON of every case, so it reads the `_tag` and changes the
@@ -201,7 +202,8 @@ what version 2 wrote.
 3. **A migration gives only what the old version knew**, and the projection's migration gives what `project` gives
    of the migrated state.
 4. **An operation under way, migrated, is the one the new `work` computes.** Anything else suspends the entity, save
-   for a droppable operation, which starts again. One that does not decode makes the deploy die, droppable or not.
+   for a droppable operation, which starts again. One that does not decode makes the deploy die, droppable or not, or
+   each call that loads the entity where it is suspended.
 5. **A key is its name and its parameter's JSON, and no migration reads one.** A key named or encoded otherwise is
    another key.
 6. **An entity meets the new version when it is activated**: at the deploy where it holds an operation, and at its

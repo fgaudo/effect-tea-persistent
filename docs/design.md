@@ -106,7 +106,7 @@ does not compile: a retry would read that reason as none.
   retries for, the longest of several. It has no default, since any would grow the tables or apply a late retry again,
   in silence. A retry stepped after that time is a new request, applied again. Its step reads the time once it holds the
   entity's lock. No least `keep` is imposed, since a lock may be waited for longer than any. A `keep` of 0 stores no
-  reply, and `'forever'` keeps it. [The sweep](#the-sweep) deletes the replies past their time.
+  reply, and `'forever'` keeps it. [The sweep](#the-sweep) deletes the replies past their time, and no step does.
 - **The sender is no part of the request.** It is given with each call, reaches `init` or `update` as `meta.from`, and a
   caller's is never stored. The boundary authenticates the caller and gives its identity, which the runtime trusts. No
   schema a browser shares holds a sender, so a caller cannot forge one. What a sender may do is domain, so a sender that may not
@@ -261,8 +261,8 @@ The runtime writes JSON through the program's schemas in its own tables, each ro
 The runtime runs `expire` on each program at the `sweep` of `launch`, `{ millis }`, 300 000 by default, or `'none'`.
 Anything else is the launcher's defect. A sweep that fails logs a warning, and a sweep changes no answer. It deletes the
 replies past their `keep`, and the replies, answers and waits kept for work that ended, never a row of the outbox. Under
-`'none'` the waits on a suspended entity stay until its resumption or an `expire`. A batch is a transaction, to hold
-SQLite's one writer briefly. A test or a rehearsal calls `expire` itself.
+`'none'` a caller's reply past its `keep` stays until an `expire`, and the waits on a suspended entity until then or its
+resumption. A batch is a transaction, to hold SQLite's one writer briefly. A test calls `expire` itself.
 
 ## Schemas that change
 
@@ -298,7 +298,7 @@ stores nothing of a browser, so no migration stands between the two, and one sch
 | `schemas.state`                       | is read by the migrations of `state`, then by the schema. A row they refuse fails each call that meets it, and `check` gives it as `Load`                                                                                                   | reads no state                                                                                                   |
 | `schemas.inbound`, `flags`, `sender`  | stores none of them. A retry under a used request id is given the stored reply, whatever it carries                                                                                                                                         | sends what the boundary decodes by the new schema, which reads what the old one writes, or refuses it. A refusal stops a screen written as the guide says |
 | `schemas.internal`                    | has its timers' messages read by the migrations of `internal`, and its mailbox where it is suspended. A timer whose message then differs from the one `work` gives is armed anew                                                            | reads none                                                                                                       |
-| `schemas.operation`                   | has its operations under way read by the migrations of `operation`. One that is then not the one `work` derives is a defect, unless it is droppable. One that the schema refuses makes the deploy die, and `check` gives it as `Load`                                                                                                                 | reads none                                                                                                       |
+| `schemas.operation`                   | has its operations under way read by the migrations of `operation`. One that is then not the one `work` derives is a defect, unless it is droppable. One that the schema refuses makes the deploy die, or each call that loads the entity where it is suspended, and `check` gives it as `Load`                                                                                                                 | reads none                                                                                                       |
 | `schemas.rejection`                   | has the reasons of its stored replies read by the migrations of `rejection`                                                                                                                                                                 | decodes a reason by its own schema, so the new schema writes what the old one reads                              |
 | `schemas.projection`                  | has its row of the read model read by the migrations of `projection`, until a step or `reindex` writes it                                                                                                                                   | decodes a reading by its own schema. One it refuses stops a screen written as [the guide](guide/screen.md) says, which asks for a reload |
 | a key's name, or its parameter's JSON | holds another key. A timer or a droppable operation under the old key ends, and starts anew under the new one. Any other operation under way is dropped, a defect                                                                           | reads no key                                                                                                     |
@@ -325,11 +325,11 @@ from a snapshot of the entity, and steps its activation with the machine in memo
 `resume` would, without its message. The check launches, holds and writes nothing, so it runs beside the old version.
 On SQLite its client may be opened `readonly`. Neither client waits for the old version, nor makes it wait.
 
-It counts the entities checked and failed, suspended or not, and gives the first `limit` failures: `Load`, where a
-migration or a schema dies on a row, or `Activation`, where the activation suspends, with the cause. What the runtime
-throws fails the call. The check reads a moment, by pages of ids. It dies where `effecttea_migrations` does not record
-exactly this release's migrations, and refuses a program as a deploy does. `limit` is a required non-negative
-integer under 2^53, and 0 gives the counts alone. The failures of each kind come by id. It leaves out the mailbox's first message and the read model.
+It counts the entities checked and failed, suspended or not, and gives the first `limit` failures of each kind by id,
+with their cause: `Load`, where a migration or a schema dies on a row, or `Activation`, where the activation suspends.
+What the runtime throws fails the call. The check leaves out the read model. It reads by pages of ids, so it may miss an
+entity created meanwhile. It dies where `effecttea_migrations` does not record exactly this release's migrations, and
+refuses a program as a deploy does. `limit` is a non-negative integer under 2^53, and 0 gives the counts alone.
 
 ## Execution
 
@@ -345,10 +345,10 @@ integer under 2^53, and 0 gives the counts alone. The failures of each kind come
 - **A message** is handled in the transaction that records it: `meta.at`, `update`, the checks of `work`, `project`
   and the indexes, the write, the answer, and the work whose keys changed. An inbound message is never queued, and a
   burst waits for the lock. A suspended entity queues its completions behind the message it died on.
-- **A timer** is fired by the deployment's waker, in a transaction of its entity. Where a transaction holds the
-  entity, the next step of the entity that joins no transaction fires the timer. The waker sleeps until the earliest
-  time stored, an hour at most, or until a step arms an earlier one. Of two timers of one entity due at one time, the
-  key whose JSON comes first fires first, by the machine's order. A suspended entity's timers wait for its resumption.
+- **A timer** is fired by the waker once its time comes, in a transaction of its entity. Where the host was suspended
+  meanwhile, it may fire up to an hour after the host runs again. Where a transaction holds the entity, the next step of
+  the entity that joins no transaction fires the timer. Of two timers of one entity due at one time, the key whose JSON
+  comes first fires first. A suspended entity's timers wait for its resumption.
 
 ## What survives a crash
 

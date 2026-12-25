@@ -206,8 +206,8 @@ loads the entity would die. A failure `on: 'Activation'` is a program that dies 
 drops or delivers otherwise an operation under way that is not droppable, so its activation would suspend the entity.
 The stored projections are not read, so a migration of `projection` that dies still passes the check. A suspended
 entity is checked as a `resume` by the new program would activate it. The message it died on is not handled, so a fix
-that dies on that message still passes the check. The check is a reading of a moment: an operation under way at the
-check may have ended by the deploy.
+that dies on that message still passes the check. The check is a reading of a moment: it may miss an entity created
+meanwhile, and an operation under way at the check may have ended by the deploy.
 
 ## Resuming with a fix
 
@@ -255,7 +255,7 @@ Each answer says what the operator's own call did, even when two operators act o
 
 | Answer | What happened |
 | --- | --- |
-| `Resumed` | The entity was activated again, and its message is handled next. |
+| `Resumed` | The entity was activated again. Where it died on a message, the message is handled next. |
 | `StillSuspended` | The program deployed dies on the stored state too, with the new `cause`. |
 | `NotSuspended` | The entity is not suspended, or a `resume` before this one failed with `Unavailable` and had resumed it. |
 | `NotFound` | There is no such entity. |

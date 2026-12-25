@@ -197,7 +197,7 @@ contract's id is the request id of both creations.
 
 **Any answer but `Created` stops the loading.** `AlreadyExists` says that another request made the entity. Here it may
 be a contract that the old application signed after its room was loaded, whose lease would hold no room. `Rejected`
-says that `init` refused the row, which the rooms and the leases here never do:
+says that `init` refused the row. The lease's `init` refuses every sender but the office, and here the office loads:
 
 ```ts
 const created = <E>(creation: Effect.Effect<{ readonly _tag: string }, E>) =>

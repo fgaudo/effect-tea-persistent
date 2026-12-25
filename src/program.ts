@@ -695,7 +695,7 @@ export const isProgram = <T extends Types>(receiver: Receiver<T>): receiver is P
 
 /**
  * A program, as `program` declares it: the pieces the runtime runs every entity of one kind with. A deploy takes it,
- * and a rehearsal runs it without a database or a clock.
+ * and a rehearsal runs it with no database to set up and no clock.
  */
 export interface Program<T extends Types, Name extends string = string> {
   /** What other entities read in `Address.name`, and the runtime stores the entity under. */

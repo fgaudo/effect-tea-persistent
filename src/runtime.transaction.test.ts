@@ -303,6 +303,39 @@ test('a timer a joined call arms fires in time, and a reading that waits is answ
     expect((yield* desks.read('d'))?.projection.rang).toBe(1)
   })))
 
+/** An entity whose state is the time of each message it was sent. */
+const stamped = program({
+  state: Schema.Array(Schema.Int),
+  flags: Schema.Null,
+  inbound: Schema.TaggedStruct('Stamp', {}),
+  projection: Schema.Array(Schema.Int),
+})({
+  name: 'Stamped',
+  keys: [],
+  init: () => [],
+  update: (_, { at }) => (state) => [...state, DateTime.toEpochMillis(at)],
+  work: () => noWork,
+  project: (state) => state,
+})
+
+// The transaction commits at 4 s. A reply kept from then on would still answer the request at 4.5 s.
+test('meta.at and the keep of a reply count from the step of a joined call, and not from the commit', () =>
+  onTestClock(Effect.gen(function*() {
+    const runtime = yield* launch({ sweep: 'none' })
+    const stamps = yield* runtime.deploy(stamped, { keep: { millis: 3_000 } })
+    yield* stamps.create('s', { requestId: 'c' })
+    const stamp = stamps.send('s', { _tag: 'Stamp' }, { requestId: 'a' })
+    yield* runtime.transaction(Effect.gen(function*() {
+      yield* TestClock.adjust(1_000)
+      yield* stamp
+      yield* TestClock.adjust(3_000)
+    }))
+    expect((yield* stamps.read('s'))?.projection).toEqual([1_000])
+    yield* TestClock.adjust(500)
+    yield* stamp
+    expect((yield* stamps.read('s'))?.projection).toEqual([1_000, 4_500])
+  })))
+
 // The waker waits for the one connection, and fires the timer once it has it. A pool is tried in
 // `runtime.transaction.pool.test.ts`, where the waker finds the entity held.
 test('a timer due while a transaction holds its entity fires once the transaction has ended', () =>

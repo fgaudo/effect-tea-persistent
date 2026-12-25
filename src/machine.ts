@@ -5,7 +5,6 @@
  * reply to send).
  */
 import * as DateTime from 'effect/DateTime'
-import { Base64Url } from 'effect/encoding'
 import * as Records from 'effect/Record'
 import * as Schema from 'effect/Schema'
 import * as SchemaTransformation from 'effect/SchemaTransformation'
@@ -700,7 +699,7 @@ export const digestOf = (key: IdempotencyKey): IdempotencyKey =>
   // Effect's `Digest` runs SHA-256 only on `crypto.subtle`, which answers with a promise, and the key a runner is
   // given is a pure function of what is stored, so its digest is synchronous. It is computed here, and not in
   // `src/program.ts`, since a browser that imports a program's schemas has no `node:crypto`.
-  Base64Url.encode(createHash('sha256').update(key, 'utf8').digest()) as IdempotencyKey
+  createHash('sha256').update(key, 'utf8').digest('base64url') as IdempotencyKey
 
 /**
  * The idempotency key a runner of `delivery` is given for the work under `key` in `incarnation`: the readable one,

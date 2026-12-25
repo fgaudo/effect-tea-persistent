@@ -1193,7 +1193,7 @@ describe("a world's handle", () => {
       }),
     )))
 
-  test('runs on the clock of the test, which a move of the time of the world leaves', () =>
+  test('a function of the boundary reads the clock of the test, which `advance` does not move', () =>
     Effect.runPromise(rehearse.together(
       placedAt,
       Effect.fnUntraced(function*(world) {

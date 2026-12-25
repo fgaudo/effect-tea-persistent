@@ -363,11 +363,11 @@ promises of the documents. The rest is not decided, and is listed here.
   - whether the job runs the spikes too, since a spike checks a premise about Effect.
 - **Effect's language service in the typecheck.** effect-tea typechecks with `@effect/tsgo`, which reports an effect
   left unused, a `yield*` missing, and an import that is not a namespace. Its rule `unstableApiUsage` fails on a module
-  marked `@stability unstable`. The library imports `effect/sql` and `effect/encoding`, both unstable, and the
-  examples import `effect/http` and `effect/http-api`, so that rule cannot be an error here. It could check instead
-  that each unstable module `src/` imports has a spike of what the code rests on, which `AGENTS.md` asks and no
-  check holds. effect-tea's `prepare` runs `effect-tsgo patch --typescript`, which changes TypeScript in `node_modules`,
-  while `AGENTS.md` says that a dependency is never changed there. It would be decided by:
+  marked `@stability unstable`. The library imports `effect/sql`, which is unstable, and the examples import
+  `effect/http` and `effect/http-api`, so that rule cannot be an error here. It could check instead that each unstable
+  module `src/` imports has a spike of what the code rests on, which `AGENTS.md` asks and no check holds. effect-tea's
+  `prepare` runs `effect-tsgo patch --typescript`, which changes TypeScript in `node_modules`, while `AGENTS.md` says
+  that a dependency is never changed there. It would be decided by:
   - whether a patch of the compiler that only the typecheck runs counts as a change of a dependency;
   - whether the language service runs without the patch, and which of its rules this repository would keep.
 - **The principles of an API.** effect-tea's `AGENTS.md` says that a function earns its place by doing what Effect

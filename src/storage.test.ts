@@ -965,13 +965,16 @@ test('a launch leaves alone the tables of an application named as the runtime on
 
 // With `IF NOT EXISTS`, a launch took a table of the application under one of the runtime's names for its own. The
 // migration runs in one transaction with the table of `Migrator`, so the objects made before the clash go with it.
-test('a launch on a database that holds a table named as one of the runtime’s dies, and leaves no object of its own', () =>
+for (const kind of ['table', 'view']) test(`a launch on a database that holds a ${kind} named as one of the runtime’s dies, and leaves no object of its own`, () =>
   onEach(['sqlite', 'pg'], (dialect) =>
     Effect.runPromise(
       Effect.gen(function*() {
         const sql = yield* SqlClient.SqlClient
-        yield* sql`CREATE TABLE effecttea_answers (name TEXT NOT NULL)`
-        yield* sql`INSERT INTO effecttea_answers VALUES ('Receiver')`
+        if (kind === 'view') yield* sql`CREATE VIEW effecttea_answers AS SELECT 'Receiver' AS name`
+        else {
+          yield* sql`CREATE TABLE effecttea_answers (name TEXT NOT NULL)`
+          yield* sql`INSERT INTO effecttea_answers VALUES ('Receiver')`
+        }
         const launched = yield* Effect.exit(createTables([]))
         expect(Exit.isFailure(launched) ? String(launched.cause) : null).toContain('effecttea_answers')
         const names = dialect === 'sqlite'

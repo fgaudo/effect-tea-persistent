@@ -912,7 +912,7 @@ const repliesKept = (sql: SqlClient.SqlClient) =>
     Schema.decodeUnknownEffect(Replies),
   )).pipe(Effect.map((rows) => rows[0]?.kept ?? 0))
 
-test('a caller’s reply past its time is deleted by expire, and by the sweep at its interval', () =>
+test('a caller’s reply past its time is deleted by expire, and by the sweep at its interval, and by no step', () =>
   onHostClock(Effect.provide(
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
@@ -926,9 +926,10 @@ test('a caller’s reply past its time is deleted by expire, and by the sweep at
       yield* refused('r2')
       const before = yield* repliesKept(sql)
       yield* TestClock.adjust(20)
-      expect(yield* handle.expire).toBe(before)
-      expect(yield* repliesKept(sql)).toBe(0)
+      // A step deletes none, so where no sweep runs an operator chooses when the database does that work.
       yield* refused('r3')
+      expect(yield* repliesKept(sql)).toBe(before + 1)
+      expect(yield* handle.expire).toBe(before)
       expect(yield* repliesKept(sql)).toBe(1)
       yield* TestClock.adjust(80)
       yield* quiet

@@ -54,10 +54,6 @@ passed their tests. The builders found one bug: nothing read the sender of `crea
 other entity. `runtime.transaction` answers it since 2026-12-25, and [a page of the
 guide](guide/rows.md) teaches it. The promises were read against the tests on 2026-12-25, and step 91 hunts in it.
 
-- **Step 98. Analyse the report on the commit `b7130c2`.** It waits for the owner, who names its model and effort. The
-  report is [`2026-12-25-promises-b7130c2.md`](reports/2026-12-25-promises-b7130c2.md). It lists the promises and the
-  tests that the last reading of the promises changed by itself, on 2026-12-25. The step is done when each finding of
-  the report is decided, and has its change, its bug, its question or its step, and when the report is deleted.
 - **Step 91. A seventh hunt, as the measure.** (Opus 5.6 · high) It depends on no step, and follows the skill
   [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md). Its areas are the process with the runtime, the transaction of a
   caller's with its door and the waker that waits for no entity, which no hunt has read, and the rehearsal. The first
@@ -130,11 +126,13 @@ once what it waits for holds. Several machines is parked too, though it was neve
   trials of 2026-12-25 asked theirs, and their searches and joins, of tables of their own.
 - **Renames.** They wait for a user that renames a program.
 - **The release.** The owner chose on 2026-12-14 to release nothing while `src/` imports `effect/sql` and
-  `effect/encoding`, which Effect marks `@stability unstable`. A minor of Effect may change them, so no user could
-  count on the library. The release comes back as a step once Effect marks both stable. That step decides what
-  `exports` names, writes the metadata of `package.json`, and packs the package into a project outside Bun that runs
-  and typechecks it. The project runs a rehearsal on Node too, at a version that has `node:sqlite` without a flag,
-  since `./testing` imports the optional peer `@effect/sql-sqlite-node`. The owner chose on 2026-12-13 to declare
-  `effect` as a peer at `~4.2.1`, over a caret, for the same unstable modules, so the range is read again then.
-  It starts at 4.2.2 or later, which mends bug 200.
+  `effect/encoding`, which Effect marks `@stability unstable`. A minor of Effect may change them, so no user could count
+  on the library. `src/` imports `effect/encoding` no more since 2026-12-25, so the release comes back as a step once
+  Effect marks `effect/sql` stable. Effect marks unstable the driver `@effect/sql-sqlite-node` too, which `./testing`
+  imports and the owner's choice did not name. So the step first asks the owner whether the driver holds the release
+  back. That step decides what `exports` names, writes the metadata of `package.json`, and packs the package into a
+  project outside Bun that runs and typechecks it. The project runs a rehearsal on Node too, at a version that has
+  `node:sqlite` without a flag, since `./testing` imports the optional peer `@effect/sql-sqlite-node`. The owner chose
+  on 2026-12-13 to declare `effect` as a peer at `~4.2.1`, over a caret, for the same unstable modules, so the range is
+  read again then. It starts at 4.2.2 or later, which mends bug 200.
 - **The spans and the metrics.** They wait for the release.
