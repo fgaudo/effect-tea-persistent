@@ -51,35 +51,21 @@ passed their tests. The builders found one bug: nothing read the sender of `crea
 other entity. `runtime.transaction` answers it since 2026-12-25, and [a page of the
 guide](guide/rows.md) teaches it. The promises were read against the tests on 2026-12-25.
 
-Steps 100 to 104 are designed, by the analysis of the seventh hunt, on the level that the owner chose, Opus 5.6 ·
+Steps 101 to 104 are designed, by the analysis of the seventh hunt, on the level that the owner chose, Opus 5.6 ·
 xhigh. The owner asked for causes mended, for no patch that only closes a finding, and for no change likely to bring
 new bugs. So each step was built and tried first, and read twice by a reviewer on Fable. Its code is a patch in
 [`spikes/seventh-hunt/`](../spikes/seventh-hunt), each on the one before, with the tests that it changes or adds. A
 step applies its patch by `git apply --index`, before any other edit, so that a later patch whose lines moved applies
 by `git apply --3way`. It turns the `test.failing` of its bugs into `test`, and their `failingOnServer` into
 `onServer`. It writes what the patch lacks: the mutations, the sentences of the design, and the budget. It then deletes
-the patch. The five take the runtime and the storage to 3,874 lines, where their budget is 3,800. With the five patches
-on, `bun test` passed but for the lists of the mutations and of the budget, and so did `bun run test:postgres` on
+the patch. The four left take the runtime and the storage to some 3,875 lines, where their budget is 3,820. With all the
+patches on, `bun test` passed but for the lists of the mutations and of the budget, and so did `bun run test:postgres` on
 PostgreSQL 18. In their last form no fault showed in 416 drawn worlds and 2,061 orders, nor in random transactions with
-callbacks, beside `reindex`, restarts and killed sessions.
+callbacks, beside `reindex`, restarts and killed sessions. The review of step 100 found a fault in its patch all the
+same: a transaction within, given up while the client kept its savepoint, lost what its calls gave. So the review of each
+step left cuts what it changes at each yield, as `src/rehearse.transaction.test.ts` does.
 
-- **Step 100. The end of a transaction is one act, before anything that its body left.** (Opus 5.6 · high) It depends on
-  no step, and fixes 219, 220 and 222.
-  - What the three share: at its end the process told a host of each call by an `afterCommit` of that call, forgot the
-    transaction once the client had returned, and left the readings and the entities after a held one to the steps owed.
-    So what came between met half an end.
-  - What the process does at the end is now the first `afterCommit` of the client's transaction, or comes as the
-    transaction ends otherwise. It forgets the transaction, tells the host what each call gave, tells the readings of
-    each entity whose projection changed, leaves the steps owed to the visit, and wakes the waker. The waker waits for
-    no entity, so it takes the steps of those that are free.
-  - It rests on a premise: the client runs the first callback registered before any other, one of a savepoint or of a
-    fiber too. The patch adds its test to `spikes/effect-transaction-of-a-caller.test.ts`, which passes on the four
-    clients.
-  - Dropped: `concurrency: 'unbounded'` in `visiting`, with which the tests of 219 pass. After a page of 200 creations
-    a caller then waited 65 ms on a server and 38 ms on SQLite in a file, where it waits 1.5 and 8 on `main`, and 2 and
-    10 with the patch. Dropped too: the waker alone, with no visit, which would never find an entity free that
-    transactions hold one after the other.
-- **Step 101. One set of rules for whatever runs within a transaction.** (Opus 5.6 · high) It depends on step 100, and
+- **Step 101. One set of rules for whatever runs within a transaction.** (Opus 5.6 · high) It depends on no step, and
   fixes 221, 223, 224, 225 and 231.
   - A reading of a handle follows the rule of a call. It takes its turn at the door, so an `inspect` reads no call of
     another fiber in half. One that dies, that the database fails or that is given up fails the transaction, though the
@@ -114,9 +100,10 @@ callbacks, beside `reindex`, restarts and killed sessions.
   - A program with no entity passes the gate too, so that its `reindex` is refused as any other.
   - `docs/open-questions.md` names the older lock, under Orders of the storage no test holds.
 - **Step 103. A transaction of a rehearsal holds its turn no longer than it lasts.** (Opus 5.6 · high) It depends on
-  step 100, and fixes 227, 228, 229 and 230.
+  no step, and fixes 227, 228, 229 and 230.
   - The transaction gives the world's lock back once the steps after it are taken, and before the callbacks of its body,
-    whose calls are acts of their own. It does so by `then` of `transaction` of `src/process.ts`.
+    whose calls are acts of their own. It does so by `then` of `transaction` of `src/process.ts`, which step 100 left
+    there, and which nobody gives yet. This step adds the mutation of its guard, by which `then` runs once.
   - What ends the process of the world undoes the transactions asked for before, and only then takes its turn: a
     restart, a deploy of a new version, a run with `crash`, and the end of the scenario. So a test may stop the process
     in the middle of a transaction. It changes one thing for a test that passes now: a transaction forked and never
@@ -125,13 +112,12 @@ callbacks, beside `reindex`, restarts and killed sessions.
     timer by its incarnation, so that one found armed again counts once.
   - Two improvements are in it. `world.create` says the reason of an `init` that rejects. The comment of `Member.run`
     says that a droppable run that a step drops goes on to its end there, where the runtime interrupts it.
-- **Step 104. The time of a process is a whole millisecond.** (Opus 5.6 · medium) It depends on step 100 for its patch
-  alone.
+- **Step 104. The time of a process is a whole millisecond.** (Opus 5.6 · medium) It depends on no step.
   - The runtime floors the time where it reads it. That decides the question of `docs/open-questions.md` on a clock
     moved by less than a millisecond, which leaves the file. A step owed at once is owed from `-Infinity` and not from
     0, which is a time: a rehearsal that starts one millisecond before 1970 restarts no operation.
   - It writes the two tests, which the patch lacks.
-- **Step 105. An eighth hunt, where the seventh found its bugs.** (Opus 5.6 · high) It depends on steps 100 to 104, and
+- **Step 105. An eighth hunt, where the seventh found its bugs.** (Opus 5.6 · high) It depends on steps 101 to 104, and
   follows the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md).
   - Its areas are two: `runtime.transaction` with its door, its end, its readings and `reindex`, and the rehearsal. The
     process apart from these held in the seventh hunt, and the storage and the pure core in the sixth.

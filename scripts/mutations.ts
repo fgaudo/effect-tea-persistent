@@ -2783,7 +2783,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: 'return void forks.get(job.d)?.(Process.visiting(p, job.d, job.ids))',
     to: 'return',
     killedBy: [
-      ['src/runtime.transaction.test.ts', 'the work a joined call starts begins after the commit, once, and never where the transaction rolls back'],
+      ['src/runtime.transaction.pool.test.ts', 'a timer of an entity fires, and its work starts, while transactions that all commit hold it one after the other'],
     ],
   },
   {
@@ -2821,7 +2821,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: "if (pays && how !== 'tries') told.add(d.poked)",
     to: '',
     killedBy: [
-      ['src/runtime.transaction.test.ts', 'a timer a joined call arms fires in time, and a reading that waits is answered'],
+      ['src/runtime.transaction.pool.test.ts', 'a timer of a transaction that commits after its commit was given as failed is fired in time'],
     ],
   },
   {
@@ -2833,7 +2833,6 @@ export const mutations: ReadonlyArray<Mutation> = [
     ))`,
     killedBy: [
       ['src/runtime.test.ts', 'a droppable operation dropped by a step whose commit was given as failed stops with no other step'],
-      ['src/runtime.transaction.test.ts', 'a transaction that has committed gives what its body gave, whatever becomes of the steps after it'],
     ],
   },
   {
@@ -2893,19 +2892,82 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a transaction within passes no outer door',
     file: process,
-    from: 'return yield* passing(outer, opened(body))',
-    to: 'return yield* opened(body)',
+    from: 'return yield* passing(outer, Effect.suspend(() => {',
+    to: 'return yield* ((_: any, within: Effect.Effect<any, any, any>) => within)(outer, Effect.suspend(() => {',
     killedBy: [
       ['src/runtime.transaction.test.ts', 'a transaction within another, of a fiber that outlives the outer one, is stored whole or not at all, on sqlite'],
     ],
   },
   {
-    name: 'a rehearsal hears a call before it is stored',
+    name: 'a rehearsal hears a call that a transaction within undid',
     file: process,
-    from: 'yield* p.sql.afterCommit(Effect.sync(() => p.stepped(entity, d.program, outputs)))',
-    to: 'p.stepped(entity, d.program, outputs)',
+    from: 'void (joined.gave.length = before)',
+    to: 'void before',
     killedBy: [
       ['src/rehearse.transaction.test.ts', 'a suspension that a transaction within undid is told by no act'],
+    ],
+  },
+  {
+    name: 'a transaction within given up as it is kept forgets its calls',
+    file: process,
+    from: 'return opened(Effect.onError(body, () => Effect.sync(() => void (joined.gave.length = before))))',
+    to: 'return Effect.onError(opened(body), () => Effect.sync(() => void (joined.gave.length = before)))',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a suspension is told where the transaction within that made it is given up as it is kept'],
+    ],
+  },
+  {
+    name: 'a transaction that does not commit has no end',
+    file: process,
+    from: '() => left(false))',
+    to: '() => Effect.void)',
+    killedBy: [
+      ['src/runtime.transaction.test.ts', 'settled ends after a transaction that rolled back, with no time passed'],
+    ],
+  },
+  {
+    name: 'a rehearsal hears a call of a transaction that rolled back',
+    file: process,
+    from: 'committed ? joined.gave : []',
+    to: 'joined.gave',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a suspension that a transaction undid is told by no act'],
+    ],
+  },
+  {
+    name: 'the end of a transaction comes after the callbacks of its body',
+    file: process,
+    from: `Effect.andThen(
+      p.sql.afterCommit(left(true)),
+      Effect.tap(Effect.ensuring(body, owed), () => sealed(p.sql, p.launch)),
+    )`,
+    to: `Effect.tap(Effect.ensuring(body, owed), () =>
+      Effect.andThen(sealed(p.sql, p.launch), p.sql.afterCommit(left(true))))`,
+    killedBy: [
+      ['src/runtime.transaction.test.ts', 'a send that a body leaves to run after the commit, by the client’s afterCommit, ends'],
+      ['src/runtime.transaction.test.ts', 'a reading of the work’s end that a body leaves to run after the commit, by the client’s afterCommit, ends'],
+    ],
+  },
+  {
+    name: 'the end of a transaction tells no waker',
+    file: process,
+    from: `        told.add(d.poked)
+      }
+      Deferred`,
+    to: `      }
+      Deferred`,
+    killedBy: [
+      ['src/runtime.transaction.pool.test.ts', 'an operation that a transaction stored starts, though another transaction holds another entity of the first'],
+      ['src/runtime.transaction.pool.test.ts', 'a timer that a transaction armed fires, though another transaction holds another entity of the first'],
+    ],
+  },
+  {
+    name: 'the end of a transaction tells no reading',
+    file: process,
+    from: 'if (published && waited !== undefined) told.add(waited.published)',
+    to: '',
+    killedBy: [
+      ['src/runtime.transaction.pool.test.ts', 'a reading ends once a transaction has committed, though another transaction holds its entity since'],
     ],
   },
   {

@@ -111,6 +111,21 @@ describe.each(clients)('%s', (_, layer) => {
       })
     ), 60_000)
 
+  test('the first callback of a transaction runs before any other, of a savepoint or of a fiber too', () =>
+    run((sql, log) =>
+      Effect.gen(function*() {
+        const told = (what: string, by = sql) => by.afterCommit(Effect.sync(() => void log.push(what)))
+        yield* sql.withTransaction(Effect.gen(function*() {
+          yield* told('first', sql.withoutTransforms())
+          yield* sql.withTransaction(sql.withTransaction(told('within two savepoints')))
+          yield* Effect.all([told('of a fiber'), sql.withTransaction(told('of a savepoint of a fiber'))], { concurrency: 2 })
+          yield* told('last')
+        }))
+        expect(log).toHaveLength(5)
+        expect(log[0]).toBe('first')
+      })
+    ), 60_000)
+
   test('a statement of a fiber that outlives the transaction it was forked in fails', () =>
     run((sql) =>
       Effect.gen(function*() {

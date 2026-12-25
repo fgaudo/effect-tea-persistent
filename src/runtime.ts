@@ -114,8 +114,8 @@ const longest = 3_600_000
 /**
  * The fiber of a deployment that waits on time. It takes a round of the process, and another at once while one
  * leaves a page or a step owed, and once every page is read if a timer fired on one. It then sleeps until the earliest
- * time stored, or until a step arms a timer before that time or owes its entity a step. It takes its mark before the round, so that what a step tells during the round
- * ends the sleep.
+ * time stored, or until a step arms a timer before that time, or an entity is left owed a step, as by a transaction that
+ * ended. It takes its mark before the round, so that what is told during the round ends the sleep.
  */
 const waking = <T extends Types>(p: Process.Process, d: Process.Deployment<T>): Effect.Effect<never> =>
   Effect.forever(Effect.gen(function*() {

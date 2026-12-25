@@ -1332,15 +1332,13 @@ const leftToTheCommit = (after: (counters: Handle<TypesOf<ReturnType<typeof coun
     return { ended: fiber.pollUnsafe() !== undefined, served: Option.isSome(served), count: (yield* counters.read('c'))?.projection }
   })
 
-// Bug 222.
-test.failing('a send that a body leaves to run after the commit, by the client’s afterCommit, ends', () =>
+test('a send that a body leaves to run after the commit, by the client’s afterCommit, ends', () =>
   onHostClock(Effect.gen(function*() {
     expect(yield* leftToTheCommit((counters) => counters.send('c', { _tag: 'Touch' }, { requestId: 'after' })))
       .toEqual({ ended: true, served: true, count: 1 })
   })), 20_000)
 
-// Bug 222.
-test.failing('a reading of the work’s end that a body leaves to run after the commit, by the client’s afterCommit, ends', () =>
+test('a reading of the work’s end that a body leaves to run after the commit, by the client’s afterCommit, ends', () =>
   onHostClock(Effect.gen(function*() {
     expect(yield* leftToTheCommit((counters) => counters.readAfter('c', 1))).toEqual({ ended: true, served: true, count: 1 })
   })), 20_000)

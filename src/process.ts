@@ -332,7 +332,10 @@ type Owed = Readonly<{
 export interface Deployment<T extends Types> {
   readonly program: Program<T>
   readonly storage: Storage<T>
-  /** Told once a step arms a timer due before the time the waker sleeps until, or owes its entity a step. */
+  /**
+   * Told once a step arms a timer due before the time the waker sleeps until, or once an entity is left owed a step, as by
+   * a transaction that ended.
+   */
   readonly poked: Signal
   /**
    * The time the waker sleeps until, in milliseconds. It is null while a round reads what is due and fires it, and
@@ -702,11 +705,12 @@ const owned = <T extends Types, A>(
         // A sender that was answered `Suspended` sends again once an entity leaves its suspension.
         if (woken) told.add(p.resumed)
         // The readings that wait read again once a step has committed another projection. A commit given as failed told
-        // none, nor did one of a caller's, and a step that met what they left owed has read what they stored.
+        // none, whether a step's or a caller's. The step that meets what it left owed has read what it stored.
         const pays = met !== undefined && d.owed.get(id) === met
         if (pays) open(d).owed.delete(id)
         if (published || pays) told.add(mine.published)
-        // What the step was owed for may have armed a timer that no one told of. A round reads the timers after it anyway.
+        // What the step was owed for may have armed a timer that no one told of. A commit given as failed may land once
+        // the waker has read the timers. A round reads them after its own steps anyway.
         if (pays && how !== 'tries') told.add(d.poked)
         p.stepped(entity, d.program, outputs)
       })
@@ -817,9 +821,11 @@ const ringing = <T extends Types>(tx: Transaction<T>): Effect.Effect<void> =>
     if (tx.rang !== undefined) yield* tx.apply({ _tag: 'Fire', key: tx.rang.key, incarnation: tx.rang.incarnation })
   })
 
-/** What the calls of a transaction joined: the entities they stepped, or tried to, and what is done once it has ended. */
+/** What the calls of a transaction joined: the entities they stepped, or tried to, and what waits for its end. */
 type Joined = Readonly<{
   entities: Map<string, Readonly<{ d: Deployment<any>; id: string }>>
+  /** What each call gave, in order, which the process tells once the transaction has committed. */
+  gave: Array<Readonly<{ entity: Address; program: Program<any>; outputs: ReadonlyArray<Machine.Output<any>>; published: boolean }>>
   ended: Deferred.Deferred<void>
 }>
 
@@ -837,14 +843,13 @@ const called = <T extends Types, A>(
 ): Effect.Effect<A> =>
   Effect.flatMap(doorOf<Joined>(p.sql), (door) => {
     if (door === null) return step(p, d, id, body)
-    const { entities, ended } = door.joined
+    const { entities, ended, gave } = door.joined
     const entity: Address = { name: d.program.name, id }
     const address = addressText(entity)
     const visited = (to: Writer<T>) =>
       Effect.gen(function*() {
-        const { result, outputs } = yield* stepping(p, d, id, to, null, body)
-        // A rehearsal hears what the call gave once it is stored, and never where it was undone.
-        yield* p.sql.afterCommit(Effect.sync(() => p.stepped(entity, d.program, outputs)))
+        const { result, outputs, published } = yield* stepping(p, d, id, to, null, body)
+        gave.push({ entity, program: d.program, outputs, published })
         return result
       })
     return passing(door, Effect.suspend(() => {
@@ -861,14 +866,22 @@ const called = <T extends Types, A>(
  *
  * Each entity that a call stepped is owed a step with no event, from when the door shuts. The host takes these steps
  * once the transaction has ended, however it ended, since a commit given as failed may have committed.
+ *
+ * What the process does at the end is the first `afterCommit` of the client's transaction, so that it comes before every
+ * one of the body's. One of these may call the entities joined, whose steps wait for the end. `then` is what the host does
+ * next, once.
  */
-export const transaction = <A, E, R>(p: Process, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | Unavailable, R> =>
+export const transaction = <A, E, R>(
+  p: Process,
+  effect: Effect.Effect<A, E, R>,
+  then: Effect.Effect<void> = Effect.void,
+): Effect.Effect<A, E | Unavailable, R> =>
   Effect.gen(function*() {
     const outer = yield* doorOf<Joined>(p.sql)
     if (p.phase === 'Closed') return defect('the runtime has closed, and opens no transaction')
     // A transaction that the body begins on another client begins as its caller says, and not as this one.
     const begins = yield* SqlClient.BeginTransaction
-    const joined: Joined = outer?.joined ?? { entities: new Map(), ended: Deferred.makeUnsafe() }
+    const joined: Joined = outer?.joined ?? { entities: new Map(), gave: [], ended: Deferred.makeUnsafe() }
     let failed = false
     const own = Effect.onError(
       Effect.provideService(effect, SqlClient.BeginTransaction, begins),
@@ -882,23 +895,45 @@ export const transaction = <A, E, R>(p: Process, effect: Effect.Effect<A, E, R>)
         const thrown = Cause.squash(cause)
         return answering(thrown instanceof Replaced ? replaced(p) : Effect.die(thrown))
       })
-    if (outer !== null) return yield* passing(outer, opened(body))
+    if (outer !== null) {
+      return yield* passing(outer, Effect.suspend(() => {
+        const before = joined.gave.length
+        // Within the savepoint: an interruption that comes as the client keeps it fails this fiber, and undoes no call.
+        return opened(Effect.onError(body, () => Effect.sync(() => void (joined.gave.length = before))))
+      }))
+    }
     const owed = change(p, (open) => {
       for (const { d, id } of joined.entities.values()) owe(open(d), id, 0)
     })
-    const left = Effect.suspend(() => {
+    const left = (committed: boolean) => Effect.suspend(() => {
+      if (Deferred.isDoneUnsafe(joined.ended)) return Effect.void
+      const told = new Set<Signal>()
       for (const address of joined.entities.keys()) {
         const open = p.joined.get(address)
         if (open?.delete(joined.ended) === true && open.size === 0) p.joined.delete(address)
       }
+      for (const { entity, program, outputs, published } of committed ? joined.gave : []) {
+        p.stepped(entity, program, outputs)
+        // A reading of the entity reads what is stored now, though another transaction may hold off the step owed.
+        const waited = p.entities.get(addressText(entity))
+        if (published && waited !== undefined) told.add(waited.published)
+      }
       for (const d of p.deployments.values()) {
         const ids = [...joined.entities.values()].flatMap((one) => one.d === d ? [one.id] : [])
-        if (ids.length > 0) p.perform({ _tag: 'Visit', d, ids })
+        if (ids.length === 0) continue
+        p.perform({ _tag: 'Visit', d, ids })
+        // The visit takes the steps one after the other, and waits where another transaction holds an entity. The waker
+        // waits for none, and so takes the steps of the entities after it.
+        told.add(d.poked)
       }
-      return Deferred.succeed(joined.ended, undefined)
+      Deferred.doneUnsafe(joined.ended, Effect.void)
+      return Effect.andThen(Effect.forEach(told, tell, { discard: true }), then)
     })
-    const whole = Effect.tap(Effect.ensuring(body, owed), () => sealed(p.sql, p.launch))
-    return yield* Effect.onExit(opened(whole), () => left)
+    const whole = Effect.andThen(
+      p.sql.afterCommit(left(true)),
+      Effect.tap(Effect.ensuring(body, owed), () => sealed(p.sql, p.launch)),
+    )
+    return yield* Effect.onExit(opened(whole), () => left(false))
   })
 
 /**

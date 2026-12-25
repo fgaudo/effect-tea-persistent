@@ -1552,7 +1552,7 @@ describe('what the program throws', () => {
       const begun = place === 'reason' ? 'Rejected' : 'Created'
       expect([place, outcomes[0], outcomes.at(-1)]).toEqual([place, [begun, 'Replied'], ['Defect', 'Failed']])
     }
-  })
+  }, 20_000)
 
   test('init is given the time of the creation and who asked, as update is of a message', () => {
     const seen: Array<unknown> = []

@@ -25,35 +25,20 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 ## The list
 
 The seventh hunt, of 2026-12-25, found bugs 219 to 230 at `d946323`, and its analysis found 231. All show in
-`runtime.transaction`, save 229. The number of a bug stands above its test. The tests of 219, 220, 225, 226 and
-231 need a server in `POSTGRES_URL`. The steps of the [roadmap](roadmap.md) that fix them say what the bugs share.
+`runtime.transaction`, save 229. The number of a bug stands above its test. The tests of 225, 226 and 231 need a server
+in `POSTGRES_URL`. The steps of the [roadmap](roadmap.md) that fix them say what the bugs share.
 
 ### Medium
 
-- **219. What a transaction left on an entity waits for another entity of it, which another transaction holds.** The
-  steps owed after a transaction are taken one after the other, by `visiting` of `src/process.ts`, and nobody tells the
-  waker of them. So an operation does not start, a timer does not ring and a reading is not answered, for as long as the
-  other transaction is open. Nothing is lost. Step 100 fixes it. The tests are three of
-  `src/runtime.transaction.pool.test.ts`, whose names end with `though another transaction holds another entity of the
-  first`.
 - **221. A reading that dies or is given up within a transaction undoes a row that another fiber of the body wrote, and
   the transaction commits.** `snapshot` of `src/storage/held.ts` opens a savepoint for `query`, `inspect` and
   `suspended`. The row was lost in 30 tries of 30. The cause is older than `runtime.transaction`. Within the client's
   own `withTransaction` it is what a savepoint of Effect's does, and no bug. Step 101 fixes it. The tests are two of
   `src/runtime.transaction.test.ts`: `a reading that dies within a transaction undoes no row that another fiber of the
   body wrote, or fails it`, and the same for one `that is given up`.
-- **222. A call that a body leaves to the client's `afterCommit`, on an entity the transaction joined, never ends.** The
-  client runs its callbacks before its transaction returns. The process ends the wait for the transaction only after
-  that, so the call and the transaction wait for each other. No later call steps the entity either. Step 100 fixes it.
-  The tests are two of `src/runtime.transaction.test.ts`, whose names end with `that a body leaves to run after the
-  commit, by the client’s afterCommit, ends`.
 
 ### Low
 
-- **220. A reading that waits is not told of a transaction that committed, while another one holds its entity.** The
-  step owed after the transaction tells it, and that step waits. Step 100 fixes it. The test is `a reading ends once a
-  transaction has committed, though another transaction holds its entity since`, of
-  `src/runtime.transaction.pool.test.ts`.
 - **223. A transaction dies on a client that renames the columns of its results.** The end of a transaction reads the
   launch by the launcher's client as it is, where every other statement runs without its transforms. `snakeToCamel`
   changes no column that is read there, and `snakeToPascal` does. Step 101 fixes it. The test is `a transaction commits

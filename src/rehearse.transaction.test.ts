@@ -5,7 +5,9 @@ import * as Cause from 'effect/Cause'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
+import * as Fiber from 'effect/Fiber'
 import * as Option from 'effect/Option'
+import * as Scheduler from 'effect/Scheduler'
 import * as Schema from 'effect/Schema'
 import { SqlClient } from 'effect/sql'
 import { index } from './index.program.ts'
@@ -204,8 +206,8 @@ test('a transaction of a world whose body handled a failed statement goes on, an
     expect((yield* notes.read('n'))?.projection).toBe('a')
   })).pipe(Effect.orDie)))
 
-// The program dies only while the transaction within runs, so the entity stands once that one is undone.
-test('a suspension that a transaction within undid is told by no act', () =>
+// The program dies only while the transaction that is undone runs, so the entity stands once it has ended.
+for (const how of ['a transaction', 'a transaction within'] as const) test(`a suspension that ${how} undid is told by no act`, () =>
   Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
     let dies = false
     const desks = yield* world_.handle(desk, { keep })
@@ -220,10 +222,34 @@ test('a suspension that a transaction within undid is told by no act', () =>
       dies = false
       return yield* Effect.fail('no')
     })
-    yield* world_.transaction(Effect.exit(world_.transaction(undone)))
+    const exit = Effect.exit(world_.transaction(undone))
+    expect(yield* how === 'a transaction' ? exit : world_.transaction(exit)).toEqual(Exit.fail('no'))
     expect(yield* desks.suspended).toEqual([])
     expect(yield* desks.send('d', { _tag: 'Added' }, { requestId: 'a' })).toEqual({ _tag: 'Accepted' })
   })).pipe(Effect.orDie, Effect.provideService(World, world))))
+
+// The transaction within is cut after each count of yields, so that one cut comes as the client keeps its savepoint.
+test('a suspension is told where the transaction within that made it is given up as it is kept', async () => {
+  const seen = new Set<boolean>()
+  const cut = (yields: number) =>
+    rehearse.together(at, Effect.fnUntraced(function*(world_) {
+      const desks = yield* world_.handle(desk, { keep })
+      yield* desks.create('d', { requestId: 'c' })
+      yield* world_.deploy({ ...desk, work: () => { throw new Error('the new version dies') } })
+      const exit = yield* Effect.exit(world_.transaction(Effect.gen(function*() {
+        const within = world_.transaction(desks.send('d', { _tag: 'Added' }, { requestId: 'a' }))
+        const fiber = yield* Effect.forkChild(Effect.provideService(within, Scheduler.MaxOpsBeforeYield, 1), { startImmediately: true })
+        yield* Effect.replicateEffect(Effect.yieldNow, yields, { discard: true })
+        yield* Fiber.interrupt(fiber)
+      })))
+      const suspended = (yield* desks.suspended).length > 0
+      expect(Exit.isFailure(exit) && Cause.squash(exit.cause) instanceof EntitySuspended).toBe(suspended)
+      seen.add(suspended)
+    })).pipe(Effect.orDie, Effect.provideService(World, world))
+  for (let yields = 0; yields < 400; yields += 4) await Effect.runPromise(cut(yields))
+  // Some cuts undid the transaction within, and some came once it was kept.
+  expect([...seen]).toEqual([false, true])
+}, 20_000)
 
 /** What `effect` came to, as text, or that it has not ended after a second. */
 const ended = (effect: Effect.Effect<unknown, unknown>): Promise<string> =>

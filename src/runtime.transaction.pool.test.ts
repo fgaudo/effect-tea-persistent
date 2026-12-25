@@ -10,12 +10,12 @@ import * as Fiber from 'effect/Fiber'
 import * as Logger from 'effect/Logger'
 import * as Option from 'effect/Option'
 import * as Scope from 'effect/Scope'
-import { SqlClient, Statement } from 'effect/sql'
+import { SqlClient, SqlError, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { server } from './storage.test_databases.ts'
 import type { TypesOf } from './program.ts'
 import { type Handle, launch, launchProbed, type Point, Replaced, type Runtime, Unavailable } from './runtime.ts'
-import { clientOf, fixed, quietBeside, quietly } from './runtime.test_shared.ts'
+import { clientOf, dropped, fixed, quietBeside, quietly } from './runtime.test_shared.ts'
 import { counted, counter } from './runtime.test_counter.ts'
 import { desk, World } from './runtime.test_desk.ts'
 import { first as note } from './runtime.test_note.ts'
@@ -788,6 +788,56 @@ onServer('the waker sleeps while a transaction holds many entities whose timers 
     expect((yield* Effect.forEach(ids, (id) => rung(desks, id))).every((rang) => rang === 1)).toBe(true)
   })).pipe(Effect.provide(TestClock.layer()))), 20_000)
 
+// The server commits after the connection was lost. The waker has read the timers before that, and the step owed is taken
+// before the waker sleeps.
+onServer('a timer of a transaction that commits after its commit was given as failed is fired in time', () =>
+  run(Effect.gen(function*() {
+    const real = yield* SqlClient.SqlClient
+    const [land, read, ended] = [yield* Deferred.make<void>(), yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+    let [late, armed] = [false, false]
+    const withTransaction = <R, E, A>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | SqlError.SqlError, R> =>
+      Effect.suspend(() => {
+        if (!late) return real.withTransaction(effect)
+        late = false
+        return Effect.gen(function*() {
+          const done = yield* Deferred.make<void>()
+          yield* Effect.forkDetach(real.withTransaction(
+            Effect.andThen(effect, Effect.andThen(Deferred.succeed(done, undefined), Deferred.await(land))),
+          ))
+          yield* Deferred.await(done)
+          return yield* Effect.fail(dropped())
+        })
+      })
+    const sql: SqlClient.SqlClient = Object.assign((...args: Parameters<typeof real>) => real(...args), real, { withTransaction })
+    const blind: Statement.Transformer = (statement) =>
+      Effect.gen(function*() {
+        const [text, params] = statement.compile()
+        if (!armed || !text.includes('ORDER BY due LIMIT 1')) return statement
+        armed = false
+        yield* Deferred.succeed(read, undefined)
+        yield* Deferred.await(ended)
+        // What the reading gives where its snapshot was taken before the commit.
+        return real.unsafe(text.replace('WHERE name = ', `WHERE id <> 'd' AND name = `), params)
+      })
+    const runtime = yield* Effect.provideService(launch(), SqlClient.SqlClient, sql)
+    const desks = yield* runtime.deploy(desk, { keep }).pipe(
+      Effect.provideService(World, { act: () => Effect.void }),
+      Effect.provideService(Statement.CurrentTransformer, blind),
+    )
+    yield* desks.create('d', { requestId: 'c' })
+    late = true
+    const exit = yield* Effect.exit(runtime.transaction(alarmed(desks, 'd', 400)))
+    expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBeInstanceOf(Unavailable)
+    armed = true
+    yield* Deferred.await(read)
+    yield* Deferred.succeed(land, undefined)
+    // It takes the owner after the step owed, which has then acted.
+    yield* desks.send('d', { _tag: 'Added' }, { requestId: 'after' })
+    yield* Deferred.succeed(ended, undefined)
+    yield* Effect.sleep(700)
+    expect(yield* rung(desks, 'd')).toBe(1)
+  })), 20_000)
+
 const failingOnServer = server === undefined ? test.skip : test.failing
 
 /**
@@ -816,20 +866,16 @@ const besideAnother = (what: 'operation' | 'timer', read: 'a' | 'b') =>
     return done
   })
 
-// Bug 219.
-failingOnServer('an operation that a transaction stored starts, though another transaction holds another entity of the first', () =>
+onServer('an operation that a transaction stored starts, though another transaction holds another entity of the first', () =>
   run(Effect.map(besideAnother('operation', 'b'), ({ acts }) => expect(acts).toEqual(['mail']))), 20_000)
 
-// Bug 219.
-failingOnServer('a timer that a transaction armed fires, though another transaction holds another entity of the first', () =>
+onServer('a timer that a transaction armed fires, though another transaction holds another entity of the first', () =>
   run(Effect.map(besideAnother('timer', 'b'), ({ rang }) => expect(rang).toBe(1))), 20_000)
 
-// Bug 219.
-failingOnServer('a reading ends once a transaction has committed, though another transaction holds another entity of the first', () =>
+onServer('a reading ends once a transaction has committed, though another transaction holds another entity of the first', () =>
   run(Effect.map(besideAnother('operation', 'b'), ({ read }) => expect(read).toBe(true))), 20_000)
 
-// Bug 220.
-failingOnServer('a reading ends once a transaction has committed, though another transaction holds its entity since', () =>
+onServer('a reading ends once a transaction has committed, though another transaction holds its entity since', () =>
   run(Effect.map(besideAnother('operation', 'a'), ({ read }) => expect(read).toBe(true))), 20_000)
 
 // Bug 225. The transaction joins no call, and its snapshot is older than the newer launch.

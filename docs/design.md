@@ -419,10 +419,11 @@ while the projection stands, and misses no change. A cut-off caller asks again a
 projection that stands, and the outbox holds each one. [A screen](guide/screen.md) follows an entity so, over HTTP.
 
 The wait has no time limit. The caller's interruption ends it, and the closing of the runtime's scope ends every wait. A
-`step` that is no non-negative integer is the caller's defect. A step of the runtime ends the wait as it commits, and
-one whose commit was given as failed ends it once the waker has taken the step owed. No wait reads the database at an
-interval, since a process that steps nothing stores nothing. A wait holds no connection, transaction or lock, only a
-fiber and an entry in memory, so any number waits beside a small pool. The boundary bounds their number and their time.
+`step` that is no non-negative integer is the caller's defect. A step of the runtime ends the wait as it commits, one
+within a `runtime.transaction` too, and one whose commit was given as failed ends it once the step owed is taken. No
+wait reads the database at an interval, since a process that steps nothing stores nothing. A wait holds no connection,
+transaction or lock, only a fiber and an entry in memory, so any number waits beside a small pool. The boundary bounds
+their number and their time.
 
 **A query** reads the rows of many entities by the program's `indexes`, pure functions of the projection, so nothing is
 queried that a caller cannot read. **An index declares the type of its values**, as `index.number(…)`, since a database
@@ -483,7 +484,8 @@ library is also for an application whose records and entities change together.
 - **The work starts after the transaction.** A call within it activates the entity and stores its work, and starts no
   operation, since a rollback may follow. It gives `unknown` to none. Once the transaction has ended, the runtime steps
   each entity joined, which starts the operations. `settled` waits for these steps. The caller of `transaction` does
-  not, since another transaction may hold the entity by then.
+  not, since another transaction may hold the entity by then. What `effect` leaves to the client's `afterCommit` runs
+  outside the transaction, after its end is known to the runtime. So a call made there is one of its own, as any other.
 - **Any other call that writes or waits is a defect within it**, as [Databases](#databases) says. A `read` gives what
   the transaction wrote. It locks nothing, so a step elsewhere may change what it gave before the commit. A decision
   over several entities rests on the answers of its calls.
@@ -748,8 +750,16 @@ own. A door is found by what the client holds its transaction by, so a savepoint
 **A joined step reads no fact of the process and changes none**, since its transaction may roll back. The machine's
 `visit` activates the entity whatever the process holds, and starts nothing. The step takes no owner, since the step
 that holds the owner may wait for the connection of the transaction. The lock of the database orders the two. Each
-entity joined is owed a step from when the door shuts. Once the transaction has ended, however it ended, a fiber of the
-runtime takes these steps, each in its turn, since a waker that only tries would never find a much used entity free.
+entity joined is owed a step from when the door shuts.
+
+**The end of a transaction is one act of the process**, before anything that its body left to run then. In it the process
+forgets the transaction, tells its host what each call gave, tells the readings of each entity whose projection changed,
+leaves the steps owed to a fiber of the runtime, and wakes the waker. The act is the first `afterCommit` of the client's
+transaction, which the client runs before any other. A callback of the body may step an entity joined, and that step
+waits for the end. A transaction that ends otherwise has the same act, which tells nothing of the calls. The fiber takes
+the steps one after the other, each in its turn, since a waker that only tries would never find a much used entity free.
+The waker waits for no entity. So an entity that another transaction has taken meanwhile holds back no other entity of
+the transaction that ended. The fiber takes no two steps at once, which would leave callers no connection of the pool.
 
 **A step waits in memory for the transactions of its process that hold its entity**, under the owner and before its own
 transaction. In the database it would keep a connection, and as many such steps as the pool has would stop the runtime.
