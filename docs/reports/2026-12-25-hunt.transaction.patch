@@ -1,0 +1,187 @@
+diff --git a/src/hunt.transaction.test.ts b/src/hunt.transaction.test.ts
+new file mode 100644
+index 0000000..616e4a7
+--- /dev/null
++++ b/src/hunt.transaction.test.ts
+@@ -0,0 +1,181 @@
++/** The hunt in `runtime.transaction`, its door and the waker. Each test fails, and shows a bug. */
++import { SqliteClient } from '@effect/sql-sqlite-bun'
++import { expect, test } from 'bun:test'
++import * as Cause from 'effect/Cause'
++import * as DateTime from 'effect/DateTime'
++import * as Deferred from 'effect/Deferred'
++import * as Effect from 'effect/Effect'
++import * as Exit from 'effect/Exit'
++import * as Fiber from 'effect/Fiber'
++import * as Logger from 'effect/Logger'
++import type * as Scope from 'effect/Scope'
++import { SqlClient, Statement } from 'effect/sql'
++import * as Str from 'effect/String'
++import type { TypesOf } from './program.ts'
++import { rehearse } from './rehearse.ts'
++import { type Handle, launch, type Runtime } from './runtime.ts'
++import { counted, counter } from './runtime.test_counter.ts'
++import { desk, World } from './runtime.test_desk.ts'
++import { first as note } from './runtime.test_note.ts'
++import { clientOf, onHostClock } from './runtime.test_shared.ts'
++import { server } from './storage.test_databases.ts'
++
++const onServer = test.skipIf(server === undefined)
++const run = <A>(body: Effect.Effect<A, unknown, SqlClient.SqlClient | Scope.Scope>) =>
++  Effect.runPromise(Effect.scoped(body).pipe(Effect.provide([clientOf('pg'), Logger.layer([])])))
++const keep = 'forever' as const
++
++// transaction-1
++for (const work of ['operation', 'timer'] as const) onServer(`the ${work} of an entity that no one holds starts after its transaction, though another entity of it is held since`, () =>
++  run(Effect.gen(function*() {
++    const acts: Array<string> = []
++    const runtime = yield* launch()
++    const desks = yield* Effect.provideService(runtime.deploy(desk, { keep }), World, { act: (what) => Effect.sync(() => void acts.push(what)) })
++    for (const id of ['a', 'b']) yield* desks.create(id, { requestId: 'c' })
++    yield* runtime.settled
++    yield* Effect.sleep(200) // the waker sleeps
++    const [joined, first, second] = [yield* Deferred.make<void>(), yield* Deferred.make<void>(), yield* Deferred.make<void>()]
++    const one = yield* Effect.forkChild(runtime.transaction(Effect.gen(function*() {
++      yield* desks.send('a', { _tag: 'Added' }, { requestId: 'one' })
++      yield* work === 'operation'
++        ? desks.send('b', { _tag: 'MailRequested' }, { requestId: 'one' })
++        : desks.send('b', { _tag: 'AlarmSet', at: DateTime.add(yield* DateTime.now, { milliseconds: 100 }) }, { requestId: 'one' })
++      yield* Deferred.succeed(joined, undefined)
++      yield* Deferred.await(first)
++    })))
++    yield* Deferred.await(joined)
++    // It waits for `a` alone, and never joins `b`.
++    const other = yield* Effect.forkChild(runtime.transaction(Effect.andThen(
++      desks.send('a', { _tag: 'Added' }, { requestId: 'other' }),
++      Deferred.await(second),
++    )))
++    yield* Effect.sleep(100)
++    yield* Deferred.succeed(first, undefined)
++    yield* Fiber.join(one)
++    yield* Effect.sleep(1500)
++    const { mail, rang } = (yield* desks.read('b'))!.projection
++    yield* Deferred.succeed(second, undefined)
++    yield* Fiber.join(other)
++    yield* runtime.settled
++    expect((yield* desks.read('b'))!.projection).toMatchObject(work === 'operation' ? { mail: 'Sent' } : { rang: 1 })
++    expect({ mail, rang }).toEqual(work === 'operation' ? { mail: 'Sent', rang: 0 } : { mail: 'Idle', rang: 1 })
++  })), 20_000)
++
++// transaction-2
++const slowly = Effect.provideService(Statement.CurrentTransformer, (statement) => Effect.as(Effect.sleep(50), statement))
++for (const how of ['dies', 'is given up'] as const) test(`a reading that ${how} within a transaction undoes no row that another fiber of the body wrote, or fails it`, () =>
++  onHostClock(Effect.gen(function*() {
++    const sql = yield* SqlClient.SqlClient
++    yield* sql`CREATE TABLE orders (id TEXT PRIMARY KEY)`
++    const runtime = yield* launch()
++    const notes = yield* runtime.deploy(note, { keep })
++    yield* notes.create('n', { requestId: 'c' })
++    yield* sql`UPDATE effecttea_entities SET version = 9 WHERE id = 'n'`
++    const lost: Array<number> = []
++    for (let at = 0; at < 30; at++) {
++      const exit = yield* Effect.exit(runtime.transaction(Effect.all([
++        how === 'dies' ? Effect.exit(notes.inspect('n')) : Effect.timeoutOption(slowly(notes.query({ limit: 10 })), 20),
++        Effect.andThen(how === 'dies' ? Effect.replicateEffect(Effect.yieldNow, at, { discard: true }) : Effect.sleep(10), sql`INSERT INTO orders (id) VALUES (${`o${at}`})`),
++      ], { concurrency: 2 })))
++      const rows = yield* sql`SELECT id FROM orders WHERE id = ${`o${at}`}`
++      if (Exit.isSuccess(exit) && rows.length === 0) lost.push(at)
++    }
++    expect(lost).toEqual([])
++  })), 20_000)
++
++// transaction-3
++test('a transaction commits on a client that renames the columns of its results', () =>
++  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
++    const runtime = yield* launch()
++    const notes = yield* runtime.deploy(note, { keep })
++    yield* notes.create('n', { requestId: 'c' })
++    const exit = yield* Effect.exit(runtime.transaction(notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 's' })))
++    expect(Exit.isFailure(exit) ? String(Cause.squash(exit.cause)) : exit.value).toEqual({ _tag: 'Accepted' })
++  })).pipe(Effect.provide(SqliteClient.layer({ filename: ':memory:', transformResultNames: Str.snakeToPascal })))))
++
++// transaction-4
++test('an entity that a call of an older runtime’s transaction touched fires its timers', () =>
++  onHostClock(Effect.gen(function*() {
++    const older = yield* launch()
++    const newer = yield* launch()
++    const desks = yield* Effect.provideService(newer.deploy(desk, { keep }), World, { act: () => Effect.void })
++    yield* desks.create('d', { requestId: 'c' })
++    const exit = yield* Effect.exit(older.transaction(desks.send('d', { _tag: 'Added' }, { requestId: 'a' })))
++    expect(Exit.isFailure(exit)).toBe(true)
++    yield* desks.send('d', { _tag: 'AlarmSet', at: DateTime.add(yield* DateTime.now, { milliseconds: 50 }) }, { requestId: 'alarm' })
++    yield* Effect.sleep(500)
++    expect((yield* desks.read('d'))?.projection.rang).toBe(1)
++  })), 20_000)
++
++// transaction-5
++for (const what of ['a send', 'a reading of the work’s end'] as const) test(`${what} that a body leaves to run after the commit, by the client's afterCommit, ends`, () =>
++  onHostClock(Effect.gen(function*() {
++    const sql = yield* SqlClient.SqlClient
++    const runtime = yield* launch()
++    const counters = yield* runtime.deploy(counter(() => Effect.succeed(counted)), { keep })
++    yield* counters.create('c', { requestId: 'c' })
++    const after = what === 'a send'
++      ? counters.send('c', { _tag: 'Touch' }, { requestId: 'after' })
++      : counters.readAfter('c', 1)
++    let ended = false
++    yield* Effect.forkDetach(runtime.transaction(Effect.andThen(
++      counters.send('c', { _tag: 'Go' }, { requestId: 'go' }),
++      sql.afterCommit(Effect.asVoid(Effect.exit<unknown, unknown, never>(after))),
++    )).pipe(Effect.timeout('500 millis'), Effect.exit, Effect.tap(() => Effect.sync(() => void (ended = true)))), { startImmediately: true })
++    yield* Effect.sleep(1000)
++    // The message is stored. Its work never starts, and no caller that steps the entity is served from then on.
++    const other = yield* Effect.timeoutOption(counters.send('c', { _tag: 'Touch' }, { requestId: 'other' }), 500)
++    expect({ ended, other: other._tag, count: (yield* counters.read('c'))?.projection }).toEqual({ ended: true, other: 'Some', count: 1 })
++  })), 20_000)
++
++// transaction-6
++onServer('a transaction that reads one snapshot, and that a newer launch replaced before its end, stores no row', () =>
++  run(Effect.gen(function*() {
++    const sql = yield* SqlClient.SqlClient
++    yield* sql`CREATE TABLE reports (id TEXT PRIMARY KEY)`
++    const runtime = yield* launch()
++    const notes = yield* runtime.deploy(note, { keep })
++    yield* notes.create('n', { requestId: 'c' })
++    const [read, go] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
++    const fiber = yield* Effect.forkChild(Effect.exit(runtime.transaction(Effect.gen(function*() {
++      yield* sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`
++      const found = yield* notes.query({ limit: 10 })
++      yield* Deferred.succeed(read, undefined)
++      yield* Deferred.await(go)
++      yield* sql`INSERT INTO reports (id) VALUES (${found[0]!.projection})`
++    }))))
++    yield* Deferred.await(read)
++    yield* launch()
++    yield* Deferred.succeed(go, undefined)
++    const exit = yield* Fiber.join(fiber)
++    expect([Exit.isFailure(exit), (yield* sql`SELECT id FROM reports`).length]).toEqual([true, 0])
++  })), 20_000)
++
++// transaction-7
++test('a rehearsal serves a call that a body leaves to run after the commit, on an entity it never joined, as the runtime does', async () => {
++  const boundary = (transaction: Runtime['transaction'], notes: Handle<TypesOf<typeof note>>) =>
++    Effect.gen(function*() {
++      const sql = yield* SqlClient.SqlClient
++      for (const id of ['a', 'b']) yield* notes.create(id, { requestId: 'c' })
++      const fiber = yield* Effect.forkDetach(transaction(Effect.andThen(
++        notes.send('a', { _tag: 'Set', value: 'b' }, { requestId: 'within' }),
++        sql.afterCommit(Effect.asVoid(Effect.exit(notes.send('b', { _tag: 'Set', value: 'b' }, { requestId: 'after' })))),
++      )), { startImmediately: true })
++      yield* Effect.sleep(500)
++      return fiber.pollUnsafe() === undefined ? 'waits for ever' : 'ended'
++    })
++  const ends: Array<string> = []
++  await onHostClock(Effect.gen(function*() {
++    const runtime = yield* launch()
++    ends.push(yield* boundary(runtime.transaction, yield* runtime.deploy(note, { keep })))
++  }), ['sqlite'])
++  // The end of the scenario waits for the lock that the act holds, so the scenario is left behind.
++  void Effect.runPromise(rehearse.together(DateTime.makeUnsafe(0), (world) =>
++    Effect.flatMap(world.handle(note, { keep }), (notes) => boundary(world.transaction, notes)).pipe(
++      Effect.provideService(SqlClient.SqlClient, world.sql),
++      Effect.map((end) => void ends.push(end)),
++      Effect.orDie,
++    )))
++  await Bun.sleep(1000)
++  expect(ends).toEqual(['ended', 'ended'])
++}, 20_000)

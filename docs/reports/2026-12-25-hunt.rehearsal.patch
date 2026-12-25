@@ -1,0 +1,166 @@
+diff --git a/src/hunt.rehearsal.test.ts b/src/hunt.rehearsal.test.ts
+new file mode 100644
+index 0000000..1da2e48
+--- /dev/null
++++ b/src/hunt.rehearsal.test.ts
+@@ -0,0 +1,160 @@
++/**
++ * What the seventh hunt found in the rehearsal, at `d946323`. Each test fails, save those whose name begins with
++ * "beside", which pass and show what the failing one is compared with. No test needs an edit of the code.
++ */
++import { SqliteClient } from '@effect/sql-sqlite-bun'
++import { describe, expect, test } from 'bun:test'
++import * as DateTime from 'effect/DateTime'
++import * as Deferred from 'effect/Deferred'
++import * as Effect from 'effect/Effect'
++import * as Exit from 'effect/Exit'
++import * as Fiber from 'effect/Fiber'
++import * as Schema from 'effect/Schema'
++import { defect, operation, program, reject, timer } from './program.ts'
++import { type Member, rehearse, type Watch, watched } from './rehearse.ts'
++import { launch } from './runtime.ts'
++import { first as note } from './runtime.test_note.ts'
++
++const at = DateTime.makeUnsafe(0)
++const keep = 'forever' as const
++
++/** What `effect` came to, as text, or that it has not ended after `millis`. */
++const ended = (effect: Effect.Effect<unknown, unknown>, millis = 1_000): Promise<string> =>
++  Promise.race([
++    Effect.runPromiseExit(effect).then(String),
++    new Promise<string>((resolve) => setTimeout(resolve, millis, 'it has not ended')),
++  ])
++
++const failed = 'the assertion of the test'
++
++describe('rehearsal-1: a scenario that ends beside a transaction left open', () => {
++  const leaving = (then: Effect.Effect<void>) =>
++    rehearse.together(at, (world) =>
++      Effect.gen(function*() {
++        const notes = yield* world.handle(note, { keep })
++        yield* Effect.forkChild(world.transaction(Effect.andThen(notes.create('n', { requestId: 'c' }), Effect.never)))
++        yield* Effect.sleep(20)
++        yield* then
++      }))
++
++  test('ends, and tells what its test failed with', async () => {
++    expect(await ended(leaving(Effect.die(new Error(failed))))).toContain(failed)
++  })
++
++  test('ends, where nothing failed', async () => {
++    expect(await ended(leaving(Effect.void))).not.toBe('it has not ended')
++  })
++
++  test('is ended by a timeout around it', async () => {
++    expect(await ended(Effect.timeout(leaving(Effect.void), 200))).not.toBe('it has not ended')
++  })
++
++  test('beside it, the same test on the runtime ends, and tells what it failed with', async () => {
++    const same = Effect.gen(function*() {
++      const runtime = yield* launch()
++      const notes = yield* runtime.deploy(note, { keep })
++      yield* Effect.forkChild(runtime.transaction(Effect.andThen(notes.create('n', { requestId: 'c' }), Effect.never)))
++      yield* Effect.sleep(20)
++      return yield* Effect.die(new Error(failed))
++    })
++    const memory = SqliteClient.layer({ filename: ':memory:' })
++    expect(await ended(Effect.scoped(Effect.provide(Effect.scoped(same), memory)))).toContain(failed)
++  })
++})
++
++/** Counts what it is sent. A broken one dies on a state stored too. */
++const boxed = (broken: boolean) =>
++  program({
++    state: Schema.Struct({ got: Schema.Int }),
++    flags: Schema.Null,
++    inbound: Schema.TaggedStruct('Put', {}),
++    projection: Schema.Int,
++  })({
++    name: 'Box',
++    keys: [],
++    init: () => ({ got: 0 }),
++    update: () => ({ got }) => ({ got: got + 1 }),
++    project: ({ got }) => (broken ? defect('the box is broken') : got),
++  })
++
++describe('rehearsal-2: a suspension that an act given up could not tell', () => {
++  /** What the end of a scenario tells, whose one act on the box is given up as the act's transaction is under way. */
++  const givenUp = (act: (box: Member<any>) => Effect.Effect<unknown>) => {
++    const [reached, goes] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()]
++    let holds = false
++    const probe: Watch['probe'] = (point) => {
++      if (!holds || point !== 'BeforeCommit') return Effect.void
++      holds = false
++      return Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(goes))
++    }
++    return ended(watched(at, { probe }, (world) =>
++      Effect.gen(function*() {
++        const box = yield* world.create(boxed(false), 'b')
++        // The box holds no operation, so the new version meets it at its next transaction.
++        yield* world.deploy(boxed(true))
++        holds = true
++        const fiber = yield* Effect.forkChild(act(box))
++        yield* Deferred.await(reached)
++        fiber.interruptUnsafe()
++        yield* Deferred.succeed(goes, undefined)
++        yield* Fiber.await(fiber)
++      })))
++  }
++
++  test('is told by the end of the scenario where the act is a resumption', async () => {
++    expect(await givenUp((box) => box.resume)).toContain("Box 'b' is suspended")
++  })
++
++  test('beside it, is told where the act is a send', async () => {
++    expect(await givenUp((box) => box.sendFrom({ _tag: 'Put' }, { name: 'Elsewhere', id: 'e' }))).toContain("Box 'b' is suspended")
++  })
++})
++
++/** Rings at 0, works, and rings at 0 once more. It ends there. */
++const bell = program({
++  state: Schema.Struct({ rang: Schema.Int, works: Schema.Boolean }),
++  flags: Schema.Null,
++  inbound: Schema.TaggedStruct('Ask', {}),
++  internal: Schema.TaggedUnion({ Rang: {}, Done: {} }),
++  operation: Schema.TaggedStruct('Work', {}),
++  projection: Schema.Int,
++})({
++  name: 'Bell',
++  keys: ['ring', 'work'],
++  init: () => ({ rang: 0, works: false }),
++  update: (message) => ({ rang, works }) => {
++    if (message._tag === 'Ask') return reject
++    return message._tag === 'Rang' ? { rang: rang + 1, works: rang === 0 } : { rang, works: false }
++  },
++  work: ({ rang, works }) => ({
++    ...(rang < 2 && !works ? { ring: timer(at, { _tag: 'Rang' } as const) } : {}),
++    ...(works ? { work: { _tag: 'Work' } as const } : {}),
++  }),
++  operations: { Work: operation(() => Effect.succeed({ _tag: 'Done' } as const)) },
++  project: ({ rang }) => rang,
++})
++
++describe('rehearsal-3: a timer that stands armed while a thousand messages are rejected', () => {
++  const asked = (joined: boolean) =>
++    ended(rehearse.together(at, (world) =>
++      Effect.gen(function*() {
++        const bells = yield* world.handle(bell, { keep })
++        const one = yield* world.create(bell, 'b')
++        yield* world.advance(0)
++        yield* one.answer('work', { _tag: 'Done' })
++        for (let count = 0; count < 1_000; count++) {
++          const asking = Effect.orDie(bells.send('b', { _tag: 'Ask' }, { requestId: `${count}` }))
++          yield* joined ? Effect.orDie(world.transaction(asking)) : asking
++        }
++        yield* world.advance(0)
++        expect(yield* one.projection).toBe(2)
++      })), 30_000)
++
++  test('fires, where each message came within a transaction', async () => {
++    expect(await asked(true)).toBe(String(Exit.void))
++  }, 35_000)
++
++  test('beside it, fires where no message did', async () => {
++    expect(await asked(false)).toBe(String(Exit.void))
++  }, 35_000)
++})

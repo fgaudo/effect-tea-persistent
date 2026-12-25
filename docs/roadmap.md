@@ -44,7 +44,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` and the code
 of the runtime are at their budgets, which a step raises where no line there can go without a loss. The next number is
-99.
+100.
 
 The two trials of 2026-12-25 began from a need. Two applications were invented by agents that did not know the library,
 and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
@@ -52,17 +52,16 @@ leases and burials of a board of seven cemeteries. Both verdicts were not to ado
 passed their tests. The builders found one bug: nothing read the sender of `create`, which `init` is given since
 2026-12-25. The first reason of both was one: a step committed with no row of the application, and with no
 other entity. `runtime.transaction` answers it since 2026-12-25, and [a page of the
-guide](guide/rows.md) teaches it. The promises were read against the tests on 2026-12-25, and step 91 hunts in it.
+guide](guide/rows.md) teaches it. The promises were read against the tests on 2026-12-25. The seventh hunt
+read the process, that transaction and the rehearsal on the same day.
 
-- **Step 91. A seventh hunt, as the measure.** (Opus 5.6 · high) It depends on no step, and follows the skill
-  [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md). Its areas are the process with the runtime, the transaction of a
-  caller's with its door and the waker that waits for no entity, which no hunt has read, and the rehearsal. The first
-  reads what the fix of 218 changed: a step interrupted anywhere before its commit or as it commits, which `owned` of
-  `src/process.ts` tells apart by `afterCommit`, and the race of `until` between a check and the stop. The
-  storage and the pure core held in the sixth, and are areas only if a step changed them. Step 90 only split an output
-  of the pure core, `Repeated` from `Replied`, and step 93 only gave `init` the `meta` of the creation. The area of the
-  rehearsal reads both. The step is done when its report is committed, whatever the hunt found. The measure is no
-  bug above Low, and no regression. The report names it, and the step that analyses the report says whether it is met.
+- **Step 99. Analyse the report of the seventh hunt.** It waits for the owner, who names its model and effort. The
+  report is [`2026-12-25-hunt.md`](reports/2026-12-25-hunt.md), of the commit `d946323`, with the tests of its findings
+  in three patches beside it. It holds twelve findings, some of which overlap, and the reviewers' suspicions and notes.
+  The step follows the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md), under its section What the step that
+  analyses the report does. It says whether the hunt met its measure, which was no bug above Low, and no regression. The
+  step is done when each finding, suspicion and note of the report is decided, and has its bug, its question, its choice
+  or its step, and when the report and its patches are deleted.
 
 ## Later
 
