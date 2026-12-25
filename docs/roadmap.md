@@ -44,7 +44,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` and the code
 of the runtime are at their budgets, which a step raises where no line there can go without a loss. The next number is
-98.
+99.
 
 The two trials of 2026-12-25 began from a need. Two applications were invented by agents that did not know the library,
 and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
@@ -54,6 +54,10 @@ passed their tests. The builders found one bug: nothing read the sender of `crea
 other entity. `runtime.transaction` answers it since 2026-12-25, and [a page of the
 guide](guide/rows.md) teaches it. The promises were read against the tests on 2026-12-25, and step 91 hunts in it.
 
+- **Step 98. Analyse the report on the commit `b7130c2`.** It waits for the owner, who names its model and effort. The
+  report is [`2026-12-25-promises-b7130c2.md`](reports/2026-12-25-promises-b7130c2.md). It lists the promises and the
+  tests that the last reading of the promises changed by itself, on 2026-12-25. The step is done when each finding of
+  the report is decided, and has its change, its bug, its question or its step, and when the report is deleted.
 - **Step 91. A seventh hunt, as the measure.** (Opus 5.6 · high) It depends on no step, and follows the skill
   [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md). Its areas are the process with the runtime, the transaction of a
   caller's with its door and the waker that waits for no entity, which no hunt has read, and the rehearsal. The first
