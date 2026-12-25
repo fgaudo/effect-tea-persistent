@@ -10,10 +10,11 @@ import * as Logger from 'effect/Logger'
 import * as Option from 'effect/Option'
 import * as Scope from 'effect/Scope'
 import { SqlClient, Statement } from 'effect/sql'
+import { TestClock } from 'effect/testing'
 import { server } from './storage.test_databases.ts'
 import type { TypesOf } from './program.ts'
 import { type Handle, launch, launchProbed, type Point, Replaced, type Runtime, Unavailable } from './runtime.ts'
-import { clientOf, fixed } from './runtime.test_shared.ts'
+import { clientOf, fixed, quietBeside, quietly } from './runtime.test_shared.ts'
 import { counted, counter } from './runtime.test_counter.ts'
 import { desk, World } from './runtime.test_desk.ts'
 import { first as note } from './runtime.test_note.ts'
@@ -644,14 +645,16 @@ onServer('a timer of an entity fires after a transaction that joined it, while a
     yield* Fiber.interrupt(reading)
   })), 20_000)
 
-// More of them than the steps owed that one round takes.
+// More of them than the steps owed that one round takes. The clock is the test's, so that no timer is due before the
+// transaction holds every entity.
 onServer('the waker sleeps while a transaction holds many entities whose timers are due', () =>
-  run(Effect.gen(function*() {
+  run(quietly(Effect.gen(function*() {
     let readings = 0
+    const awake = yield* Deferred.make<void>()
     const counting: Statement.Transformer = (statement) =>
-      Effect.sync(() => {
-        if (statement.compile()[0].includes('WITH timer AS')) readings++
-        return statement
+      Effect.suspend(() => {
+        if (!statement.compile()[0].includes('WITH timer AS')) return Effect.succeed(statement)
+        return Effect.as(++readings > 30 ? Deferred.succeed(awake, undefined) : Effect.void, statement)
       })
     const runtime = yield* launch()
     const desks = yield* Effect.provideService(runtime.deploy(desk, { keep }), World, { act: () => Effect.void }).pipe(
@@ -659,15 +662,21 @@ onServer('the waker sleeps while a transaction holds many entities whose timers 
     )
     const ids = Array.from({ length: 40 }, (_, at) => `e${at}`)
     for (const id of ids) yield* desks.create(id, { requestId: 'c' })
-    const due = DateTime.add(yield* DateTime.now, { milliseconds: 400 })
-    for (const id of ids) yield* desks.send(id, { _tag: 'AlarmSet', at: due }, { requestId: 'alarm' })
+    for (const id of ids) yield* alarmed(desks, id, 1_000)
     const end = yield* leftOpen(runtime, Effect.forEach(ids, (id) => desks.send(id, { _tag: 'Added' }, { requestId: 'added' })))
-    yield* Effect.sleep(500)
+    yield* quietBeside(1)
     readings = 0
-    yield* Effect.sleep(500)
-    // One reading for each retry of 50 ms, and few more.
-    expect(readings).toBeLessThan(30)
+    // A waker that never sleeps is never quiet, so its readings end the wait.
+    const asleep = Effect.race(quietBeside(1), Deferred.await(awake))
+    yield* TestClock.adjust(1_000)
+    yield* asleep
+    for (let retry = 0; retry < 5; retry++) {
+      yield* TestClock.adjust(50)
+      yield* asleep
+    }
+    // One reading as the timers are due, and one for each retry of 50 ms.
+    expect(readings).toBe(6)
     yield* end
     yield* runtime.settled
     expect((yield* Effect.forEach(ids, (id) => rung(desks, id))).every((rang) => rang === 1)).toBe(true)
-  })), 20_000)
+  })).pipe(Effect.provide(TestClock.layer()))), 20_000)

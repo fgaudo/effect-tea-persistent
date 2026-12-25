@@ -47,12 +47,6 @@ passed their tests. The builders found one bug: nothing read the sender of `crea
 other entity. `runtime.transaction` answers it since 2026-12-25, and steps 94, 88 and 91 teach it, read it and hunt in
 it.
 
-- **Step 96. A mutation that survives by chance.** (Opus 5.6 · medium) It depends on no step. The mutation `a round
-  counts an entity that it found held` survives about every second run, so `bun run mutations` fails with no fault of
-  the change. The test that kills it, `the waker sleeps while a transaction holds many entities whose timers are due` of
-  `src/runtime.transaction.pool.test.ts`, never fails without the mutation. It counts the readings of the waker in half
-  a second: 10 without the mutation, in each of 6 runs, and with it about 1,000 in 3 runs of 6, and 0 or 10 in the
-  others. The step is done when the mutation is killed in 20 runs of 20, by a gate or a count that no moment decides.
 - **Step 94. What the guide does not teach yet.** (Opus 5.6 · medium) It depends on no step. Both trials wrote
   each of these by hand, or looked for a page on it. The step is done when each has a paragraph with code of an example
   that a test runs, or a line of its commit that says why not.
