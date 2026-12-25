@@ -55,8 +55,9 @@ other entity. `runtime.transaction` answers it since 2026-12-25, and [a page of 
 guide](guide/rows.md) teaches it. The promises were read against the tests on 2026-12-25. The seventh hunt
 read the process, that transaction and the rehearsal on the same day.
 
-- **Step 99. Analyse the report of the seventh hunt.** It waits for the owner, who names its model and effort. The
-  report is [`2026-12-25-hunt.md`](reports/2026-12-25-hunt.md), of the commit `d946323`, with the tests of its findings
+- **Step 99. Analyse the report of the seventh hunt.** (Opus 5.6 · xhigh, by the owner's choice of 2026-12-25) The owner
+  asks for causes mended and not for patches that only close a finding, welcomes an improvement, and wants to talk again
+  of a change that is likely to bring new bugs. The report is [`2026-12-25-hunt.md`](reports/2026-12-25-hunt.md), of the commit `d946323`, with the tests of its findings
   in three patches beside it. It holds twelve findings, some of which overlap, and the reviewers' suspicions and notes.
   The step follows the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md), under its section What the step that
   analyses the report does. It says whether the hunt met its measure, which was no bug above Low, and no regression. The
