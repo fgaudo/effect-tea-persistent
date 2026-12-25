@@ -2705,7 +2705,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: 'Effect.andThen(door.turn.withPermit(shut), whole)',
     to: 'Effect.andThen(shut, whole)',
     killedBy: [
-      ['src/runtime.transaction.test.ts', 'a call of a fiber that outlives its transaction is stored whole or not at all, on sqlite'],
+      ['src/runtime.transaction.test.ts', 'a call of a fiber that outlives the body, and that dies as it reads its entity, fails the transaction'],
     ],
   },
   {
@@ -2725,7 +2725,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: `  Effect.scoped(Effect.suspend(() =>
     door.open`,
     killedBy: [
-      ['src/runtime.transaction.test.ts', 'a call of a fiber that outlives its transaction is stored whole or not at all, on sqlite'],
+      ['src/runtime.transaction.test.ts', 'a reading within a transaction waits for the call that another fiber of the body makes, and reads what it wrote'],
     ],
   },
   {
@@ -3046,6 +3046,67 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
+    name: 'a reading takes no turn',
+    file: door,
+    from: 'passing(door, Effect.onError(reading,',
+    to: '((_: any, read: Effect.Effect<any>) => read)(door, Effect.onError(reading,',
+    killedBy: [
+      ['src/runtime.transaction.test.ts', 'a reading within a transaction waits for the call that another fiber of the body makes, and reads what it wrote'],
+    ],
+  },
+  {
+    name: 'a reading undone leaves the transaction to its body',
+    file: door,
+    from: 'Effect.onError(reading, (cause) => Effect.sync(() => void (door.undone ??= cause)))',
+    to: 'reading',
+    killedBy: [
+      ['src/runtime.transaction.test.ts', 'a reading that dies within a transaction undoes no row that another fiber of the body wrote, or fails it'],
+      ['src/runtime.transaction.test.ts', 'a reading that is given up within a transaction undoes no row that another fiber of the body wrote, or fails it'],
+      ['src/runtime.transaction.test.ts', 'a transaction of which a reading was given up fails, as one of which a call was, and stores no row'],
+    ],
+  },
+  {
+    name: 'the process runs on a client that renames',
+    file: process,
+    from: 'sql: given.sql.withoutTransforms(),',
+    to: '',
+    killedBy: [
+      ['src/runtime.transaction.test.ts', 'a transaction commits on a client that renames the columns of its results'],
+    ],
+  },
+  {
+    name: 'a call joins a transaction of another runtime',
+    file: process,
+    from: 'door === null || door.joined.by === p ? door',
+    to: 'true ? door',
+    killedBy: [
+      ['src/runtime.transaction.test.ts', 'a call within a transaction of another runtime on the client is refused, and its entity goes on firing its timers'],
+    ],
+  },
+  {
+    name: 'the end takes any level',
+    file: tables,
+    from: "if (row!.level !== 'read committed') {",
+    to: 'if (false) {',
+    killedBy: [
+      ['src/runtime.transaction.pool.test.ts', 'a transaction that its caller set at REPEATABLE READ, and that a newer launch replaced, stores no row'],
+    ],
+  },
+  {
+    name: 'the end is no savepoint',
+    file: tables,
+    from: `  sql.withTransaction(Effect.gen(function*() {
+    if (dialectOf(sql) === 'pg') {
+      const [row]`,
+    to: `  ((end: Effect.Effect<void, any>) => end)(Effect.gen(function*() {
+    if (dialectOf(sql) === 'pg') {
+      const [row]`,
+    killedBy: [
+      ['src/runtime.transaction.test.ts', 'the end of a transaction waits for a savepoint that a fiber of its body has open, and its caller may give the wait up'],
+      ['src/runtime.transaction.pool.test.ts', 'a launch waits for a transaction that is about to commit, though a fiber that its body left rolls back a savepoint'],
+    ],
+  },
+  {
     name: 'a defect of a creation undoes its step',
     file: process,
     from: `if (started._tag === 'Defect') return started
@@ -3134,8 +3195,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the end of a transaction shares no lock of the launch',
     file: tables,
-    from: '    if (dialectOf(sql) === \'pg\') yield* sql`SELECT pg_advisory_xact_lock_shared(${sql.literal(launchLock)})`\n',
-    to: '',
+    from: 'SELECT pg_advisory_xact_lock_shared(${sql.literal(launchLock)}), current_setting',
+    to: 'SELECT current_setting',
     killedBy: [
       ['src/runtime.transaction.pool.test.ts', 'a launch waits for a transaction that is about to commit, and reads what it stored'],
     ],

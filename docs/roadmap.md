@@ -51,46 +51,24 @@ passed their tests. The builders found one bug: nothing read the sender of `crea
 other entity. `runtime.transaction` answers it since 2026-12-25, and [a page of the
 guide](guide/rows.md) teaches it. The promises were read against the tests on 2026-12-25.
 
-Steps 101 to 104 are designed, by the analysis of the seventh hunt, on the level that the owner chose, Opus 5.6 ·
+Steps 102 to 104 are designed, by the analysis of the seventh hunt, on the level that the owner chose, Opus 5.6 ·
 xhigh. The owner asked for causes mended, for no patch that only closes a finding, and for no change likely to bring
 new bugs. So each step was built and tried first, and read twice by a reviewer on Fable. Its code is a patch in
 [`spikes/seventh-hunt/`](../spikes/seventh-hunt), each on the one before, with the tests that it changes or adds. A
 step applies its patch by `git apply --index`, before any other edit, so that a later patch whose lines moved applies
 by `git apply --3way`. It turns the `test.failing` of its bugs into `test`, and their `failingOnServer` into
 `onServer`. It writes what the patch lacks: the mutations, the sentences of the design, and the budget. It then deletes
-the patch. The four left take the runtime and the storage to some 3,875 lines, where their budget is 3,820. With all the
+the patch. The three left take the runtime and the storage to some 3,883 lines, where their budget is 3,860. With all the
 patches on, `bun test` passed but for the lists of the mutations and of the budget, and so did `bun run test:postgres` on
 PostgreSQL 18. In their last form no fault showed in 416 drawn worlds and 2,061 orders, nor in random transactions with
-callbacks, beside `reindex`, restarts and killed sessions. The review of step 100 found a fault in its patch all the
-same: a transaction within, given up while the client kept its savepoint, lost what its calls gave. So the review of each
-step left cuts what it changes at each yield, as `src/rehearse.transaction.test.ts` does.
+callbacks, beside `reindex`, restarts and killed sessions. The reviews of steps 100 and 101 found a fault in each patch
+all the same. A transaction within, given up while the client kept its savepoint, lost what its calls gave. And a query
+refused for its cursor failed the transaction, though it undid nothing. So the review of each step left cuts what it
+changes at each yield, as `src/rehearse.transaction.test.ts` does. A step runs all the mutations too, since a new guard
+may do the work of an older one, whose test then holds it no more. Step 101 met two such.
 
-- **Step 101. One set of rules for whatever runs within a transaction.** (Opus 5.6 · high) It depends on no step, and
-  fixes 221, 223, 224, 225 and 231.
-  - A reading of a handle follows the rule of a call. It takes its turn at the door, so an `inspect` reads no call of
-    another fiber in half. One that dies, that the database fails or that is given up fails the transaction, though the
-    body handled it, since its savepoint undid what another fiber wrote meanwhile.
-  - It takes something away: a body of one fiber that gives up a reading, as by `Effect.timeout`, and goes on commits
-    today, and will fail. The library cannot tell it from a body whose other fiber lost a row. An `effect` that can go
-    on without a reading makes it in a `transaction` within. The design says so, as it does of a call.
-  - Within the client's own `withTransaction` nothing changes. A reading there is a savepoint of the client, which
-    undoes what another fiber wrote where it dies or is given up, as any savepoint of Effect's does. The design says so
-    under Levels.
-  - The process holds its client without the transforms, from `make` on, so none of its statements runs on the
-    launcher's.
-  - A door knows the process that opened it. A call of another runtime on the client is a defect, since what it leaves
-    there is defined by no one.
-  - The end asks for the level too, for a transaction that joined no call. The design then says that a caller that
-    needs one snapshot reads in the client's own `withTransaction`.
-  - The end is a savepoint. So it waits for one that a fiber has open, and the share of the launch's lock lasts until
-    the commit. It costs two statements, and a transaction whose body leaves a savepoint open for ever ends only as its
-    caller gives it up. The design says so under What it costs.
-  - Dropped: the check of the level at the end alone. A joined call at another level may meet a row that changed since
-    its snapshot, and fail with `Unavailable`, which names no cause.
-  - Dropped: a reading with no savepoint. PostgreSQL refuses the rest of a transaction whose statement was cancelled.
-    PGlite's driver then gives the commit as done, and stores nothing.
-- **Step 102. `reindex` holds no entity while it waits for another.** (Opus 5.6 · high) It depends on step 101 for its
-  patch alone, and fixes 226.
+- **Step 102. `reindex` holds no entity while it waits for another.** (Opus 5.6 · high) It depends on no step,
+  and fixes 226.
   - A page takes the locks that steps take, each by a try, and leaves an entity that is held to a transaction of its
     own, which waits for it as a step does. `FOR UPDATE` on the entities goes, so an entity has one lock.
   - Two costs that the design lists go with it: a transaction and a `reindex` that deadlock, and the ring of a launch, a
@@ -117,7 +95,7 @@ step left cuts what it changes at each yield, as `src/rehearse.transaction.test.
     moved by less than a millisecond, which leaves the file. A step owed at once is owed from `-Infinity` and not from
     0, which is a time: a rehearsal that starts one millisecond before 1970 restarts no operation.
   - It writes the two tests, which the patch lacks.
-- **Step 105. An eighth hunt, where the seventh found its bugs.** (Opus 5.6 · high) It depends on steps 101 to 104, and
+- **Step 105. An eighth hunt, where the seventh found its bugs.** (Opus 5.6 · high) It depends on steps 102 to 104, and
   follows the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md).
   - Its areas are two: `runtime.transaction` with its door, its end, its readings and `reindex`, and the rehearsal. The
     process apart from these held in the seventh hunt, and the storage and the pure core in the sixth.

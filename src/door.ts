@@ -1,5 +1,5 @@
 /**
- * The door of a transaction that `runtime.transaction` opens. The calls of the transaction pass it one at a time. The
+ * The door of a transaction that `runtime.transaction` opens. Its calls and its readings pass it one at a time. The
  * end of the body shuts it behind the call under way, before the commit or the rollback. The client tells no one that its
  * transaction is about to end, and a call that a fiber left behind would else be stored in part.
  */
@@ -34,6 +34,20 @@ export const doorOf = <J>(sql: SqlClient.SqlClient): Effect.Effect<Door<J> | nul
     Option.isNone(open) ? null : doors.get(open.value) ??
       defect(`the call runs within a transaction of the client that the runtime's 'transaction' did not open`))
 
+/**
+ * Runs `reading` in its turn among the calls of the transaction that the caller runs within, so that it reads no call in
+ * part, and as it is where no door leads to one. One that dies, that fails or that is given up fails the transaction, as
+ * a call does. Its savepoint undid what another fiber of the body wrote meanwhile. A `read` is one statement and no
+ * savepoint, but PostgreSQL refuses the rest of a transaction whose statement was given up. So one rule holds for all.
+ */
+export const inTurn = <A>(sql: SqlClient.SqlClient, reading: Effect.Effect<A>): Effect.Effect<A> =>
+  Effect.flatMap(Effect.serviceOption(sql.transactionService), (open) => {
+    const door = Option.isSome(open) ? doors.get(open.value) : undefined
+    return door === undefined
+      ? reading
+      : passing(door, Effect.onError(reading, (cause) => Effect.sync(() => void (door.undone ??= cause))))
+  })
+
 /** Runs `call` once its turn comes. It is refused once the door is shut, and given up once the body has failed. */
 export const passing = <A, E, R>(door: Door<any>, call: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   door.turn.withPermit(Effect.suspend(() =>
@@ -55,7 +69,7 @@ export const behind = <J, A, E, R>(sql: SqlClient.SqlClient, joined: J, body: Ef
       door.undone === null
         ? Effect.void
         : Cause.hasInterruptsOnly(door.undone)
-        ? defect('a call was given up within a transaction, which is undone with it: give up a transaction of its own')
+        ? defect('a call or a reading was given up within a transaction, which is undone with it: give up a transaction of its own')
         : Effect.failCause(door.undone))
     return Effect.onError(
       Effect.tap(body, () => Effect.andThen(door.turn.withPermit(shut), whole)),

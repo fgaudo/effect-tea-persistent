@@ -878,8 +878,8 @@ onServer('a reading ends once a transaction has committed, though another transa
 onServer('a reading ends once a transaction has committed, though another transaction holds its entity since', () =>
   run(Effect.map(besideAnother('operation', 'a'), ({ read }) => expect(read).toBe(true))), 20_000)
 
-// Bug 225. The transaction joins no call, and its snapshot is older than the newer launch.
-failingOnServer('a transaction that its caller set at REPEATABLE READ, and that a newer launch replaced, stores no row', () =>
+// The transaction joins no call, and its snapshot is older than the newer launch.
+onServer('a transaction that its caller set at REPEATABLE READ, and that a newer launch replaced, stores no row', () =>
   run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     yield* sql`CREATE TABLE reports (id TEXT PRIMARY KEY)`
@@ -918,9 +918,9 @@ failingOnServer('a transaction left open beside a reindex holds back no timer of
     expect(rang).toBe(1)
   })), 20_000)
 
-// Bug 231. The end shares the launch's lock within the savepoint that the fiber has open, whose rollback lets the lock
-// go. The `COMMIT` takes 600 ms, by a trigger that is deferred.
-failingOnServer('a launch waits for a transaction that is about to commit, though a fiber that its body left rolls back a savepoint', () =>
+// An end that shared the launch's lock within the savepoint that the fiber has open would lose the lock by its rollback.
+// The `COMMIT` takes 600 ms, by a trigger that is deferred.
+onServer('a launch waits for a transaction that is about to commit, though a fiber that its body left rolls back a savepoint', () =>
   run(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     yield* sql`CREATE TABLE slow (id TEXT)`
@@ -955,4 +955,21 @@ failingOnServer('a launch waits for a transaction that is about to commit, thoug
     yield* launch()
     expect((yield* notes.read('n'))?.projection).toBe('late')
     yield* Fiber.join(ending)
+  })), 20_000)
+
+// The server ends the statement that is given up, and refuses the rest of the transaction.
+onServer('a transaction of which a reading was given up while the server ran it says so', () =>
+  run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    const locked = yield* Deferred.make<void>()
+    const locking = yield* Effect.forkScoped(sql.withTransaction(Effect.andThen(
+      sql`LOCK TABLE effecttea_projections IN ACCESS EXCLUSIVE MODE`,
+      Effect.andThen(Deferred.succeed(locked, undefined), Effect.sleep(400)),
+    )))
+    yield* Deferred.await(locked)
+    const exit = yield* Effect.exit(runtime.transaction(Effect.timeoutOption(notes.query({ limit: 1 }), 100)))
+    expect(Exit.isFailure(exit) && (Cause.squash(exit.cause) as { reason?: string }).reason).toContain('a call or a reading was given up within a transaction')
+    yield* Fiber.join(locking)
   })), 20_000)

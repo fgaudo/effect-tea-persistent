@@ -1294,7 +1294,7 @@ test('a query by an index the program does not declare dies, naming it', () =>
       for (
         const query of [{ limit: all, where: [{ index: 'nope', is: '=', value: 1 }] }, { limit: all, order: { index: 'nope' } }]
       ) {
-        const exit = yield* Effect.exit(writable(receiver, sql).query(query as never))
+        const exit = yield* Effect.exit(Effect.suspend(() => writable(receiver, sql).query(query as never)))
         const cause = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
         expect(cause instanceof Error && cause.message).toBe("'nope' is no index of the program 'Receiver'")
       }
@@ -1422,15 +1422,15 @@ test('a cursor that holds no id, or no value of the type of the index ordered by
       const store = writable(ranked, sql)
       const order = { index: 'rank' } as const
       const refused = [
-        store.query({ limit: all, after: null as never }),
-        store.query({ limit: all, after: { id: 1, indexes: { rank: 1 } } as never }),
-        store.query({ limit: all, order, after: { id: 'a', indexes: {} } as never }),
-        store.query({ limit: all, order, after: { id: 'a', indexes: { rank: Number.NaN } } }),
-        store.query({ limit: all, order, after: { id: 'a', indexes: { rank: [] } } as never }),
-        store.query({ limit: all, order, after: { id: 'a', indexes: { rank: 'x' } } as never }),
+        () => store.query({ limit: all, after: null as never }),
+        () => store.query({ limit: all, after: { id: 1, indexes: { rank: 1 } } as never }),
+        () => store.query({ limit: all, order, after: { id: 'a', indexes: {} } as never }),
+        () => store.query({ limit: all, order, after: { id: 'a', indexes: { rank: Number.NaN } } }),
+        () => store.query({ limit: all, order, after: { id: 'a', indexes: { rank: [] } } as never }),
+        () => store.query({ limit: all, order, after: { id: 'a', indexes: { rank: 'x' } } as never }),
       ]
       for (const call of refused) {
-        const exit = yield* Effect.exit(call)
+        const exit = yield* Effect.exit(Effect.suspend(call))
         const cause = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
         expect(cause instanceof InvariantDefect && cause.reason).toMatch(/^the (row|id|index 'rank') after is .+, which is no/)
       }
@@ -1454,7 +1454,7 @@ test('a criterion or a cursor that is no value a query compares with the index i
         for (const value of values) {
           const where = [{ index: 'rank', is: '<', value: value as never }] as const
           const shown = typeof value === 'string' || typeof value === 'object' ? JSON.stringify(value) : String(value)
-          const exit = yield* Effect.exit(store.query({ limit: all, where }))
+          const exit = yield* Effect.exit(Effect.suspend(() => store.query({ limit: all, where })))
           const cause = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
           expect(cause instanceof InvariantDefect && cause.reason)
             .toBe(`the value compared with the index 'rank' is ${shown}, which is no ${type} a query compares`)
@@ -1466,7 +1466,7 @@ test('a criterion or a cursor that is no value a query compares with the index i
         [strings, { id: 'a', indexes: { rank: 'x\u0000' } }, `the index 'rank' after is "x\\u0000", which is no string a query compares`],
       ] as const
       for (const [store, after, reason] of cursors) {
-        const exit = yield* Effect.exit(store.query({ limit: all, order, after }))
+        const exit = yield* Effect.exit(Effect.suspend(() => store.query({ limit: all, order, after })))
         const cause = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
         expect(cause instanceof InvariantDefect && cause.reason).toBe(reason)
       }

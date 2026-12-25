@@ -176,7 +176,8 @@ never queued. Here the ride has `Ended` with its email still `Sending`, and the 
 activates nothing, so it reads an entity of any process, and an entity that is not suspended too. It reads from one
 snapshot, through the migrations, so a step that commits meanwhile is read whole or not at all. Inside a transaction the
 operator left open, `inspect` reads at the transaction's level. On PostgreSQL at `READ COMMITTED` each of its statements
-reads a snapshot of its own, so an operator who needs one snapshot begins the transaction at `REPEATABLE READ`.
+reads a snapshot of its own, so an operator who needs one snapshot begins the client's own `withTransaction` at
+`REPEATABLE READ`.
 
 ## Checking a fix before its deploy
 

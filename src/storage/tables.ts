@@ -136,15 +136,27 @@ const newestIs = (sql: SqlClient.SqlClient, launch: number) =>
     newest > launch ? Effect.fail(new Replaced()) : Effect.void)
 
 /**
- * The end of a transaction that joined calls: it shares the lock of the database until the commit, and reads the number
- * again. So a launch that raised it while the transaction was open undoes what the calls stored, which the newer process
- * may have looked for already.
+ * The end of a `runtime.transaction`, even of one that joined no call: it shares the lock of the database until the
+ * commit, and reads the number again. So a launch that raised it while the transaction was open undoes what the calls
+ * stored, which the newer process may have looked for already.
+ *
+ * It refuses another level than `READ COMMITTED`, which the caller may have set by its first statement. The number and
+ * the steps would then be read from a snapshot older than their locks.
+ *
+ * It is a savepoint, which waits for one that a fiber of the caller's has open. That one, rolled back after the lock was
+ * shared, would let the share go before the commit. A savepoint that ends well leaves its locks to the transaction.
  */
 export const sealed = (sql: SqlClient.SqlClient, launch: number) =>
-  Effect.gen(function*() {
-    if (dialectOf(sql) === 'pg') yield* sql`SELECT pg_advisory_xact_lock_shared(${sql.literal(launchLock)})`
+  sql.withTransaction(Effect.gen(function*() {
+    if (dialectOf(sql) === 'pg') {
+      const [row] = yield* sql<{ level: string }>`
+        SELECT pg_advisory_xact_lock_shared(${sql.literal(launchLock)}), current_setting('transaction_isolation') AS level`
+      if (row!.level !== 'read committed') {
+        return defect(`the transaction runs at the level '${row!.level}', and its end reads what is committed`)
+      }
+    }
     yield* newestIs(sql, launch)
-  })
+  }))
 
 /**
  * Raises the number of the newest launch, and gives it: what a launch holds the database by. On PostgreSQL it waits

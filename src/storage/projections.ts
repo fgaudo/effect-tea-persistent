@@ -337,10 +337,12 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
     return clauses
   }
 
-  const query = ({ after, limit, order, where = [] }: Query<T>) =>
-    Effect.gen(function*() {
-      const clauses = criteria(where)
-      const ranges = parts(after, order)
+  // What the caller gave is checked as the query is made, and not as it runs: a query refused undid nothing, and so
+  // fails no transaction that it was made in.
+  const query = ({ after, limit, order, where = [] }: Query<T>) => {
+    const clauses = criteria(where)
+    const ranges = parts(after, order)
+    return Effect.gen(function*() {
       const page = (clause: Statement.Fragment, by: Statement.Fragment, left: number) =>
         rows('effecttea_projections', Rows.projection)(sql`
           SELECT id, projection, indexes, version, step FROM effecttea_projections
@@ -364,6 +366,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
         indexes: storedIndexes(held.indexes),
       }))
     }).pipe(Effect.orDie)
+  }
 
   /**
    * The value of each index of the program in a stored row, as a query reads it: an index the row lacks under its

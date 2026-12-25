@@ -88,14 +88,14 @@ export interface Runtime {
    * It gives what `effect` gives, and fails as `effect` fails, with the `SqlError` of a statement of `effect` that the
    * database failed. It fails with `Unavailable` where the database failed a call within it, its beginning or its commit
    * for a reason that passes. It may then have committed, so its caller runs it again whole, under the same request
-   * ids. It fails so too where a newer launch holds the database, and stores nothing. It fails too where a call
-   * within it was undone, as one given up or one the database failed, though `effect` handled the failure. A call
+   * ids. It fails so too where a newer launch holds the database, and stores nothing. It fails too where a call or a
+   * reading within it was undone, as one given up or one the database failed, though `effect` handled the failure. One
    * that `effect` may go on without is made in a `transaction` within, which is undone alone.
    *
    * Each entity called stays locked until the transaction ends, and on SQLite every call of the process waits for it. So
    * `effect` is short, and its caller bounds it. The calls go one at a time. A call of a fiber that outlives the
    * transaction is that fiber's defect, and so is any other call that writes or waits within the transaction. So is a
-   * `transaction` within one that the client's own `withTransaction` opened.
+   * `transaction` within one that the client's own `withTransaction`, or another runtime on the client, opened.
    */
   readonly transaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | Unavailable, R>
   /**

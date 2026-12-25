@@ -25,32 +25,11 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 ## The list
 
 The seventh hunt, of 2026-12-25, found bugs 219 to 230 at `d946323`, and its analysis found 231. All show in
-`runtime.transaction`, save 229. The number of a bug stands above its test. The tests of 225, 226 and 231 need a server
-in `POSTGRES_URL`. The steps of the [roadmap](roadmap.md) that fix them say what the bugs share.
-
-### Medium
-
-- **221. A reading that dies or is given up within a transaction undoes a row that another fiber of the body wrote, and
-  the transaction commits.** `snapshot` of `src/storage/held.ts` opens a savepoint for `query`, `inspect` and
-  `suspended`. The row was lost in 30 tries of 30. The cause is older than `runtime.transaction`. Within the client's
-  own `withTransaction` it is what a savepoint of Effect's does, and no bug. Step 101 fixes it. The tests are two of
-  `src/runtime.transaction.test.ts`: `a reading that dies within a transaction undoes no row that another fiber of the
-  body wrote, or fails it`, and the same for one `that is given up`.
+`runtime.transaction`, save 229. The number of a bug stands above its test. The test of 226 needs a server in
+`POSTGRES_URL`. The steps of the [roadmap](roadmap.md) that fix them say what the bugs share.
 
 ### Low
 
-- **223. A transaction dies on a client that renames the columns of its results.** The end of a transaction reads the
-  launch by the launcher's client as it is, where every other statement runs without its transforms. `snakeToCamel`
-  changes no column that is read there, and `snakeToPascal` does. Step 101 fixes it. The test is `a transaction commits
-  on a client that renames the columns of its results`, of `src/runtime.transaction.test.ts`.
-- **224. An entity called within a transaction of another runtime on the same client fires its timers no more.** A door
-  is found by the client's transaction, whichever process opened it, and that process forgets the entity in its own
-  facts alone. Step 101 fixes it. The test is `a call within a transaction of another runtime on the client is refused,
-  and its entity goes on firing its timers`, of `src/runtime.transaction.test.ts`.
-- **225. A process that a newer launch replaced commits the rows of a transaction at `REPEATABLE READ`.** The end reads
-  the launch from the snapshot of the body. A joined call refuses that level, and a transaction with no call does not.
-  Step 101 fixes it. The test is `a transaction that its caller set at REPEATABLE READ, and that a newer launch
-  replaced, stores no row`, of `src/runtime.transaction.pool.test.ts`.
 - **226. A transaction left open beside a `reindex` holds back the timers of every entity.** A page of `reindex` holds
   the rows of its entities while it waits for one more, and holds no lock that the waker tries. So the waker waits for
   a row. It is Low, since it takes a `reindex`, a transaction on an entity of its page and a timer of another one, all
@@ -72,8 +51,3 @@ in `POSTGRES_URL`. The steps of the [roadmap](roadmap.md) that fix them say what
   activates its entity each time, and tells of each stored timer as armed. The rule on loops counts what it is told of,
   and not the timers. Step 103 fixes it. The test is `a timer that stands armed while a thousand messages are rejected
   within transactions counts once`, of `src/rehearse.loops.test.ts`.
-- **231. A launch passes a transaction that is about to commit, where a fiber that its body left rolls back a
-  savepoint.** PostgreSQL lets go of a lock taken since a savepoint that is rolled back, and the end of a transaction
-  shares the launch's lock beside such a savepoint. So a replaced process may store a step that the newer one has looked
-  for already. Step 101 fixes it. The test is `a launch waits for a transaction that is about to commit, though a fiber
-  that its body left rolls back a savepoint`, of `src/runtime.transaction.pool.test.ts`.

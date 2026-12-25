@@ -12,7 +12,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import * as Machine from './machine.ts'
 import { index, noWork, program } from './program.ts'
-import { createTables, type Dialect, dialectOf, raise, tablesMade } from './storage.ts'
+import { createTables, type Dialect, dialectOf, raise, sealed, tablesMade } from './storage.ts'
 import { client, onEach } from './storage.test_databases.ts'
 import { writable } from './storage.test_writes.ts'
 
@@ -189,6 +189,7 @@ const everyCall = (sql: SqlClient.SqlClient) =>
     yield* store.write('e000002', step, 0)
     yield* store.keepAnswer('e000002', 'Message', asked('r', 1), { _tag: 'NotFound' })
     yield* store.reindex('e002990')
+    yield* sealed(sql, Infinity)
     // The work of two entities ends unseen by the replies and the answers it was given, which the sweep then finds.
     yield* sql`UPDATE effecttea_entity_keys SET incarnation = 2 WHERE name = 'P' AND id IN ('e001001', 'e002001')`
     expect(yield* store.expire(from + 3)).toBeGreaterThan(4)

@@ -745,7 +745,8 @@ test('settled ends where the waker has taken the step that the fiber after a tra
       commits = 0
       yield* runtime.transaction(counters.send('c', { _tag: 'Go' }, { requestId: 'go' }))
       yield* Deferred.await(paid)
-      yield* Effect.sleep(20)
+      // The waker, which took the step, sleeps by then, on a host with other work too.
+      yield* Effect.sleep(200)
       yield* Deferred.succeed(go, undefined)
       expect(yield* within(1_000, Effect.as(runtime.settled, 'settled'))).toBe('settled')
       expect(ran).toBe(1)
@@ -1255,7 +1256,7 @@ test('a transaction of which a call was given up fails, though its body went on,
       seen.add(Exit.isSuccess(exit) ? 'stored' : yield* defectOf(exit))
     }
     expect([...seen].sort()).toEqual([
-      'a call was given up within a transaction, which is undone with it: give up a transaction of its own',
+      'a call or a reading was given up within a transaction, which is undone with it: give up a transaction of its own',
       'stored',
     ])
   }), ['sqlite']), 60_000)
@@ -1298,15 +1299,13 @@ const lostBeside = (reading: (notes: Handle<TypesOf<typeof note>>) => Effect.Eff
     return stored.filter((id) => !kept.includes(id))
   })
 
-// Bug 221.
-test.failing('a reading that dies within a transaction undoes no row that another fiber of the body wrote, or fails it', () =>
+test('a reading that dies within a transaction undoes no row that another fiber of the body wrote, or fails it', () =>
   onHostClock(Effect.gen(function*() {
     const yields = (at: number) => Effect.replicateEffect(Effect.yieldNow, at - 10, { discard: true })
     expect(yield* lostBeside((notes) => Effect.exit(notes.inspect('n')), yields)).toEqual([])
   })), 20_000)
 
-// Bug 221.
-test.failing('a reading that is given up within a transaction undoes no row that another fiber of the body wrote, or fails it', () =>
+test('a reading that is given up within a transaction undoes no row that another fiber of the body wrote, or fails it', () =>
   onHostClock(Effect.gen(function*() {
     const slowly = Effect.provideService(Statement.CurrentTransformer, (statement) => Effect.as(Effect.sleep(50), statement))
     expect(yield* lostBeside(
@@ -1343,8 +1342,7 @@ test('a reading of the work’s end that a body leaves to run after the commit, 
     expect(yield* leftToTheCommit((counters) => counters.readAfter('c', 1))).toEqual({ ended: true, served: true, count: 1 })
   })), 20_000)
 
-// Bug 223.
-test.failing('a transaction commits on a client that renames the columns of its results', () =>
+test('a transaction commits on a client that renames the columns of its results', () =>
   Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const runtime = yield* launch()
     const notes = yield* runtime.deploy(note, { keep })
@@ -1352,8 +1350,7 @@ test.failing('a transaction commits on a client that renames the columns of its 
     expect(yield* runtime.transaction(notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 's' }))).toEqual({ _tag: 'Accepted' })
   })).pipe(Effect.provide(SqliteClient.layer({ filename: ':memory:', transformResultNames: Str.snakeToPascal })), Effect.orDie)))
 
-// Bug 224.
-test.failing('a call within a transaction of another runtime on the client is refused, and its entity goes on firing its timers', () =>
+test('a call within a transaction of another runtime on the client is refused, and its entity goes on firing its timers', () =>
   onHostClock(Effect.gen(function*() {
     const older = yield* launch()
     const newer = yield* launch()
@@ -1361,8 +1358,109 @@ test.failing('a call within a transaction of another runtime on the client is re
     yield* desks.create('d', { requestId: 'c' })
     const mixed = older.transaction(desks.send('d', { _tag: 'Added' }, { requestId: 'a' }))
     expect(yield* defectOf(mixed)).toBe('the call runs within a transaction of another runtime')
+    expect(yield* defectOf(older.transaction(newer.transaction(Effect.void)))).toBe('the call runs within a transaction of another runtime')
     const at = DateTime.add(yield* DateTime.now, { milliseconds: 50 })
     yield* desks.send('d', { _tag: 'AlarmSet', at }, { requestId: 'alarm' })
     yield* Effect.sleep(500)
     expect((yield* desks.read('d'))?.projection).toMatchObject({ count: 0, rang: 1 })
+  })), 20_000)
+
+test('a reading within a transaction waits for the call that another fiber of the body makes, and reads what it wrote', () =>
+  onHostClock(Effect.gen(function*() {
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    const begun = yield* Deferred.make<void>()
+    const slowly = Effect.provideService(Statement.CurrentTransformer, (statement) =>
+      Effect.as(Effect.andThen(Deferred.succeed(begun, undefined), Effect.sleep(20)), statement))
+    const [, read] = yield* runtime.transaction(Effect.all([
+      slowly(notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 's' })),
+      Effect.andThen(Deferred.await(begun), notes.read('n')),
+    ], { concurrency: 2 }))
+    expect(read?.projection).toBe('b')
+  })), 20_000)
+
+test('a reading refused for what its caller gave undoes nothing, and the transaction commits', () =>
+  onHostClock(Effect.gen(function*() {
+    const { add, ids } = yield* orders
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    const refused: ReadonlyArray<Effect.Effect<unknown, Unavailable>> = [
+      notes.read(''),
+      notes.inspect(''),
+      notes.query({ limit: -1 }),
+      notes.query({ limit: 1, after: null as never }),
+      notes.query({ limit: 1, where: [{ index: 'none', is: '=', value: 1 }] as never }),
+      notes.query({ limit: 1, order: { index: 'none' } as never }),
+    ]
+    yield* runtime.transaction(Effect.gen(function*() {
+      yield* add('o')
+      for (const reading of refused) expect(yield* defectOf(reading)).not.toBe('no defect')
+    }))
+    expect(yield* ids).toEqual(['o'])
+  })), 20_000)
+
+test('a call of a fiber that outlives the body, and that dies as it reads its entity, fails the transaction', () =>
+  onHostClock(Effect.gen(function*() {
+    const { sql, add, ids } = yield* orders
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    yield* sql`UPDATE effecttea_entities SET version = 9 WHERE id = 'n'`
+    const slowly = (begun: Deferred.Deferred<void>) =>
+      Effect.provideService(Statement.CurrentTransformer, (statement) =>
+        Effect.as(Effect.andThen(Deferred.succeed(begun, undefined), Effect.sleep(20)), statement))
+    const exit = yield* Effect.exit(runtime.transaction(Effect.gen(function*() {
+      const begun = yield* Deferred.make<void>()
+      yield* Effect.forkDetach(Effect.exit(slowly(begun)(notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 's' }))))
+      yield* Deferred.await(begun)
+      yield* add('o')
+    })))
+    expect(Exit.isFailure(exit)).toBe(true)
+    expect(yield* ids).toEqual([])
+  })), 20_000)
+
+test('a transaction of which a reading was given up fails, as one of which a call was, and stores no row', () =>
+  onHostClock(Effect.gen(function*() {
+    const { add, ids } = yield* orders
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    const slowly = Effect.provideService(Statement.CurrentTransformer, (statement) => Effect.as(Effect.sleep(50), statement))
+    const readings: ReadonlyArray<Effect.Effect<unknown, Unavailable>> = [notes.query({ limit: 1 }), notes.read('n'), notes.inspect('n'), notes.suspended]
+    for (const reading of readings) {
+      expect(yield* defectOf(runtime.transaction(Effect.andThen(add('o'), Effect.timeoutOption(slowly(reading), 10)))))
+        .toBe('a call or a reading was given up within a transaction, which is undone with it: give up a transaction of its own')
+    }
+    expect(yield* ids).toEqual([])
+  })), 20_000)
+
+test('a reading that dies on a row that no migration reads fails its transaction, though the body handled the death', () =>
+  onHostClock(Effect.gen(function*() {
+    const { sql, add, ids } = yield* orders
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    yield* sql`UPDATE effecttea_entities SET version = 9 WHERE id = 'n'`
+    const handled = Effect.exit(notes.inspect('n'))
+    expect(yield* defectOf(runtime.transaction(Effect.andThen(handled, add('o'))))).not.toBe('no defect')
+    expect(yield* ids).toEqual([])
+    // One that may fail alone is made in a transaction within.
+    yield* runtime.transaction(Effect.andThen(Effect.exit(runtime.transaction(notes.inspect('n'))), add('o')))
+    expect(yield* ids).toEqual(['o'])
+  })), 20_000)
+
+test('the end of a transaction waits for a savepoint that a fiber of its body has open, and its caller may give the wait up', () =>
+  onHostClock(Effect.gen(function*() {
+    const { sql, add, ids } = yield* orders
+    const runtime = yield* launch()
+    const leaving = (id: string, ends: Effect.Effect<unknown>) =>
+      runtime.transaction(Effect.gen(function*() {
+        const within = yield* Deferred.make<void>()
+        yield* Effect.forkDetach(sql.withTransaction(Effect.andThen(Deferred.succeed(within, undefined), Effect.andThen(ends, add(id)))))
+        yield* Deferred.await(within)
+      }))
+    yield* leaving('whole', Effect.sleep(50))
+    expect(Option.isNone(yield* Effect.timeoutOption(leaving('never', Effect.never), 100))).toBe(true)
+    expect(yield* ids).toEqual(['whole'])
   })), 20_000)

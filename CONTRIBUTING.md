@@ -86,7 +86,7 @@ reads it, steps the machine and writes, through Effect's `SqlClient` and the sto
 [`src/storage.ts`](src/storage.ts). It has two hosts, which decide only when. The runtime, in
 [`src/runtime.ts`](src/runtime.ts), runs it with fibers, and `rehearse`, in [`src/rehearse.ts`](src/rehearse.ts), by
 hand on a database of SQLite in memory. The process also opens a caller's transaction of rows and entities, and
-[`src/door.ts`](src/door.ts) orders the calls within it. [`src/check.ts`](src/check.ts) steps the activation of every stored
+[`src/door.ts`](src/door.ts) orders the calls and the readings within it. [`src/check.ts`](src/check.ts) steps the activation of every stored
 entity with the machine, before a deploy, and writes nothing.
 [`src/runtime.worlds.test.ts`](src/runtime.worlds.test.ts) plays drawn worlds of three entities on the runtime and on a
 rehearsal, which must show the same, and [`src/runtime.crash.test.ts`](src/runtime.crash.test.ts) kills a
@@ -101,7 +101,7 @@ flowchart TB
   machine["machine.ts: the pure machine, from an event<br/>to the next machine and the rows it writes"]
   rehearse["rehearse.ts: a scenario on the process, driven by the test,<br/>over SQLite in memory, of one entity or of a world"]
   testing["testing.ts: the checks of a program's migrations and projections"]
-  door["door.ts: the calls within a transaction of a caller's,<br/>one at a time, and none past its end"]
+  door["door.ts: the calls and the readings within a transaction of a caller's,<br/>one at a time, and none past its end"]
   process["process.ts: the transaction of each event and what follows its commit,<br/>the transaction of a caller's, a deployment and its handle,<br/>the life of a run, a round of the timers"]
   runtime["runtime.ts: launch and deploy, the fibers of the operations,<br/>the waker of the stored timers and the sweep"]
   check["check.ts: the check of a program against the stored entities,<br/>before its deploy, stepped by the machine, which writes nothing"]

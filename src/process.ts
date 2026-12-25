@@ -23,7 +23,7 @@ import * as Option from 'effect/Option'
 import * as Semaphore from 'effect/Semaphore'
 import { SqlClient, SqlError } from 'effect/sql'
 import * as TxRef from 'effect/TxRef'
-import { behind, doorOf, passing } from './door.ts'
+import { behind, doorOf, inTurn, passing } from './door.ts'
 import * as Machine from './machine.ts'
 import {
   type Address,
@@ -460,6 +460,8 @@ export const make = (
   given: Pick<Process, 'sql' | 'retry' | 'now' | 'probe' | 'perform' | 'stepped' | 'passed' | 'stop'>,
 ): Effect.Effect<Process> => Effect.map(Effect.provideService(raise, SqlClient.SqlClient, given.sql), (launch) => ({
   ...given,
+  // A client that renames what it reads would rename the columns of the storage. No statement of the process runs on it.
+  sql: given.sql.withoutTransforms(),
   launch,
   deployments: new Map(),
   operations: new Map(),
@@ -823,11 +825,21 @@ const ringing = <T extends Types>(tx: Transaction<T>): Effect.Effect<void> =>
 
 /** What the calls of a transaction joined: the entities they stepped, or tried to, and what waits for its end. */
 type Joined = Readonly<{
+  /** The process whose `transaction` opened it. */
+  by: Process
   entities: Map<string, Readonly<{ d: Deployment<any>; id: string }>>
   /** What each call gave, in order, which the process tells once the transaction has committed. */
   gave: Array<Readonly<{ entity: Address; program: Program<any>; outputs: ReadonlyArray<Machine.Output<any>>; published: boolean }>>
   ended: Deferred.Deferred<void>
 }>
+
+/**
+ * The door of the transaction of the client that the caller runs within, or null. Another runtime on the same client may
+ * have opened it, which would step nothing for what this one is owed.
+ */
+const doorIn = (p: Process) =>
+  Effect.map(doorOf<Joined>(p.sql), (door) =>
+    door === null || door.joined.by === p ? door : defect('the call runs within a transaction of another runtime'))
 
 /**
  * A step for a caller's `create` or `send`: one of its own, or a part of the transaction that `transaction` opened and
@@ -841,7 +853,7 @@ const called = <T extends Types, A>(
   id: string,
   body: (tx: Transaction<T>) => Effect.Effect<A>,
 ): Effect.Effect<A> =>
-  Effect.flatMap(doorOf<Joined>(p.sql), (door) => {
+  Effect.flatMap(doorIn(p), (door) => {
     if (door === null) return step(p, d, id, body)
     const { entities, ended, gave } = door.joined
     const entity: Address = { name: d.program.name, id }
@@ -877,11 +889,11 @@ export const transaction = <A, E, R>(
   then: Effect.Effect<void> = Effect.void,
 ): Effect.Effect<A, E | Unavailable, R> =>
   Effect.gen(function*() {
-    const outer = yield* doorOf<Joined>(p.sql)
+    const outer = yield* doorIn(p)
     if (p.phase === 'Closed') return defect('the runtime has closed, and opens no transaction')
     // A transaction that the body begins on another client begins as its caller says, and not as this one.
     const begins = yield* SqlClient.BeginTransaction
-    const joined: Joined = outer?.joined ?? { entities: new Map(), gave: [], ended: Deferred.makeUnsafe() }
+    const joined: Joined = outer?.joined ?? { by: p, entities: new Map(), gave: [], ended: Deferred.makeUnsafe() }
     let failed = false
     const own = Effect.onError(
       Effect.provideService(effect, SqlClient.BeginTransaction, begins),
@@ -1596,6 +1608,8 @@ export const deployed = <T extends Types>(
 /** The handle of the deployment `d`. A caller's reply is kept for `keep` milliseconds, or for ever if undefined. */
 export const handleOf = <T extends Types>(p: Process, d: Deployment<T>, keep: number | undefined): Handle<T> => {
   const caller = (request: Readonly<{ requestId: string }>): Request => ({ _tag: 'Caller', id: request.requestId })
+  /** A reading, which within a transaction takes its turn among the calls. It stands within the checks, as a call does. */
+  const reading = <A>(read: Effect.Effect<A>) => inTurn(p.sql, read)
   return {
     create: (id, request) => {
       const flags = (request as { flags?: unknown }).flags ?? null
@@ -1603,7 +1617,7 @@ export const handleOf = <T extends Types>(p: Process, d: Deployment<T>, keep: nu
     },
     send: (id, message, request) =>
       answering(checked(id, request.requestId, send(p, d, id, message, caller(request), callerOf(request), keep))),
-    read: (id) => answering(checked(id, null, d.storage.projected(id))),
+    read: (id) => answering(checked(id, null, reading(d.storage.projected(id)))),
     readAfter: (id, step) =>
       answering(checked(
         id,
@@ -1613,15 +1627,15 @@ export const handleOf = <T extends Types>(p: Process, d: Deployment<T>, keep: nu
           return defect(`the reading is after ${String(step)}, which is no non-negative integer`)
         }),
       )),
-    query: (query) => answering(asked(query, d.storage.query)),
+    query: (query) => answering(asked(query, (query) => reading(d.storage.query(query)))),
     reindex: answering(reindexing(p, d)),
     expire: answering(expiring(p, d)),
-    suspended: answering(d.storage.suspended),
+    suspended: answering(reading(d.storage.suspended)),
     inspect: (id) =>
       answering(checked(
         id,
         null,
-        Effect.map(d.storage.inspect(id), (found) =>
+        Effect.map(reading(d.storage.inspect(id)), (found) =>
           found === null ? null : inspected(id, found.stored, found.suspension)),
       )),
     resume: (id) => answering(checked(id, null, resume(p, d, id))),

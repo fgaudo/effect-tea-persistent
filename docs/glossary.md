@@ -34,8 +34,8 @@ so.
   program in a runtime and the deployment of its version to production are one act, and the word names both.
 - **Dialect.** The SQL a database speaks: SQLite or PostgreSQL, the two the storage speaks, in the same tables. A
   query finds and orders the same rows in both.
-- **Door.** What the calls of one `runtime.transaction` pass, one at a time. The end of the transaction's body shuts it, so
-  no call is stored in part.
+- **Door.** What the calls and the readings of one `runtime.transaction` pass, one at a time. The end of the
+  transaction's body shuts it, so no call is stored in part.
 - **Entity.** One long-lived thing with an id, an order or a booking, with one state, one mailbox and one message
   handled at a time.
 - **Event.** What moves the machine: a message arriving, an operation completing or dying, a timer firing, a step, the

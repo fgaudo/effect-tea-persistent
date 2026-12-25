@@ -466,21 +466,27 @@ library is also for an application whose records and entities change together.
 
 - **The runtime opens the transaction.** A `create`, a `send` and `transaction` are a defect within a transaction or a
   savepoint that the client's own `withTransaction` opened. The library cannot tell the fiber that opened one of these
-  from a fiber that outlives it, whose call would be stored in part.
+  from a fiber that outlives it, whose call would be stored in part. They are a defect within a transaction of another
+  runtime on the client too, which would start none of the work that they store.
 - **It fails as `effect` fails, or with `Unavailable`**, after which it may have committed. It fails with `Unavailable`
   too, and stores nothing, where a newer launch took the database before its end. A statement of `effect` that the
   database fails is a failure of `effect`, by its own `SqlError`. An `effect` that handles it goes on and commits on
   SQLite. PostgreSQL refuses the rest of that transaction, which then dies of the error and stores nothing. So a statement
   that may fail runs in a `transaction` within, or is written not to fail, as by `ON CONFLICT DO NOTHING`.
-- **Its calls go one at a time**, from whatever fiber. The end of `effect` waits for the call under way, and gives it up
-  where `effect` failed. A call made after the end is a defect. `meta.at` and the `keep` of a reply count from the step
-  and not from the commit, and a rollback forgets a reply, a `Rejected` too.
+- **Its calls go one at a time**, from whatever fiber, and so do its readings: a `read`, a `query`, an `inspect` and
+  `suspended`. So a reading sees no call in part. A `transaction` within holds the turn until it ends. So an `effect`
+  within that waits for a call or a reading of a fiber outside it ends only as its caller gives it up. The end of
+  `effect` waits for the call under way, and gives it up where `effect` failed. A call made after the end is a defect.
+  `meta.at` and the `keep` of a reply count from the step and not from the commit, and a rollback forgets a reply, a
+  `Rejected` too.
 - **A call that is undone fails the transaction**, though `effect` handled the failure. A call is undone where the
   database fails it, where its caller gives it up, or where it dies as it reads the entity, as on a row that no migration
   reads. It is a savepoint, so a row that another fiber of `effect` wrote meanwhile is undone with it, and
   nothing would say so. A defect of the program on the message or the flags undoes no call. An `effect` that can go on
   without a call makes the call in a `transaction` within, which may fail alone. That too undoes what another fiber wrote
-  meanwhile, so an `effect` that does so writes from one fiber.
+  meanwhile, so an `effect` that does so writes from one fiber. All this holds of a reading, as of one that
+  `Effect.timeout` gives up, since the library cannot tell an `effect` of one fiber from one whose other fiber lost a row.
+  A `read` is no savepoint, but PostgreSQL refuses the rest of a transaction whose statement was given up.
 - **The work starts after the transaction.** A call within it activates the entity and stores its work, and starts no
   operation, since a rollback may follow. It gives `unknown` to none. Once the transaction has ended, the runtime steps
   each entity joined, which starts the operations. `settled` waits for these steps. The caller of `transaction` does
@@ -492,7 +498,9 @@ library is also for an application whose records and entities change together.
 
 **What it costs.** An entity stays locked until the transaction ends. Its other steps wait, and so does a deploy that
 restarts it, or that makes an index, behind which each step that changes a state waits. A drain waits for these steps,
-within its `millis`. After them an at-most-once operation whose end is not stored is `unknown`, as after a crash.
+within its `millis`. After them an at-most-once operation whose end is not stored is `unknown`, as after a crash. The end
+of the transaction is a savepoint, which costs two statements and waits for each savepoint that a fiber has open. So a
+transaction whose `effect` left one open for ever ends only as its caller gives it up.
 
 - On SQLite every call of the process waits for the transaction. The launch of another process dies once its client has
   waited long enough for the one writer, 5 s by default.
@@ -608,8 +616,11 @@ SQLite needs no server, and gives a rehearsal its own database in milliseconds. 
 - **Levels.** On PostgreSQL every transaction of the runtime states its level. A write, the migrations included, begins
   at `READ COMMITTED`, so each statement after a lock reads what its last holder committed. A page of a query,
   `inspect`, `suspended` and each entity of `check` begin at `REPEATABLE READ`, so each reads one snapshot. Within a
-  caller's open transaction they run at its level, so a caller that needs one snapshot begins at `REPEATABLE READ`. On
-  SQLite a write takes the one writer as it begins, and a reading never takes it, so it waits for no write.
+  caller's open transaction they run at its level. A caller that needs one snapshot reads within the client's own
+  `withTransaction`, begun at `REPEATABLE READ`, since a `runtime.transaction` at another level than `READ COMMITTED`
+  dies as it ends. A `query`, an `inspect` or `suspended` is a savepoint there, as any of the client's. One that dies or
+  is given up undoes what another fiber wrote meanwhile, and the transaction goes on. On SQLite a write takes the one
+  writer as it begins, and a reading never takes it, so it waits for no write.
 - **A call that writes or waits is a defect within a transaction of the runtime's client**, a runner's `send`,
   `createTables`, `settled` and `readAfter` included. What it stores would commit with the caller's transaction, or not
   at all, after the process acted on it, and its wait would hold the connection that a step needs. A `create` and a
@@ -703,11 +714,12 @@ too, so none writes without one. The gate alone gives what writes, so no entranc
 
 **A call that joins a transaction passes the gate in two parts.** It takes the lock of its entity and reads the launch,
 as a savepoint of the transaction. On PostgreSQL it takes no share of the launch's lock, since a launch would wait for
-the caller. The end of the transaction takes the share, holds it until the commit, and reads the launch again. So a
-launch waits for no open transaction, and what a replaced process stored meanwhile is undone, which the newer process may
-have looked for already. A launch waits behind a `reindex` that waits for a transaction, whose end then waits for the
-launch. The server breaks that ring after a second. The call refuses a level other than `READ COMMITTED`, which the
-caller may have set, since its step would read a snapshot older than its lock.
+the caller. The end of the transaction takes the share, holds it until the commit, and reads the launch again. It does
+so in a savepoint of its own, which waits for one that a fiber has open. That one, rolled back later, would let go of
+the share. So a launch waits for no open transaction, and what a replaced process stored meanwhile is undone, which the
+newer process may have looked for already. A launch waits behind a `reindex` that waits for a transaction, whose end
+then waits for the launch. The server breaks that ring after a second. The call and the end refuse a level other than
+`READ COMMITTED`, which the caller may have set, since each would read a snapshot older than its lock.
 
 **What another entity was given** is deleted in the transaction that ends the work that asked, or in the one that stores
 it if that work has ended, since only the storage sees another entity's keys. An answer no entity stores lies in
@@ -741,11 +753,13 @@ that a `reindex` holds. A transaction left open may hold up each of these, and t
 interrupts. From the commit on, no interruption divides the step, so what it stored runs though its caller gave up. An
 interruption may hide the commit, so the process learns of it by the `afterCommit` of Effect's client.
 
-**The calls of a transaction pass its door**, of [`src/door.ts`](../src/door.ts), one at a time. The client tells no one
-that its transaction is about to end, and a call of a fiber left behind would else be stored in part. So the end of the
-body waits for the call under way and shuts the door, before the commit or the rollback. A body that failed cuts that
-call first. A transaction within another is a savepoint. It passes the outer door as a call does, and has a door of its
-own. A door is found by what the client holds its transaction by, so a savepoint of the client's has none.
+**The calls and the readings of a transaction pass its door**, of [`src/door.ts`](../src/door.ts), one at a time. The
+client tells no one that its transaction is about to end, and a call of a fiber left behind would else be stored in
+part. So the end of the body waits for the call under way and shuts the door, before the commit or the rollback. A body
+that failed cuts that call first. A transaction within another is a savepoint. It passes the outer door as a call does,
+and has a door of its own. A door is found by what the client holds its transaction by, so a savepoint of the client's
+has none. It knows the process that opened it, which alone acts at the end of the transaction, and refuses the calls of
+another.
 
 **A joined step reads no fact of the process and changes none**, since its transaction may roll back. The machine's
 `visit` activates the entity whatever the process holds, and starts nothing. The step takes no owner, since the step
