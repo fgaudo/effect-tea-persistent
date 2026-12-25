@@ -94,28 +94,833 @@ index 0000000..11f4ed2
 +      })
 +    ), 60_000)
 +})
-diff --git a/src/machine.ts b/src/machine.ts
-index 3ca0f68..ab5cb96 100644
---- a/src/machine.ts
-+++ b/src/machine.ts
-@@ -847,6 +847,16 @@ export const heldBy = <T extends Types>(stored: Stored<T>, runs: Runs, closing =
-   return { stored, running, closing }
- }
- 
+diff --git a/src/attack.fork.pg.test.ts b/src/attack.fork.pg.test.ts
+new file mode 100644
+index 0000000..6962c92
+--- /dev/null
++++ b/src/attack.fork.pg.test.ts
+@@ -0,0 +1,48 @@
 +/**
-+ * Whether a process that holds `runs` has nothing to start and nothing to stop of what is stored: a step with no event
-+ * would then do nothing.
++ * Attack, on PostgreSQL (PGlite, or the server of POSTGRES_URL): a fiber forked within a caller's transaction that is
++ * still inside a joined step as the transaction commits. Nothing forces a yield here: each statement waits by itself.
 + */
-+export const isWhole = <T extends Types>(stored: Stored<T>, runs: Runs): boolean => {
-+  const { running } = heldBy(stored, runs)
-+  return runs.every(({ key, incarnation }) => holds(stored, key, incarnation)) &&
-+    (stored.suspension !== null || unended(stored).every(([text]) => Object.hasOwn(running, text)))
++import { expect, test } from 'bun:test'
++import * as Effect from 'effect/Effect'
++import * as Fiber from 'effect/Fiber'
++import { SqlClient } from 'effect/sql'
++import { launch } from './runtime.ts'
++import { counted, counter } from './runtime.test_counter.ts'
++import { onHostClock } from './runtime.test_shared.ts'
++
++const keep = 'forever' as const
++const tick = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
++
++test('a joined step of a fiber that outlives its transaction is stored whole or not at all', () =>
++  onHostClock(Effect.gen(function*() {
++    const sql = yield* SqlClient.SqlClient
++    let ran = 0
++    const runtime = yield* launch({ sweep: 'none' })
++    const counters = yield* runtime.deploy(counter(() => Effect.sync(() => (ran++, counted))), { keep })
++    const torn: Array<string> = []
++    const shapes = new Map<string, number>()
++    for (let at = 0; at < 60; at++) {
++      const id = `c${at}`
++      yield* counters.create(id, { requestId: 'c' })
++      ran = 0
++      const call = yield* sql.withTransaction(Effect.gen(function*() {
++        const call = yield* Effect.forkDetach(Effect.exit(counters.send(id, { _tag: 'Go' }, { requestId: 'go' })))
++        for (let i = 0; i < at; i++) yield* tick
++        return call
++      }))
++      const exit = yield* Fiber.join(call)
++      yield* Effect.sleep(80)
++      yield* runtime.settled
++      const [entity] = yield* sql<{ state: string }>`SELECT state FROM effecttea_entities WHERE id = ${id}`
++      const keys = yield* sql`SELECT key FROM effecttea_entity_keys WHERE id = ${id}`
++      const replies = yield* sql`SELECT * FROM effecttea_replies WHERE id = ${id}`
++      const state = JSON.parse(entity!.state) as { on: boolean; count: number }
++      const shape = `call=${exit._tag} state.on=${state.on} count=${state.count} keys=${keys.length} replies=${replies.length} ran=${ran}`
++      shapes.set(shape, (shapes.get(shape) ?? 0) + 1)
++      const nothing = !state.on && state.count === 0 && keys.length === 0 && replies.length === 0
++      const all = !state.on && state.count === 1 && keys.length === 0 && replies.length === 1 && ran === 1
++      if (!nothing && !all) torn.push(`at ${at}: ${shape}`)
++    }
++    console.log('shapes once settled', [...shapes])
++    expect(torn).toEqual([])
++  }), ['pg']), 120_000)
+diff --git a/src/attack.fork.test.ts b/src/attack.fork.test.ts
+new file mode 100644
+index 0000000..8be213a
+--- /dev/null
++++ b/src/attack.fork.test.ts
+@@ -0,0 +1,84 @@
++/** Attack: a fiber forked within a caller's transaction that is still inside a joined step as the transaction commits. */
++import { Database } from 'bun:sqlite'
++import { expect, test } from 'bun:test'
++import * as Cause from 'effect/Cause'
++import * as Effect from 'effect/Effect'
++import * as Exit from 'effect/Exit'
++import * as Fiber from 'effect/Fiber'
++import * as Scheduler from 'effect/Scheduler'
++import { SqlClient } from 'effect/sql'
++import { launch } from './runtime.ts'
++import { counted, counter } from './runtime.test_counter.ts'
++import { onHostClock } from './runtime.test_shared.ts'
++
++const keep = 'forever' as const
++
++const log: Array<string> = []
++const prepare = Database.prototype.prepare
++Database.prototype.prepare = function(this: Database, sql: string, ...rest: Array<never>) {
++  log.push(sql.replace(/\s+/g, ' ').slice(0, 90))
++  return prepare.call(this, sql, ...rest)
++} as never
++for (const name of ['run', 'exec', 'query'] as const) {
++  const original = Database.prototype[name] as (...args: Array<unknown>) => unknown
++  Database.prototype[name] = function(this: Database, sql: string, ...rest: Array<unknown>) {
++    log.push(`[${name}] ${String(sql).replace(/\s+/g, ' ').slice(0, 90)}`)
++    return original.call(this, sql, ...rest)
++  } as never
 +}
 +
- /** Starts the work under `key`, held in `stored` with how it is delivered. */
- const startWork = <T extends Types>(
-   stored: Stored<T>,
-@@ -1399,7 +1409,20 @@ export const meet = <T extends Types>(
++test('a joined step of a fiber that outlives its transaction is stored whole or not at all', () =>
++  onHostClock(Effect.gen(function*() {
++    const sql = yield* SqlClient.SqlClient
++    let ran = 0
++    const runtime = yield* launch({ sweep: 'none' })
++    const counters = yield* runtime.deploy(counter(() => Effect.sync(() => (ran++, counted))), { keep })
++    const torn: Array<string> = []
++    const stuck: Array<number> = []
++    const shapes = new Map<string, number>()
++    const from = Number(Bun.env['FROM'] ?? 0)
++    for (let at = from; at < 400; at++) {
++      const id = `c${at}`
++      const body = Effect.gen(function*() {
++        yield* counters.create(id, { requestId: 'c' })
++        log.length = 0
++        const call = yield* sql.withTransaction(Effect.gen(function*() {
++          const call = yield* Effect.forkDetach(Effect.exit(counters.send(id, { _tag: 'Go' }, { requestId: 'go' }).pipe(
++            Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
++          )), { startImmediately: true })
++          for (let i = 0; i < at; i++) yield* Effect.yieldNow
++          return call
++        }))
++        const exit = yield* Fiber.join(call)
++        // A savepoint asked for after the commit leaves the one connection within a transaction, which is ended here.
++        const dangling = yield* Effect.exit(sql.unsafe('ROLLBACK'))
++        if (Exit.isSuccess(dangling)) stuck.push(at)
++        // What the database holds once everything is over, read by statements of our own.
++        const [entity] = yield* sql<{ state: string }>`SELECT state FROM effecttea_entities WHERE id = ${id}`
++        const keys = yield* sql`SELECT key FROM effecttea_entity_keys WHERE id = ${id}`
++        const replies = yield* sql`SELECT * FROM effecttea_replies WHERE id = ${id}`
++        const on = (JSON.parse(entity!.state) as { on: boolean; count: number })
++        const shape = `call=${exit._tag} state.on=${on.on} count=${on.count} keys=${keys.length} replies=${replies.length}`
++        // Whole: either nothing of Go (on=false, no key, the creation's reply alone) or all of it.
++        const nothing = !on.on && on.count === 0 && keys.length === 0 && replies.length === 0
++        const all = replies.length === 1
++        shapes.set(shape, (shapes.get(shape) ?? 0) + 1)
++        yield* runtime.settled
++        yield* Effect.sleep(60)
++        yield* runtime.settled
++        const after = yield* counters.inspect(id)
++        if (!nothing && !all) torn.push(`at ${at}: ${shape}; once settled: state=${JSON.stringify(after?.state)} work=${after?.work.length} ran=${ran}`)
++        ran = 0
++      })
++      const exit = yield* Effect.exit(body)
++      if (Exit.isFailure(exit)) {
++        console.log(`FAILED at ${at}: ${String(Cause.squash(exit.cause)).slice(0, 300)}`)
++        console.log(log.slice(-40).join('\n'))
++        throw new Error(`the runtime broke at ${at}`)
++      }
++    }
++    console.log('shapes', [...shapes])
++    console.log('stuck at', stuck)
++    console.log('torn', torn.length, torn.slice(0, 3), torn.slice(-3))
++    expect({ torn, stuck }).toEqual({ torn: [], stuck: [] })
++  }), ['sqlite']), 120_000)
+diff --git a/src/attack.hang.pool.test.ts b/src/attack.hang.pool.test.ts
+new file mode 100644
+index 0000000..9fe7e24
+--- /dev/null
++++ b/src/attack.hang.pool.test.ts
+@@ -0,0 +1,132 @@
++/** Attack, on a server of PostgreSQL: what a joined transaction that hangs holds back. */
++import { expect, test } from 'bun:test'
++import * as DateTime from 'effect/DateTime'
++import * as Deferred from 'effect/Deferred'
++import * as Effect from 'effect/Effect'
++import * as Exit from 'effect/Exit'
++import * as Fiber from 'effect/Fiber'
++import * as Layer from 'effect/Layer'
++import * as Logger from 'effect/Logger'
++import * as Scope from 'effect/Scope'
++import { SqlClient, Statement } from 'effect/sql'
++import { database, pool, server } from './storage.test_databases.ts'
++import { launch } from './runtime.ts'
++import { desk, World } from './runtime.test_desk.ts'
++import { first as note } from './runtime.test_note.ts'
++
++const onServer = test.skipIf(server === undefined)
++const client = Layer.unwrap(Effect.map(database(server!), (url) => pool(url, { minConnections: 8, maxConnections: 8 })))
++const run = <A>(body: Effect.Effect<A, unknown, SqlClient.SqlClient | Scope.Scope>) =>
++  Effect.runPromise(Effect.scoped(body).pipe(Effect.provide([client, Logger.layer([])])))
++const keep = 'forever' as const
++const timed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
++  Effect.gen(function*() {
++    const begun = Date.now()
++    yield* Effect.exit(effect)
++    return Date.now() - begun
++  })
++
++// The launch asks for the database's lock alone, and waits for the share the transaction holds. Every step of the
++// process that still runs then asks for its share behind the launch.
++onServer('a transaction left open and a launch hold back no step of another entity', () =>
++  run(Effect.gen(function*() {
++    const sql = yield* SqlClient.SqlClient
++    const notes = yield* (yield* launch()).deploy(note, { keep })
++    for (const id of ['held', 'free']) yield* notes.create(id, { requestId: 'c' })
++    const joined = yield* Deferred.make<void>()
++    const open = yield* Deferred.make<void>()
++    const hanging = yield* Effect.forkChild(sql.withTransaction(Effect.gen(function*() {
++      yield* notes.send('held', { _tag: 'Set', value: 'b' }, { requestId: 'set' })
++      yield* Deferred.succeed(joined, undefined)
++      yield* Deferred.await(open)
++    })))
++    yield* Deferred.await(joined)
++    // Beside the transaction alone, another entity is stepped at once.
++    const before = yield* timed(notes.send('free', { _tag: 'Touch' }, { requestId: 't1' }))
++    const launching = yield* Effect.forkChild(Effect.exit(launch()))
++    yield* Effect.sleep(200)
++    const stepping = yield* Effect.forkChild(timed(notes.send('free', { _tag: 'Touch' }, { requestId: 't2' })))
++    const reading = yield* timed(notes.read('free'))
++    yield* Effect.sleep(3_000)
++    const stalled = stepping.pollUnsafe() === undefined
++    yield* Deferred.succeed(open, undefined)
++    yield* Fiber.join(hanging)
++    yield* Fiber.join(launching)
++    const after = yield* Fiber.join(stepping)
++    console.log({ before, reading, stalledFor3s: stalled, after })
++    expect(stalled).toBe(false)
++  })), 30_000)
++
++// The step of the waker has passed its look at what is owed as the transaction takes the entity's lock.
++onServer('a transaction left open holds back no timer of another entity, though it took its entity as the timer fired', () =>
++  run(Effect.gen(function*() {
++    const sql = yield* SqlClient.SqlClient
++    const runtime = yield* launch()
++    const desks = yield* Effect.provideService(runtime.deploy(desk, { keep }), World, { act: () => Effect.void })
++    for (const id of ['a-held', 'b-free']) yield* desks.create(id, { requestId: 'c' })
++    const now = yield* DateTime.now
++    yield* desks.send('a-held', { _tag: 'AlarmSet', at: DateTime.add(now, { milliseconds: 300 }) }, { requestId: 'alarm' })
++    yield* desks.send('b-free', { _tag: 'AlarmSet', at: DateTime.add(now, { milliseconds: 1_200 }) }, { requestId: 'alarm' })
++    const locked = yield* Deferred.make<void>()
++    const go = yield* Deferred.make<void>()
++    const open = yield* Deferred.make<void>()
++    let armed = true
++    // The joined step waits between its lock and its end, where it has not said yet that it holds the entity.
++    const slow: Statement.Transformer = (statement) =>
++      Effect.gen(function*() {
++        const [text] = statement.compile()
++        if (!armed || !text.includes('FROM effecttea_entities WHERE')) return statement
++        armed = false
++        yield* Deferred.succeed(locked, undefined)
++        yield* Deferred.await(go)
++        return statement
++      })
++    const hanging = yield* Effect.forkChild(sql.withTransaction(Effect.gen(function*() {
++      yield* desks.send('a-held', { _tag: 'Added' }, { requestId: 'added' }).pipe(
++        Effect.provideService(Statement.CurrentTransformer, slow),
++      )
++      yield* Deferred.await(open)
++    })))
++    yield* Deferred.await(locked)
++    // The timer of the entity held comes due, and the waker fires it: its step waits for the lock.
++    yield* Effect.sleep(600)
++    yield* Deferred.succeed(go, undefined)
++    // The transaction stays open. The timer of the other entity comes due meanwhile.
++    yield* Effect.sleep(2_000)
++    const rang = (yield* desks.read('b-free'))?.projection.rang
++    yield* Deferred.succeed(open, undefined)
++    yield* Fiber.join(hanging)
++    yield* Effect.sleep(300)
++    console.log({ rangWhileOpen: rang, rangOnceEnded: (yield* desks.read('b-free'))?.projection.rang })
++    expect(rang).toBe(1)
++  })), 30_000)
++
++// A caller of another entity is none of the transaction's business, and neither is the closing.
++onServer('the closing of the runtime waits for no transaction left open', () =>
++  run(Effect.gen(function*() {
++    const sql = yield* SqlClient.SqlClient
++    const scope = yield* Scope.make()
++    const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
++    const release = yield* Deferred.make<void>()
++    const desks = yield* Effect.provideService(runtime.deploy(desk, { keep }), World, { act: () => Deferred.await(release) })
++    yield* desks.create('d', { requestId: 'c' })
++    yield* desks.send('d', { _tag: 'MailRequested' }, { requestId: 'mail' })
++    const joined = yield* Deferred.make<void>()
++    const open = yield* Deferred.make<void>()
++    const hanging = yield* Effect.forkChild(Effect.exit(sql.withTransaction(Effect.gen(function*() {
++      yield* desks.send('d', { _tag: 'Added' }, { requestId: 'added' })
++      yield* Deferred.succeed(joined, undefined)
++      yield* Deferred.await(open)
++    }))))
++    yield* Deferred.await(joined)
++    // The mail ends meanwhile, and the step of its end waits for the entity's lock.
++    yield* Deferred.succeed(release, undefined)
++    yield* Effect.sleep(300)
++    const closing = yield* Effect.forkChild(timed(Scope.close(scope, Exit.void)))
++    yield* Effect.sleep(2_000)
++    const waits = closing.pollUnsafe() === undefined
++    yield* Deferred.succeed(open, undefined)
++    yield* Fiber.join(hanging)
++    console.log({ closingWaitedFor2s: waits, closed: yield* Fiber.join(closing) })
++    expect(waits).toBe(false)
++  })), 30_000)
+diff --git a/src/attack.hang.sqlite.test.ts b/src/attack.hang.sqlite.test.ts
+new file mode 100644
+index 0000000..80b4cfa
+--- /dev/null
++++ b/src/attack.hang.sqlite.test.ts
+@@ -0,0 +1,45 @@
++/** Attack, on SQLite: what a joined transaction that hangs holds back. */
++import { expect, test } from 'bun:test'
++import * as DateTime from 'effect/DateTime'
++import * as Deferred from 'effect/Deferred'
++import * as Effect from 'effect/Effect'
++import * as Fiber from 'effect/Fiber'
++import { SqlClient } from 'effect/sql'
++import { launch } from './runtime.ts'
++import { desk, World } from './runtime.test_desk.ts'
++import { unquiet, within } from './runtime.test_shared.ts'
++
++const keep = 'forever' as const
++
++test('a transaction left open holds back no reading, step or timer of another entity', () =>
++  unquiet(Effect.gen(function*() {
++    const sql = yield* SqlClient.SqlClient
++    const runtime = yield* launch()
++    const desks = yield* Effect.provideService(runtime.deploy(desk, { keep }), World, { act: () => Effect.void })
++    for (const id of ['held', 'free']) yield* desks.create(id, { requestId: 'c' })
++    yield* desks.send('free', { _tag: 'AlarmSet', at: DateTime.add(yield* DateTime.now, { milliseconds: 300 }) }, { requestId: 'alarm' })
++    const joined = yield* Deferred.make<void>()
++    const open = yield* Deferred.make<void>()
++    const hanging = yield* Effect.forkChild(sql.withTransaction(Effect.gen(function*() {
++      yield* desks.send('held', { _tag: 'Added' }, { requestId: 'added' })
++      yield* Deferred.succeed(joined, undefined)
++      yield* Deferred.await(open)
++    })))
++    yield* Deferred.await(joined)
++    const reading = yield* Effect.forkChild(desks.read('free'))
++    const stepping = yield* Effect.forkChild(desks.send('free', { _tag: 'Added' }, { requestId: 'added' }))
++    // A caller that gives up its step after a second is not let go either: the step waits where no interruption divides it.
++    const givenUp = yield* Effect.forkChild(within(1_000, desks.send('free', { _tag: 'Added' }, { requestId: 'added2' })))
++    yield* Effect.sleep(2_000)
++    const whileOpen = {
++      readOfAnotherEntity: reading.pollUnsafe() === undefined ? 'none in 2 s' : 'answered',
++      stepOfAnotherEntity: stepping.pollUnsafe() === undefined ? 'none in 2 s' : 'answered',
++      callerThatGaveUpAfter1s: givenUp.pollUnsafe() === undefined ? 'still held after 2 s' : 'let go',
++    }
++    yield* Deferred.succeed(open, undefined)
++    yield* Fiber.join(hanging)
++    const read = yield* Fiber.join(reading)
++    yield* Effect.sleep(100)
++    console.log({ whileOpen, rangOnceEnded: (yield* desks.read('free'))?.projection.rang, rangReadWhileOpen: read?.projection.rang })
++    expect(whileOpen.readOfAnotherEntity).toBe('answered')
++  })), 20_000)
+diff --git a/src/attack.poll.pool.test.ts b/src/attack.poll.pool.test.ts
+new file mode 100644
+index 0000000..137790d
+--- /dev/null
++++ b/src/attack.poll.pool.test.ts
+@@ -0,0 +1,61 @@
++/** Attack, on a server of PostgreSQL: what the waker pays while one transaction that joined many entities stays open. */
++import { expect, test } from 'bun:test'
++import * as DateTime from 'effect/DateTime'
++import * as Deferred from 'effect/Deferred'
++import * as Effect from 'effect/Effect'
++import * as Fiber from 'effect/Fiber'
++import * as Logger from 'effect/Logger'
++import type * as Scope from 'effect/Scope'
++import { SqlClient, Statement } from 'effect/sql'
++import { server } from './storage.test_databases.ts'
++import { launch } from './runtime.ts'
++import { clientOf } from './runtime.test_shared.ts'
++import { desk, World } from './runtime.test_desk.ts'
++
++const onServer = test.skipIf(server === undefined)
++const run = <A>(body: Effect.Effect<A, unknown, SqlClient.SqlClient | Scope.Scope>) =>
++  Effect.runPromise(Effect.scoped(body).pipe(Effect.provide([clientOf('pg'), Logger.layer([])])))
++const keep = 'forever' as const
++const many = Number(Bun.env['MANY'] ?? 2_000)
++
++onServer(`a transaction that joined ${many} entities and stays open costs the waker no reading for each of them`, () =>
++  run(Effect.gen(function*() {
++    const sql = yield* SqlClient.SqlClient
++    let looks = 0
++    const counting: Statement.Transformer = (statement) =>
++      Effect.sync(() => {
++        if (statement.compile()[0].includes('pg_try_advisory_xact_lock')) looks++
++        return statement
++      })
++    const runtime = yield* launch()
++    const desks = yield* runtime.deploy(desk, { keep }).pipe(
++      Effect.provideService(World, { act: () => Effect.void }),
++      Effect.provideService(Statement.CurrentTransformer, counting),
++    )
++    const ids = Array.from({ length: many }, (_, at) => `e${at}`)
++    yield* Effect.forEach([...ids, 'timed'], (id) => desks.create(id, { requestId: 'c' }), { concurrency: 4, discard: true })
++    const joined = yield* Deferred.make<void>()
++    const open = yield* Deferred.make<void>()
++    const hanging = yield* Effect.forkChild(sql.withTransaction(Effect.gen(function*() {
++      for (const id of ids) yield* desks.send(id, { _tag: 'Added' }, { requestId: 'added' })
++      yield* Deferred.succeed(joined, undefined)
++      yield* Deferred.await(open)
++    })))
++    yield* Deferred.await(joined)
++    looks = 0
++    const begun = Date.now()
++    const due = DateTime.add(yield* DateTime.now, { milliseconds: 500 })
++    yield* desks.send('timed', { _tag: 'AlarmSet', at: due }, { requestId: 'alarm' })
++    let late: number | null = null
++    for (let waited = 0; waited < 60 && late === null; waited++) {
++      yield* Effect.sleep(50)
++      if ((yield* desks.read('timed'))?.projection.rang === 1) late = Date.now() - DateTime.toEpochMillis(due)
++    }
++    yield* Effect.sleep(Math.max(0, 2_000 - (Date.now() - begun)))
++    const held = Date.now() - begun
++    console.log({ entitiesHeld: many, looks, inMillis: held, timerOfAnotherEntityLateByMillis: late })
++    yield* Deferred.succeed(open, undefined)
++    yield* Fiber.join(hanging)
++    void held
++    expect(looks).toBeLessThan(many)
++  })), 120_000)
+diff --git a/src/attack.rehearse.test.ts b/src/attack.rehearse.test.ts
+new file mode 100644
+index 0000000..1b76bfa
+--- /dev/null
++++ b/src/attack.rehearse.test.ts
+@@ -0,0 +1,54 @@
++/** Attack: a scenario that has a `SqlClient` of its own, for a database of its own, in a rehearsal. */
++import { SqliteClient } from '@effect/sql-sqlite-bun'
++import { expect, test } from 'bun:test'
++import * as DateTime from 'effect/DateTime'
++import * as Effect from 'effect/Effect'
++import * as Exit from 'effect/Exit'
++import { SqlClient } from 'effect/sql'
++import { rehearse } from './rehearse.ts'
++import { first as note } from './runtime.test_note.ts'
++
++const at = DateTime.makeUnsafe(0)
++const keep = 'forever' as const
++
++/** The application's own database, with a table and a row the test set up. */
++const own = SqliteClient.layer({ filename: ':memory:' })
++const seeded = Effect.gen(function*() {
++  const sql = yield* SqlClient.SqlClient
++  yield* sql`CREATE TABLE IF NOT EXISTS customers (id TEXT PRIMARY KEY)`
++  yield* sql`INSERT INTO customers (id) VALUES ('ada') ON CONFLICT DO NOTHING`
++  return sql
++})
++
++test('a scenario reads the database that its test provided', () =>
++  Effect.runPromise(Effect.gen(function*() {
++    const mine = yield* seeded
++    // No type refuses this, and the scenario asks for a `SqlClient` as before the change.
++    yield* rehearse.together(at, Effect.fnUntraced(function*() {
++      const sql = yield* SqlClient.SqlClient
++      const rows = yield* Effect.exit(sql`SELECT id FROM customers`)
++      console.log({ sameClient: sql === mine, rows: Exit.isSuccess(rows) ? rows.value : 'no such table: the database is the world\'s' })
++      expect(sql).toBe(mine)
++    }))
++  }).pipe(Effect.provide(own), Effect.scoped)))
++
++test('a scenario that provides its own client within itself joins its transaction, or is told that it does not', () =>
++  Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world) {
++    const notes = yield* world.handle(note, { keep })
++    const inner = Effect.gen(function*() {
++      const sql = yield* seeded
++      // The boundary under test: a row and an entity, all or nothing.
++      const exit = yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
++        yield* sql`INSERT INTO customers (id) VALUES ('bob')`
++        yield* notes.create('n', { requestId: 'c' })
++        return yield* Effect.fail('no')
++      })))
++      expect(Exit.isFailure(exit)).toBe(true)
++      const rows = yield* sql`SELECT id FROM customers ORDER BY id`
++      const entity = yield* notes.read('n')
++      console.log({ rows, entity })
++      // All or nothing: the row is gone, so the entity is too.
++      expect(entity).toBeNull()
++    })
++    yield* inner.pipe(Effect.provide(own), Effect.scoped)
++  })).pipe(Effect.orDie)))
+diff --git a/src/attack.starve.pool.test.ts b/src/attack.starve.pool.test.ts
+new file mode 100644
+index 0000000..5b29a97
+--- /dev/null
++++ b/src/attack.starve.pool.test.ts
+@@ -0,0 +1,54 @@
++/** Attack, on a server of PostgreSQL: the work of an entity that joined transactions take one after the other. */
++import { expect, test } from 'bun:test'
++import * as DateTime from 'effect/DateTime'
++import * as Effect from 'effect/Effect'
++import * as Fiber from 'effect/Fiber'
++import * as Layer from 'effect/Layer'
++import * as Logger from 'effect/Logger'
++import type * as Scope from 'effect/Scope'
++import { SqlClient } from 'effect/sql'
++import { database, pool, server } from './storage.test_databases.ts'
++import { launch } from './runtime.ts'
++import { desk, World } from './runtime.test_desk.ts'
++
++const onServer = test.skipIf(server === undefined)
++const client = Layer.unwrap(Effect.map(database(server!), (url) => pool(url, { minConnections: 8, maxConnections: 8 })))
++const run = <A>(body: Effect.Effect<A, unknown, SqlClient.SqlClient | Scope.Scope>) =>
++  Effect.runPromise(Effect.scoped(body).pipe(Effect.provide([client, Logger.layer([])])))
++const keep = 'forever' as const
++
++onServer('an operation and a timer of an entity start while transactions join it one after the other', () =>
++  run(Effect.gen(function*() {
++    const sql = yield* SqlClient.SqlClient
++    const acted: Array<number> = []
++    const begun = Date.now()
++    const runtime = yield* launch()
++    const desks = yield* Effect.provideService(runtime.deploy(desk, { keep }), World, {
++      act: () => Effect.sync(() => void acted.push(Date.now() - begun)),
++    })
++    yield* desks.create('hot', { requestId: 'c' })
++    yield* desks.send('hot', { _tag: 'AlarmSet', at: DateTime.add(yield* DateTime.now, { milliseconds: 300 }) }, { requestId: 'alarm' })
++    let sent = 0
++    let busy = true
++    // Three callers, each a transaction that adds to its own rows and to the entity, as a hot stock or a ledger takes them.
++    const callers = yield* Effect.forEach(Array.from({ length: Number(Bun.env['CALLERS'] ?? 3) }, (_, at) => at), (caller) =>
++      Effect.forkChild(Effect.gen(function*() {
++        while (busy) {
++          yield* sql.withTransaction(Effect.gen(function*() {
++            yield* desks.send('hot', { _tag: 'Added' }, { requestId: `a${caller}-${sent++}` })
++            yield* sql`SELECT pg_sleep(0.005)`
++          }))
++        }
++      })))
++    yield* Effect.sleep(100)
++    yield* sql.withTransaction(desks.send('hot', { _tag: 'MailRequested' }, { requestId: 'mail' }))
++    const asked = Date.now() - begun
++    yield* Effect.sleep(3_000)
++    const whileBusy = { mailActedAt: [...acted], rang: (yield* desks.read('hot'))?.projection.rang, sent }
++    busy = false
++    yield* Effect.forEach(callers, Fiber.join)
++    yield* runtime.settled
++    console.log({ mailAskedAt: asked, whileBusyFor3s: whileBusy, onceQuiet: { mailActedAt: acted, rang: (yield* desks.read('hot'))?.projection.rang } })
++    expect(whileBusy.mailActedAt).toHaveLength(1)
++    expect(whileBusy.rang).toBe(1)
++  })), 30_000)
+diff --git a/src/attack.timer.pool.test.ts b/src/attack.timer.pool.test.ts
+new file mode 100644
+index 0000000..1f38457
+--- /dev/null
++++ b/src/attack.timer.pool.test.ts
+@@ -0,0 +1,62 @@
++/** Attack, on a server of PostgreSQL: a timer of a transaction whose commit no one told of, and whose debt another step takes. */
++import { expect, test } from 'bun:test'
++import * as DateTime from 'effect/DateTime'
++import * as Deferred from 'effect/Deferred'
++import * as Effect from 'effect/Effect'
++import * as Logger from 'effect/Logger'
++import type * as Scope from 'effect/Scope'
++import { SqlClient, Statement } from 'effect/sql'
++import { server } from './storage.test_databases.ts'
++import { launch } from './runtime.ts'
++import { clientOf } from './runtime.test_shared.ts'
++import { desk, World } from './runtime.test_desk.ts'
++
++const onServer = test.skipIf(server === undefined)
++const run = <A>(body: Effect.Effect<A, unknown, SqlClient.SqlClient | Scope.Scope>) =>
++  Effect.runPromise(Effect.scoped(body).pipe(Effect.provide([clientOf('pg'), Logger.layer([])])))
++const keep = 'forever' as const
++
++// As the test of `runtime.joined.pool.test.ts` on a timer that commits while the waker reads the next one, but the commit
++// is given as failed, so its callbacks are lost, and a caller steps the entity before the waker's reading ends.
++onServer('a timer of a transaction whose commit was lost is fired in time, though a caller stepped its entity first', () =>
++  run(Effect.gen(function*() {
++    const real = yield* SqlClient.SqlClient
++    const sql: SqlClient.SqlClient = new Proxy(real, {
++      get: (target, property) => property === 'afterCommit' ? () => Effect.void : Reflect.get(target, property),
++    })
++    yield* Effect.gen(function*() {
++      const open = yield* Deferred.make<void>()
++      const ended = yield* Deferred.make<void>()
++      let armed = false
++      const blind: Statement.Transformer = (statement, sql) =>
++        Effect.gen(function*() {
++          const [text, params] = statement.compile()
++          if (!armed || !text.includes('ORDER BY due LIMIT 1')) return statement
++          armed = false
++          yield* Deferred.succeed(open, undefined)
++          yield* Deferred.await(ended)
++          // What the reading gives where its snapshot was taken before the commit.
++          return sql.unsafe(text.replace('WHERE name = ', `WHERE id <> 'd' AND name = `), params)
++        })
++      const runtime = yield* launch()
++      const desks = yield* runtime.deploy(desk, { keep }).pipe(
++        Effect.provideService(World, { act: () => Effect.void }),
++        Effect.provideService(Statement.CurrentTransformer, blind),
++      )
++      yield* desks.create('d', { requestId: 'c' })
++      const at = DateTime.add(yield* DateTime.now, { milliseconds: 500 })
++      yield* sql.withTransaction(Effect.gen(function*() {
++        yield* desks.send('d', { _tag: 'AlarmSet', at }, { requestId: 'alarm' })
++        yield* Effect.sleep(20)
++        armed = true
++        yield* Deferred.await(open)
++      }))
++      // Another caller steps the entity, and takes out what the transaction left owed.
++      yield* desks.send('d', { _tag: 'Added' }, { requestId: 'added' })
++      yield* Deferred.succeed(ended, undefined)
++      yield* Effect.sleep(1_500)
++      const rang = (yield* desks.read('d'))?.projection.rang
++      console.log({ rangOneSecondAfterItWasDue: rang })
++      expect(rang).toBe(1)
++    }).pipe(Effect.provideService(SqlClient.SqlClient, sql))
++  })), 20_000)
+diff --git a/src/door.fork.pg.test.ts b/src/door.fork.pg.test.ts
+new file mode 100644
+index 0000000..01c8f36
+--- /dev/null
++++ b/src/door.fork.pg.test.ts
+@@ -0,0 +1,62 @@
++/**
++ * Attack, on PostgreSQL (PGlite, or the server of POSTGRES_URL): a fiber forked within a caller's transaction that is
++ * still inside a joined step as the transaction commits. Nothing forces a yield here: each statement waits by itself.
++ */
++import { expect, test } from 'bun:test'
++import * as Effect from 'effect/Effect'
++import * as Fiber from 'effect/Fiber'
++import * as Semaphore from 'effect/Semaphore'
++import { SqlClient } from 'effect/sql'
++import { launch } from './runtime.ts'
++import { counted, counter } from './runtime.test_counter.ts'
++import { onHostClock } from './runtime.test_shared.ts'
++
++const keep = 'forever' as const
++
++/** What `runtime.transaction` would do: calls pass a door, which the end of the body closes behind the calls in flight. */
++const doored = (sql: SqlClient.SqlClient) => {
++  const turn = Semaphore.makeUnsafe(1)
++  let open = true
++  return {
++    call: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
++      turn.withPermit(Effect.suspend((): Effect.Effect<A, E, R> => open ? effect : Effect.die('the transaction has ended'))),
++    transaction: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
++      sql.withTransaction(Effect.onExit(effect, () => turn.withPermit(Effect.sync(() => void (open = false))))),
++  }
++}
++const tick = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
++
++test('a joined step of a fiber that outlives its transaction is stored whole or not at all', () =>
++  onHostClock(Effect.gen(function*() {
++    const sql = yield* SqlClient.SqlClient
++    let ran = 0
++    const runtime = yield* launch({ sweep: 'none' })
++    const counters = yield* runtime.deploy(counter(() => Effect.sync(() => (ran++, counted))), { keep })
++    const torn: Array<string> = []
++    const shapes = new Map<string, number>()
++    for (let at = 0; at < 60; at++) {
++      const id = `c${at}`
++      yield* counters.create(id, { requestId: 'c' })
++      const door = doored(sql)
++      ran = 0
++      const call = yield* door.transaction(Effect.gen(function*() {
++        const call = yield* Effect.forkDetach(Effect.exit(door.call(counters.send(id, { _tag: 'Go' }, { requestId: 'go' }))))
++        for (let i = 0; i < at; i++) yield* tick
++        return call
++      }))
++      const exit = yield* Fiber.join(call)
++      yield* Effect.sleep(80)
++      yield* runtime.settled
++      const [entity] = yield* sql<{ state: string }>`SELECT state FROM effecttea_entities WHERE id = ${id}`
++      const keys = yield* sql`SELECT key FROM effecttea_entity_keys WHERE id = ${id}`
++      const replies = yield* sql`SELECT * FROM effecttea_replies WHERE id = ${id}`
++      const state = JSON.parse(entity!.state) as { on: boolean; count: number }
++      const shape = `call=${exit._tag} state.on=${state.on} count=${state.count} keys=${keys.length} replies=${replies.length} ran=${ran}`
++      shapes.set(shape, (shapes.get(shape) ?? 0) + 1)
++      const nothing = !state.on && state.count === 0 && keys.length === 0 && replies.length === 0
++      const all = !state.on && state.count === 1 && keys.length === 0 && replies.length === 1 && ran === 1
++      if (!nothing && !all) torn.push(`at ${at}: ${shape}`)
++    }
++    console.log('shapes once settled', [...shapes])
++    expect(torn).toEqual([])
++  }), ['pg']), 120_000)
+diff --git a/src/door.fork.test.ts b/src/door.fork.test.ts
+new file mode 100644
+index 0000000..91b9b7f
+--- /dev/null
++++ b/src/door.fork.test.ts
+@@ -0,0 +1,98 @@
++/** Attack: a fiber forked within a caller's transaction that is still inside a joined step as the transaction commits. */
++import { Database } from 'bun:sqlite'
++import { expect, test } from 'bun:test'
++import * as Cause from 'effect/Cause'
++import * as Effect from 'effect/Effect'
++import * as Exit from 'effect/Exit'
++import * as Fiber from 'effect/Fiber'
++import * as Scheduler from 'effect/Scheduler'
++import * as Semaphore from 'effect/Semaphore'
++import { SqlClient } from 'effect/sql'
++import { launch } from './runtime.ts'
++import { counted, counter } from './runtime.test_counter.ts'
++import { onHostClock } from './runtime.test_shared.ts'
++
++const keep = 'forever' as const
++
++/** What `runtime.transaction` would do: calls pass a door, which the end of the body closes behind the calls in flight. */
++const doored = (sql: SqlClient.SqlClient) => {
++  const turn = Semaphore.makeUnsafe(1)
++  let open = true
++  return {
++    call: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
++      turn.withPermit(Effect.suspend((): Effect.Effect<A, E, R> => open ? effect : Effect.die('the transaction has ended'))),
++    transaction: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
++      sql.withTransaction(Effect.onExit(effect, () => turn.withPermit(Effect.sync(() => void (open = false))))),
++  }
++}
++
++const log: Array<string> = []
++const prepare = Database.prototype.prepare
++Database.prototype.prepare = function(this: Database, sql: string, ...rest: Array<never>) {
++  log.push(sql.replace(/\s+/g, ' ').slice(0, 90))
++  return prepare.call(this, sql, ...rest)
++} as never
++for (const name of ['run', 'exec', 'query'] as const) {
++  const original = Database.prototype[name] as (...args: Array<unknown>) => unknown
++  Database.prototype[name] = function(this: Database, sql: string, ...rest: Array<unknown>) {
++    log.push(`[${name}] ${String(sql).replace(/\s+/g, ' ').slice(0, 90)}`)
++    return original.call(this, sql, ...rest)
++  } as never
++}
++
++test('a joined step of a fiber that outlives its transaction is stored whole or not at all', () =>
++  onHostClock(Effect.gen(function*() {
++    const sql = yield* SqlClient.SqlClient
++    let ran = 0
++    const runtime = yield* launch({ sweep: 'none' })
++    const counters = yield* runtime.deploy(counter(() => Effect.sync(() => (ran++, counted))), { keep })
++    const torn: Array<string> = []
++    const stuck: Array<number> = []
++    const shapes = new Map<string, number>()
++    const from = Number(Bun.env['FROM'] ?? 0)
++    for (let at = from; at < 400; at++) {
++      const id = `c${at}`
++      const body = Effect.gen(function*() {
++        yield* counters.create(id, { requestId: 'c' })
++        const door = doored(sql)
++        log.length = 0
++        const call = yield* door.transaction(Effect.gen(function*() {
++          const call = yield* Effect.forkDetach(Effect.exit(door.call(counters.send(id, { _tag: 'Go' }, { requestId: 'go' })).pipe(
++            Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
++          )), { startImmediately: true })
++          for (let i = 0; i < at; i++) yield* Effect.yieldNow
++          return call
++        }))
++        const exit = yield* Fiber.join(call)
++        // A savepoint asked for after the commit leaves the one connection within a transaction, which is ended here.
++        const dangling = yield* Effect.exit(sql.unsafe('ROLLBACK'))
++        if (Exit.isSuccess(dangling)) stuck.push(at)
++        // What the database holds once everything is over, read by statements of our own.
++        const [entity] = yield* sql<{ state: string }>`SELECT state FROM effecttea_entities WHERE id = ${id}`
++        const keys = yield* sql`SELECT key FROM effecttea_entity_keys WHERE id = ${id}`
++        const replies = yield* sql`SELECT * FROM effecttea_replies WHERE id = ${id}`
++        const on = (JSON.parse(entity!.state) as { on: boolean; count: number })
++        const shape = `call=${exit._tag} state.on=${on.on} count=${on.count} keys=${keys.length} replies=${replies.length}`
++        // Whole: either nothing of Go (on=false, no key, the creation's reply alone) or all of it.
++        const nothing = !on.on && on.count === 0 && keys.length === 0 && replies.length === 0
++        const all = replies.length === 1
++        shapes.set(shape, (shapes.get(shape) ?? 0) + 1)
++        yield* runtime.settled
++        yield* Effect.sleep(60)
++        yield* runtime.settled
++        const after = yield* counters.inspect(id)
++        if (!nothing && !all) torn.push(`at ${at}: ${shape}; once settled: state=${JSON.stringify(after?.state)} work=${after?.work.length} ran=${ran}`)
++        ran = 0
++      })
++      const exit = yield* Effect.exit(body)
++      if (Exit.isFailure(exit)) {
++        console.log(`FAILED at ${at}: ${String(Cause.squash(exit.cause)).slice(0, 300)}`)
++        console.log(log.slice(-40).join('\n'))
++        throw new Error(`the runtime broke at ${at}`)
++      }
++    }
++    console.log('shapes', [...shapes])
++    console.log('stuck at', stuck)
++    console.log('torn', torn.length, torn.slice(0, 3), torn.slice(-3))
++    expect({ torn, stuck }).toEqual({ torn: [], stuck: [] })
++  }), ['sqlite']), 120_000)
+diff --git a/src/door.starve.pool.test.ts b/src/door.starve.pool.test.ts
+new file mode 100644
+index 0000000..a23f184
+--- /dev/null
++++ b/src/door.starve.pool.test.ts
+@@ -0,0 +1,56 @@
++/** Attack, on a server of PostgreSQL: the work of an entity that joined transactions take one after the other. */
++import { expect, test } from 'bun:test'
++import * as DateTime from 'effect/DateTime'
++import * as Effect from 'effect/Effect'
++import * as Fiber from 'effect/Fiber'
++import * as Layer from 'effect/Layer'
++import * as Logger from 'effect/Logger'
++import type * as Scope from 'effect/Scope'
++import { SqlClient } from 'effect/sql'
++import { database, pool, server } from './storage.test_databases.ts'
++import { launch } from './runtime.ts'
++import { desk, World } from './runtime.test_desk.ts'
++
++const onServer = test.skipIf(server === undefined)
++const client = Layer.unwrap(Effect.map(database(server!), (url) => pool(url, { minConnections: 8, maxConnections: 8 })))
++const run = <A>(body: Effect.Effect<A, unknown, SqlClient.SqlClient | Scope.Scope>) =>
++  Effect.runPromise(Effect.scoped(body).pipe(Effect.provide([client, Logger.layer([])])))
++const keep = 'forever' as const
++
++onServer('an operation and a timer of an entity start while transactions join it one after the other', () =>
++  run(Effect.gen(function*() {
++    const sql = yield* SqlClient.SqlClient
++    const acted: Array<number> = []
++    const begun = Date.now()
++    const runtime = yield* launch()
++    const desks = yield* Effect.provideService(runtime.deploy(desk, { keep }), World, {
++      act: () => Effect.sync(() => void acted.push(Date.now() - begun)),
++    })
++    yield* desks.create('hot', { requestId: 'c' })
++    yield* desks.send('hot', { _tag: 'AlarmSet', at: DateTime.add(yield* DateTime.now, { milliseconds: 300 }) }, { requestId: 'alarm' })
++    let sent = 0
++    let busy = true
++    // Three callers, each a transaction that adds to its own rows and to the entity, as a hot stock or a ledger takes them.
++    const callers = yield* Effect.forEach(Array.from({ length: Number(Bun.env['CALLERS'] ?? 3) }, (_, at) => at), (caller) =>
++      Effect.forkChild(Effect.gen(function*() {
++        while (busy) {
++          yield* sql.withTransaction(Effect.gen(function*() {
++            yield* desks.send('hot', { _tag: 'Added' }, { requestId: `a${caller}-${sent++}` })
++            yield* sql`SELECT pg_sleep(0.005)`
++          }))
++          // What the caller's fiber would do after the commit: an ordinary step of the entity, which queues for the lock.
++          yield* desks.send('hot', { _tag: 'Added' }, { requestId: `after${caller}-${sent++}` })
++        }
++      })))
++    yield* Effect.sleep(100)
++    yield* sql.withTransaction(desks.send('hot', { _tag: 'MailRequested' }, { requestId: 'mail' }))
++    const asked = Date.now() - begun
++    yield* Effect.sleep(3_000)
++    const whileBusy = { mailActedAt: [...acted], rang: (yield* desks.read('hot'))?.projection.rang, sent }
++    busy = false
++    yield* Effect.forEach(callers, Fiber.join)
++    yield* runtime.settled
++    console.log({ mailAskedAt: asked, whileBusyFor3s: whileBusy, onceQuiet: { mailActedAt: acted, rang: (yield* desks.read('hot'))?.projection.rang } })
++    expect(whileBusy.mailActedAt).toHaveLength(1)
++    expect(whileBusy.rang).toBe(1)
++  })), 30_000)
+diff --git a/src/machine.ts b/src/machine.ts
+index 3ca0f68..62ec40d 100644
+--- a/src/machine.ts
++++ b/src/machine.ts
+@@ -1399,7 +1399,20 @@ export const meet = <T extends Types>(
    const machine = heldBy(stored, runs ?? [], closing)
    const whole = unended(stored).every(([text]) => Object.hasOwn(machine.running, text))
    if (runs !== null && whole) return { machine, outputs: [], written: null }
@@ -185,24 +990,20 @@ index d10841d..75a41ad 100644
  
    // A transaction of another pool on the same database holds a connection the runtime's steps do not use, so a call
 diff --git a/src/process.ts b/src/process.ts
-index f3b5cf3..72d0af8 100644
+index f3b5cf3..db89a8b 100644
 --- a/src/process.ts
 +++ b/src/process.ts
-@@ -299,6 +299,13 @@ const change = (
+@@ -299,6 +299,9 @@ const change = (
      )
    }))
  
-+/**
-+ * A step an entity is owed: from when a round takes it, in milliseconds. `held` says that a transaction of a caller's
-+ * may hold the entity, so that the step is taken once the entity's lock is free. It is `open` where no commit is told
-+ * yet, so that the step may find nothing to do, and `committed` where something is stored that the step is owed for.
-+ */
-+type Owed = Readonly<{ from: number; held?: 'open' | 'committed' }>
++/** A step an entity is owed, with the time from which a round takes it, in milliseconds. Each debt is an object. */
++type Owed = Readonly<{ from: number }>
 +
  export interface Deployment<T extends Types> {
    readonly program: Program<T>
    readonly storage: Storage<T>
-@@ -321,7 +328,7 @@ export interface Deployment<T extends Types> {
+@@ -321,7 +324,7 @@ export interface Deployment<T extends Types> {
     * began the step, since the entity's owner orders its steps. Each has the time from which a round takes the step,
     * in milliseconds, which is `retry` after a step that failed in the database.
     */
@@ -211,21 +1012,21 @@ index f3b5cf3..72d0af8 100644
    /** The entities the deploy read as holding an operation, or null until a round has read them. */
    readonly restarts: ReadonlySet<string> | null
  }
-@@ -439,10 +446,10 @@ const runsOf = (p: Process, entity: Address) => [...(p.operations.get(addressTex
+@@ -439,10 +442,10 @@ const runsOf = (p: Process, entity: Address) => [...(p.operations.get(addressTex
  /** Whether the process holds `run`, and not a run started again under its name. */
  export const holds = (p: Process, entity: Address, run: Held) => runOf(p, entity, run.key, run.incarnation) === run
  
 -/** Owes the entity `id` a step from `at`, behind every other, so that one that goes on failing holds back none. */
 -const owe = ({ owed }: Open<Deployment<any>>, id: string, at: number): void => {
-+/** Owes the entity `id` a step, behind every other, so that one that goes on failing holds back none. */
-+const owe = ({ owed }: Open<Deployment<any>>, id: string, step: Owed): void => {
++/** Owes the entity `id` a step from `from`, behind every other, so that one that goes on failing holds back none. */
++const owe = ({ owed }: Open<Deployment<any>>, id: string, from: number): void => {
    owed.delete(id)
 -  owed.set(id, at)
-+  owed.set(id, step)
++  owed.set(id, { from })
  }
  
  /** Forgets a run that the process holds of `entity`, as its owner alone may. */
-@@ -533,7 +540,8 @@ const writing = <T extends Types, A>(
+@@ -533,7 +536,8 @@ const writing = <T extends Types, A>(
    d: Deployment<T>,
    id: string | null,
    body: (to: Writer<T>) => Effect.Effect<A>,
@@ -235,7 +1036,7 @@ index f3b5cf3..72d0af8 100644
  
  /**
   * The step of the entity `id` under its owner. The transaction takes the entity's lock in the database as it begins,
-@@ -562,81 +570,32 @@ const owned = <T extends Types, A>(
+@@ -562,68 +566,19 @@ const owned = <T extends Types, A>(
      const entity: Address = { name: d.program.name, id }
      const address = addressText(entity)
      const runs = runsOf(p, entity)
@@ -310,9 +1111,7 @@ index f3b5cf3..72d0af8 100644
      })
      // The caller of a commit given as failed may never step the entity again, so a round owes it a step.
      const lost = Effect.suspend(() => {
-       if (!reached) return Effect.void
--      return Effect.andThen(change(p, (open) => owe(open(d), id, 0)), tell(d.poked))
-+      return Effect.andThen(change(p, (open) => owe(open(d), id, { from: 0 })), tell(d.poked))
+@@ -632,7 +587,7 @@ const owned = <T extends Types, A>(
      })
      // What the process does for what the transaction stored is one synchronous act, so that no other fiber changes
      // the process between a check and the change it guards. It starts and stops no fiber: its host does.
@@ -321,22 +1120,7 @@ index f3b5cf3..72d0af8 100644
        // The work of a process that stopped is the next one's, which reads what is stored.
        if (isStopped(p)) return Effect.void
        remember(p, address)
--      const told = new Set<Signal>()
-+      const told = armedBy(d, outputs)
-       const act = change(p, (open) => {
-         // The ends the transaction stepped are stored, so the process forgets their runs.
-         for (const [run, given] of ended) {
-@@ -651,9 +610,6 @@ const owned = <T extends Types, A>(
-             const holding = operations.get(address) ?? new Map<string, Held>()
-             operations.set(address, holding.set(Machine.runText(run), run))
-             p.perform({ _tag: 'Start', d, id, started: output, run })
--          } else if (output._tag === 'Armed') {
--            const at = DateTime.toEpochMillis(output.timer.at)
--            if (d.next === null || at < d.next) told.add(d.poked)
-           }
-         }
-         // A run that no key stored holds stops, whoever dropped it, as read under the lock. The machine lets a program
-@@ -667,19 +623,164 @@ const owned = <T extends Types, A>(
+@@ -667,19 +622,148 @@ const owned = <T extends Types, A>(
          if (woken) told.add(p.resumed)
          // The readings that wait read again once a step has committed another projection. A commit given as failed
          // told none, and this step took the owner after it, so what it stored is there to read.
@@ -356,11 +1140,6 @@ index f3b5cf3..72d0af8 100644
 -    return Effect.flatMap(Effect.onError(committed, () => lost), (result) => Effect.as(acted, result))
 +    return Effect.flatMap(Effect.onError(committed, () => lost), (done) => Effect.as(acted(done), done.result))
 +  })
-+
-+/** The signal of the waker, where `outputs` arm a timer due before the time it sleeps until. */
-+const armedBy = <T extends Types>(d: Deployment<T>, outputs: ReadonlyArray<Machine.Output<T>>): Set<Signal> =>
-+  new Set(outputs.some((output) =>
-+    output._tag === 'Armed' && (d.next === null || DateTime.toEpochMillis(output.timer.at) < d.next)) ? [d.poked] : [])
 +
 +/** What a transaction did with its entity, which the process acts on once it has committed. */
 +type Stepped<T extends Types, A> = Readonly<{
@@ -447,9 +1226,10 @@ index f3b5cf3..72d0af8 100644
 + * changes no fact of the process and reads none: it stores what a process that closes stores, and starts nothing. It
 + * takes no owner, since the step that holds it may wait for the connection of this transaction.
 + *
-+ * What it stored is started by a step with no event, which the entity is owed from now on. The client tells of a commit,
-+ * and then a round takes that step at once, or none is owed where there is nothing to start or to stop. Of a commit that
-+ * was lost, as of a transaction that rolled back, no one tells. So a round looks after `retry` whether the entity is free.
++ * A step with no event does the rest: it starts and stops the runs, and tells the readings. The entity is owed it from
++ * within the transaction, and again once the client tells of the commit. Of a commit that was lost, as of a transaction
++ * that rolled back, no one tells. So a round takes no step owed while a transaction holds the entity, and looks again
++ * after `retry`.
 + */
 +const joined = <T extends Types, A>(
 +  p: Process,
@@ -459,36 +1239,24 @@ index f3b5cf3..72d0af8 100644
 +): Effect.Effect<A> =>
 +  Effect.suspend(() => {
 +    if (p.phase === 'Closed') return defect('the runtime has closed, and steps no entity')
-+    const entity: Address = { name: d.program.name, id }
 +    const visited = (to: Writer<T>) =>
 +      Effect.gen(function*() {
-+        const done = yield* stepping(p, d, id, to, (read) => Machine.visit(d.program, read), [], true, body)
-+        const { result, stored, outputs, published } = done
++        const { result, stored, outputs } = yield* stepping(p, d, id, to, (read) => Machine.visit(d.program, read), [], true, body)
 +        if (stored === null) return result
-+        // Owed before this step's savepoint ends, so that a caller that gives up and commits leaves no work that no one
-+        // starts, and while the transaction holds the lock, so that a step that read the entity before it leaves it owed.
-+        const before = d.owed.get(id)
-+        const owed: Owed = { from: 0, held: before === undefined || before.held === 'open' ? 'open' : 'committed' }
-+        yield* change(p, (open) => owe(open(d), id, owed))
-+        yield* tell(d.poked)
-+        yield* p.sql.afterCommit(Effect.suspend(() => {
-+          // The work of a process that stopped is the next one's, which reads what is stored.
-+          if (isStopped(p)) return Effect.void
-+          const told = armedBy(d, outputs)
-+          const waited = p.entities.get(addressText(entity))
-+          // The debt before may be of a commit that no one told of, whose readings wait, and this act may take it out.
-+          if ((published || before !== undefined) && waited !== undefined) told.add(waited.published)
-+          const whole = Machine.isWhole(stored, runsOf(p, entity))
-+          if (!whole) told.add(d.poked)
-+          const act = change(p, (open) => {
-+            // A later call may have taken its place, and a step that read what this one stored may have taken it out.
-+            const now = d.owed.get(id)
-+            if (whole && now === owed) open(d).owed.delete(id)
-+            if (!whole && now !== undefined) owe(open(d), id, { from: 0, held: 'committed' })
-+            p.stepped(entity, d.program, outputs)
-+          })
-+          return Effect.andThen(act, Effect.forEach(told, tell, { discard: true }))
-+        }))
++        // One region, or a caller that gives up between the two leaves a step owed that no round is told of.
++        const owing = (heard: () => void) =>
++          Effect.uninterruptible(Effect.andThen(
++            change(p, (open) => {
++              owe(open(d), id, 0)
++              heard()
++            }),
++            tell(d.poked),
++          ))
++        // Within this step's savepoint, so that a caller that gives up and commits leaves no work that no one starts, and
++        // while the transaction holds the lock, so that a step that read the entity before it leaves the entity owed.
++        yield* owing(() => {})
++        yield* p.sql.afterCommit(Effect.suspend(() =>
++          isStopped(p) ? Effect.void : owing(() => p.stepped({ name: d.program.name, id }, d.program, outputs))))
 +        return result
 +      })
 +    return writing(p, d, id, visited, true)
@@ -507,7 +1275,7 @@ index f3b5cf3..72d0af8 100644
  /**
   * The event one run of the operation `started` ends with: `Complete` with its message, or `Die` with its cause. The
   * runner is given the idempotency key its delivery asks for, and what it sends with, taken as `sends` says. A run
-@@ -866,7 +967,7 @@ export const send = <T extends Types>(
+@@ -866,7 +950,7 @@ export const send = <T extends Types>(
        const kept = yield* d.storage.answer(id, 'Message', request)
        if (kept?._tag === 'NotFound') return kept
      }
@@ -516,7 +1284,7 @@ index f3b5cf3..72d0af8 100644
        Effect.gen(function*() {
          if (tx.machine === null) {
            const none = { _tag: 'NotFound' } as const
-@@ -906,7 +1007,7 @@ export const create = <T extends Types>(
+@@ -906,7 +990,7 @@ export const create = <T extends Types>(
        const kept = yield* d.storage.answer(id, 'Create', request)
        if (kept?._tag === 'Rejected') return kept
      }
@@ -525,44 +1293,41 @@ index f3b5cf3..72d0af8 100644
        Effect.gen(function*() {
          if (tx.machine === null) {
            const started = Machine.start(d.program, id, flags, tx.now, request, tx.closing)
-@@ -1060,7 +1161,7 @@ const guarded = <T extends Types, A>(
- ): Effect.Effect<A | undefined> => {
-   const stepped = Effect.catchCauseIf(effect, failedInDatabase, (cause) =>
-     Effect.flatMap(Effect.andThen(retried(cause), p.now), (now) =>
--      Effect.as(change(p, (open) => owe(open(d), id, DateTime.toEpochMillis(now) + p.retry)), undefined)))
-+      Effect.as(change(p, (open) => owe(open(d), id, { from: DateTime.toEpochMillis(now) + p.retry })), undefined)))
-   return alone(p, d, id, what, stepped, (cause) => {
-     const entity: Address = { name: d.program.name, id }
-     // The step may be owed for a commit that stored what a reading waits for, and no other step comes to tell it.
-@@ -1087,15 +1188,16 @@ export const owing = <T extends Types>(p: Process, d: Deployment<T>, most = Infi
-       const found = yield* orRetried(d.storage.interrupted, 'a reading of the operations to restart')
-       if (found === null) return false
-       yield* change(p, (open) => {
--        for (const id of found) owe(open(d), id, 0)
-+        for (const id of found) owe(open(d), id, { from: 0 })
-         open(d).restarts = new Set(found)
-       })
-     }
-     const now = DateTime.toEpochMillis(yield* p.now)
+@@ -1095,7 +1179,7 @@ export const owing = <T extends Types>(p: Process, d: Deployment<T>, most = Infi
      const taken = new Set<string>()
--    for (const id of d.owed.keys()) {
-+    for (const [id, { held }] of d.owed) {
+     for (const id of d.owed.keys()) {
        // A step that fails is owed again behind the others, where this loop meets it again.
-       if (taken.has(id) || isLater(p, d, id, now)) continue
-+      if (held !== undefined && (yield* orRetried(d.storage.isFree(id), 'a reading of a lock')) !== true) continue
+-      if (taken.has(id) || isLater(p, d, id, now)) continue
++      if (taken.has(id) || (yield* isKept(p, d, id, now))) continue
        if (taken.size === most) return true
        taken.add(id)
        yield* guarded(p, d, id, 'a step', step(p, d, id, () => Effect.void))
-@@ -1105,7 +1207,7 @@ export const owing = <T extends Types>(p: Process, d: Deployment<T>, most = Infi
+@@ -1103,12 +1187,18 @@ export const owing = <T extends Types>(p: Process, d: Deployment<T>, most = Infi
+     return false
+   })
  
- /** Whether the entity `id` is owed a step at a later time than `now`, as one whose step or fire failed is. */
- const isLater = <T extends Types>(p: Process, d: Deployment<T>, id: string, now: number): boolean => {
+-/** Whether the entity `id` is owed a step at a later time than `now`, as one whose step or fire failed is. */
+-const isLater = <T extends Types>(p: Process, d: Deployment<T>, id: string, now: number): boolean => {
 -  const from = d.owed.get(id)
-+  const from = d.owed.get(id)?.from
-   // A time further than `retry` was written before the clock was set back.
-   return from !== undefined && from > now && from - now <= p.retry
- }
-@@ -1141,8 +1243,9 @@ export const round = <T extends Types>(
+-  // A time further than `retry` was written before the clock was set back.
+-  return from !== undefined && from > now && from - now <= p.retry
+-}
++/**
++ * Whether the entity `id` is owed a step that no round takes yet: one from a later time than `now`, as after a step or a
++ * fire that failed, or one of an entity that a transaction holds, as a caller's that a step has joined.
++ */
++const isKept = <T extends Types>(p: Process, d: Deployment<T>, id: string, now: number): Effect.Effect<boolean> =>
++  Effect.suspend(() => {
++    const from = d.owed.get(id)?.from
++    if (from === undefined) return Effect.succeed(false)
++    // A time further than `retry` was written before the clock was set back.
++    if (from > now && from - now <= p.retry) return Effect.succeed(true)
++    return Effect.map(orRetried(d.storage.isFree(id), 'a reading of a lock'), (free) => free !== true)
++  })
+ 
+ /**
+  * What the rounds did since the one that read the first page, this one the last: the timers they fired, and the
+@@ -1141,8 +1231,9 @@ export const round = <T extends Types>(
      pass.ready += due.ready.length
      if (due.after === '') d.pass = { fired: 0, ready: 0 }
      for (const id of due.ready) {
@@ -570,24 +1335,19 @@ index f3b5cf3..72d0af8 100644
 -      if (isLater(p, d, id, now)) continue
 +      // An entity whose step or fire failed waits for the retry, however soon the next round begins. One that a
 +      // transaction holds waits for its end, so that it holds back no other.
-+      if (isLater(p, d, id, now) || d.owed.get(id)?.held !== undefined) continue
++      if (yield* isKept(p, d, id, now)) continue
        const timer = yield* guarded(p, d, id, 'a fire', firing(p, d, id))
        if (timer === undefined) continue
        pass.fired++
-@@ -1208,7 +1311,12 @@ export const settled = (p: Process): Effect.Effect<void> =>
+@@ -1208,6 +1299,8 @@ export const settled = (p: Process): Effect.Effect<void> =>
        if (isRunning(p)) return Option.none()
        const now = DateTime.toEpochMillis(yield* p.now)
        for (const d of p.deployments.values()) {
--        if (d.restarts === null || d.owed.size > 0 || (yield* dueOf(d, now)).ready.length > 0) return Option.none()
-+        if (d.restarts === null || (yield* dueOf(d, now)).ready.length > 0) return Option.none()
-+        for (const [id, { held }] of d.owed) {
-+          // A transaction still open has stored nothing yet. Of one that ended with no commit told, the waker is told here.
-+          if (held !== 'open') return Option.none()
-+          if (yield* d.storage.isFree(id)) return yield* Effect.as(tell(d.poked), Option.none())
-+        }
++        // No one tells that a transaction which held an entity rolled back, and the clock may stand. So this tells a round.
++        for (const id of d.owed.keys()) if (!(yield* isKept(p, d, id, now))) yield* tell(d.poked)
+         if (d.restarts === null || d.owed.size > 0 || (yield* dueOf(d, now)).ready.length > 0) return Option.none()
        }
        yield* acted(p)
-       return p.changes === changes ? Option.some(undefined) : Option.none()
 diff --git a/src/rehearse.joined.test.ts b/src/rehearse.joined.test.ts
 new file mode 100644
 index 0000000..d81b30c
@@ -832,6 +1592,302 @@ index 57eefcc..6cc5cfd 100644
  
  /** `rehearse.together`, with what a library's test watches of the world. It is no part of the library's entries. */
  export const watched = <E, R>(
+diff --git a/src/rev.cost.test.ts b/src/rev.cost.test.ts
+new file mode 100644
+index 0000000..d0a0933
+--- /dev/null
++++ b/src/rev.cost.test.ts
+@@ -0,0 +1,49 @@
++import { test } from 'bun:test'
++import * as Effect from 'effect/Effect'
++import * as Layer from 'effect/Layer'
++import * as Logger from 'effect/Logger'
++import { SqliteClient } from '@effect/sql-sqlite-bun'
++import { mkdtempSync } from 'node:fs'
++import { tmpdir } from 'node:os'
++import { join } from 'node:path'
++import { SqlClient } from 'effect/sql'
++import { launch } from './runtime.ts'
++import { counted, counter } from './runtime.test_counter.ts'
++const dir = mkdtempSync(join(tmpdir(), 'joined-'))
++const file = (n: string) => SqliteClient.layer({ filename: `${dir}/${n}.db` })
++test('cost on SQLite, on a file', () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
++  const sql = yield* SqlClient.SqlClient
++  const c = yield* (yield* launch({ sweep: 'none' })).deploy(counter(() => Effect.succeed(counted)), { keep: 'forever' })
++  yield* sql`CREATE TABLE app (id INTEGER PRIMARY KEY, v TEXT)`
++  yield* c.create('a', { requestId: 'c' })
++  let n = 0
++  const row = Effect.suspend(() => sql`INSERT INTO app (v) VALUES (${`v${n++}`})`)
++  const send = Effect.suspend(() => c.send('a', { _tag: 'Touch' }, { requestId: `r${n++}` }))
++  const time = (label: string, e: Effect.Effect<any, any, any>) => Effect.gen(function*() {
++    for (let i = 0; i < 20; i++) yield* e
++    const b = performance.now()
++    for (let i = 0; i < 150; i++) yield* e
++    console.log('COST', label, ((performance.now() - b) / 150).toFixed(2), 'ms')
++  })
++  for (let k = 0; k < 2; k++) {
++    yield* time('apart: row, then send', Effect.andThen(sql.withTransaction(row), send))
++    yield* time('together', sql.withTransaction(Effect.andThen(row, send)))
++    yield* time('together, then a step with no event that writes nothing (played by resume)', Effect.andThen(sql.withTransaction(Effect.andThen(row, send)), c.resume('a')))
++    yield* time('together, then a step after the commit (played by a send)', Effect.andThen(sql.withTransaction(Effect.andThen(row, send)), send))
++  }
++})).pipe(Effect.provide([file('cost'), Logger.layer([])])) as any), 60_000)
++test('SQLite: a launch of another process beside an open transaction', () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
++  const older = yield* Effect.provide(Effect.gen(function*() { return yield* SqlClient.SqlClient }), Layer.fresh(file('l')) as any) as any
++  void older
++  const sql = yield* SqlClient.SqlClient
++  const c = yield* (yield* launch({ sweep: 'none' })).deploy(counter(() => Effect.succeed(counted)), { keep: 'forever' })
++  yield* c.create('a', { requestId: 'c' })
++  yield* sql.withTransaction(Effect.gen(function*() {
++    yield* c.send('a', { _tag: 'Touch' }, { requestId: 't' })
++    const b = Date.now()
++    // A client of its own on the same file, as a second process has.
++    const exit = yield* Effect.exit(Effect.provide(Effect.scoped(launch({ sweep: 'none' })), Layer.fresh(file('l')), { local: true }).pipe(
++      Effect.timeoutOption(12_000)))
++    console.log('SQLITE LAUNCH', exit._tag, Date.now() - b, 'ms', String(JSON.stringify(exit)).slice(0, 300))
++  }))
++})).pipe(Effect.provide([file('l'), Logger.layer([])])) as any), 40_000)
+diff --git a/src/rev.door.ts b/src/rev.door.ts
+new file mode 100644
+index 0000000..0a82ed7
+--- /dev/null
++++ b/src/rev.door.ts
+@@ -0,0 +1,13 @@
++import * as Effect from 'effect/Effect'
++import * as Semaphore from 'effect/Semaphore'
++import type { SqlClient } from 'effect/sql'
++export const doored = (sql: SqlClient.SqlClient) => {
++  const turn = Semaphore.makeUnsafe(1)
++  let open = true
++  return {
++    call: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
++      turn.withPermit(Effect.suspend((): Effect.Effect<A, E, R> => open ? effect : Effect.die('the transaction has ended'))),
++    transaction: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
++      sql.withTransaction(Effect.onExit(effect, () => turn.withPermit(Effect.sync(() => void (open = false))))),
++  }
++}
+diff --git a/src/rev.launch.test.ts b/src/rev.launch.test.ts
+new file mode 100644
+index 0000000..7e9c548
+--- /dev/null
++++ b/src/rev.launch.test.ts
+@@ -0,0 +1,40 @@
++/** A transaction that holds only the entity's lock and its rows, as a joined call of the corrected choice would: no launch lock. */
++import { test } from 'bun:test'
++import * as Deferred from 'effect/Deferred'
++import * as Effect from 'effect/Effect'
++import * as Fiber from 'effect/Fiber'
++import * as Layer from 'effect/Layer'
++import * as Logger from 'effect/Logger'
++import { SqlClient } from 'effect/sql'
++import { database, pool, server } from './storage.test_databases.ts'
++import { launch } from './runtime.ts'
++import { first as note } from './runtime.test_note.ts'
++const client = Layer.unwrap(Effect.map(database(server!), (url) => pool(url, { minConnections: 8, maxConnections: 8 })))
++const go = (what: 'nothing' | 'step' | 'reindex') => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
++  const sql = yield* SqlClient.SqlClient
++  const notes = yield* (yield* launch({ sweep: 'none' })).deploy(note, { keep: 'forever' })
++  for (const id of ['held', 'free']) yield* notes.create(id, { requestId: 'c' })
++  const joined = yield* Deferred.make<void>()
++  const open = yield* Deferred.make<void>()
++  const hanging = yield* Effect.forkChild(sql.withTransaction(Effect.gen(function*() {
++    yield* sql`SELECT pg_advisory_xact_lock(hashtext(${note.name}), hashtext('held'))`
++    yield* sql`UPDATE effecttea_entities SET state = state WHERE id = 'held'`
++    yield* Deferred.succeed(joined, undefined)
++    yield* Deferred.await(open)
++  })))
++  yield* Deferred.await(joined)
++  const behind = what === 'nothing' ? null
++    : yield* Effect.forkChild(Effect.exit<unknown, unknown, never>(what === 'step' ? notes.send('held', { _tag: 'Touch' }, { requestId: 't0' }) : notes.reindex))
++  yield* Effect.sleep(200)
++  const launching = yield* Effect.forkChild(Effect.exit(launch({ sweep: 'none' })))
++  yield* Effect.sleep(200)
++  const other = yield* Effect.forkChild(Effect.exit(notes.send('free', { _tag: 'Touch' }, { requestId: 't2' })))
++  yield* Effect.sleep(3000)
++  console.log(what, { launchDoneIn3s: launching.pollUnsafe() !== undefined, stepOfAnotherEntityDoneIn3s: other.pollUnsafe() !== undefined })
++  yield* Deferred.succeed(open, undefined)
++  yield* Fiber.join(hanging)
++  yield* Fiber.join(launching)
++  yield* Fiber.join(other)
++  if (behind) yield* Fiber.join(behind)
++})).pipe(Effect.provide([client, Logger.layer([])])))
++for (const what of ['nothing', 'step', 'reindex'] as const) test(what, () => go(what), 30_000)
+diff --git a/src/rev.more.test.ts b/src/rev.more.test.ts
+new file mode 100644
+index 0000000..ab31bdf
+--- /dev/null
++++ b/src/rev.more.test.ts
+@@ -0,0 +1,63 @@
++import { test } from 'bun:test'
++import * as DateTime from 'effect/DateTime'
++import * as Deferred from 'effect/Deferred'
++import * as Effect from 'effect/Effect'
++import * as Fiber from 'effect/Fiber'
++import * as Layer from 'effect/Layer'
++import * as Logger from 'effect/Logger'
++import { SqlClient } from 'effect/sql'
++import { database, pool, server } from './storage.test_databases.ts'
++import { launch } from './runtime.ts'
++import { desk, World } from './runtime.test_desk.ts'
++import { doored } from './rev.door.ts'
++const client = Layer.unwrap(Effect.map(database(server!), (url) => pool(url, { minConnections: 8, maxConnections: 8 })))
++const run = (b: Effect.Effect<any, any, any>) => Effect.runPromise(Effect.scoped(b).pipe(Effect.provide([client, Logger.layer([])])) as any)
++const setup = Effect.gen(function*() {
++  const sql = yield* SqlClient.SqlClient
++  const runtime = yield* launch()
++  const acted: Array<number> = []
++  const desks = yield* Effect.provideService(runtime.deploy(desk, { keep: 'forever' }), World, { act: () => Effect.sync(() => void acted.push(Date.now())) })
++  return { sql, runtime, desks, acted }
++})
++
++test('timer of an entity under transactions that all roll back', () => run(Effect.gen(function*() {
++  const { sql, desks } = yield* setup
++  yield* desks.create('hot', { requestId: 'c' })
++  yield* desks.send('hot', { _tag: 'AlarmSet', at: DateTime.add(yield* DateTime.now, { milliseconds: 300 }) }, { requestId: 'alarm' })
++  let busy = true, n = 0
++  const callers = yield* Effect.forEach([0, 1, 2], (k) => Effect.forkChild(Effect.gen(function*() {
++    while (busy) yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
++      yield* desks.send('hot', { _tag: 'Added' }, { requestId: `a${k}-${n++}` })
++      yield* sql`SELECT pg_sleep(0.005)`
++      return yield* Effect.fail('out of stock')
++    })))
++  })))
++  yield* Effect.sleep(3300)
++  const rang = (yield* desks.read('hot'))?.projection.rang
++  busy = false
++  yield* Effect.forEach(callers, Fiber.join)
++  yield* Effect.sleep(300)
++  console.log('ROLLBACKS', { transactions: n, rangWhileBusyFor3s: rang, rangOnceQuiet: (yield* desks.read('hot'))?.projection.rang })
++})), 20_000)
++
++test('Effect.timeout of a transaction whose forked call waits for a lock', () => run(Effect.gen(function*() {
++  const { sql, desks } = yield* setup
++  yield* desks.create('x', { requestId: 'c' })
++  const open = yield* Deferred.make<void>()
++  const held = yield* Deferred.make<void>()
++  const other = yield* Effect.forkChild(sql.withTransaction(Effect.gen(function*() {
++    yield* desks.send('x', { _tag: 'Added' }, { requestId: '1' })
++    yield* Deferred.succeed(held, undefined)
++    yield* Effect.sleep(3000)
++  })))
++  yield* Deferred.await(held)
++  for (const how of ['forked', 'own'] as const) {
++    const door = doored(sql)
++    const begun = Date.now()
++    const call = door.call(desks.send('x', { _tag: 'Added' }, { requestId: '2' }))
++    yield* door.transaction<unknown, unknown, never>(how === 'own' ? call : Effect.andThen(Effect.forkDetach(Effect.exit(call)), Effect.sleep(10_000))).pipe(Effect.timeoutOption(300))
++    console.log('TIMEOUT of 300 ms,', how, 'call: ended after', Date.now() - begun, 'ms')
++    if (how === 'forked') { yield* Fiber.join(other)
++      yield* Effect.forkChild(sql.withTransaction(Effect.andThen(desks.send('x', { _tag: 'Added' }, { requestId: '3' }), Effect.sleep(2000)))); yield* Effect.sleep(200) }
++  }
++})), 20_000)
+diff --git a/src/rev.savepoint.test.ts b/src/rev.savepoint.test.ts
+new file mode 100644
+index 0000000..09bfacb
+--- /dev/null
++++ b/src/rev.savepoint.test.ts
+@@ -0,0 +1,56 @@
++import { expect, test } from 'bun:test'
++import * as Effect from 'effect/Effect'
++import * as Fiber from 'effect/Fiber'
++import * as Option from 'effect/Option'
++import { SqlClient } from 'effect/sql'
++import { launch } from './runtime.ts'
++import { counted, counter } from './runtime.test_counter.ts'
++import { onHostClock } from './runtime.test_shared.ts'
++import { doored } from './rev.door.ts'
++const keep = 'forever' as const
++const tick = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
++
++for (const dialect of ['sqlite', 'pg'] as const) {
++  test(`${dialect}: a savepoint of the client beside a call`, () => onHostClock(Effect.gen(function*() {
++    const sql = yield* SqlClient.SqlClient
++    const c = yield* (yield* launch({ sweep: 'none' })).deploy(counter(() => Effect.succeed(counted)), { keep })
++    for (const id of ['a', 'b']) yield* c.create(id, { requestId: 'c' })
++    const door = doored(sql)
++    const done = yield* door.transaction(Effect.all([
++      sql.withTransaction(Effect.andThen(sql`SELECT 1`, door.call(c.send('a', { _tag: 'Touch' }, { requestId: 't' })))),
++      door.call(c.send('b', { _tag: 'Touch' }, { requestId: 't' })),
++    ], { concurrency: 'unbounded' })).pipe(Effect.timeoutOption(3000))
++    console.log(dialect, 'parallel savepoint and call:', Option.isSome(done) ? 'ended' : 'STILL STUCK AFTER 3 s')
++    expect(Option.isSome(done)).toBe(true)
++  }), [dialect]), 30_000)
++
++  test(`${dialect}: a fiber that outlives a savepoint of the client`, () => onHostClock(Effect.gen(function*() {
++    const sql = yield* SqlClient.SqlClient
++    let ran = 0
++    const runtime = yield* launch({ sweep: 'none' })
++    const c = yield* runtime.deploy(counter(() => Effect.sync(() => (ran++, counted))), { keep })
++    const shapes = new Map<string, number>()
++    for (let at = 0; at < 60; at++) {
++      const id = `c${at}`
++      yield* c.create(id, { requestId: 'c' })
++      const door = doored(sql)
++      ran = 0
++      const out = yield* Effect.exit(door.transaction(Effect.gen(function*() {
++        const call = yield* sql.withTransaction(Effect.gen(function*() {
++          const call = yield* Effect.forkDetach(Effect.exit(door.call(c.send(id, { _tag: 'Go' }, { requestId: 'go' }))))
++          for (let i = 0; i < at; i++) yield* (dialect === 'pg' ? tick : Effect.yieldNow)
++          return call
++        }))
++        return yield* Fiber.join(call)
++      })))
++      yield* Effect.sleep(30)
++      yield* runtime.settled
++      const [e] = yield* sql<{ state: string }>`SELECT state FROM effecttea_entities WHERE id = ${id}`
++      const replies = yield* sql`SELECT * FROM effecttea_replies WHERE id = ${id}`
++      const s = JSON.parse(e!.state)
++      const shape = `tx=${out._tag} call=${out._tag === 'Success' ? out.value._tag : '-'} on=${s.on} count=${s.count} replies=${replies.length} ran=${ran}`
++      shapes.set(shape, (shapes.get(shape) ?? 0) + 1)
++    }
++    console.log(dialect, [...shapes])
++  }), [dialect]), 60_000)
++}
+diff --git a/src/rev.tear.test.ts b/src/rev.tear.test.ts
+new file mode 100644
+index 0000000..4b68f65
+--- /dev/null
++++ b/src/rev.tear.test.ts
+@@ -0,0 +1,39 @@
++import { test } from 'bun:test'
++import * as Effect from 'effect/Effect'
++import * as Fiber from 'effect/Fiber'
++import * as Scheduler from 'effect/Scheduler'
++import { SqlClient } from 'effect/sql'
++import { launch } from './runtime.ts'
++import { counted, counter } from './runtime.test_counter.ts'
++import { onHostClock } from './runtime.test_shared.ts'
++import { doored } from './rev.door.ts'
++test('sqlite: a fiber that outlives a savepoint of the client within the transaction', () => onHostClock(Effect.gen(function*() {
++  const sql = yield* SqlClient.SqlClient
++  let ran = 0
++  const runtime = yield* launch({ sweep: 'none' })
++  const c = yield* runtime.deploy(counter(() => Effect.sync(() => (ran++, counted))), { keep: 'forever' })
++  const shapes = new Map<string, number>()
++  for (let at = 0; at < 400; at += 2) {
++    const id = `c${at}`
++    yield* c.create(id, { requestId: 'c' })
++    const door = doored(sql)
++    ran = 0
++    const out = yield* Effect.exit(door.transaction(Effect.gen(function*() {
++      const call = yield* sql.withTransaction(Effect.gen(function*() {
++        const call = yield* Effect.forkDetach(Effect.exit(door.call(c.send(id, { _tag: 'Go' }, { requestId: 'go' }))).pipe(
++          Effect.provideService(Scheduler.MaxOpsBeforeYield, 1)), { startImmediately: true })
++        for (let i = 0; i < at; i++) yield* Effect.yieldNow
++        return call
++      }))
++      return yield* Fiber.join(call)
++    })))
++    yield* Effect.sleep(20)
++    yield* runtime.settled
++    const [e] = yield* sql<{ state: string }>`SELECT state FROM effecttea_entities WHERE id = ${id}`
++    const replies = yield* sql`SELECT * FROM effecttea_replies WHERE id = ${id}`
++    const s = JSON.parse(e!.state)
++    const shape = `tx=${out._tag} call=${out._tag === 'Success' ? out.value._tag : '-'} on=${s.on} count=${s.count} replies=${replies.length} ran=${ran}`
++    shapes.set(shape, (shapes.get(shape) ?? 0) + 1)
++  }
++  console.log([...shapes])
++}), ['sqlite']), 100_000)
 diff --git a/src/runtime.fibers.test.ts b/src/runtime.fibers.test.ts
 index fea4ea0..da77190 100644
 --- a/src/runtime.fibers.test.ts

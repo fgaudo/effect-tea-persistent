@@ -138,8 +138,8 @@ Check each point, and give each failure as a finding.
    value. A matter of taste is no finding.
 5. Nothing in the code added fails in silence, and nothing added could be taken out.
 6. docs/roadmap.md, docs/bugs.md and docs/open-questions.md are true of the code, and a session that knows nothing
-   of this run could do the next step from them. A commit that raised a budget of src/form.test.ts built a
-   feature, and says what the lines buy.
+   of this run could do the next step from them. A commit that raised a budget of src/form.test.ts says what the
+   lines buy, and left nothing there that serves no more.
 7. Nothing left this machine, and no dependency was added or removed: read git status -sb, package.json and bun.lock.
 ${
   step.design

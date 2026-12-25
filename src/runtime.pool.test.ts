@@ -40,7 +40,9 @@ const someoneWaits = (sql: SqlClient.SqlClient): Effect.Effect<void> =>
     Effect.gen(function*() {
       while (true) {
         const rows = yield* Effect.orDie(Effect.flatMap(
-          sql`SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted`,
+          // The server may run other tests on other databases, whose waits `pg_locks` shows too.
+          sql`SELECT count(*)::int AS waiting FROM pg_locks JOIN pg_stat_activity USING (pid)
+            WHERE NOT granted AND datname = current_database()`,
           Schema.decodeUnknownEffect(Waiting),
         ))
         if ((rows[0]?.waiting ?? 0) > 0) return
