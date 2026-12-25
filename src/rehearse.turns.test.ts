@@ -412,3 +412,41 @@ describe('a suspension that a send of a run caused', () => {
     expect(String(exit)).toContain(broken)
   })
 })
+
+/** Counts what it is sent. A broken one dies on each state, a stored one too. */
+const counting = (broken: boolean) =>
+  declare({
+    state: Schema.Struct({ got: Schema.Int }),
+    flags: Schema.Null,
+    inbound: Schema.TaggedStruct('Put', {}),
+    projection: Schema.Int,
+  })({
+    name: 'Box',
+    keys: [],
+    init: () => ({ got: 0 }),
+    update: () => ({ got }) => ({ got: got + 1 }),
+    project: ({ got }) => (broken ? defect('the box is broken') : got),
+  })
+
+// Bug 229. The box holds no operation, so the new version meets it at the resumption, whose answer no one hears.
+test.failing('a suspension that a resumption given up could not tell is told by the end of the scenario', async () => {
+  const [reached, goes] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()]
+  let holds = false
+  const probe: Watch['probe'] = (point) => {
+    if (!holds || point !== 'BeforeCommit') return Effect.void
+    holds = false
+    return Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(goes))
+  }
+  const scenario = watched(start, { probe }, (world) =>
+    Effect.gen(function*() {
+      const box = yield* world.create(counting(false), 'b')
+      yield* world.deploy(counting(true))
+      holds = true
+      const resuming = yield* Effect.forkChild(box.resume)
+      yield* Deferred.await(reached)
+      resuming.interruptUnsafe()
+      yield* Deferred.succeed(goes, undefined)
+      yield* Fiber.await(resuming)
+    }))
+  expect(String(await Effect.runPromiseExit(scenario))).toContain("Box 'b' is suspended")
+})

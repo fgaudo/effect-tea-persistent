@@ -489,8 +489,8 @@ library is also for an application whose records and entities change together.
   over several entities rests on the answers of its calls.
 
 **What it costs.** An entity stays locked until the transaction ends. Its other steps wait, and so does a deploy that
-restarts it. An operation that ended meanwhile is under way until its end is stored. So a drain waits for that
-transaction within its `millis`, and after them an at-most-once operation is `unknown`, as after a crash.
+restarts it, or that makes an index, behind which each step that changes a state waits. A drain waits for these steps,
+within its `millis`. After them an at-most-once operation whose end is not stored is `unknown`, as after a crash.
 
 - On SQLite every call of the process waits for the transaction. The launch of another process dies once its client has
   waited long enough for the one writer, 5 s by default.

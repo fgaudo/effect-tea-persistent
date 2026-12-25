@@ -16,26 +16,23 @@ ten bugs are open.
 
 ## Next
 
-The hunts of 2026-12-22 to 2026-12-24 found 24, 16, 12, 14, 10 and 5 bugs, and all are fixed. The last 5 are 213 to
-217, with one High and no Medium. So the sixth hunt did not meet its measure, which was no bug above Low, and no
-regression. It found no regression of the steps 83 to 85. But 213 came with `1278e3f`, of 2026-12-23, and the fourth
-and the fifth hunt missed it. The storage and the pure core had no bug.
+The hunts of 2026-12-22 to 2026-12-24 found 24, 16, 12, 14, 10 and 5 bugs, and all are fixed. The seventh, of
+2026-12-25, read the process, `runtime.transaction` and the rehearsal, and its analysis opened 13 bugs, 219 to 231.
+Three are Medium, so it did not meet its measure, which was no bug above Low, and no regression. No bug of it is a
+regression. One change of behaviour is older: since `9ccaf2c` a drain waits for a step that waits for a transaction
+left open, which the analysis kept as chosen. All the bugs but 229 show in `runtime.transaction`, which no hunt had
+read before. Step 105 hunts there once more.
 
-| Class | Before | Sixth hunt | What let the sixth through |
-| ----- | ------ | ---------- | -------------------------- |
-| A rule stands in one way in, and another way in lacks it | 189, 190, 195, 201, 204, 209, 212 | | |
-| An end is written by each way to end | 194, 199, 207 | 213 | The stop ends a send by an interruption, which reads as the run's own |
-| A wait is right only beside a quiet process | 192, 203, 206, 208 | | 218, which the reading of the promises found: a step waited for a connection where nothing interrupted it |
-| One value has two readings | 193, 197, 198 | 216 | A stored reply and a new one are one output |
-| A failure crosses a border and loses what it says | 196, 200, 211 | 214, 217 | A stop that throws, and a suspension that no act holds as its own |
-| A write lacks a guard that the gate gives | 191 | | |
-| One act reads at two moments | 210 | 215 | A run by a key is two acts |
+| Class | Before | Seventh hunt | What let the seventh through |
+| ----- | ------ | ------------ | ---------------------------- |
+| A rule stands in one way in, and another way in lacks it | 189, 190, 195, 201, 204, 209, 212 | 221, 223, 224, 229 | Whatever runs within a transaction had its rules in the calls that join it alone |
+| An end is written by each way to end | 194, 199, 207, 213 | 222, 228 | The end of a transaction was in five places, and the callbacks of the body came before the last |
+| A wait is right only beside a quiet process | 192, 203, 206, 208, 218 | 219, 220, 226, 227 | A transaction may stay open for long, and each wait met before was short |
+| One value has two readings | 193, 197, 198, 216 | 230 | A timer armed anew and one found armed are one output |
+| A failure crosses a border and loses what it says | 196, 200, 211, 214, 217 | | |
+| A write lacks a guard that the gate gives | 191 | 225, 231 | The end of a transaction is a second gate, and lacked two guards of the first |
+| One act reads at two moments | 210, 215 | | |
 | None | 202, 205 | | |
-
-Bug 218 is fixed too. A step is now given up anywhere until it commits, and the stop of the process ends the check of
-every wait, a `send` of `./program` included. A transaction left open holds back a closing only where a runner waits for
-it in a region that no interruption reaches, as by a call of a handle or a statement of its own. On SQLite a write of
-another process holds back the closing too, as the driver waits for that write with the whole process.
 
 Several of these bugs are regressions of fixes that joined two things which look alike and ask different questions. So
 a step joins only what asks one question.
@@ -44,7 +41,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` and the code
 of the runtime are at their budgets, which a step raises where no line there can go without a loss. The next number is
-100.
+106.
 
 The two trials of 2026-12-25 began from a need. Two applications were invented by agents that did not know the library,
 and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
@@ -52,17 +49,97 @@ leases and burials of a board of seven cemeteries. Both verdicts were not to ado
 passed their tests. The builders found one bug: nothing read the sender of `create`, which `init` is given since
 2026-12-25. The first reason of both was one: a step committed with no row of the application, and with no
 other entity. `runtime.transaction` answers it since 2026-12-25, and [a page of the
-guide](guide/rows.md) teaches it. The promises were read against the tests on 2026-12-25. The seventh hunt
-read the process, that transaction and the rehearsal on the same day.
+guide](guide/rows.md) teaches it. The promises were read against the tests on 2026-12-25.
 
-- **Step 99. Analyse the report of the seventh hunt.** (Opus 5.6 · xhigh, by the owner's choice of 2026-12-25) The owner
-  asks for causes mended and not for patches that only close a finding, welcomes an improvement, and wants to talk again
-  of a change that is likely to bring new bugs. The report is [`2026-12-25-hunt.md`](reports/2026-12-25-hunt.md), of the commit `d946323`, with the tests of its findings
-  in three patches beside it. It holds twelve findings, some of which overlap, and the reviewers' suspicions and notes.
-  The step follows the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md), under its section What the step that
-  analyses the report does. It says whether the hunt met its measure, which was no bug above Low, and no regression. The
-  step is done when each finding, suspicion and note of the report is decided, and has its bug, its question, its choice
-  or its step, and when the report and its patches are deleted.
+Steps 100 to 104 are designed, by the analysis of the seventh hunt, on the level that the owner chose, Opus 5.6 ·
+xhigh. The owner asked for causes mended, for no patch that only closes a finding, and for no change likely to bring
+new bugs. So each step was built and tried first, and read twice by a reviewer on Fable. Its code is a patch in
+[`spikes/seventh-hunt/`](../spikes/seventh-hunt), each on the one before, with the tests that it changes or adds. A
+step applies its patch by `git apply --index`, before any other edit, so that a later patch whose lines moved applies
+by `git apply --3way`. It turns the `test.failing` of its bugs into `test`, and their `failingOnServer` into
+`onServer`. It writes what the patch lacks: the mutations, the sentences of the design, and the budget. It then deletes
+the patch. The five take the runtime and the storage to 3,874 lines, where their budget is 3,800. With the five patches
+on, `bun test` passed but for the lists of the mutations and of the budget, and so did `bun run test:postgres` on
+PostgreSQL 18. In their last form no fault showed in 416 drawn worlds and 2,061 orders, nor in random transactions with
+callbacks, beside `reindex`, restarts and killed sessions.
+
+- **Step 100. The end of a transaction is one act, before anything that its body left.** (Opus 5.6 · high) It depends on
+  no step, and fixes 219, 220 and 222.
+  - What the three share: at its end the process told a host of each call by an `afterCommit` of that call, forgot the
+    transaction once the client had returned, and left the readings and the entities after a held one to the steps owed.
+    So what came between met half an end.
+  - What the process does at the end is now the first `afterCommit` of the client's transaction, or comes as the
+    transaction ends otherwise. It forgets the transaction, tells the host what each call gave, tells the readings of
+    each entity whose projection changed, leaves the steps owed to the visit, and wakes the waker. The waker waits for
+    no entity, so it takes the steps of those that are free.
+  - It rests on a premise: the client runs the first callback registered before any other, one of a savepoint or of a
+    fiber too. The patch adds its test to `spikes/effect-transaction-of-a-caller.test.ts`, which passes on the four
+    clients.
+  - Dropped: `concurrency: 'unbounded'` in `visiting`, with which the tests of 219 pass. After a page of 200 creations
+    a caller then waited 65 ms on a server and 38 ms on SQLite in a file, where it waits 1.5 and 8 on `main`, and 2 and
+    10 with the patch. Dropped too: the waker alone, with no visit, which would never find an entity free that
+    transactions hold one after the other.
+- **Step 101. One set of rules for whatever runs within a transaction.** (Opus 5.6 · high) It depends on step 100, and
+  fixes 221, 223, 224, 225 and 231.
+  - A reading of a handle follows the rule of a call. It takes its turn at the door, so an `inspect` reads no call of
+    another fiber in half. One that dies, that the database fails or that is given up fails the transaction, though the
+    body handled it, since its savepoint undid what another fiber wrote meanwhile.
+  - It takes something away: a body of one fiber that gives up a reading, as by `Effect.timeout`, and goes on commits
+    today, and will fail. The library cannot tell it from a body whose other fiber lost a row. An `effect` that can go
+    on without a reading makes it in a `transaction` within. The design says so, as it does of a call.
+  - Within the client's own `withTransaction` nothing changes. A reading there is a savepoint of the client, which
+    undoes what another fiber wrote where it dies or is given up, as any savepoint of Effect's does. The design says so
+    under Levels.
+  - The process holds its client without the transforms, from `make` on, so none of its statements runs on the
+    launcher's.
+  - A door knows the process that opened it. A call of another runtime on the client is a defect, since what it leaves
+    there is defined by no one.
+  - The end asks for the level too, for a transaction that joined no call. The design then says that a caller that
+    needs one snapshot reads in the client's own `withTransaction`.
+  - The end is a savepoint. So it waits for one that a fiber has open, and the share of the launch's lock lasts until
+    the commit. It costs two statements, and a transaction whose body leaves a savepoint open for ever ends only as its
+    caller gives it up. The design says so under What it costs.
+  - Dropped: the check of the level at the end alone. A joined call at another level may meet a row that changed since
+    its snapshot, and fail with `Unavailable`, which names no cause.
+  - Dropped: a reading with no savepoint. PostgreSQL refuses the rest of a transaction whose statement was cancelled.
+    PGlite's driver then gives the commit as done, and stores nothing.
+- **Step 102. `reindex` holds no entity while it waits for another.** (Opus 5.6 · high) It depends on step 101 for its
+  patch alone, and fixes 226.
+  - A page takes the locks that steps take, each by a try, and leaves an entity that is held to a transaction of its
+    own, which waits for it as a step does. `FOR UPDATE` on the entities goes, so an entity has one lock.
+  - Two costs that the design lists go with it: a transaction and a `reindex` that deadlock, and the ring of a launch, a
+    `reindex` and a transaction. The three tests of them change, or go.
+  - Dropped: a page that waits for its locks. It shares the launch's lock before them, and a step shares it after its
+    entity's. So a step, a launch and a page would wait for one another.
+  - A program with no entity passes the gate too, so that its `reindex` is refused as any other.
+  - `docs/open-questions.md` names the older lock, under Orders of the storage no test holds.
+- **Step 103. A transaction of a rehearsal holds its turn no longer than it lasts.** (Opus 5.6 · high) It depends on
+  step 100, and fixes 227, 228, 229 and 230.
+  - The transaction gives the world's lock back once the steps after it are taken, and before the callbacks of its body,
+    whose calls are acts of their own. It does so by `then` of `transaction` of `src/process.ts`.
+  - What ends the process of the world undoes the transactions asked for before, and only then takes its turn: a
+    restart, a deploy of a new version, a run with `crash`, and the end of the scenario. So a test may stop the process
+    in the middle of a transaction. It changes one thing for a test that passes now: a transaction forked and never
+    joined is undone at the end of the scenario, where the end waited for it.
+  - An answer `StillSuspended` tells the suspension only where the act gives it to someone. The rule on loops counts a
+    timer by its incarnation, so that one found armed again counts once.
+  - Two improvements are in it. `world.create` says the reason of an `init` that rejects. The comment of `Member.run`
+    says that a droppable run that a step drops goes on to its end there, where the runtime interrupts it.
+- **Step 104. The time of a process is a whole millisecond.** (Opus 5.6 · medium) It depends on step 100 for its patch
+  alone.
+  - The runtime floors the time where it reads it. That decides the question of `docs/open-questions.md` on a clock
+    moved by less than a millisecond, which leaves the file. A step owed at once is owed from `-Infinity` and not from
+    0, which is a time: a rehearsal that starts one millisecond before 1970 restarts no operation.
+  - It writes the two tests, which the patch lacks.
+- **Step 105. An eighth hunt, where the seventh found its bugs.** (Opus 5.6 · high) It depends on steps 100 to 104, and
+  follows the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md).
+  - Its areas are two: `runtime.transaction` with its door, its end, its readings and `reindex`, and the rehearsal. The
+    process apart from these held in the seventh hunt, and the storage and the pure core in the sixth.
+  - The measure is no bug above Low, and no regression. Where the hunt finds another Medium in `runtime.transaction`,
+    the step that analyses it first asks what the transaction may promise less: the transactions within, and the fibers
+    that a body leaves behind.
+  - A plain `send` that waits behind two transactions in a deadlock may be the one that the server fails. It is then
+    `Unavailable`, as any call may be, so a search of the hunt's sends it again.
 
 ## Later
 

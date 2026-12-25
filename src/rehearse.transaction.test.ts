@@ -224,3 +224,49 @@ test('a suspension that a transaction within undid is told by no act', () =>
     expect(yield* desks.suspended).toEqual([])
     expect(yield* desks.send('d', { _tag: 'Added' }, { requestId: 'a' })).toEqual({ _tag: 'Accepted' })
   })).pipe(Effect.orDie, Effect.provideService(World, world))))
+
+/** What `effect` came to, as text, or that it has not ended after a second. */
+const ended = (effect: Effect.Effect<unknown, unknown>): Promise<string> =>
+  Promise.race([Effect.runPromiseExit(effect).then(String), Bun.sleep(1_000).then(() => 'it has not ended')])
+
+/** A scenario that goes on by `then` beside a transaction that its test left open. */
+const besideOpen = (then: (world: World_) => Effect.Effect<unknown, unknown>) =>
+  rehearse.together(at, (world_) =>
+    Effect.gen(function*() {
+      const notes = yield* world_.handle(note, { keep })
+      yield* Effect.forkChild(world_.transaction(Effect.andThen(notes.create('n', { requestId: 'c' }), Effect.never)))
+      yield* Effect.sleep(20)
+      yield* then(world_)
+      expect(yield* notes.read('n')).toBeNull()
+    }))
+
+// Bug 227.
+test.failing('a scenario that fails beside a transaction left open ends, and tells what it failed with', async () => {
+  expect(await ended(besideOpen(() => Effect.die('the assertion of the test')))).toContain('the assertion of the test')
+})
+
+// Bug 227.
+test.failing('a restart undoes a transaction left open, and so does the end of the scenario', async () => {
+  expect(await ended(besideOpen(({ restart }) => restart))).toBe(String(Exit.void))
+  // The fiber outlives the scenario, whose end interrupts the ones it forked alone.
+  const left = rehearse.together(at, (world_) => Effect.andThen(Effect.forkDetach(world_.transaction(Effect.never)), Effect.sleep(20)))
+  expect(await ended(left)).toBe(String(Exit.void))
+})
+
+// Bug 228.
+test.failing('a call that a body leaves to run after the commit, by the client’s afterCommit, is an act of its own', async () => {
+  const after = (joins: ReadonlyArray<string>) =>
+    rehearse.together(at, (world_) =>
+      Effect.gen(function*() {
+        const notes = yield* world_.handle(note, { keep })
+        const set = (id: string, requestId: string) => notes.send(id, { _tag: 'Set', value: requestId }, { requestId })
+        for (const id of ['a', 'b']) yield* notes.create(id, { requestId: 'c' })
+        yield* world_.transaction(Effect.andThen(
+          Effect.forEach(joins, (id) => set(id, 'within')),
+          world_.sql.afterCommit(Effect.asVoid(Effect.orDie(set('b', 'after')))),
+        ))
+        expect((yield* notes.read('b'))?.projection).toBe('after')
+      }))
+  expect(await ended(after(['a']))).toBe(String(Exit.void))
+  expect(await ended(after(['a', 'b']))).toBe(String(Exit.void))
+})

@@ -458,3 +458,42 @@ describe('an operation that comes back the same', () => {
       })
     ))
 })
+
+/** Rings at the start, works, and rings at the same time once more. It then rests. */
+const bell = declare({
+  state: Schema.Struct({ rang: Schema.Int, works: Schema.Boolean }),
+  flags: Schema.Null,
+  inbound: Schema.TaggedStruct('Ask', {}),
+  internal: Schema.TaggedUnion({ Rang: {}, Done: {} }),
+  operation: Schema.TaggedStruct('Work', {}),
+  projection: Schema.Int,
+})({
+  name: 'Bell',
+  keys: ['ring', 'work'],
+  init: () => ({ rang: 0, works: false }),
+  update: (message) => ({ rang, works }) => {
+    if (message._tag === 'Ask') return reject
+    return message._tag === 'Rang' ? { rang: rang + 1, works: rang === 0 } : { rang, works: false }
+  },
+  work: ({ rang, works }) => ({
+    ...(rang < 2 && !works ? { ring: timer(start, { _tag: 'Rang' } as const) } : {}),
+    ...(works ? { work: { _tag: 'Work' } as const } : {}),
+  }),
+  operations: { Work: operation(() => Effect.succeed({ _tag: 'Done' } as const)) },
+  project: ({ rang }) => rang,
+})
+
+// Bug 230.
+test.failing('a timer that stands armed while a thousand messages are rejected within transactions counts once', () =>
+  Effect.runPromise(rehearse.together(start, (world) =>
+    Effect.gen(function*() {
+      const bells = yield* world.handle(bell, { keep: 'forever' })
+      const one = yield* world.create(bell, 'b')
+      yield* world.advance(0)
+      yield* one.answer('work', { _tag: 'Done' })
+      for (let count = 0; count < 1_000; count++) {
+        yield* Effect.orDie(world.transaction(bells.send('b', { _tag: 'Ask' }, { requestId: `${count}` })))
+      }
+      yield* world.advance(0)
+      expect(yield* one.projection).toBe(2)
+    }))), 30_000)

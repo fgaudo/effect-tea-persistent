@@ -90,7 +90,11 @@ It opens no bug, fixes none, and plans no step. It leaves the three lists below 
 ## Chosen so, and no bug
 
 - A send that a runner's fiber left, and that has no reply, fails no act of a rehearsal, since its run has ended.
-- The drain of a stopped process waits for the steps under way, and `drain` bounds it.
+- The drain of a stopped process waits for the steps under way, one that waits for a transaction left open among them,
+  and `drain` bounds it. So a drain may last its whole time with no operation under way. A drain that told the two apart
+  would need a fact of its own, where bugs 192, 203 and 218 came from the waits of a closing.
+- An at-most-once operation is given `unknown`, though it never ran, where the first step of its entity in a process
+  stored it and the commit of that step was given as failed. The process cannot tell it from one that ran.
 - An `answer` given up may still be delivered.
 - A call given up before its commit stores nothing. So a caller, or a runner, that allows less than a step takes is
   never served.
@@ -104,6 +108,12 @@ It opens no bug, fixes none, and plans no step. It leaves the three lists below 
 - A launch with a migration to run waits for a `pg_dump`, as the lock of `Migrator` asks.
 - A launch on the tables of a newer release looks for no migration. An open question asks whether it should die.
 - A migration that gives `undefined` under a field, past the types, is refused, though the schema would drop the field.
+- A deploy that makes an index waits for a transaction left open, and each step that changes a state waits behind it.
+- An entity that no version reads is logged again at each transaction that calls it, since each of them fails.
+- A droppable run that a step drops goes on to its end in a rehearsal, where the test runs it.
+- In the drawn worlds the host of a rehearsal moves the tick of a `Drain` after the restart, since a process that
+  drains fires no timer there, and that of the runtime before it. So a time taken during the drain, as by the `meta` of
+  an `init`, differs between the two.
 - Two corners are left alone: a state nested at the very edge of the stack, and `-Number.MAX_VALUE` in an index on
   SQLite 3.46.1, which reads it as `-Infinity`.
 
@@ -122,7 +132,7 @@ where the reason does not cover the difference.
 
 ## Attacked, and held
 
-The fifth and the sixth hunts attacked these.
+The fifth, the sixth and the seventh hunts attacked these.
 
 - `check` against the deploy and the `resume` after it, on 36,000 entities of random versions.
 - 11,000 orders of runs beside the acts of a rehearsal.
@@ -136,5 +146,11 @@ The fifth and the sixth hunts attacked these.
 - Queries by random criteria against a model, 83,650 on both databases.
 - Planned stops in a row beside callers that never pause: no job was lost, applied twice or given `unknown`.
 - Orders of repeating timers beside runs and `advance`, 17,684, with small pages.
+- Orders of callers that give up, 100,000 on SQLite, with commits given as failed and closings with and without a drain,
+  and the same load on a server whose sessions were killed.
+- Transactions of five callers against a model, nested up to three deep, beside plain calls: 670 runs, with a pool
+  of four and of one, deadlocks, sessions killed, closings and newer launches.
+- Drawn worlds with creations and readings within transactions, 8,184 on a rehearsal and the runtime, and 29,807 orders
+  of their fibers. Random programs of five states whose sends were made alone and then within transactions, 5,000.
 
 Never run: PostgreSQL 17, which only the CI has, and SQLite 3.46.1 beside the whole library.

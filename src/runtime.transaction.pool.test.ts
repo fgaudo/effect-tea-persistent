@@ -787,3 +787,126 @@ onServer('the waker sleeps while a transaction holds many entities whose timers 
     yield* runtime.settled
     expect((yield* Effect.forEach(ids, (id) => rung(desks, id))).every((rang) => rang === 1)).toBe(true)
   })).pipe(Effect.provide(TestClock.layer()))), 20_000)
+
+const failingOnServer = server === undefined ? test.skip : test.failing
+
+/**
+ * One transaction joins `a` and `b`, and commits. Another one that waited for `a` meanwhile then holds it, and nothing
+ * holds `b`. It gives what is done of what the first one left, one second later: the mail, the alarm and a reading.
+ */
+const besideAnother = (what: 'operation' | 'timer', read: 'a' | 'b') =>
+  Effect.gen(function*() {
+    const acts: Array<string> = []
+    const runtime = yield* launch()
+    const desks = yield* Effect.provideService(runtime.deploy(desk, { keep }), World, { act: (did) => Effect.sync(() => void acts.push(did)) })
+    for (const id of ['a', 'b']) yield* desks.create(id, { requestId: 'c' })
+    const reading = yield* Effect.forkScoped(desks.readAfter(read, (yield* desks.read(read))!.step))
+    const end = yield* leftOpen(runtime, Effect.andThen(
+      desks.send('a', { _tag: 'Added' }, { requestId: 'one' }),
+      what === 'timer' ? alarmed(desks, 'b', 400) : desks.send('b', { _tag: 'MailRequested' }, { requestId: 'one' }),
+    ))
+    const opening = yield* Effect.forkScoped(leftOpen(runtime, desks.send('a', { _tag: 'Added' }, { requestId: 'two' })))
+    yield* Effect.sleep(100)
+    yield* end
+    const other = yield* Fiber.join(opening)
+    yield* Effect.sleep(1_000)
+    const done = { acts: [...acts], rang: yield* rung(desks, 'b'), read: reading.pollUnsafe() !== undefined }
+    yield* other
+    yield* runtime.settled
+    return done
+  })
+
+// Bug 219.
+failingOnServer('an operation that a transaction stored starts, though another transaction holds another entity of the first', () =>
+  run(Effect.map(besideAnother('operation', 'b'), ({ acts }) => expect(acts).toEqual(['mail']))), 20_000)
+
+// Bug 219.
+failingOnServer('a timer that a transaction armed fires, though another transaction holds another entity of the first', () =>
+  run(Effect.map(besideAnother('timer', 'b'), ({ rang }) => expect(rang).toBe(1))), 20_000)
+
+// Bug 219.
+failingOnServer('a reading ends once a transaction has committed, though another transaction holds another entity of the first', () =>
+  run(Effect.map(besideAnother('operation', 'b'), ({ read }) => expect(read).toBe(true))), 20_000)
+
+// Bug 220.
+failingOnServer('a reading ends once a transaction has committed, though another transaction holds its entity since', () =>
+  run(Effect.map(besideAnother('operation', 'a'), ({ read }) => expect(read).toBe(true))), 20_000)
+
+// Bug 225. The transaction joins no call, and its snapshot is older than the newer launch.
+failingOnServer('a transaction that its caller set at REPEATABLE READ, and that a newer launch replaced, stores no row', () =>
+  run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`CREATE TABLE reports (id TEXT PRIMARY KEY)`
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    const end = yield* leftOpen(runtime, Effect.andThen(
+      sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`,
+      Effect.andThen(notes.query({ limit: 10 }), sql`INSERT INTO reports (id) VALUES ('r')`),
+    ))
+    yield* launch()
+    expect(Exit.isFailure(yield* end)).toBe(true)
+    expect(yield* sql`SELECT id FROM reports`).toEqual([])
+  })), 20_000)
+
+// Bug 226. The page of `reindex` holds the row of `a`, and waits for that of `x`. The lock of `a` is free, and so the waker
+// waits for its row.
+failingOnServer('a transaction left open beside a reindex holds back no timer of an entity that neither holds', () =>
+  run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const runtime = yield* launch()
+    const desks = yield* Effect.provideService(runtime.deploy(desk, { keep }), World, { act: () => Effect.void })
+    for (const id of ['a', 'x']) yield* desks.create(id, { requestId: 'c' })
+    yield* alarmed(desks, 'a', 400)
+    const end = yield* leftOpen(runtime, desks.send('x', { _tag: 'Added' }, { requestId: 'one' }))
+    const reindex = yield* Effect.forkScoped(desks.reindex)
+    const waiting = sql`SELECT pid FROM pg_locks JOIN pg_stat_activity USING (pid)
+      WHERE NOT granted AND datname = current_database()`
+    while ((yield* waiting).length === 0) yield* Effect.sleep(5)
+    // Created since, so that no page holds it.
+    yield* desks.create('free', { requestId: 'c' })
+    yield* alarmed(desks, 'free', 500)
+    yield* Effect.sleep(1_500)
+    const rang = yield* rung(desks, 'free')
+    yield* end
+    yield* Fiber.join(reindex)
+    expect(rang).toBe(1)
+  })), 20_000)
+
+// Bug 231. The end shares the launch's lock within the savepoint that the fiber has open, whose rollback lets the lock
+// go. The `COMMIT` takes 600 ms, by a trigger that is deferred.
+failingOnServer('a launch waits for a transaction that is about to commit, though a fiber that its body left rolls back a savepoint', () =>
+  run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`CREATE TABLE slow (id TEXT)`
+    yield* sql.unsafe(`CREATE FUNCTION slowly() RETURNS trigger LANGUAGE plpgsql
+      AS $$ BEGIN PERFORM pg_sleep(0.6); RETURN NULL; END $$`)
+    yield* sql.unsafe(`CREATE CONSTRAINT TRIGGER slowly AFTER INSERT ON slow DEFERRABLE INITIALLY DEFERRED
+      FOR EACH ROW EXECUTE FUNCTION slowly()`)
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    const [within, shared] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+    // The end reads the launch's number once it shares the lock. The savepoint fails between the two, or after 300 ms.
+    let ends = false
+    const transformer: Statement.Transformer = (statement) =>
+      ends && statement.compile()[0].includes('SELECT newest')
+        ? Effect.as(Effect.andThen(Deferred.succeed(shared, undefined), Effect.sleep(50)), statement)
+        : Effect.succeed(statement)
+    const ending = yield* Effect.forkChild(Effect.exit(Effect.provideService(
+      runtime.transaction(Effect.gen(function*() {
+        yield* notes.send('n', { _tag: 'Set', value: 'late' }, { requestId: 's' })
+        yield* sql`INSERT INTO slow VALUES ('x')`
+        const failing = Effect.andThen(Effect.race(Deferred.await(shared), Effect.sleep(300)), Effect.fail('no'))
+        yield* Effect.forkDetach(sql.withTransaction(Effect.andThen(Deferred.succeed(within, undefined), failing)))
+        yield* Deferred.await(within)
+        ends = true
+      })),
+      Statement.CurrentTransformer,
+      transformer,
+    )))
+    yield* Effect.sleep(500)
+    expect(ending.pollUnsafe()).toBeUndefined()
+    yield* launch()
+    expect((yield* notes.read('n'))?.projection).toBe('late')
+    yield* Fiber.join(ending)
+  })), 20_000)

@@ -240,9 +240,9 @@ message instead. So a parcel of [`examples/parcel`](../../examples/parcel/courie
 second courier.
 
 A resume with no fix deployed handles the message with the same program, which dies on it again. The activation
-itself succeeds, so `resume` answers `Resumed`, and the entity suspends again once its message is handled, after
-the call: a test waits with `runtime.settled` and reads `suspended`. It is right only where the cause was outside
-the program, such as a service an operation called that was down and is up again.
+itself succeeds, so `resume` answers `Resumed`. The message is handled in the same transaction, so by that answer the
+entity is suspended again, and `suspended` lists it. It is right only where the cause was outside the program, such as
+a service an operation called that was down and is up again.
 
 No call drops the message an entity died on. The state before an internal message still holds its work. So an
 operation's completion dropped would run the operation again under another idempotency key, and a timer's firing

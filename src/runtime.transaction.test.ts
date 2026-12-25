@@ -17,13 +17,14 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import * as Scheduler from 'effect/Scheduler'
 import * as Scope from 'effect/Scope'
-import { SqlClient, SqlError } from 'effect/sql'
+import { SqlClient, SqlError, Statement } from 'effect/sql'
+import * as Str from 'effect/String'
 import { TestClock } from 'effect/testing'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { noWork, program, send } from './program.ts'
-import { launch, launchProbed, type Point, Replaced, type Runtime, Unavailable } from './runtime.ts'
+import { noWork, program, send, type TypesOf } from './program.ts'
+import { type Handle, launch, launchProbed, type Point, Replaced, type Runtime, Unavailable } from './runtime.ts'
 import { counted, counter } from './runtime.test_counter.ts'
 import { desk, World } from './runtime.test_desk.ts'
 import { first as note, note as versioned } from './runtime.test_note.ts'
@@ -1278,3 +1279,92 @@ test('a call joins the transaction of its own runtime, within one of a runtime o
     expect(yield* one.notes.read('undone')).toBeNull()
     expect(yield* other.notes.read('kept')).toEqual({ step: 1, projection: 'a' })
   }))))
+
+/** The rows that a transaction which succeeded lost, in 30 tries, where another fiber of its body reads by `reading`. */
+const lostBeside = (reading: (notes: Handle<TypesOf<typeof note>>) => Effect.Effect<unknown>, before: (at: number) => Effect.Effect<unknown>) =>
+  Effect.gen(function*() {
+    const { sql, add, ids } = yield* orders
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    // No migration reads the entity.
+    yield* sql`UPDATE effecttea_entities SET version = 9 WHERE id = 'n'`
+    const stored: Array<string> = []
+    for (let at = 10; at < 40; at++) {
+      const both = Effect.all([reading(notes), Effect.andThen(before(at), add(`o${at}`))], { concurrency: 2 })
+      if (Exit.isSuccess(yield* Effect.exit(runtime.transaction(both)))) stored.push(`o${at}`)
+    }
+    const kept = yield* ids
+    return stored.filter((id) => !kept.includes(id))
+  })
+
+// Bug 221.
+test.failing('a reading that dies within a transaction undoes no row that another fiber of the body wrote, or fails it', () =>
+  onHostClock(Effect.gen(function*() {
+    const yields = (at: number) => Effect.replicateEffect(Effect.yieldNow, at - 10, { discard: true })
+    expect(yield* lostBeside((notes) => Effect.exit(notes.inspect('n')), yields)).toEqual([])
+  })), 20_000)
+
+// Bug 221.
+test.failing('a reading that is given up within a transaction undoes no row that another fiber of the body wrote, or fails it', () =>
+  onHostClock(Effect.gen(function*() {
+    const slowly = Effect.provideService(Statement.CurrentTransformer, (statement) => Effect.as(Effect.sleep(50), statement))
+    expect(yield* lostBeside(
+      (notes) => Effect.orDie(Effect.timeoutOption(slowly(notes.query({ limit: 10 })), 20)),
+      () => Effect.sleep(10),
+    )).toEqual([])
+  })), 20_000)
+
+/** What becomes of `after`, which a body leaves to run once its transaction has committed, by the client's `afterCommit`. */
+const leftToTheCommit = (after: (counters: Handle<TypesOf<ReturnType<typeof counter>>>) => Effect.Effect<unknown, unknown>) =>
+  Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const runtime = yield* launch()
+    const counters = yield* runtime.deploy(counter(() => Effect.succeed(counted)), { keep })
+    yield* counters.create('c', { requestId: 'c' })
+    // Detached, since no interruption ends the callback.
+    const fiber = yield* Effect.forkDetach(runtime.transaction(Effect.andThen(
+      counters.send('c', { _tag: 'Go' }, { requestId: 'go' }),
+      sql.afterCommit(Effect.asVoid(Effect.exit(after(counters)))),
+    )))
+    yield* Effect.sleep(500)
+    const served = yield* Effect.timeoutOption(counters.send('c', { _tag: 'Touch' }, { requestId: 'other' }), 500)
+    return { ended: fiber.pollUnsafe() !== undefined, served: Option.isSome(served), count: (yield* counters.read('c'))?.projection }
+  })
+
+// Bug 222.
+test.failing('a send that a body leaves to run after the commit, by the client’s afterCommit, ends', () =>
+  onHostClock(Effect.gen(function*() {
+    expect(yield* leftToTheCommit((counters) => counters.send('c', { _tag: 'Touch' }, { requestId: 'after' })))
+      .toEqual({ ended: true, served: true, count: 1 })
+  })), 20_000)
+
+// Bug 222.
+test.failing('a reading of the work’s end that a body leaves to run after the commit, by the client’s afterCommit, ends', () =>
+  onHostClock(Effect.gen(function*() {
+    expect(yield* leftToTheCommit((counters) => counters.readAfter('c', 1))).toEqual({ ended: true, served: true, count: 1 })
+  })), 20_000)
+
+// Bug 223.
+test.failing('a transaction commits on a client that renames the columns of its results', () =>
+  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    expect(yield* runtime.transaction(notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 's' }))).toEqual({ _tag: 'Accepted' })
+  })).pipe(Effect.provide(SqliteClient.layer({ filename: ':memory:', transformResultNames: Str.snakeToPascal })), Effect.orDie)))
+
+// Bug 224.
+test.failing('a call within a transaction of another runtime on the client is refused, and its entity goes on firing its timers', () =>
+  onHostClock(Effect.gen(function*() {
+    const older = yield* launch()
+    const newer = yield* launch()
+    const desks = yield* Effect.provideService(newer.deploy(desk, { keep }), World, { act: () => Effect.void })
+    yield* desks.create('d', { requestId: 'c' })
+    const mixed = older.transaction(desks.send('d', { _tag: 'Added' }, { requestId: 'a' }))
+    expect(yield* defectOf(mixed)).toBe('the call runs within a transaction of another runtime')
+    const at = DateTime.add(yield* DateTime.now, { milliseconds: 50 })
+    yield* desks.send('d', { _tag: 'AlarmSet', at }, { requestId: 'alarm' })
+    yield* Effect.sleep(500)
+    expect((yield* desks.read('d'))?.projection).toMatchObject({ count: 0, rang: 1 })
+  })), 20_000)

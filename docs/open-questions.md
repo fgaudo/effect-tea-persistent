@@ -21,6 +21,12 @@ No question waits for the owner now.
   refuses, and the comment of `passing` cites it.
   - A release of Effect that answers the issue would decide it. The two codes leave `passing` only if they may also be
     retried on a session already open, where a pooler may send them.
+- **A commit that PGlite's driver gives as done, and that stored nothing.** PostgreSQL rolls back the commit of a
+  transaction whose statement failed. `@effect/sql-pg` 4.2.2 gives that commit as failed, and `@effect/sql-pglite`
+  4.2.2 as done. No step rests on it, and the end of a `runtime.transaction` fails on both, since it reads the launch.
+  A body that an application runs in the client's own `withTransaction`, and that handles the failure of its statement,
+  loses its rows on PGlite and is not told. It would be decided by:
+  - a report to Effect, which the owner publishes, and a release that answers it.
 - **The order of the fields of a projection.** `canonical` of `src/program.ts` sorts the fields of every object, and a
   step compares the canonical text of its projection with the one before to decide whether it writes a row of the
   outbox. The columns are `TEXT` on both dialects, so PostgreSQL does not reorder what it holds. The test
@@ -122,7 +128,8 @@ No question waits for the owner now.
   rehearsal moves by whole milliseconds alone. It would be decided by:
   - a test of the runtime under `TestClock.adjust(Duration.micros(1500n))` that arms a timer from the time of a
     message;
-  - a guard that floors the time where `owned` of `src/process.ts` reads it, or refuses a clock that is not whole.
+  - a guard that floors the time where `owned` of `src/process.ts` reads it, or refuses a clock that is not whole. Step
+    104 of the [roadmap](roadmap.md) floors it where the runtime reads its clock.
 - **An older release of the library launched on tables a newer release migrated.** The newest launch holds the
   database, whatever release of the library it runs. A release rolled back launches after the newer one, and steps
   on tables the newer one migrated, since `tablesMade` of `src/storage/tables.ts` makes `check` die there and a launch
