@@ -18,6 +18,7 @@ import {
   create,
   defect,
   type Entities,
+  type Meta,
   type Migration,
   noWork,
   operation,
@@ -28,7 +29,7 @@ import {
   timer,
   type TypesOf,
 } from './program.ts'
-import { accepted, EntitySuspended, type Member, rehearse, Unanswered, type Watch, watched, type World } from './rehearse.ts'
+import { accepted, EntitySuspended, type Member, rehearse, rejected, Unanswered, type Watch, watched, type World } from './rehearse.ts'
 import { failure, start, together } from './rehearse.test_shared.ts'
 import { batch } from './storage.ts'
 import { scheduled } from './runtime.test_scheduler.ts'
@@ -322,7 +323,7 @@ describe('a creation', () => {
           const running = yield* Effect.forkChild(asking.run('ask'))
           yield* Deferred.await(go)
           yield* Effect.replicateEffect(Effect.yieldNow, yields, { discard: true })
-          const mine = yield* Effect.exit(world.create(jar, 'j', 1))
+          const mine = yield* Effect.exit(world.create(jar, 'j', { flags: 1 }))
           yield* Fiber.join(running)
           if (Exit.isSuccess(mine) && (yield* mine.value.projection) !== 1) wrong.push(`after ${yields} yields`)
         }))
@@ -546,7 +547,7 @@ describe('fire', () => {
         })({
           name: 'Reminder',
           keys: ['reminder'],
-          init: (_, at) => ({ at: DateTime.add(at, { milliseconds: 20 }), reminded: 0 }),
+          init: (_, { at }) => ({ at: DateTime.add(at, { milliseconds: 20 }), reminded: 0 }),
           update: (message) => (state) => (message._tag === 'Touch' ? state : { ...state, reminded: state.reminded + 1 }),
           work: ({ at }) => ({ reminder: timer(at, { _tag: 'Due' } as const) }),
           project: ({ reminded }) => reminded,
@@ -792,4 +793,81 @@ describe('a suspended entity', () => {
         expect((yield* boxes.suspended).map(({ id }) => id)).toEqual(['b'])
       })
     ))
+})
+
+/** A deed that keeps who asked for it, and that `mallory` may not make. */
+const deed = declare({
+  state: Schema.Struct({ by: Schema.String }),
+  flags: Schema.Null,
+  inbound: Schema.TaggedStruct('Touch', {}),
+  sender: Schema.String,
+  projection: Schema.String,
+})({
+  name: 'Deed',
+  init: (_, { from }) => from._tag === 'Caller' && from.sender === 'mallory' ? reject : { by: JSON.stringify(from) },
+  update: () => (state) => state,
+  project: ({ by }) => by,
+})
+
+describe('a rehearsal tells who asked', () => {
+  const ann = JSON.stringify({ _tag: 'Caller', sender: 'ann' })
+  const asking = { name: 'Asker', id: 'a' }
+  const byAsker = JSON.stringify({ _tag: 'Entity', entity: asking })
+
+  test('the caller of a rehearsal of one entity', () =>
+    Effect.runPromise(rehearse(deed, { sender: 'ann', at: start }, (one) =>
+      Effect.gen(function*() {
+        expect(yield* one.projection).toBe(ann)
+      }))))
+
+  test('the caller of a member and of a handle, and null for a program whose sender is null', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        expect(yield* (yield* world.create(deed, 'd', { sender: 'ann' })).projection).toBe(ann)
+        const deeds = yield* world.handle(deed, { keep: 'forever' })
+        expect(yield* deeds.create('e', { requestId: 'r', sender: 'mallory' })).toMatchObject(rejected)
+        yield* deeds.create('e', { requestId: 'r', sender: 'ann' })
+        expect((yield* deeds.read('e'))?.projection).toBe(ann)
+        const seen: Array<unknown> = []
+        const plain = { ...jar, init: (holds: number, { from }: Meta<null>) => (seen.push(from), { holds }) }
+        yield* world.create(plain, 'j', { flags: 1 })
+        expect(seen).toEqual([{ _tag: 'Caller', sender: null }])
+      })))
+
+  test('and a message tells update who sent it, a caller or the entity that sendFrom names', () => {
+    const seen: Array<unknown> = []
+    const heard = { ...deed, update: (_: unknown, { from }: Meta<string>) => (state: { readonly by: string }) => (seen.push(from), state) }
+    return together((world) =>
+      Effect.gen(function*() {
+        const one = yield* world.create(heard, 'd', { sender: 'ann' })
+        yield* one.send({ _tag: 'Touch' }, { sender: 'bob' })
+        yield* one.sendFrom({ _tag: 'Touch' }, asking)
+        expect(seen).toEqual([{ _tag: 'Caller', sender: 'bob' }, { _tag: 'Entity', entity: asking }])
+      }))
+  })
+
+  // The test stands for the other entity, whose own run is another request.
+  test('the entity whose runner creates, and the one that createFrom names', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const answers: Array<string> = []
+        const making = asker(() =>
+          Effect.gen(function*() {
+            for (const id of ['named', 'run']) answers.push((yield* create(deed, id, 'make'))._tag)
+            return 'made'
+          })
+        )
+        expect(yield* (yield* world.createFrom(deed, 'named', asking)).projection).toBe(byAsker)
+        // Each `createFrom` is a run of its own, so a second one is no retry of the first.
+        const twice = yield* Effect.exit(world.createFrom(deed, 'named', asking))
+        expect(failure(twice)).toBe("Deed 'named' exists in the world already")
+        yield* (yield* world.create(making, 'a')).run('ask')
+        expect(answers).toEqual(['AlreadyExists', 'Created'])
+        const deeds = yield* world.handle(deed, { keep: 'forever' })
+        expect((yield* deeds.read('run'))?.projection).toBe(byAsker)
+        const again = yield* Effect.exit(world.createFrom(deed, 'run', asking))
+        expect(failure(again)).toBe("Deed 'run' exists in the world already")
+        const refused = yield* Effect.exit(world.create(deed, 'm', { sender: 'mallory' }))
+        expect(failure(refused)).toBe("the init of Deed rejected the creation of 'm'")
+      })))
 })

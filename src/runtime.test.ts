@@ -1078,7 +1078,7 @@ const shop = program({
   projection: Schema.Struct({ count: Schema.Int }),
 })({
   name: 'Shop',
-  init: ({ count }, at) =>
+  init: ({ count }, { at }) =>
     DateTime.toEpochMillis(at) >= 10 ? { count } : count < 0 ? dies('closed') : rejectWith('Closed'),
   update: ({ n }) => (state) => ({ count: state.count + n }),
   project: (state) => state,
@@ -1574,9 +1574,9 @@ test('flags or a message that do not encode are the caller’s defect, whether t
     const deployed = tally(1)
     const { handle, die } = yield* processWith({
       ...deployed,
-      init: (flags, at) => {
+      init: (flags, meta) => {
         reached.push(flags.count)
-        return deployed.init(flags, at)
+        return deployed.init(flags, meta)
       },
     })
     expect(yield* handle.create('a', { requestId: 'c', flags: { count: 1 } })).toEqual({ _tag: 'Created' })

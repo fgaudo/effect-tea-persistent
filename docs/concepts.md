@@ -14,7 +14,7 @@ pieces are written in.
 | ------------ | ----------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | `name`       | a string                                                    | what the runtime stores the entities under                                     |
 | `keys`       | `['expiry', key('charge', Schema.String)]`                  | every key the work under way is held under                                     |
-| `init`       | `(flags, at) => state` or a rejection                       | the first **state**, from the **flags** and the time of the creation           |
+| `init`       | `(flags, { from, at }) => state` or a rejection             | the first **state**, from the **flags**, who asked and when                    |
 | `update`     | `(message, { from, at }) => (state) => next state`          | the next state, `reject`, `rejectWith(reason)` or `defect(text)`               |
 | `work`       | `(state) => ({ key: piece of work })`, or `noWork`          | the **operations** and **timers** each state holds, by **key**                 |
 | `operations` | `{ Tag: operation(run) }`                                   | the **runner** of each kind of operation, with its **delivery**                |
@@ -45,7 +45,7 @@ current one, so a late answer of a first attempt never reaches the second. [Work
 | ----------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | `create`    | `Created`                                                 | the entity exists; a retry of the same request is answered `Created` again                 |
 |             | `AlreadyExists`                                           | another request created an entity with that id                                             |
-|             | `Rejected`, with a reason or `null`                       | `init` rejected the flags, and nothing is stored                                           |
+|             | `Rejected`, with a reason or `null`                       | `init` rejected the creation, and nothing is stored                                        |
 | `send`      | `Accepted`                                                | the message is applied, once, whichever retry finds the stored reply                       |
 |             | `Rejected`, with a reason or `null`                       | `update` rejected the message, and the state did not change                                |
 |             | `NotFound`                                                | no entity has that id, and nothing is created                                              |
@@ -89,7 +89,7 @@ stateDiagram-v2
   Suspended --> Stored: resume
 ```
 
-- **Created.** `create` runs `init` on the flags. An entity whose flags `init` rejects is never stored.
+- **Created.** `create` runs `init` on the flags. An entity whose creation `init` rejects is never stored.
 - **Stored.** Nothing of the entity is held in memory. Each event, a caller's message, an operation's completion or
   a timer's firing, is one **step**: one transaction that locks the entity, reads it, steps it, and stores the next
   state with its reply. A caller's message may be a part of the caller's own transaction. Then the runtime starts the work of each new key, and ends the work of each key that left

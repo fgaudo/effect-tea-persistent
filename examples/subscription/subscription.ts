@@ -55,7 +55,8 @@ const State = Schema.Union([
 ])
 export type State = typeof State.Type
 
-const Flags = Schema.Struct({ customer: Schema.String, payment: Schema.String, plan: Plan })
+// The customer is no flag: it is whoever asked for the subscription.
+const Flags = Schema.Struct({ payment: Schema.String, plan: Plan })
 type Flags = typeof Flags.Type
 
 const Inbound = Schema.Union([
@@ -166,18 +167,20 @@ export const subscription = program({
 
   keys: ['renewal', 'charge', 'retry'],
 
-  // The first period is charged at once.
-  init: ({ customer, payment, plan }, at) =>
-    charging({
-      customer,
-      payment,
-      plan,
-      nextPlan: null,
-      creditInCents: 0,
-      startedAt: at,
-      paidPeriods: 0,
-      cancelAtPeriodEnd: false,
-    }, 1),
+  // A customer alone subscribes, for themselves. The first period is charged at once.
+  init: ({ payment, plan }, { at, from }) =>
+    from._tag === 'Caller' && from.sender._tag === 'Customer'
+      ? charging({
+        customer: from.sender.id,
+        payment,
+        plan,
+        nextPlan: null,
+        creditInCents: 0,
+        startedAt: at,
+        paidPeriods: 0,
+        cancelAtPeriodEnd: false,
+      }, 1)
+      : reject,
 
   update: (message, { at, from }) => (state) =>
     Match.value(message).pipe(

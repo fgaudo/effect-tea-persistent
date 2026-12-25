@@ -183,7 +183,7 @@ export const freezing = <T extends Types>(program: Program<T>): Program<T> => {
   ) as unknown as Program<T>['operations']
   const wrapped: Program<T> = {
     ...program,
-    init: (flags, at) => frozen(program.init(flags, at)),
+    init: (flags, meta) => frozen(program.init(flags, meta)),
     update: (message, meta) => (state) => frozen(program.update(message, meta)(state)),
     work: (state) => frozen(program.work(state)),
     project: (state) => frozen(program.project(state)),

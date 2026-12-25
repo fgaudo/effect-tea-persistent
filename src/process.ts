@@ -29,6 +29,7 @@ import {
   type Address,
   addressText,
   type Answer,
+  callerOf,
   checkProgram,
   type Creation,
   defect,
@@ -39,7 +40,6 @@ import {
   isText,
   type Key,
   type Origin,
-  originOf,
   type Piece,
   type Program,
   type Receiver,
@@ -153,13 +153,14 @@ export class Unavailable extends Data.TaggedError('Unavailable')<Readonly<{ caus
  *
  * A request is its request id alone, among the requests to one entity. The boundary makes a request id unique among
  * the callers of an entity, as a UUID is, or as an id a caller chose is once the boundary puts the caller's identity
- * before it. The sender is given with the call and reaches `update` as `meta.from`, and nothing stores a caller's.
+ * before it. The sender is given with the call and reaches `init` or `update` as `meta.from`, and nothing stores a
+ * caller's.
  */
 export interface Handle<T extends Types> {
   /**
    * Creates the entity `id` with the request's `flags`, left out where the program's flags are `null`. A retry of the
    * request that created it is answered `Created`, whatever flags it carries, and any other request `AlreadyExists`.
-   * Flags the program's `init` rejects are answered `Rejected`, and nothing is stored, so a retry runs `init` again.
+   * A creation the program's `init` rejects is answered `Rejected`, and nothing is stored, so a retry runs `init` again.
    * A defect of the program at the creation is given to the caller, and nothing is stored.
    */
   readonly create: (
@@ -1106,12 +1107,14 @@ export const send = <T extends Types>(
     return answered._tag === 'Failed' ? yield* Effect.die(answered.cause) : answered
   })
 
+/** Creates the entity `id` from `flags` under `request`, asked for by `from`. */
 export const create = <T extends Types>(
   p: Process,
   d: Deployment<T>,
   id: string,
   flags: T['flags'],
   request: Request,
+  from: Origin<T['sender']>,
 ): Effect.Effect<Creation<T['rejection']>> =>
   Effect.gen(function*() {
     yield* Effect.sync(() => Machine.offered(d.program, 'flags', flags))
@@ -1122,7 +1125,7 @@ export const create = <T extends Types>(
     const answered = yield* called(p, d, id, (tx): Effect.Effect<Creation<T['rejection']> | Readonly<{ _tag: 'Defect'; cause: unknown }>> =>
       Effect.gen(function*() {
         if (tx.machine === null) {
-          const started = Machine.start(d.program, id, flags, tx.now, request, tx.closing)
+          const started = Machine.start(d.program, id, flags, { at: tx.now, from }, request, tx.closing)
           if (started._tag === 'Defect') return started
           if (started._tag === 'Rejected') {
             if (request._tag === 'Operation') yield* tx.to.keepAnswer(id, 'Create', request, started.reply)
@@ -1207,7 +1210,7 @@ const entitiesOf = (
     create: <T extends Types>(program: Receiver<T>, id: string, name: string, ...[flags]: Flagged<T>) =>
       Effect.flatMap(requested('created', program.name, id, name), (request) =>
         answered(program, (d: Deployment<T>): Effect.Effect<Creation<T['rejection']> | null> =>
-          create(p, d, id, flags === undefined ? null : flags, request))),
+          create(p, d, id, flags === undefined ? null : flags, request, { _tag: 'Entity', entity }))),
   })
 }
 
@@ -1545,14 +1548,10 @@ export const handleOf = <T extends Types>(p: Process, d: Deployment<T>, keep: nu
   return {
     create: (id, request) => {
       const flags = (request as { flags?: unknown }).flags ?? null
-      return answering(checked(id, request.requestId, create(p, d, id, flags, caller(request))))
+      return answering(checked(id, request.requestId, create(p, d, id, flags, caller(request), callerOf(request))))
     },
-    send: (id, message, request) => {
-      const asked = caller(request)
-      // A sender left out is `null`, the sender of a program that takes none.
-      const from = originOf<T['sender']>(asked, request.sender === undefined ? null : request.sender)
-      return answering(checked(id, request.requestId, send(p, d, id, message, asked, from, keep)))
-    },
+    send: (id, message, request) =>
+      answering(checked(id, request.requestId, send(p, d, id, message, caller(request), callerOf(request), keep))),
     read: (id) => answering(checked(id, null, d.storage.projected(id))),
     readAfter: (id, step) =>
       answering(checked(

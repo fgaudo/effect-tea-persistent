@@ -31,8 +31,7 @@ const Bike = reference<typeof bike>('Bike')
 // one would die in its operation.
 const Rate = Schema.Int.check(Schema.isGreaterThan(0))
 
-const Ride = Schema.Struct({
-  customer: Schema.String,
+const Flags = Schema.Struct({
   // Read by the boundary from the application's table of customers, and sent with the creation.
   email: Schema.String,
   // The bike's id.
@@ -40,6 +39,9 @@ const Ride = Schema.Struct({
   // The rate the customer was shown, read by the boundary off the bike's projection.
   centsPerMinute: Rate,
 })
+
+// The customer is no flag: it is whoever asked for the ride, as the boundary authenticated them.
+const Ride = Schema.Struct({ ...Flags.fields, customer: Schema.String })
 type Ride = typeof Ride.Type
 
 // An email is not idempotent: after a crash while sending it, the customer may or may not have it.
@@ -184,7 +186,7 @@ const findRoute = Effect.fn('FindRoute')(
 
 export const ride = program({
   state: State,
-  flags: Ride,
+  flags: Flags,
   inbound: Inbound,
   internal: Internal,
   operation: Operation,
@@ -195,7 +197,9 @@ export const ride = program({
 
   keys: ['unlock', 'cancellation', 'email', 'route', 'dock'],
 
-  init: (ride) => ({ _tag: 'Unlocking', ride }),
+  // A customer alone rents: another entity that asks for a ride is refused.
+  init: (flags, { from }) =>
+    from._tag === 'Caller' ? { _tag: 'Unlocking', ride: { ...flags, customer: from.sender.id } } : reject,
 
   update: (message, { from, at }) => (state) =>
     Match.value(message).pipe(

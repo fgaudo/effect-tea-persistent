@@ -25,6 +25,7 @@ import {
   operation,
   program,
   type Program,
+  reject,
   rejectWith,
   send,
   timer,
@@ -454,7 +455,7 @@ test('an operation that sends twice under a name to an entity dies at the second
 /** An inventory whose creation `init` rejects where its capacity is 0. */
 const gated: typeof inventory = {
   ...inventory,
-  init: (flags, at) => flags.capacity === 0 ? rejectWith('SoldOut') : inventory.init(flags, at),
+  init: (flags, meta) => flags.capacity === 0 ? rejectWith('SoldOut') : inventory.init(flags, meta),
 }
 
 /**
@@ -510,6 +511,68 @@ test('a hold run again after a crash is given the rejection of its first creatio
   expect(await afterCrash(true, false)).toEqual(dialects.map(() => ({ status: 'Cancelled', available: 10 })))
 })
 
+/** A deed that keeps who asked for it, and that `mallory` may not make. */
+const deed = program({
+  state: Schema.Struct({ by: Schema.String }),
+  flags: Schema.Null,
+  inbound: Schema.Never,
+  sender: Schema.String,
+  projection: Schema.String,
+})({
+  name: 'Deed',
+  init: (_, { from }) => from._tag === 'Caller' && from.sender === 'mallory' ? reject : { by: JSON.stringify(from) },
+  project: ({ by }) => by,
+})
+
+/** An entity that asks for the deed `made`. */
+const notary = program({
+  state: Schema.Struct({ asks: Schema.Boolean }),
+  flags: Schema.Null,
+  inbound: Schema.Never,
+  internal: Schema.Literal('Made'),
+  operation: Schema.TaggedStruct('Make', {}),
+  projection: Schema.Boolean,
+})({
+  name: 'Notary',
+  keys: ['make'],
+  init: () => ({ asks: true }),
+  update: () => () => ({ asks: false }),
+  work: ({ asks }) => (asks ? { make: { _tag: 'Make' } as const } : {}),
+  operations: { Make: operation.atLeastOnce(() => Effect.as(create(deed, 'made', 'make'), 'Made' as const)) },
+  project: ({ asks }) => asks,
+})
+
+test('init is given who asked for the entity, a caller or an entity, and may reject them', async () => {
+  const found = await run(Effect.gen(function*() {
+    const { deploy, die } = yield* launched()
+    const deeds = yield* deploy(deed)
+    const notaries = yield* deploy(notary)
+    const made = (id: string) => Effect.map(deeds.read(id), (reading) => reading?.projection ?? null)
+    const answers = [
+      yield* deeds.create('d', { requestId: 'r', sender: 'mallory' }),
+      yield* made('d'),
+      // The rejection is not stored, so the same request from another sender runs `init` again.
+      yield* deeds.create('d', { requestId: 'r', sender: 'ann' }),
+      // A retry is its request id, whoever sends it, and changes nothing.
+      yield* deeds.create('d', { requestId: 'r', sender: 'bob' }),
+      yield* made('d'),
+    ]
+    yield* notaries.create('n', { requestId: 'c' })
+    yield* quiet
+    answers.push(yield* made('made'))
+    yield* die
+    return answers
+  }))
+  expect(found).toEqual(dialects.map(() => [
+    { _tag: 'Rejected', reason: null },
+    null,
+    { _tag: 'Created' },
+    { _tag: 'Created' },
+    JSON.stringify({ _tag: 'Caller', sender: 'ann' }),
+    JSON.stringify({ _tag: 'Entity', entity: { name: 'Notary', id: 'n' } }),
+  ]))
+})
+
 // The step would commit with the runner's transaction, and the receiver's operation would run though it rolled back. A
 // send to a program not deployed would wait with the transaction open, and hold the connection its deploy needs.
 test('an operation that sends within a transaction of the client is refused, whether its receiver is deployed or not', () =>
@@ -554,7 +617,7 @@ const shop = program({
 })({
   name: 'Shop',
   keys: ['bell'],
-  init: (_, at) => ({ ringAt: at }),
+  init: (_, { at }) => ({ ringAt: at }),
   update: (message) => (state) => {
     if (message._tag === 'Rang') throw new Error('a bug of the shop')
     return state

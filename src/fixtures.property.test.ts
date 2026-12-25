@@ -101,11 +101,11 @@ type Scenario = Readonly<{
 /** The request id of each send: its own, or one no other send uses, so that it is a new request. */
 const named = (sends: Scenario['sends']) => sends.map((send, at) => send.requestId ?? `new-${at}`)
 
-const rehearsed = (program: Program<Any>, { flags, sends }: Scenario) =>
+const rehearsed = (program: Program<Any>, { flags, creator, sends }: Scenario) =>
   Effect.gen(function*() {
     const replies: Array<unknown> = []
     let projection: unknown
-    yield* rehearse(program, { flags, at: DateTime.makeUnsafe(0) }, (entity) =>
+    yield* rehearse(program, { flags, sender: creator, at: DateTime.makeUnsafe(0) }, (entity) =>
       Effect.gen(function*() {
         for (const [at, { message, sender, requestId }] of sends.entries()) {
           const request = requestId === null ? undefined : { requestId: named(sends)[at]! }

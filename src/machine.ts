@@ -32,6 +32,7 @@ import {
   type Key,
   KeyCodec,
   madeOnce,
+  type Meta,
   ordered,
   type Origin,
   type Program,
@@ -956,7 +957,7 @@ const activate = <T extends Types>(
 export type Start<T extends Types> =
   | Readonly<{ _tag: 'Created'; machine: Machine<T>; outputs: ReadonlyArray<Output<T>>; written: Written }>
   /**
-   * `init` rejected the flags: nothing is stored, and the creator is answered with the reply, which is not stored
+   * `init` rejected the creation: nothing is stored, and the creator is answered with the reply, which is not stored
    * either.
    */
   | Readonly<{ _tag: 'Rejected'; reply: Readonly<{ _tag: 'Rejected'; reason: T['rejection'] | null }> }>
@@ -1013,20 +1014,20 @@ export const candidate = <T extends Types>(program: Program<T>, given: T['state'
 }
 
 /**
- * Creates the entity `id` from its flags, which `offered` has checked, answers the request `Created`, and activates it.
- * An `init` that rejects the flags creates nothing. `closing` is the process's, as `meet` is given it.
+ * Creates the entity `id` from its flags, which `offered` has checked, and the `meta` of the creation. It answers the
+ * request `Created`, and activates the entity. An `init` that rejects the creation creates nothing. `closing` is the process's, as `meet` is given it.
  */
 export const start = <T extends Types>(
   program: Program<T>,
   id: string,
   flags: T['flags'],
-  at: DateTime.Utc,
+  meta: Meta<T['sender']>,
   request: Request,
   closing = false,
 ): Start<T> => {
   let stored: Stored<T>
   try {
-    const first = byProgram(() => program.init(flags, at))
+    const first = byProgram(() => program.init(flags, meta))
     if (isRejected(first)) {
       return { _tag: 'Rejected', reply: { _tag: 'Rejected', reason: replied(program, first) } }
     }

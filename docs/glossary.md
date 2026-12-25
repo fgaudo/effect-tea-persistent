@@ -40,8 +40,8 @@ so.
   handled at a time.
 - **Event.** What moves the machine: a message arriving, an operation completing or dying, a timer firing, a step, the
   process dying, an operator resuming.
-- **Flags.** What an entity is created with, which `init` reads and nothing else keeps. `init` may reject them, and
-  the entity is then not created.
+- **Flags.** What an entity is created with, which `init` reads and nothing else keeps. `init` may reject the creation,
+  and the entity is then not created.
 - **Gate.** The one function of the storage that every transaction that writes passes. It refuses a transaction of the
   client, save for a call that joins one, and a process whose launch is behind, and alone gives what writes.
 - **Handle.** What `deploy` gives: `create`, `send`, `read`, `readAfter` and `query` for callers, `reindex` and
@@ -131,9 +131,9 @@ so.
 - **Runner.** Of an operation: the function in `operations` that runs its kind.
 - **Sweep.** What the runtime runs for each program at the interval `launch`'s `sweep` gives: `expire` alone, in
   batches.
-- **Sender.** Who sent an inbound message, as the program's schema types it, read in `update` as `meta.from`. A
-  caller's sender is the identity the boundary authenticated, given with each call. Nothing stores it, and it is no
-  part of a request.
+- **Sender.** Who sent an inbound message, or asked for a creation, as the program's schema types it, read in `update` or
+  `init` as `meta.from`. A caller's sender is the identity the boundary authenticated, given with each call. Nothing
+  stores it, and it is no part of a request.
 - **Settled.** The runtime's wait until no operation runs in the process, no step is owed, a restart among them, and no
   stored timer is due, save one the waker passed over because its fire died, which the tests use. An operation whose end
   no step can take, as on a row no version reads, has ended and is told in the log.

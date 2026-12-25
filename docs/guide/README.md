@@ -106,8 +106,9 @@ const State = Schema.Union([
 ])
 ```
 
-`Ride` holds what the ride was created with: the customer, their email, the bike and the rate. These are the
-ride's **flags**, which `init` turns into the first state. A time is stored as `Schema.DateTimeUtcFromMillis`, since
+`Ride` holds what the ride was created with: the customer, their email, the bike and the rate. The email, the bike and
+the rate are the ride's **flags**, which `init` turns into the first state. The customer is no flag, but whoever asked
+for the ride. A time is stored as `Schema.DateTimeUtcFromMillis`, since
 everything stored encodes to JSON.
 
 Each case is named for what is under way, as effect-tea names the states of a screen. `Unlocking` says that the
@@ -138,7 +139,7 @@ import {
 
 export const ride = program({
   state: State,
-  flags: Ride,
+  flags: Flags,
   inbound: Inbound,
   internal: Internal,
   operation: Operation,
@@ -147,7 +148,9 @@ export const ride = program({
 })({
   name: 'Ride',
   keys: ['unlock', 'cancellation', 'email', 'route', 'dock'],
-  init: (ride) => ({ _tag: 'Unlocking', ride }),
+  // A customer alone rents: another entity that asks for a ride is refused.
+  init: (flags, { from }) =>
+    from._tag === 'Caller' ? { _tag: 'Unlocking', ride: { ...flags, customer: from.sender.id } } : reject,
   update: (message, { from, at }) => (state) => …,
   work: (state) => …,
   operations: { … },
@@ -263,6 +266,10 @@ const isCustomer = (from: Origin<Sender>, ride: Ride) => from._tag === 'Caller' 
 `meta.at` is the time the runtime handles the message, and is how `update` reads time while it stays a pure
 function. The cost of a ride is computed from it.
 
+`init` is given the same `meta`, of the creation: `from` says who asked for the entity, and `at` when. So the ride takes
+its customer from `from`. A customer in the flags too would be a second one, which may not be the one who asked. `init`
+decides who may create an entity, as `update` decides who may send a message, and it rejects anyone else.
+
 ## The work a state holds
 
 There are no commands. A ride does not "start a timer" in `update`. Instead, `work` says what each state holds,
@@ -311,7 +318,7 @@ operations: {
 A runner is a function from the operation to an effect that ends with one of the program's internal messages. It
 asks for the services it needs, here a `Mailer` and the `Routes` of the city, each declared by the application with `Context.Service`. It sees the
 operation, never the state. No piece of a program is given its entity's id, apart from the idempotency key a runner
-passes on to a service: `init` gets the flags and the time, `update` the message and its `meta`. A runner that must tell a service which entity it acts for finds the id in the
+passes on to a service: `init` gets the flags and the `meta` of the creation, `update` the message and its `meta`. A runner that must tell a service which entity it acts for finds the id in the
 operation, which the state holds, from flags that carry it.
 
 The runner's declaration says what a crash does to it, its **delivery**. An operation the process died during
@@ -594,8 +601,8 @@ takes none. A runner whose receiver may not exist yet creates it first, and then
 The two programs name each other, so each imports only the other's types, through a **reference**:
 `reference<typeof bike>('Bike')`. Only the ride sends. Where a program sends to its own kind, each runner that does
 has its return type written, since TypeScript cannot infer types that depend on themselves. Where two programs send to
-each other, the runners of one that send to the other do. An `update` that asks whether a message is from such a
-program asks a function of its own, whose return type is written too. The accounts of
+each other, the runners of one that send to the other do. An `init` or an `update` that asks whether its `from`
+is such a program does so in a function of its own, whose return type is written too. The accounts of
 [`examples/transfer`](../../examples/transfer/account.ts) pay each other this way:
 
 ```ts
@@ -618,11 +625,11 @@ export const rent = (rides: Handle<TypesOf<typeof ride>>) => (request: RentReque
     const customer = found.value
     const id = rideOf(request)
     // The ride needs the customer's email and the bike's rate, and a reply carries no data: both travel with the
-    // creation. The bike refuses the rate if it has changed since the customer was shown it. The ride's id holds the
-    // customer, so no other caller sends this ride a request under the request id the customer chose.
+    // creation. The bike refuses the rate if it has changed since the customer was shown it. The customer is the sender,
+    // and no flag. The ride's id holds the customer, so no other caller sends this ride a request under the request id
+    // the customer chose.
     yield* rides.create(id, {
       flags: {
-        customer: request.customer,
         email: customer.email,
         bike: request.bike,
         centsPerMinute: request.centsPerMinute,
@@ -662,7 +669,7 @@ protocol decodes an id with the schema `Id` of `@fgaudo/effect-tea-persistent/pr
 `Creation(rejection)`, the schemas of what `send` and `create` are answered for the program's `rejection` schema. A
 program that rejects with no reason calls them with none, and its reason is null.
 
-The sender is given with each call, and `update` reads it in `meta.from`. The runtime never stores a caller's sender,
+The sender is given with each call, and `init` or `update` reads it in `meta.from`. The runtime never stores a caller's sender,
 and the program's `sender` schema only types it.
 
 The deploy of the program gives a `keep`, the time the boundary's protocol retries for, counted to the last retry's
@@ -769,9 +776,10 @@ it answers.
 `pending('email')` gives the work under way under a key, with its `idempotencyKey`, and fails the test when there
 is none; `underWay('email')` gives null instead. `state` and `projection` are effects that read the entity, and
 `restart` is an effect that stands for the process dying: the email under way then delivers its
-`StartEmailUnsure`. A rehearsal starts from `start`, `{ flags, at }`, the flags and the time of the creation, as
-`examples/rental/scenarios.test.ts` declares it. It starts from flags that `init` accepts, and dies on flags it rejects. A test of a
-rejection calls `init` itself, `ride.init(flags, at)`, or creates the entity on the runtime.
+`StartEmailUnsure`. A rehearsal starts from `start`, `{ flags, sender, at }`, the flags, the sender and the time of
+the creation, as `examples/rental/scenarios.test.ts` declares it. It starts from a creation that `init` accepts, and
+dies on one it rejects. A test of a rejection calls `init` itself, `ride.init(flags, { at, from })`, or creates the
+entity on the runtime. An entity that only another entity may create is rehearsed in a world, by `world.createFrom`.
 
 A rehearsal's `send` gives each message a new request id, unless the test names one. A second send under the same
 request id is a retry, answered from the stored reply and not applied again:
@@ -790,8 +798,9 @@ creates one ride, which unlocks the bike` of [`runtime.test.ts`](../../examples/
 boundary's id on the runtime. A test that answers for the bike cannot tell whether the bike agrees, so
 `rehearse.together` runs the ride and the bike in one world, where `run('unlock')` runs the ride's runner against the
 bike's real `update`. A service a test never runs, as the mailer, is provided with `Layer.mock(Mailer, {})`, whose
-members die if they are called. A world is given its time, and makes each entity from its program, its id and its
-flags.
+members die if they are called. A world is given its time, and makes each entity from its program, its id, and the flags
+and the sender of its creation. `world.createFrom(program, id, entity, flags)` makes one as an operation of `entity`
+would.
 
 **A world runs the programs the test names, and no other**, as the runtime runs those deployed. So a test names by
 `world.deploy(bike)` a program none of whose entities it creates, as where the ride's bike does not exist:
@@ -800,8 +809,8 @@ flags.
 Effect.runPromise(rehearse.together(
   at,
   Effect.fnUntraced(function*(world) {
-    const bike7 = yield* world.create(bike, 'bike-7', { centsPerMinute: 20 })
-    const annRide = yield* world.create(ride, 'ride-1', flags)
+    const bike7 = yield* world.create(bike, 'bike-7', { flags: { centsPerMinute: 20 }, sender: operator })
+    const annRide = yield* world.create(ride, 'ride-1', { flags, sender: ann })
     yield* annRide.run('unlock')
     // …
   }),

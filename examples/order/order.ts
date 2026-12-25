@@ -57,7 +57,8 @@ const State = Schema.Union([
 ])
 export type State = typeof State.Type
 
-const Flags = Schema.Struct({ order: Order })
+// The customer is no flag: it is whoever asked for the order.
+const Flags = Schema.Struct({ totalInCents: Schema.Int })
 type Flags = typeof Flags.Type
 
 const Inbound = Schema.Union([
@@ -186,11 +187,15 @@ export const order = program({
 
   keys: ['payment-deadline', 'charge', 'tell-warehouse', 'email-shipment', 'refund'],
 
-  init: ({ order }, at) => ({
-    _tag: 'AwaitingPayment',
-    order,
-    deadline: DateTime.add(at, paymentWindow),
-  }),
+  // A customer alone orders, for themselves.
+  init: ({ totalInCents }, { at, from }) =>
+    from._tag === 'Caller' && from.sender._tag === 'Customer'
+      ? {
+        _tag: 'AwaitingPayment',
+        order: { customer: from.sender.id, totalInCents },
+        deadline: DateTime.add(at, paymentWindow),
+      }
+      : reject,
 
   // Inbound messages may arrive in any state, and are rejected where they do not apply. An internal message
   // arrives only while its key is in `work`, so elsewhere it is a defect.

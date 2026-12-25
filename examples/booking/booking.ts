@@ -49,7 +49,8 @@ const State = Schema.Union([
 ])
 export type State = typeof State.Type
 
-const Flags = Schema.Struct({ customer: Schema.String, event: Schema.String, seats: Seats })
+// The customer is no flag: it is whoever asked for the booking.
+const Flags = Schema.Struct({ event: Schema.String, seats: Seats })
 type Flags = typeof Flags.Type
 
 const Inbound = Schema.Union([
@@ -144,11 +145,14 @@ export const booking = program({
   keys: ['hold', 'deadline', 'confirm', 'release'],
 
   // The deadline counts from the booking, not from the hold: a slow inventory shortens the customer's wait.
-  init: ({ customer, event, seats }, at) => ({
-    _tag: 'Holding',
-    booking: { customer, event, seats, deadline: DateTime.add(at, holdWindow) },
-    cancelled: false,
-  }),
+  init: ({ event, seats }, { at, from }) =>
+    from._tag === 'Caller'
+      ? {
+        _tag: 'Holding',
+        booking: { customer: from.sender.id, event, seats, deadline: DateTime.add(at, holdWindow) },
+        cancelled: false,
+      }
+      : reject,
 
   update: (message, { from }) => (state) =>
     Match.value(message).pipe(

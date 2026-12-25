@@ -67,7 +67,7 @@ test('a price that changed in another tab is refused, and the page then accepts 
     rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
-        const p1 = yield* world.create(parcel, 'p-1', flags)
+        const p1 = yield* world.create(parcel, 'p-1', { flags, sender: 'Customer' })
         yield* p1.run('price')
         const server = yield* serverOf(world, { answers: 'Come' })
 
@@ -111,7 +111,7 @@ test('a click whose answer was lost is sent again, and applied once', () => {
     rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
-        const p1 = yield* world.create(parcel, 'p-1', flags)
+        const p1 = yield* world.create(parcel, 'p-1', { flags, sender: 'Customer' })
         yield* p1.run('price')
         const server = yield* serverOf(world, connection)
 
@@ -145,7 +145,7 @@ test('a page that lost its connection says so, and shows the reading that stands
     rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
-        const p1 = yield* world.create(parcel, 'p-1', flags)
+        const p1 = yield* world.create(parcel, 'p-1', { flags, sender: 'Customer' })
         const server = yield* serverOf(world, connection)
         yield* page('first', Effect.fnUntraced(function*(first) {
           yield* follow(first)

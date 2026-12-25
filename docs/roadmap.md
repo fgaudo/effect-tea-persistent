@@ -37,25 +37,23 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` and the code
 of the runtime are at their budgets, which a step raises where no line there can go without a loss. The next number is
-96.
+97.
 
 The two trials of 2026-12-25 began from a need. Two applications were invented by agents that did not know the library,
 and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
 leases and burials of a board of seven cemeteries. Both verdicts were not to adopt the library, though both applications
-passed their tests, and neither builder found a bug but the sender that step 93 mends. The first reason of both was one:
-a step committed with no row of the application, and with no other entity. `runtime.transaction` answers it since
-2026-12-25, and steps 94, 88 and 91 teach it, read it and hunt in it.
+passed their tests. The builders found one bug: nothing read the sender of `create`, which `init` is given since
+2026-12-25. The first reason of both was one: a step committed with no row of the application, and with no
+other entity. `runtime.transaction` answers it since 2026-12-25, and steps 94, 88 and 91 teach it, read it and hunt in
+it.
 
-- **Step 93. The sender of a creation.** (Opus 5.6 · medium) It depends on no step. The types of `create` ask for the
-  `sender` of a program that has one, and nothing reads it: `init` is given the flags and the time, and the `create` of
-  `handleOf` in `src/process.ts` drops the sender. The doc comment of `Handle` says that it reaches `update`. The trial
-  of the piano technicians so put who acted in the flags, beside the sender. The first choice is to give `init` who
-  asked, as `update` has `meta.from`, since the same role then has the same form. The other is to take the sender out of
-  `create`. A creation may come from an operation too, so `init` would be given an `Origin`. What changes with it is
-  "`init` sees no sender" under Messages in `docs/design.md`, the same sentence in `docs/guide/outbox.md`, and the
-  creations of a rehearsal, `{ flags, at }` and `world.create`, which take no sender. The step is done when no call
-  takes a value that nothing reads, with a test that fails without it.
-- **Step 94. What the guide does not teach yet.** (Opus 5.6 · medium) It depends on step 93. Both trials wrote
+- **Step 96. A mutation that survives by chance.** (Opus 5.6 · medium) It depends on no step. The mutation `a round
+  counts an entity that it found held` survives about every second run, so `bun run mutations` fails with no fault of
+  the change. The test that kills it, `the waker sleeps while a transaction holds many entities whose timers are due` of
+  `src/runtime.transaction.pool.test.ts`, never fails without the mutation. It counts the readings of the waker in half
+  a second: 10 without the mutation, in each of 6 runs, and with it about 1,000 in 3 runs of 6, and 0 or 10 in the
+  others. The step is done when the mutation is killed in 20 runs of 20, by a gate or a count that no moment decides.
+- **Step 94. What the guide does not teach yet.** (Opus 5.6 · medium) It depends on no step. Both trials wrote
   each of these by hand, or looked for a page on it. The step is done when each has a paragraph with code of an example
   that a test runs, or a line of its commit that says why not.
   - Telling another entity a value that changes while it is being told. An operation under way may not change, so the
@@ -70,7 +68,7 @@ a step committed with no row of the application, and with no other entity. `runt
   - Entities loaded from what the application had before: the request ids, the cost, and the timers already past, which
     fire at once.
 - **Step 88. The promises are read against the tests again.** (Opus 5.6 · high, and its readers as the skill says) It
-  depends on steps 93 and 94, which change the design and the guide. The last reading, by
+  depends on step 94, which changes the guide. The last reading, by
   [`promise-reading`](../.claude/skills/promise-reading/SKILL.md), read `5d67967`, of 2026-12-13. Most of the design
   and of the guide changed since, and `docs/guide/items.md` and `docs/guide/screen.md` are new. The step is done when
   each gap has its test, its bug, its cut or its line in a step of this file, and the skill names the commit read.
@@ -78,7 +76,8 @@ a step committed with no row of the application, and with no other entity. `runt
   [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md). Its areas are the process with the runtime, the transaction of a
   caller's with its door and the waker that waits for no entity, which no hunt has read, and the rehearsal. The
   storage and the pure core held in the sixth, and are areas only if a step changed them. Step 90 only split an output
-  of the pure core, `Repeated` from `Replied`, and the area of the rehearsal reads that. The step is done when the hunt
+  of the pure core, `Repeated` from `Replied`, and step 93 only gave `init` the `meta` of the creation. The area of the
+  rehearsal reads both. The step is done when the hunt
   finds no bug above Low, and no regression.
 
 ## Later

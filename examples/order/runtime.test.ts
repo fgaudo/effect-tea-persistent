@@ -48,7 +48,7 @@ test('a query finds the orders nobody paid, and leaves out the one that was', ()
 
     for (const id of ['o-1', 'o-2', 'o-3']) {
       yield* orders.create(id, {
-        flags: { order: { customer: 'ada', totalInCents: 1_000 } },
+        flags: { totalInCents: 1_000 },
         requestId: `c-${id}`,
         sender: ada,
       })
@@ -94,7 +94,7 @@ test('what an order wrote to the outbox is what another system learns of it, ste
     const orders = yield* Effect.provide(runtime.deploy(order, { keep: 'forever', outbox: true }), world)
 
     yield* orders.create('o-1', {
-      flags: { order: { customer: 'ada', totalInCents: 1_000 } },
+      flags: { totalInCents: 1_000 },
       requestId: 'c-o-1',
       sender: ada,
     })
@@ -136,7 +136,7 @@ test('a report built from the outbox counts the orders in each status, as a quer
 
     for (const id of ['o-1', 'o-2', 'o-3', 'o-4']) {
       yield* orders.create(id, {
-        flags: { order: { customer: 'ada', totalInCents: 1_000 } },
+        flags: { totalInCents: 1_000 },
         requestId: `c-${id}`,
         sender: ada,
       })

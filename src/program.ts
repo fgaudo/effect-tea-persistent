@@ -262,7 +262,7 @@ export const KeyCodec = Schema.Struct({
   parameter: Schema.optionalKey(Schema.Json),
 }) as unknown as Schema.Codec<Key, Json>
 
-/** Who sent a message: a caller, another entity, or the entity's own work. */
+/** Who sent a message, or asked for a creation: a caller, another entity, or the entity's own work. */
 export type Origin<Sender> =
   | Readonly<{ _tag: 'Self' }>
   | Readonly<{ _tag: 'Caller'; sender: Sender }>
@@ -272,8 +272,8 @@ export type Origin<Sender> =
 /**
  * A request, as it is stored and deduplicated: what names it among the requests to one entity. A caller's is the
  * request id its boundary gave, which the boundary makes unique among the callers of the entity. It holds no sender:
- * the sender is given with the call and reaches `update`, and nothing stores it. Another entity's is a run of one of
- * its operations, its entity, key and incarnation, under the name the operation gave the request. The entity's own
+ * the sender is given with the call and reaches `init` or `update`, and nothing stores it. Another entity's is a run of
+ * one of its operations, its entity, key and incarnation, under the name the operation gave the request. The entity's own
  * is the rehearsal's creation, which no one retries.
  */
 export type Request =
@@ -281,19 +281,23 @@ export type Request =
   | Readonly<{ _tag: 'Operation'; entity: Address; key: Key; incarnation: number; name: string }>
   | Readonly<{ _tag: 'Self'; id: string }>
 
-/** Who sent a request, as `update` reads it in `meta.from`. `sender` is read for a caller's request alone. */
-export const originOf = <Sender>(request: Request, sender: Sender): Origin<Sender> =>
-  request._tag === 'Caller'
-    ? { _tag: 'Caller', sender }
-    : request._tag === 'Operation'
-    ? { _tag: 'Entity', entity: request.entity }
-    : { _tag: 'Self' }
+/** Who a caller's request is from. A sender left out is `null`, the sender of a program that takes none. */
+export const callerOf = <Sender>(request: Readonly<{ sender?: Sender }> | undefined): Origin<Sender | null> => ({
+  _tag: 'Caller',
+  sender: request?.sender === undefined ? null : request.sender,
+})
 
-/** What `update` is told of a message besides the message itself: when it is handled, and who sent it. */
+/**
+ * What `update` is told of a message besides the message itself, and `init` of a creation besides the flags: when it is
+ * handled, and who asked.
+ */
 export type Meta<Sender> = Readonly<{
-  /** When the runtime handles the message, read once before `update`. */
+  /** When the runtime handles the message or the creation, read once before `update` or `init`. */
   at: DateTime.Utc
-  /** Who sent the message: a caller with its sender, another entity, or the entity's own work. */
+  /**
+   * Who sent the message: a caller with its sender, another entity, or the entity's own work. A creation is a caller's or
+   * another entity's.
+   */
   from: Origin<Sender>
 }>
 
@@ -624,7 +628,7 @@ export type Runners<T extends Types> = {
  * operations it holds, stored with each step; the reasons of rejections, stored with the replies; and the
  * projection, which callers read. Each of them encodes to what JSON holds, and what is stored is decoded back as it was
  * encoded, or is a defect. The schema of the sender only types it:
- * a sender is given with a call and read by `update`, and nothing stores it.
+ * a sender is given with a call and read by `init` and `update`, and nothing stores it.
  */
 export type Schemas<State, Flags, Inbound, Internal, Operation, Rejection, Sender, Projection> = Readonly<{
   state: Schema.Codec<State, Json>
@@ -713,10 +717,10 @@ export interface Program<T extends Types, Name extends string = string> {
     T['projection']
   >
   /**
-   * The first state, or a rejection of the flags: the entity is then not created, nothing is stored, and the creator
+   * The first state, or a rejection of the creation: the entity is then not created, nothing is stored, and the creator
    * is answered `Rejected`.
    */
-  readonly init: (flags: T['flags'], at: DateTime.Utc) => T['state'] | Rejected<T['rejection']>
+  readonly init: (flags: T['flags'], meta: Meta<T['sender']>) => T['state'] | Rejected<T['rejection']>
   /** The next state for an inbound or an internal message, or a rejection of the message. */
   readonly update: Update<T['state'], T['inbound'] | T['internal'], T['sender'], T['rejection']>
   /** The work each state holds, which the machine reads by key, under the keys the program declares. */
@@ -1096,10 +1100,11 @@ export const program = <
        */
       keys?: List & LiteralNames<List>
       /**
-       * The first state, from the flags and the time of the creation. It may reject the flags, as `update` rejects
-       * a message, with its own reasons: the entity is not created, and nothing is stored.
+       * The first state, from the flags of the creation and its `meta`: when it is handled, and who asked. It may
+       * reject the creation, as `update` rejects a message, with its own reasons: the entity is not created, and
+       * nothing is stored.
        */
-      init: (flags: Flags, at: DateTime.Utc) => State | Rejected<Rejection>
+      init: (flags: Flags, meta: Meta<Sender>) => State | Rejected<Rejection>
       /** What callers read of a state, with the actions it allows. */
       project: (state: State) => Projection
       /** What a query filters and orders by: a program that leaves it out has no index. */
@@ -1259,7 +1264,8 @@ export const send = <T extends Types>(
   Effect.flatMap(Effect.service(Entities), (entities) => entities.send(program, id, message, name))
 
 /**
- * Creates an entity from an operation, under the run of the operation and `name`, as `send` sends. A creation is
+ * Creates an entity from an operation, under the run of the operation and `name`, as `send` sends. The receiver's `init`
+ * reads the entity of the operation in `meta.from`. A creation is
  * stored apart from messages, so the same operation may then send the entity a message under the same name. A restarted operation is given the rejection of `init` the run before it was given,
  * though the entity may exist since. The flags come last, and are left out where the program's flags
  * are `null`.

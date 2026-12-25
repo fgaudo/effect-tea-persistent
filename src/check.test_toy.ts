@@ -89,7 +89,7 @@ export const program: Program<T> = {
     sender: Sender,
     projection: Schema.Int,
   },
-  init: (_flags, at) => ({ want: keys, applied: [], since: at, rings: DateTime.addDuration(at, '40 millis') }),
+  init: (_flags, { at }) => ({ want: keys, applied: [], since: at, rings: DateTime.addDuration(at, '40 millis') }),
   update: (message) => (state) => {
     switch (message._tag) {
       case 'Want': {

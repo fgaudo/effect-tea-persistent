@@ -73,7 +73,7 @@ const graph = (
   })({
     name: 'Graph',
     keys: ['timer', 'act'],
-    init: (first, at) => enter(first, at, new Map()),
+    init: (first, { at }) => enter(first, at, new Map()),
     update: (message, { at }) => ({ name, counts }) => {
       if (message._tag === 'Refused') return reject
       const { then, once } = nodes[name]!
@@ -105,7 +105,7 @@ describe('a timer that fires twice in one state', () => {
   test('fails the test though a retry was given its stored reply between the two', () =>
     together((world) =>
       Effect.gen(function*() {
-        const one = yield* world.create(payment, 'one', 'wait')
+        const one = yield* world.create(payment, 'one', { flags: 'wait' })
         const asking = one.send(go('wait'), { requestId: 'r' })
         yield* asking
         yield* one.fire('timer')
@@ -119,14 +119,14 @@ describe('a timer that fires twice in one state', () => {
   test('fails the test where the end of an operation armed it again at the same time, by fire and by advance', () =>
     together((world) =>
       Effect.gen(function*() {
-        const one = yield* world.create(payment, 'one', 'wait')
+        const one = yield* world.create(payment, 'one', { flags: 'wait' })
         yield* one.fire('timer')
         yield* one.answer('act', done)
         expect(yield* said(one.fire('timer'))).toBe(
           "the timer under 'timer' of Graph 'one', due at 1970-01-01T00:00:00.020Z, fires again " + refusal +
             ': where it is due at the time of a step, move the time between the two',
         )
-        const two = yield* world.create(payment, 'two', 'wait')
+        const two = yield* world.create(payment, 'two', { flags: 'wait' })
         yield* world.advance(0)
         yield* two.run('act')
         expect(yield* said(world.advance(0))).toContain(refusal)
@@ -137,7 +137,7 @@ describe('a timer that fires twice in one state', () => {
     together((world) =>
       Effect.gen(function*() {
         for (const id of ['moved', 'rejected']) {
-          const one = yield* world.create(payment, id, 'wait')
+          const one = yield* world.create(payment, id, { flags: 'wait' })
           yield* one.fire('timer')
           if (id === 'moved') yield* world.advance(1)
           else expect(yield* one.send({ _tag: 'Refused' })).toMatchObject(rejected)
@@ -150,7 +150,7 @@ describe('a timer that fires twice in one state', () => {
   test('fails the test where another timer armed it again, each at a time already passed', () =>
     together((world) =>
       Effect.gen(function*() {
-        yield* world.create(graph({ one: { due: 5, then: 'two' }, two: { due: 3, then: 'one' } }), 'one', 'one')
+        yield* world.create(graph({ one: { due: 5, then: 'two' }, two: { due: 3, then: 'one' } }), 'one', { flags: 'one' })
         expect(yield* said(world.advance(10))).toContain(refusal)
       })
     ))
@@ -161,7 +161,7 @@ describe('a timer that fires twice in one state', () => {
       Effect.gen(function*() {
         const queue = graph({ next: { due: 'step', then: 'take' }, take: { does: 'take', then: 'next' } })
         for (const [id, wait, ends] of [['still', 0, refusal], ['moved', 1, 'passed']] as const) {
-          const one = yield* world.create(queue, id, 'next')
+          const one = yield* world.create(queue, id, { flags: 'next' })
           yield* one.fire('timer')
           yield* world.advance(wait)
           yield* one.answer('act', done)
@@ -175,7 +175,7 @@ describe('a timer that fires twice in one state', () => {
     together((world) =>
       Effect.gen(function*() {
         const index = graph({ rest: {}, touched: { due: 0, then: 'write' }, write: { does: 'write', then: 'rest' } })
-        const one = yield* world.create(index, 'one', 'rest')
+        const one = yield* world.create(index, 'one', { flags: 'rest' })
         const touches = [one.send(go('touched')), one.sendFrom(go('touched'), { name: 'Product', id: 'p' })]
         for (const touch of [...touches, ...touches]) {
           expect(yield* touch).toEqual(accepted)
@@ -193,7 +193,7 @@ describe('a timer that fires twice in one state', () => {
           check: { does: 'check', once: { unknown: 'wait' }, then: 'rest' },
           rest: {},
         })
-        const one = yield* world.create(check, 'one', 'wait')
+        const one = yield* world.create(check, 'one', { flags: 'wait' })
         for (let crash = 0; crash < 3; crash++) {
           yield* one.fire('timer')
           expect(yield* one.projection).toBe('check')
@@ -212,7 +212,7 @@ describe('a timer that fires twice in one state', () => {
           check: { does: 'check', once: { unknown: 'wait' }, then: 'rest' },
           rest: {},
         }, () => Effect.suspend(() => ++runs < 3 ? Effect.die('down') : Effect.void))
-        const one = yield* world.create(check, 'one', 'wait')
+        const one = yield* world.create(check, 'one', { flags: 'wait' })
         for (const ends of ['wait', 'wait', 'rest']) {
           yield* one.fire('timer')
           yield* Effect.exit(one.run('act'))
@@ -271,7 +271,7 @@ describe('a timer that fires twice in one state', () => {
     together((world) =>
       Effect.gen(function*() {
         const leading = (then: string) => graph({ wait: { due: 0, then }, check: { does: 'check', then: 'wait' }, rest: {} })
-        const one = yield* world.create(leading('check'), 'one', 'wait')
+        const one = yield* world.create(leading('check'), 'one', { flags: 'wait' })
         yield* one.fire('timer')
         yield* world.deploy(leading('rest'))
         yield* one.answer('act', done)
@@ -285,7 +285,7 @@ describe('a timer that fires twice in one state', () => {
     together((world) =>
       Effect.gen(function*() {
         const counted = graph({ wait: { due: 0, then: 'mail', counts: true }, mail: { does: 'mail', then: 'wait' } })
-        const one = yield* world.create(counted, 'one', 'wait')
+        const one = yield* world.create(counted, 'one', { flags: 'wait' })
         for (let turn = 0; turn < 3; turn++) {
           yield* one.fire('timer')
           yield* one.answer('act', done)
@@ -374,7 +374,7 @@ describe('an operation that comes back the same', () => {
     together((world) =>
       Effect.gen(function*() {
         const broken = graph({ charge: { does: 'charge' } })
-        const members = [yield* world.create(broken, 'one', 'charge'), yield* world.create(broken, 'two', 'charge')]
+        const members = [yield* world.create(broken, 'one', { flags: 'charge' }), yield* world.create(broken, 'two', { flags: 'charge' })]
         for (const member of members) {
           yield* Effect.exit(member.answer('act', done))
           expect(yield* member.suspension).not.toBeNull()
@@ -393,12 +393,12 @@ describe('an operation that comes back the same', () => {
         const mail = (unknown?: string) =>
           graph({ mail: { does: 'mail', once: unknown === undefined ? {} : { unknown }, then: 'rest' }, rest: {} })
         const again = mail('mail')
-        const one = yield* world.create(again, 'one', 'mail')
+        const one = yield* world.create(again, 'one', { flags: 'mail' })
         yield* world.restart
         yield* one.run('act')
         expect(yield* one.projection).toBe('rest')
 
-        const two = yield* world.create(again, 'two', 'mail')
+        const two = yield* world.create(again, 'two', { flags: 'mail' })
         expect(yield* said(world.deploy(mail()))).toContain('is suspended')
         yield* world.deploy(again)
         expect(yield* two.resume).toEqual({ _tag: 'Resumed' })
@@ -451,7 +451,7 @@ describe('an operation that comes back the same', () => {
         ]
         for (const [at, loop] of loops.entries()) {
           yield* world.deploy(loop)
-          const one = yield* world.create(loop, `${at}`, 'ping')
+          const one = yield* world.create(loop, `${at}`, { flags: 'ping' })
           for (let turn = 0; turn < 20; turn++) yield* one.run('act')
           expect((yield* one.pending('act')).incarnation).toBe(21)
         }

@@ -24,6 +24,7 @@ import * as Machine from './machine.ts'
 import {
   type Address,
   addressText,
+  callerOf,
   canonical,
   checkProgram,
   type Creation,
@@ -36,7 +37,7 @@ import {
   InvariantDefect,
   isTimer,
   type Key,
-  originOf,
+  type Origin,
   type Piece,
   type Program,
   type Request,
@@ -97,12 +98,17 @@ export interface Pending<Work = unknown> {
 /** The parameter a key takes after its name, or nothing for a key without one. */
 type Parameter<T extends Types, K> = K extends keyof T['parameter'] ? [parameter: T['parameter'][K]] : []
 
+/** The last argument of a call, which may be left out where each of its fields may. */
+type Last<Request> = {} extends Request ? [request?: Request] : [request: Request]
+
 /**
  * The request of a rehearsal's message: who sends it, and the request id the test names, if any. A program whose
  * sender is `null` may leave the sender out, and then the request whole, as a caller of the runtime does.
  */
-type SentBy<T extends Types> = [T['sender']] extends [null] ? [request?: Readonly<{ requestId?: string }> & SenderOf<T>]
-  : [request: Readonly<{ requestId?: string }> & SenderOf<T>]
+type SentBy<T extends Types> = Last<Readonly<{ requestId?: string }> & SenderOf<T>>
+
+/** The request of a creation in a world: its flags and who asks, each left out where the program's is `null`. */
+type CreatedBy<T extends Types> = Last<FlagsOf<T> & SenderOf<T>>
 
 /** The work under way under a key of `T`, as `pending` gives it. */
 type PendingOf<T extends Types> = Pending<Piece<T['operation'], T['internal']>>
@@ -237,12 +243,23 @@ export interface Member<T extends Types> extends Acts<T> {
  */
 export interface World {
   /**
-   * Creates an entity of `program`, which the world runs under its name from then on. It fails the test when the
-   * world runs another program under that name, and when the program's `init` rejects the flags: a test of a
-   * rejection calls `init` itself, which is pure, or creates from a runner, whose `create` is answered `Rejected`.
-   * The flags come last, and are left out where the program's flags are `null`.
+   * Creates an entity of `program` for a caller, as `Handle.create` does with the `flags` and the `sender` of its request.
+   * The world runs the program under its name from then on. It fails the test when the world runs another program under
+   * that name, and when the program's `init` rejects the creation: a test of a rejection calls `init` itself, which is
+   * pure, or creates by a handle or from a runner, whose `create` is answered `Rejected`.
    */
-  readonly create: <T extends Types>(program: Program<T>, id: string, ...flags: Flagged<T>) => Effect.Effect<Member<T>>
+  readonly create: <T extends Types>(program: Program<T>, id: string, ...request: CreatedBy<T>) => Effect.Effect<Member<T>>
+  /**
+   * Creates an entity of `program` for another entity's operation, as a new run of it, and otherwise as `create` does. The
+   * other entity need not exist, as for `sendFrom`. The flags come last, and are left out where the program's flags
+   * are `null`.
+   */
+  readonly createFrom: <T extends Types>(
+    program: Program<T>,
+    id: string,
+    entity: Address,
+    ...flags: Flagged<T>
+  ) => Effect.Effect<Member<T>>
   /**
    * The handle of `program`, as the runtime's `deploy` gives it, for a boundary the test runs against the world. The
    * reply to each `send` of the handle is kept for `keep`, on the world's time, as the `keep` of a deploy says. It
@@ -403,8 +420,15 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
   // The request ids the test named, which a drawn one never is.
   const named = new Set<string>()
   let requests = 0
-  // The incarnations of the runs a `sendFrom` stands for, drawn down from 0, which no entity draws.
+  // The incarnations of the runs a `sendFrom` or a `createFrom` stands for, drawn down from 0, which no entity draws.
   let forged = 0
+  const forgedBy = (entity: Address): Request => ({
+    _tag: 'Operation',
+    entity,
+    key: { name: 'rehearsal' },
+    incarnation: --forged,
+    name: 'request',
+  })
   // The earliest time of a timer that a step armed since the rounds of an act last moved the time. The timer may be gone.
   let armed = Infinity
 
@@ -739,8 +763,8 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
     const resumed = Effect.suspend(() => resuming(address, Process.resume(process, d(), id)))
 
     /** Delivers `message` under `request`, and gives its reply. A suspended entity has none, and fails the act. */
-    const receive = (message: T['inbound'], request: Request, sender: T['sender'], keep?: number) =>
-      Effect.flatMap(Process.send(process, d(), id, message, request, originOf(request, sender), keep), (answer) => {
+    const receive = (message: T['inbound'], request: Request, from: Origin<T['sender']>, keep?: number) =>
+      Effect.flatMap(Process.send(process, d(), id, message, request, from, keep), (answer) => {
         if (answer._tag === 'Accepted' || answer._tag === 'Rejected') {
           return Effect.succeed<Machine.StoredReply<T['rejection']>>(answer)
         }
@@ -756,27 +780,21 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
         found === null ? Effect.die(`${address.name} '${id}' is not stored`) : Effect.succeed(found.projection))),
       send: (message, ...[given]: SentBy<T>) =>
         act(Effect.suspend(() => {
-          const sender: T['sender'] = given?.sender === undefined ? null : given.sender
+          const from = callerOf(given)
           if (given?.requestId !== undefined) {
             const fault = requestIdFault(given.requestId)
             if (fault !== undefined) return invariant(fault)
             named.add(given.requestId)
-            return receive(message, { _tag: 'Caller', id: given.requestId }, sender)
+            return receive(message, { _tag: 'Caller', id: given.requestId }, from)
           }
           // A drawn id is never one the test named, and its reply is kept for no time, so none is stored.
           let drawn: string
           do drawn = `request-${++requests}`
           while (named.has(drawn))
-          return receive(message, { _tag: 'Caller', id: drawn }, sender, 0)
+          return receive(message, { _tag: 'Caller', id: drawn }, from, 0)
         })),
-      sendFrom: (message, from) =>
-        act(Effect.suspend(() =>
-          receive(
-            message,
-            { _tag: 'Operation', entity: from, key: { name: 'rehearsal' }, incarnation: --forged, name: 'request' },
-            null,
-          )
-        )),
+      sendFrom: (message, entity) =>
+        act(Effect.suspend(() => receive(message, forgedBy(entity), { _tag: 'Entity', entity }))),
       pending: (name, ...parameter) => act(pending(name, parameter[0])),
       underWay: (name, ...parameter) => act(underWay(name, parameter[0])),
       // Each act takes a pending or a key, and the overloads of its type say which arguments follow.
@@ -828,6 +846,29 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
     }
   }
 
+  /** The test's own creation of an entity of `program`, asked for by `from`, which must not exist yet. */
+  const creating = <T extends Types>(
+    program: Program<T>,
+    id: string,
+    flags: T['flags'] | undefined,
+    request: () => Request,
+    from: Origin<T['sender']>,
+  ): Effect.Effect<Member<T>> =>
+    act(Effect.gen(function*() {
+      const d = yield* ownDeployment(program)
+      const fault = idFault(id)
+      if (fault !== undefined) return yield* invariant(fault)
+      const given = flags === undefined ? null : flags
+      const created: Creation<unknown> = yield* Process.create(process, d, id, given, request(), from)
+      if (created._tag === 'AlreadyExists') {
+        return yield* Effect.die(`${program.name} '${id}' exists in the world already`)
+      }
+      if (created._tag === 'Rejected') {
+        return yield* Effect.die(`the init of ${program.name} rejected the creation of '${id}'`)
+      }
+      return memberOf({ name: program.name, id })
+    }))
+
   const world: Made = {
     memberOf,
     transaction,
@@ -838,25 +879,18 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
     handle: (program, options) =>
       act(Effect.flatMap(Effect.sync(() => keptFor(options.keep)), (keep) =>
         Effect.as(ownDeployment(program), handleOf(program, keep)))),
-    create: (program, id, ...[flags]) =>
-      act(Effect.gen(function*() {
-        const d = yield* ownDeployment(program)
-        const fault = idFault(id)
-        if (fault !== undefined) return yield* invariant(fault)
-        // No one retries the test's creation, so it is the entity's own request: no sender is needed. Each has an id of
-        // its own, so that an entity stored already is answered `AlreadyExists`, whoever created it.
-        const created: Creation<unknown> = yield* Process.create(process, d, id, flags === undefined ? null : flags, {
-          _tag: 'Self',
-          id: `creation-${++requests}`,
-        })
-        if (created._tag === 'AlreadyExists') {
-          return yield* Effect.die(`${program.name} '${id}' exists in the world already`)
-        }
-        if (created._tag === 'Rejected') {
-          return yield* Effect.die(`the init of ${program.name} rejected the flags of '${id}'`)
-        }
-        return memberOf({ name: program.name, id })
-      })),
+    create: <T extends Types>(program: Program<T>, id: string, ...[request]: CreatedBy<T>) =>
+      // No one retries the test's creation, so its request is no caller's, which the test could name too. Each has an id
+      // of its own, so that an entity stored already is answered `AlreadyExists`, whoever created it.
+      creating(
+        program,
+        id,
+        request?.flags,
+        () => ({ _tag: 'Self', id: `creation-${++requests}` }),
+        callerOf(request),
+      ),
+    createFrom: (program, id, entity, ...[flags]) =>
+      creating(program, id, flags, () => forgedBy(entity), { _tag: 'Entity', entity }),
     restart: act(restart()),
     advance: (duration) => act(advance(duration)),
     deploy: (program) =>
@@ -906,14 +940,13 @@ const inWorld = <A, E, R>(
  */
 const rehearseOne = <T extends Types, E>(
   program: Program<T>,
-  start: Readonly<{ at: DateTime.Utc }> & FlagsOf<T>,
+  start: Readonly<{ at: DateTime.Utc }> & FlagsOf<T> & SenderOf<T>,
   scenario: (rehearsal: Rehearsal<T>) => Effect.Effect<void, E>,
 ): Effect.Effect<void, E> =>
   // A program the runtime would refuse is refused here too, before the scenario runs.
   Effect.andThen(Effect.sync(() => checkProgram(program)), () =>
-    inWorld(start.at, {}, (world) => {
-      const flags = (start.flags === undefined ? null : start.flags) as T['flags']
-      return Effect.flatMap(world.create(program, 'rehearsal', ...[flags] as Flagged<T>), ({ run: _, ...acts }) =>
+    inWorld(start.at, {}, (world) =>
+      Effect.flatMap(world.create(program, 'rehearsal', ...[start] as unknown as CreatedBy<T>), ({ run: _, ...acts }) =>
         scenario({
           ...acts,
           restart: world.restart,
@@ -923,8 +956,7 @@ const rehearseOne = <T extends Types, E>(
               ? world.deploy(next)
               // A deploy under another name reaches the entity in the runtime as a defect of the activation.
               : invariant(`the program '${next.name}' replaces the entity's program '${program.name}'`),
-        }))
-    }))
+        }))))
 
 /**
  * Runs a scenario on a world of entities, with one time and one process for all of them. The scenario creates the
@@ -944,11 +976,12 @@ export const watched = <E, R>(
 ): Effect.Effect<void, E, R> => inWorld(at, watch, scenario)
 
 /**
- * Runs a scenario of one entity of `program`, created from `start.flags` at `start.at`, on the process's own step
- * over a database in memory of its own, with no database to set up and no clock. A program whose flags are `null`
- * may leave `start.flags` out. The scenario is given a `Rehearsal`, and the test answers the entity's operations,
- * fires its timers and restarts the process. `rehearse.together(at, scenario)` runs several entities in one world
- * instead, where a runner's requests reach the other entities.
+ * Runs a scenario of one entity of `program`, created at `start.at` from `start.flags` by the caller `start.sender`, on
+ * the process's own step over a database in memory of its own, with no database to set up and no clock. A program whose
+ * flags are `null` may leave `start.flags` out, and one whose sender is `null` may leave `start.sender` out. The scenario
+ * is given a `Rehearsal`, and the test answers the entity's operations, fires its timers and restarts the process.
+ * `rehearse.together(at, scenario)` runs several entities in one world instead, where a runner's requests reach the other
+ * entities. An entity that only another entity may create is rehearsed there, by `world.createFrom`.
  */
 export const rehearse: typeof rehearseOne & { readonly together: typeof together } = Object.assign(rehearseOne, {
   together,

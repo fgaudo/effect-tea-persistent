@@ -91,7 +91,7 @@ test('a state of a Map, a Date and a bigint, written by toCodecJson, comes back 
       projection: Schema.Struct({ total: Schema.String }),
     })({
       name: 'Tally',
-      init: (_, at) => ({ total: 2n ** 70n, since: DateTime.toDateUtc(at), by: new Map() }),
+      init: (_, { at }) => ({ total: 2n ** 70n, since: DateTime.toDateUtc(at), by: new Map() }),
       update: ({ who }) => ({ by, since, total }) => ({
         since,
         total: total + 1n,

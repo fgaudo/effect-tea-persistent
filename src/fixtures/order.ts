@@ -185,7 +185,7 @@ export const order = program({
 
   keys: ['payment-deadline', 'charge', 'tell-warehouse', 'email-shipment', 'refund'],
 
-  init: ({ order }, at) => ({
+  init: ({ order }, { at }) => ({
     _tag: 'AwaitingPayment',
     order,
     deadline: DateTime.add(at, paymentWindow),

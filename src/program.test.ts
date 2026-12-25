@@ -41,7 +41,7 @@ import {
   type Migration,
 } from './program.ts'
 import type { check } from './check.ts'
-import type { Rehearsal } from './rehearse.ts'
+import type { Rehearsal, rehearse, World } from './rehearse.ts'
 import type { Handle, Runtime } from './runtime.ts'
 import type { Query } from './storage.ts'
 
@@ -442,7 +442,7 @@ test("a program's init may reject with the program's reasons, and with no other"
   // @ts-expect-error a program's init rejects with the reasons of its schema, and no other
   const misreasoned = program(schemas)({ ...pieces, name: 'Hall', init: () => rejectWith('Closed') })
   expect([misreasoned]).toHaveLength(1)
-  expect(hall.init({ seats: 3 }, DateTime.makeUnsafe(0))).toEqual(rejectWith('TooFew'))
+  expect(hall.init({ seats: 3 }, { at: DateTime.makeUnsafe(0), from: { _tag: 'Caller', sender: null } })).toEqual(rejectWith('TooFew'))
 })
 
 // A case of `Match.valueTags` has no return type around it, so a reason typed as its argument alone would widen to
@@ -1002,8 +1002,8 @@ test("a runner is given the operation and never the state, and no piece is given
   })
   const initById = program(schemas)({
     ...pieces,
-    // @ts-expect-error `init` is given the flags and the time alone: no id, and no sender
-    init: (_flags, _at, _id: string) => ({ charging: true }),
+    // @ts-expect-error `init` is given the flags and its meta alone
+    init: (_flags, _meta, _id: string) => ({ charging: true }),
   })
   const updateById = program(schemas)({
     ...pieces,
@@ -1098,6 +1098,23 @@ test('a call passes what the program declares: flags and a sender that are not n
     // @ts-expect-error a check says how many failures it gives at most
     run(hall, {}),
   ]
+  const at = DateTime.makeUnsafe(0)
+  const rehearsals = (run: typeof rehearse, world: World) => [
+    run(hall, { flags: { seats: 3 }, sender: clerk, at }, () => Effect.void),
+    // @ts-expect-error the program's sender is not null, so a rehearsal's creation has one
+    run(hall, { flags: { seats: 3 }, at }, () => Effect.void),
+    run(charges, { at }, () => Effect.void),
+    world.create(hall, 'hall-1', { flags: { seats: 3 }, sender: clerk }),
+    // @ts-expect-error the program's sender is not null, so a creation in a world passes one
+    world.create(hall, 'hall-1', { flags: { seats: 3 } }),
+    // @ts-expect-error nor is the request left out
+    world.create(hall, 'hall-1'),
+    world.create(charges, 'charge-1'),
+    world.createFrom(hall, 'hall-1', { name: 'Charges', id: 'charge-1' }, { seats: 3 }),
+    // @ts-expect-error the program's flags are not null, so a creation from an entity passes them
+    world.createFrom(hall, 'hall-1', { name: 'Charges', id: 'charge-1' }),
+    world.createFrom(charges, 'charge-1', { name: 'Hall', id: 'hall-1' }),
+  ]
   // A deploy needs the services of the program's runners, and not `Entities`, which the runtime gives each run.
   const deploys = (runtime: Runtime) => {
     const rated = runtime.deploy(hall, { keep: 'forever' })
@@ -1109,7 +1126,7 @@ test('a call passes what the program declares: flags and a sender that are not n
     const sending: Effect.Effect<unknown> = runtime.deploy(charges, { keep: 'forever' })
     return [provided, unkept, unprovided, sending]
   }
-  expect([calls, bare, fromAnOperation, checks, deploys]).toHaveLength(5)
+  expect([calls, bare, fromAnOperation, checks, rehearsals, deploys]).toHaveLength(6)
 })
 
 test("a handle has no call that drops a message, so a suspended entity's message waits for a fix", () => {

@@ -4,6 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
+import { reject } from '@fgaudo/effect-tea-persistent/program'
 import { accepted, rehearse, rejected } from '@fgaudo/effect-tea-persistent/testing'
 import { type Sender, subscription } from './subscription.ts'
 
@@ -11,16 +12,25 @@ const startedAt = DateTime.makeUnsafe('2026-01-31T10:00:00Z')
 /** A time as the projection gives it: its milliseconds. */
 const millis = (iso: string) => DateTime.toEpochMillis(DateTime.makeUnsafe(iso))
 
+const ada: Sender = { _tag: 'Customer', id: 'ada' }
+
 const start = {
-  flags: { customer: 'ada', payment: 'card-1', plan: { name: 'Basic', priceInCents: 900 } },
+  flags: { payment: 'card-1', plan: { name: 'Basic', priceInCents: 900 } },
+  sender: ada,
   at: startedAt,
 }
-
-const ada: Sender = { _tag: 'Customer', id: 'ada' }
 
 const support: Sender = { _tag: 'Support' }
 
 describe('subscription', () => {
+  test('a customer subscribes for themselves, and support or another entity subscribes no one', () => {
+    const { flags, at } = start
+    const from = { _tag: 'Caller', sender: ada } as const
+    expect(subscription.init(flags, { at, from })).toMatchObject({ account: { customer: 'ada' } })
+    expect(subscription.init(flags, { at, from: { _tag: 'Caller', sender: support } })).toBe(reject)
+    expect(subscription.init(flags, { at, from: { _tag: 'Entity', entity: { name: 'Other', id: 'o-1' } } })).toBe(reject)
+  })
+
   test('each month is charged, and ends on the day the subscription started', () =>
     Effect.runPromise(rehearse(
       subscription,

@@ -33,7 +33,7 @@ const scenario = (play: (rehearsal: World, outside: Outside) => Effect.Effect<vo
 }
 
 const accepting = Effect.fnUntraced(function*(rehearsal: World, id: string) {
-  const member = yield* rehearsal.create(parcel, id, { id, weightInGrams: 1_000, address, depot: 'main' })
+  const member = yield* rehearsal.create(parcel, id, { flags: { id, weightInGrams: 1_000, address, depot: 'main' }, ...customer })
   yield* member.run('price')
   yield* member.send({ _tag: 'PriceAccepted', address, priceInCents: 1_010, paymentToken: 'tok' }, customer)
   return member
@@ -52,7 +52,7 @@ describe('one parcel buys one label', () => {
   test(
     'when the process dies after the carrier sold it',
     scenario(Effect.fnUntraced(function*(rehearsal, outside) {
-      yield* rehearsal.create(depot, 'main', { capacity: 1 })
+      yield* rehearsal.create(depot, 'main', { flags: { capacity: 1 } })
       const p1 = yield* accepting(rehearsal, 'p-1')
       yield* p1.run('label', { crash: true })
       yield* p1.run('label')
@@ -64,7 +64,7 @@ describe('one parcel buys one label', () => {
   test(
     'when the carrier sold it, and stays down for longer than a run asks',
     scenario(Effect.fnUntraced(function*(rehearsal, outside) {
-      yield* rehearsal.create(depot, 'main', { capacity: 1 })
+      yield* rehearsal.create(depot, 'main', { flags: { capacity: 1 } })
       const p1 = yield* accepting(rehearsal, 'p-1')
       outside.carrier = 'Down'
       const run = yield* Effect.forkChild(p1.run('label'))
@@ -85,7 +85,7 @@ describe('a depot', () => {
   test(
     'that is full makes a parcel wait, and ask again after an hour',
     scenario(Effect.fnUntraced(function*(rehearsal) {
-      const main = yield* rehearsal.create(depot, 'main', { capacity: 1 })
+      const main = yield* rehearsal.create(depot, 'main', { flags: { capacity: 1 } })
       const p1 = yield* booking(rehearsal, 'p-1')
       const p2 = yield* booking(rehearsal, 'p-2')
       expect(yield* statusOf(p2)).toBe('WaitingForDepot')
@@ -109,7 +109,7 @@ describe('a depot', () => {
   test(
     'gives one place to a parcel whose process died as it took it, and frees it once',
     scenario(Effect.fnUntraced(function*(rehearsal) {
-      const main = yield* rehearsal.create(depot, 'main', { capacity: 2 })
+      const main = yield* rehearsal.create(depot, 'main', { flags: { capacity: 2 } })
       const p1 = yield* accepting(rehearsal, 'p-1')
       yield* p1.run('label')
       yield* p1.run('place', { crash: true })
@@ -127,7 +127,7 @@ describe('a depot', () => {
   test(
     'takes no caller for a parcel',
     scenario(Effect.fnUntraced(function*(rehearsal) {
-      const main = yield* rehearsal.create(depot, 'main', { capacity: 1 })
+      const main = yield* rehearsal.create(depot, 'main', { flags: { capacity: 1 } })
       expect(yield* main.send({ _tag: 'PlaceTaken' })).toMatchObject(rejected)
     })),
   )
@@ -137,7 +137,7 @@ describe('at most one courier', () => {
   test(
     'when the process dies as the gateway answers: a person asks the company, and records the booking',
     scenario(Effect.fnUntraced(function*(rehearsal, outside) {
-      yield* rehearsal.create(depot, 'main', { capacity: 1 })
+      yield* rehearsal.create(depot, 'main', { flags: { capacity: 1 } })
       const p1 = yield* booking(rehearsal, 'p-1')
       yield* p1.run('courier', { crash: true })
       expect(yield* p1.projection).toMatchObject({ status: 'CourierUnknown', canCheckBooking: true })
@@ -152,7 +152,7 @@ describe('at most one courier', () => {
   test(
     'when the answer of the gateway is lost',
     scenario(Effect.fnUntraced(function*(rehearsal, outside) {
-      yield* rehearsal.create(depot, 'main', { capacity: 1 })
+      yield* rehearsal.create(depot, 'main', { flags: { capacity: 1 } })
       const p1 = yield* booking(rehearsal, 'p-1')
       outside.gateway = 'AnswerLost'
       yield* p1.run('courier')
@@ -164,7 +164,7 @@ describe('at most one courier', () => {
   test(
     'and one is booked once the company said that it has no booking',
     scenario(Effect.fnUntraced(function*(rehearsal) {
-      yield* rehearsal.create(depot, 'main', { capacity: 1 })
+      yield* rehearsal.create(depot, 'main', { flags: { capacity: 1 } })
       const p1 = yield* booking(rehearsal, 'p-1')
       yield* rehearsal.restart
       expect(yield* statusOf(p1)).toBe('CourierUnknown')
@@ -177,7 +177,7 @@ describe('at most one courier', () => {
   test(
     'and none where no courier comes: the parcel fails, and gives its place back',
     scenario(Effect.fnUntraced(function*(rehearsal, outside) {
-      const main = yield* rehearsal.create(depot, 'main', { capacity: 1 })
+      const main = yield* rehearsal.create(depot, 'main', { flags: { capacity: 1 } })
       const p1 = yield* booking(rehearsal, 'p-1')
       outside.gateway = 'NoCourier'
       yield* p1.run('courier')

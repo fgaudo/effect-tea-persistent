@@ -10,17 +10,27 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import type { Address } from '@fgaudo/effect-tea-persistent'
+import { reject } from '@fgaudo/effect-tea-persistent/program'
 import { accepted, EntitySuspended, rehearse, rejected } from '@fgaudo/effect-tea-persistent/testing'
 import { booking, type Sender } from './booking.ts'
 import { inventory } from './inventory.ts'
 
 const bookedAt = DateTime.makeUnsafe('2026-10-30T10:00:00Z')
 
-const start = { flags: { customer: 'ada', event: 'concert-1', seats: 2 }, at: bookedAt }
-
 const ada: Sender = { _tag: 'Customer', id: 'ada' }
 
+const asked = { flags: { event: 'concert-1', seats: 2 }, sender: ada }
+
+const start = { ...asked, at: bookedAt }
+
 describe('booking', () => {
+  test('a customer books for themselves, and another entity books nothing', () => {
+    const { flags } = asked
+    const from = { _tag: 'Caller', sender: ada } as const
+    expect(booking.init(flags, { at: bookedAt, from })).toMatchObject({ booking: { customer: 'ada' } })
+    expect(booking.init(flags, { at: bookedAt, from: { _tag: 'Entity', entity: { name: 'Other', id: 'o-1' } } })).toBe(reject)
+  })
+
   test('a booking of no seats is never created', async () => {
     const exit = await Effect.runPromiseExit(
       rehearse(booking, { ...start, flags: { ...start.flags, seats: 0 } }, () => Effect.void),
@@ -102,7 +112,9 @@ describe('booking', () => {
     )))
 })
 
-const event = { flags: { capacity: 4 }, at: bookedAt }
+const organizer = { _tag: 'Organizer' } as const
+
+const event = { flags: { capacity: 4 }, sender: organizer, at: bookedAt }
 
 const first: Address = { name: 'Booking', id: 'booking-1' }
 
@@ -161,8 +173,8 @@ describe('booking and inventory together', () => {
     Effect.runPromise(rehearse.together(
       bookedAt,
       Effect.fnUntraced(function*(world) {
-        const seats = yield* world.create(inventory, 'concert-1', { capacity: 4 })
-        const ada1 = yield* world.create(booking, 'booking-1', start.flags)
+        const seats = yield* world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
+        const ada1 = yield* world.create(booking, 'booking-1', asked)
         expect(yield* ada1.run('hold')).toBe('Delivered')
         expect((yield* seats.projection).available).toBe(2)
         expect(yield* ada1.send({ _tag: 'ConfirmRequested' }, { sender: ada })).toEqual(accepted)
@@ -176,8 +188,8 @@ describe('booking and inventory together', () => {
     Effect.runPromise(rehearse.together(
       bookedAt,
       Effect.fnUntraced(function*(world) {
-        const seats = yield* world.create(inventory, 'concert-1', { capacity: 1 })
-        const ada1 = yield* world.create(booking, 'booking-1', start.flags)
+        const seats = yield* world.create(inventory, 'concert-1', { flags: { capacity: 1 }, sender: organizer })
+        const ada1 = yield* world.create(booking, 'booking-1', asked)
         yield* ada1.run('hold')
         expect(yield* ada1.state).toMatchObject({ _tag: 'Cancelled', reason: 'SoldOut' })
         expect((yield* seats.projection).available).toBe(1)
@@ -189,7 +201,7 @@ describe('booking and inventory together', () => {
       bookedAt,
       Effect.fnUntraced(function*(world) {
         yield* world.deploy(inventory)
-        const ada1 = yield* world.create(booking, 'booking-1', start.flags)
+        const ada1 = yield* world.create(booking, 'booking-1', asked)
         yield* ada1.run('hold')
         expect(yield* ada1.state).toMatchObject({ _tag: 'Cancelled', reason: 'NoSuchEvent' })
       }),
@@ -199,8 +211,8 @@ describe('booking and inventory together', () => {
     Effect.runPromise(rehearse.together(
       bookedAt,
       Effect.fnUntraced(function*(world) {
-        const seats = yield* world.create(inventory, 'concert-1', { capacity: 4 })
-        const ada1 = yield* world.create(booking, 'booking-1', start.flags)
+        const seats = yield* world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
+        const ada1 = yield* world.create(booking, 'booking-1', asked)
         yield* ada1.send({ _tag: 'CancelRequested' }, { sender: ada })
         yield* ada1.run('hold')
         expect((yield* seats.projection).available).toBe(2)
@@ -215,8 +227,8 @@ describe('booking and inventory together', () => {
     Effect.runPromise(rehearse.together(
       bookedAt,
       Effect.fnUntraced(function*(world) {
-        const seats = yield* world.create(inventory, 'concert-1', { capacity: 4 })
-        const ada1 = yield* world.create(booking, 'booking-1', start.flags)
+        const seats = yield* world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
+        const ada1 = yield* world.create(booking, 'booking-1', asked)
         yield* ada1.run('hold', { crash: true })
         expect((yield* ada1.state)._tag).toBe('Holding')
         expect(yield* ada1.run('hold')).toBe('Delivered')
@@ -237,8 +249,8 @@ describe('booking and inventory together', () => {
     const exit = await Effect.runPromiseExit(rehearse.together(
       bookedAt,
       Effect.fnUntraced(function*(world) {
-        yield* world.create(inventory, 'concert-1', { capacity: 1 })
-        const ada1 = yield* world.create(hopeful, 'booking-1', start.flags)
+        yield* world.create(inventory, 'concert-1', { flags: { capacity: 1 }, sender: organizer })
+        const ada1 = yield* world.create(hopeful, 'booking-1', asked)
         yield* ada1.run('hold')
         yield* ada1.run('confirm')
       }),

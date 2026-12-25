@@ -20,7 +20,7 @@ export const hold = program({
 })({
   name: 'Hold',
   keys: ['expiry'],
-  init: (_, at) => ({ _tag: 'Held', until: DateTime.add(at, { minutes: 15 }) }),
+  init: (_, { at }) => ({ _tag: 'Held', until: DateTime.add(at, { minutes: 15 }) }),
   update: (message) => (state) =>
     message._tag === 'Expired' ? { _tag: 'Released' } : state._tag === 'Held' ? { _tag: 'Confirmed' } : reject,
   work: (state) => (state._tag === 'Held' ? { expiry: timer(state.until, { _tag: 'Expired' }) } : noWork),

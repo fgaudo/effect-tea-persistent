@@ -260,7 +260,7 @@ No question waits for the owner now.
   send under the other run's key.
   - A test of a droppable runner that sends through an `Entities` kept in a variable would show what the runtime
     does, and whether the guide warns of it.
-- **The id of its entity, given to no piece of a program.** `init` is given the flags and the time, `update` the
+- **The id of its entity, given to no piece of a program.** `init` is given the flags and its `meta`, `update` the
   message and its `meta`, and a runner the operation. A service that must know the entity, or a key that outlives a run,
   needs the id, so a program carries it in its flags and its state. The boundary of `examples/parcel` gives one id
   twice, once as the id and once in the flags, and nothing checks that the two are equal. Both applications of the

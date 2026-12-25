@@ -389,7 +389,7 @@ const chained = program({
 })({
   name: 'Chained',
   keys: ['op', 'bell'],
-  init: (_, at) => ({ at: 'idle' as const, due: at }),
+  init: (_, { at }) => ({ at: 'idle' as const, due: at }),
   update: (message, { at }) => (state) =>
     message._tag === 'Go' ? { at: 'first' as const, due: at }
     : message._tag === 'Did' ? { at: 'wait' as const, due: at }

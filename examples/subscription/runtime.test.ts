@@ -28,7 +28,7 @@ test('a subscription is charged at its creation, and again when its stored renew
       )
       const runtime = yield* launch()
       const subscriptions = yield* Effect.provide(runtime.deploy(subscription, { keep: 'forever' }), payments)
-      const flags = { customer: 'ada', payment: 'card-1', plan: { name: 'Basic', priceInCents: 900 } }
+      const flags = { payment: 'card-1', plan: { name: 'Basic', priceInCents: 900 } }
       expect(yield* subscriptions.create('s-1', { flags, requestId: 'c-1', sender: ada })).toEqual({ _tag: 'Created' })
       yield* runtime.settled
       const first = (yield* subscriptions.read('s-1'))?.projection

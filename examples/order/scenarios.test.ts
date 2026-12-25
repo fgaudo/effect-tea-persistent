@@ -4,18 +4,26 @@
 import { describe, expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
+import { reject } from '@fgaudo/effect-tea-persistent/program'
 import { accepted, rehearse, rejected } from '@fgaudo/effect-tea-persistent/testing'
 import { order, type Sender } from './order.ts'
 
 const placedAt = DateTime.makeUnsafe('2026-10-30T10:00:00Z')
 
-const start = { flags: { order: { customer: 'ada', totalInCents: 4_200 } }, at: placedAt }
-
 const ada: Sender = { _tag: 'Customer', id: 'ada' }
+
+const start = { flags: { totalInCents: 4_200 }, sender: ada, at: placedAt }
 
 const warehouse: Sender = { _tag: 'Warehouse' }
 
 describe('order', () => {
+  test('a customer orders for themselves, and the warehouse or another entity orders nothing', () => {
+    const { flags, at } = start
+    expect(order.init(flags, { at, from: { _tag: 'Caller', sender: ada } })).toMatchObject({ order: { customer: 'ada' } })
+    expect(order.init(flags, { at, from: { _tag: 'Caller', sender: warehouse } })).toBe(reject)
+    expect(order.init(flags, { at, from: { _tag: 'Entity', entity: { name: 'Other', id: 'o-1' } } })).toBe(reject)
+  })
+
   test('a paid order is shipped', () =>
     Effect.runPromise(rehearse(
       order,

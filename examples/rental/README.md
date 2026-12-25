@@ -2,7 +2,7 @@
 
 The guide's running example, a bike and a ride. A customer rents a bike at the rate they were shown, and the bike
 refuses the rate if it has changed since: a value one entity needs of another travels with the request. The ride's id
-is derived from the request id, so a rent sent twice creates one ride. The start email is sent at most once, and
+is derived from the request id, so a rent sent twice creates one ride. Its customer is the sender of its creation. The start email is sent at most once, and
 carried into the states after the ride's end while it is under way. The minutes to the station the customer names are
 looked up by a **droppable** operation, which another station starts anew and the ride's end drops. A timer closes the
 window in which a cancellation is free. The customers are a table of the application, in the runtime's database. The

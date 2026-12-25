@@ -77,7 +77,7 @@ const rehearsed = async (database: Database, driver: string) => {
   try {
     await Effect.runPromise(rehearse(
       booking,
-      { at, flags: { customer: 'ada', event: 'concert-1', seats: 2 } },
+      { at, flags: { customer: 'ada', event: 'concert-1', seats: 2 }, sender: ada },
       Effect.fnUntraced(function*(rehearsal) {
         const entered = performance.now()
         yield* rehearsal.answer('hold', { _tag: 'SeatsHeld' })

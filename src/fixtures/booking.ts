@@ -147,7 +147,7 @@ export const booking = program({
   keys: ['hold', 'deadline', 'confirm', 'release'],
 
   // The deadline counts from the booking, not from the hold: a slow inventory shortens the customer's wait.
-  init: ({ customer, event, seats }, at) => ({
+  init: ({ customer, event, seats }, { at }) => ({
     _tag: 'Holding',
     booking: { customer, event, seats, deadline: DateTime.add(at, holdWindow) },
     cancelled: false,

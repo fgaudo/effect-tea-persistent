@@ -9,17 +9,20 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
 import type { Address } from '@fgaudo/effect-tea-persistent'
+import { reject } from '@fgaudo/effect-tea-persistent/program'
 import { accepted, rehearse, rejected } from '@fgaudo/effect-tea-persistent/testing'
 import { bike } from './bike.ts'
 import { Mailer, ride, Routes, type Sender } from './ride.ts'
 
 const at = DateTime.makeUnsafe('2026-11-08T10:00:00Z')
 
-const flags = { customer: 'ann', email: 'ann@example.com', bike: 'bike-7', centsPerMinute: 20 }
-
-const start = { flags, at }
-
 const ann: Sender = { _tag: 'Customer', id: 'ann' }
+
+const operator = { _tag: 'Operator' } as const
+
+const flags = { email: 'ann@example.com', bike: 'bike-7', centsPerMinute: 20 }
+
+const start = { flags, sender: ann, at }
 
 describe('ride', () => {
   test('a ride is paid by the minute begun, at the rate the customer was shown', () =>
@@ -45,6 +48,12 @@ describe('ride', () => {
         expect(yield* rehearsal.send({ _tag: 'EndRequested' }, { sender: ann })).toMatchObject(rejected)
       }),
     )))
+
+  // A rejection at creation leaves no ride to rehearse, and `init` is pure, so the test calls it.
+  test('a customer rents the ride for themselves, and another entity rents none', () => {
+    expect(ride.init(flags, { at, from: { _tag: 'Caller', sender: ann } })).toMatchObject({ ride: { customer: 'ann' } })
+    expect(ride.init(flags, { at, from: { _tag: 'Entity', entity: { name: 'Bike', id: 'bike-7' } } })).toBe(reject)
+  })
 
   // The projection reads no clock: the timer sets the state, and `canCancel` follows it.
   test('a cancellation is free for two minutes, and refused once the timer has fired', () =>
@@ -200,7 +209,7 @@ const rideOne: Address = { name: 'Ride', id: 'ride-1' }
 const rideTwo: Address = { name: 'Ride', id: 'ride-2' }
 
 describe('bike', () => {
-  const docked = { flags: { centsPerMinute: 20 }, at }
+  const docked = { flags: { centsPerMinute: 20 }, sender: operator, at }
 
   // A reply carries no data, so the ride sends the rate it was given, and the bike compares it with its own.
   test('a bike refuses a rate that changed since the customer was shown it', () =>
@@ -208,7 +217,7 @@ describe('bike', () => {
       bike,
       docked,
       Effect.fnUntraced(function*(rehearsal) {
-        expect(yield* rehearsal.send({ _tag: 'RateSet', centsPerMinute: 25 }, { sender: { _tag: 'Operator' } })).toEqual(accepted)
+        expect(yield* rehearsal.send({ _tag: 'RateSet', centsPerMinute: 25 }, { sender: operator })).toEqual(accepted)
         expect(yield* rehearsal.sendFrom({ _tag: 'UnlockRequested', centsPerMinute: 20 }, rideOne))
           .toEqual({ _tag: 'Rejected', reason: 'RateChanged' })
         expect(yield* rehearsal.sendFrom({ _tag: 'UnlockRequested', centsPerMinute: 25 }, rideOne)).toEqual(accepted)
@@ -238,8 +247,8 @@ describe('ride and bike together', () => {
     Effect.runPromise(rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
-        const bike7 = yield* world.create(bike, 'bike-7', { centsPerMinute: 20 })
-        const annRide = yield* world.create(ride, 'ride-1', flags)
+        const bike7 = yield* world.create(bike, 'bike-7', { flags: { centsPerMinute: 20 }, sender: operator })
+        const annRide = yield* world.create(ride, 'ride-1', { flags, sender: ann })
         yield* annRide.run('unlock')
         // A ride is counted when it docks, so the ride under way is not counted yet.
         expect(yield* bike7.projection).toMatchObject({ status: 'Ridden', rides: 0, canUnlock: false })
@@ -254,9 +263,9 @@ describe('ride and bike together', () => {
     Effect.runPromise(rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
-        const bike7 = yield* world.create(bike, 'bike-7', { centsPerMinute: 20 })
-        yield* bike7.send({ _tag: 'RateSet', centsPerMinute: 25 }, { sender: { _tag: 'Operator' } })
-        const annRide = yield* world.create(ride, 'ride-1', flags)
+        const bike7 = yield* world.create(bike, 'bike-7', { flags: { centsPerMinute: 20 }, sender: operator })
+        yield* bike7.send({ _tag: 'RateSet', centsPerMinute: 25 }, { sender: operator })
+        const annRide = yield* world.create(ride, 'ride-1', { flags, sender: ann })
         yield* annRide.run('unlock')
         expect(yield* annRide.state).toMatchObject({ _tag: 'Refused', reason: 'RateChanged' })
         expect(yield* bike7.projection).toMatchObject({ status: 'Docked' })
@@ -268,7 +277,7 @@ describe('ride and bike together', () => {
       at,
       Effect.fnUntraced(function*(world) {
         yield* world.deploy(bike)
-        const annRide = yield* world.create(ride, 'ride-1', flags)
+        const annRide = yield* world.create(ride, 'ride-1', { flags, sender: ann })
         yield* annRide.run('unlock')
         expect(yield* annRide.state).toMatchObject({ _tag: 'Refused', reason: 'NoSuchBike' })
       }),

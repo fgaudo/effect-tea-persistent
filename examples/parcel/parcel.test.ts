@@ -18,7 +18,7 @@ const accepts = (address: string, priceInCents: number) =>
   ({ _tag: 'PriceAccepted', address, priceInCents, paymentToken: 'tok' }) as const
 
 const scenario = (play: (parcel: Parcel) => Effect.Effect<void>) => () =>
-  Effect.runPromise(rehearse(parcel, { flags, at }, play))
+  Effect.runPromise(rehearse(parcel, { flags, ...customer, at }, play))
 
 /** Plays the parcel up to the depot, with its courier booked. */
 const booked = Effect.fnUntraced(function*(parcel: Parcel) {

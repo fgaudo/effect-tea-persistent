@@ -2297,8 +2297,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a creation of a process that closes starts its operations',
     file: process,
-    from: 'tx.now, request, tx.closing)',
-    to: 'tx.now, request)',
+    from: 'from }, request, tx.closing)',
+    to: 'from }, request)',
     killedBy: [
       ['src/runtime.beside.test.ts', 'a creation as the process closes leaves its operation to the next process'],
     ],

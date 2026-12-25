@@ -153,7 +153,7 @@ const jobs = program({
 
 /** How many times a process that meets a suspended entity reads a message that waits, with `count` of them waiting. */
 const readings = (count: number) => {
-  const started = Machine.start(jobs, 'j', count, epoch, { _tag: 'Caller', id: 'creation' })
+  const started = Machine.start(jobs, 'j', count, { at: epoch, from: { _tag: 'Caller', sender: null } }, { _tag: 'Caller', id: 'creation' })
   if (started._tag !== 'Created') throw new Error('the jobs are not created')
   let { machine } = started
   for (let job = 0; job < count; job++) {
@@ -272,7 +272,7 @@ const desk = (version: Readonly<{ dies: boolean; at: number; query: string }>) =
 
 test('a version that moves the timer and changes the look-up an entity is suspended behind starts both anew, and hears neither old message', () => {
   const first = desk({ dies: true, at: 10, query: 'old' })
-  const created = Machine.start(first, 'd', null, epoch, { _tag: 'Caller', id: 'creation' })
+  const created = Machine.start(first, 'd', null, { at: epoch, from: { _tag: 'Caller', sender: null } }, { _tag: 'Caller', id: 'creation' })
   if (created._tag !== 'Created') throw new Error('the desk is not created')
   const reminder = { key: { name: 'reminder' }, incarnation: 1 }
   const find = { key: { name: 'find' }, incarnation: 2 }

@@ -25,7 +25,6 @@ import {
   noWork,
   operation,
   type Origin,
-  originOf,
   type Program,
   program as declare,
   reject,
@@ -77,6 +76,8 @@ type T = {
 const notHeld = 'an internal message for a key the state does not hold'
 
 const epoch = DateTime.makeUnsafe(0)
+/** The meta of a creation, at `epoch`, by a caller whose sender is `null`. */
+const began = { at: epoch, from: { _tag: 'Caller', sender: null } } as const
 
 const done = (key: Key): Internal => ({ _tag: 'Done', key, then: 'End' })
 
@@ -434,7 +435,7 @@ const store = <Reason>(
 
 /**
  * A message offered with or without who sent it. Without it, the sender is the one a request of a program whose
- * sender is `null` reads, as `originOf` builds it.
+ * sender is `null` reads.
  */
 type Sent<U extends Types> =
   | Machine.Offered<U>
@@ -448,7 +449,9 @@ const given = <U extends Types>(
 ): Machine.Event<U> | Restart =>
   offered._tag === 'Receive'
     ? {
-      from: originOf(offered.request, null as U['sender']),
+      from: offered.request._tag === 'Operation'
+        ? { _tag: 'Entity', entity: offered.request.entity }
+        : { _tag: 'Caller', sender: null as U['sender'] },
       ...offered,
       reply: replies.get(Machine.requestKey(offered.request)) ?? null,
       at,
@@ -480,7 +483,7 @@ const handledBy = (
  */
 const run = (commands: ReadonlyArray<Command>, freeze = false) => {
   const as = (version: Program<T>) => (freeze ? freezing(version) : version)
-  const created = Machine.start(as(program), 'toy', null, epoch, freeze ? frozen({ ...creation }) : creation)
+  const created = Machine.start(as(program), 'toy', null, { ...began, from: { _tag: 'Caller', sender: 'ann' } }, freeze ? frozen({ ...creation }) : creation)
   if (created._tag !== 'Created') throw created._tag === 'Defect' ? created.cause : created.reply
   let machine = created.machine
   // The program deployed, which steps every event until another is.
@@ -1098,7 +1101,7 @@ type Entity = Machine.Machine<Tiny> & Readonly<{ program: Program<Tiny>; replies
 
 const checked = (...args: Parameters<typeof tiny>): Entity => {
   const program = tiny(...args)
-  const created = Machine.start(program, 'tiny', null, epoch, by('creation'))
+  const created = Machine.start(program, 'tiny', null, began, by('creation'))
   if (created._tag !== 'Created') throw created._tag === 'Defect' ? created.cause : created.reply
   return { ...created.machine, program, replies: new Map() }
 }
@@ -1131,7 +1134,7 @@ const handled = (machine: Entity, event: Sent<Tiny>) =>
 const droppable = (...args: Parameters<typeof tiny>): Entity => {
   const base = tiny(...args)
   const program: Program<Tiny> = { ...base, operations: { Work: operation.droppable(() => Effect.succeed('done')) } }
-  const created = Machine.start(program, 'tiny', null, epoch, by('creation'))
+  const created = Machine.start(program, 'tiny', null, began, by('creation'))
   if (created._tag !== 'Created') throw created._tag === 'Defect' ? created.cause : created.reply
   return { ...created.machine, program, replies: new Map() }
 }
@@ -1276,7 +1279,7 @@ describe('the checks of a step', () => {
         charge: { _tag: 'Work', size: 1, weights: last === 'start' ? { a: 1, b: 2 } : { b: 2, a: 1 } },
       }),
     } as unknown as Program<Tiny>
-    const created = Machine.start(program, 'tiny', null, epoch, by('creation'))
+    const created = Machine.start(program, 'tiny', null, began, by('creation'))
     if (created._tag !== 'Created') throw created._tag === 'Defect' ? created.cause : created.reply
     const transition = handled({ ...created.machine, program, replies: new Map() }, inbound)
     expect(transition.machine.stored.suspension).toBeNull()
@@ -1496,8 +1499,8 @@ describe('what the program throws', () => {
     for (const place of places) {
       const outcomes = [1, 8_000, 10_000, 12_000, 14_000, 16_000, 18_000, 20_000, 22_000, 40_000].map((depth) => {
         const program = holding(place, nested(depth))
-        const begun = Machine.start(program, 'd', true, epoch, by('creation'))._tag
-        const created = Machine.start(program, 'd', false, epoch, by('creation'))
+        const begun = Machine.start(program, 'd', true, began, by('creation'))._tag
+        const created = Machine.start(program, 'd', false, began, by('creation'))
         if (created._tag !== 'Created') throw new Error(created._tag)
         const { outputs } = Machine.step(program, created.machine, {
           _tag: 'Receive', request: by('r'), from, message, reply: null, at: epoch,
@@ -1508,6 +1511,21 @@ describe('what the program throws', () => {
     }
   })
 
+  test('init is given the time of the creation and who asked, as update is of a message', () => {
+    const seen: Array<unknown> = []
+    const program: Program<Tiny> = {
+      ...tiny((message) => message, () => ({})),
+      init: (_, meta) => {
+        seen.push(meta)
+        return { last: 'start' }
+      },
+    }
+    const entity = { name: 'Other', id: 'o' }
+    const asked = [began, { at: DateTime.add(epoch, { hours: 1 }), from: { _tag: 'Entity', entity } }] as const
+    for (const meta of asked) expect(Machine.start(program, 'tiny', null, meta, by('creation'))._tag).toBe('Created')
+    expect(seen).toEqual([...asked])
+  })
+
   test('what init throws is its defect, and the creation stores nothing', () => {
     const broken = new TypeError('a bug of the program')
     const program: Program<Tiny> = {
@@ -1516,7 +1534,7 @@ describe('what the program throws', () => {
         throw broken
       },
     }
-    expect(Machine.start(program, 'tiny', null, epoch, by('creation'))).toEqual({ _tag: 'Defect', cause: broken })
+    expect(Machine.start(program, 'tiny', null, began, by('creation'))).toEqual({ _tag: 'Defect', cause: broken })
   })
 
   test('flags init rejects create nothing, and the creator is given the reason', () => {
@@ -1526,16 +1544,16 @@ describe('what the program throws', () => {
       schemas: { ...base.schemas, rejection },
       init,
     })
-    expect(Machine.start(refusing(() => rejectWith('closed' as never)), 'tiny', null, epoch, by('creation')))
+    expect(Machine.start(refusing(() => rejectWith('closed' as never)), 'tiny', null, began, by('creation')))
       .toEqual({ _tag: 'Rejected', reply: { _tag: 'Rejected', reason: 'closed' as never } })
-    expect(Machine.start(refusing(() => reject), 'tiny', null, epoch, by('creation')))
+    expect(Machine.start(refusing(() => reject), 'tiny', null, began, by('creation')))
       .toEqual({ _tag: 'Rejected', reply: { _tag: 'Rejected', reason: null } })
     // A reason its schema refuses is a defect, as `update`'s is.
     const unencoded = Machine.start(
       refusing(() => rejectWith('closed' as never), Schema.Never),
       'tiny',
       null,
-      epoch,
+      began,
       by('creation'),
     )
     expect(unencoded._tag === 'Defect' && unencoded.cause instanceof InvariantDefect && unencoded.cause.reason)
@@ -1550,9 +1568,9 @@ describe('what the program throws', () => {
       schemas: { ...base.schemas, rejection: Schema.Number as never },
       update: () => () => rejectWith(-0 as never),
     }
-    const refused = Machine.start({ ...numbered, init: () => rejectWith(-0 as never) }, 'tiny', null, epoch, by('c'))
+    const refused = Machine.start({ ...numbered, init: () => rejectWith(-0 as never) }, 'tiny', null, began, by('c'))
     expect(refused._tag === 'Rejected' && Object.is(refused.reply.reason, 0)).toBe(true)
-    const created = Machine.start(numbered, 'tiny', null, epoch, by('creation'))
+    const created = Machine.start(numbered, 'tiny', null, began, by('creation'))
     if (created._tag !== 'Created') throw new Error(created._tag)
     const entity: Entity = { ...created.machine, program: numbered, replies: new Map() }
     const { outputs } = handled(entity, { _tag: 'Receive', request: by('r'), message: 'm' })
@@ -1640,7 +1658,7 @@ describe('what a runtime writes', () => {
         project: () => shown,
         indexes: {},
       } as unknown as Program<Tiny>
-      const started = Machine.start(program, 'tiny', null, epoch, by('creation'))
+      const started = Machine.start(program, 'tiny', null, began, by('creation'))
       return started._tag === 'Defect' ? reasonOfCause(started.cause) : started._tag
     }
     const reason = 'the projection reads otherwise than its JSON'
@@ -1661,7 +1679,7 @@ describe('what a runtime writes', () => {
         tiny((message) => message, () => ({ charge: 'unmeasured operation' })),
         { ...base, schemas: { ...base.schemas, state: forgetful } },
       ]
-    ) expect(Machine.start(program, 'tiny', null, epoch, by('creation'))._tag).toBe('Defect')
+    ) expect(Machine.start(program, 'tiny', null, began, by('creation'))._tag).toBe('Defect')
   })
 
   // A database may hold the fields in the order it was given them, and a schema may decode them in another.
@@ -1681,7 +1699,7 @@ describe('what a runtime writes', () => {
       init: () => ({ b: 1, a: 2 }),
       project: () => '',
     } as unknown as Program<Tiny>
-    const created = Machine.start(program, 'tiny', null, epoch, by('creation'))
+    const created = Machine.start(program, 'tiny', null, began, by('creation'))
     expect(created._tag === 'Created' && JSON.stringify(created.machine.stored.state)).toBe('{"a":2,"b":1}')
   })
 
@@ -1724,7 +1742,7 @@ describe('what a runtime writes', () => {
       )) as unknown as Schema.Codec<A, Json>
     const started = (schemas: Partial<Program<Tiny>['schemas']>, work: (state: string) => TinyWork, more: object = {}) => {
       const program: Program<Tiny> = { ...tiny((message) => message, work), ...more, schemas: { ...base, ...schemas } }
-      const created = Machine.start(program, 'tiny', null, epoch, by('creation'))
+      const created = Machine.start(program, 'tiny', null, began, by('creation'))
       if (created._tag !== 'Created') throw created._tag === 'Defect' ? created.cause : created.reply
       return { ...created.machine, program, replies: new Map() } satisfies Entity
     }
@@ -1784,7 +1802,7 @@ describe('what a runtime writes', () => {
       project: ({ size }) => ({ size: -meet('project', size) }),
       indexes: { size: index.number(({ size }) => meet('index', size)) },
     })
-    const created = Machine.start(program, 's', null, epoch, by('creation'))
+    const created = Machine.start(program, 's', null, began, by('creation'))
     if (created._tag !== 'Created') throw new Error(created._tag)
     met.length = 0
     const from = { _tag: 'Caller', sender: null } as const
@@ -1814,7 +1832,7 @@ describe('what a runtime writes', () => {
       ...base,
       operations: { Work: operation.atMostOnce(() => Effect.succeed('done'), () => 1 as never) },
     }
-    const created = Machine.start(program, 'tiny', null, epoch, by('creation'))
+    const created = Machine.start(program, 'tiny', null, began, by('creation'))
     if (created._tag !== 'Created') throw created._tag === 'Defect' ? created.cause : created.reply
     const transition = stepped({ ...created.machine, program, replies: new Map() }, { _tag: 'Restart' })
     expect(transition.machine.stored.suspension?.on).toEqual({ _tag: 'Activation' })
@@ -1832,7 +1850,7 @@ describe('what a runtime writes', () => {
         }),
       },
     }
-    const created = Machine.start(program, 'tiny', null, epoch, by('creation'))
+    const created = Machine.start(program, 'tiny', null, began, by('creation'))
     if (created._tag !== 'Created') throw created._tag === 'Defect' ? created.cause : created.reply
     const transition = stepped({ ...created.machine, program, replies: new Map() }, { _tag: 'Restart' })
     expect(transition.machine.stored.suspension?.on).toEqual({ _tag: 'Activation' })
@@ -1963,7 +1981,7 @@ describe('the keys a program declares', () => {
       tiny((message) => message, () => ({ charg: 'operation' })),
       'tiny',
       null,
-      epoch,
+      began,
       by('creation'),
     )
     expect(created._tag).toBe('Defect')
@@ -2061,7 +2079,7 @@ describe('the runners a program gives', () => {
       unrun(tiny((message) => message, () => ({ charge: 'operation' }))),
       'tiny',
       null,
-      epoch,
+      began,
       by('creation'),
     )
     expect(created._tag === 'Defect' && created.cause instanceof InvariantDefect && created.cause.reason)
@@ -2311,7 +2329,7 @@ describe('a new program', () => {
   test('an operation declared with its digest is started with the digest of its idempotency key', () => {
     const plain = checked((message) => message, () => ({ charge: 'operation' }))
     const program = { ...plain.program, operations: { Work: operation.digest(() => Effect.succeed('done')) } }
-    const created = Machine.start(program, 'tiny', null, epoch, by('creation'))
+    const created = Machine.start(program, 'tiny', null, began, by('creation'))
     if (created._tag !== 'Created') throw created._tag === 'Defect' ? created.cause : created.reply
     const digest = Machine.digestOf(idempotencyKey({ name: 'Tiny', id: 'tiny' }, { name: 'charge' }, 1))
     const keysOf = (outputs: ReadonlyArray<Machine.Output<Tiny>>) =>
@@ -2787,7 +2805,7 @@ describe('what an event writes', () => {
         projection: base.schemas.projection.check(counted('projection')),
       },
     }
-    const created = Machine.start(program, 'tiny', null, epoch, by('creation'))
+    const created = Machine.start(program, 'tiny', null, began, by('creation'))
     if (created._tag !== 'Created') throw created._tag === 'Defect' ? created.cause : created.reply
     const machine: Entity = { ...created.machine, program, replies: new Map() }
     count.projected = count.state = count.projection = 0
@@ -2952,7 +2970,7 @@ describe('keys with a parameter', () => {
     ({ _tag: 'Receive', request: by(`r-${++requests}`), from: { _tag: 'Caller', sender: null }, message, reply: null, at })
   /** The events, stepped in order, from the creation of the entity. */
   const run = (events: ReadonlyArray<Machine.Event<L>>) => {
-    const created = Machine.start(lines, 'l', null, epoch, by('creation'))
+    const created = Machine.start(lines, 'l', null, began, by('creation'))
     if (created._tag !== 'Created') throw created._tag === 'Defect' ? created.cause : created.reply
     let machine = created.machine
     const transitions: Array<Machine.Transition<L>> = []
@@ -2995,7 +3013,7 @@ describe('keys with a parameter', () => {
     const bracketed = { ...lines, keys: { ...lines.keys, '["charge","a"]': null } } as unknown as Program<L>
     const work = (state: L['state']) => ({ ...lines.work(state), '["charge","a"]': timer(at, 'odd') })
     const program = { ...bracketed, work } as Program<L>
-    const created = Machine.start(program, 'l', null, epoch, by('creation'))
+    const created = Machine.start(program, 'l', null, began, by('creation'))
     if (created._tag !== 'Created') throw created._tag === 'Defect' ? created.cause : created.reply
     const added = Machine.step(program, created.machine, send('+a'))
     expect(Object.values(added.machine.stored.keys).map((held) => held.key)).toEqual([
@@ -3109,7 +3127,7 @@ describe('keys with a parameter', () => {
     ]
     for (const [given, reason] of broken) {
       const program = { ...lines, work: given as Program<L>['work'] }
-      const created = Machine.start(program, 'l', null, epoch, by('creation'))
+      const created = Machine.start(program, 'l', null, began, by('creation'))
       const cause = created._tag === 'Defect' ? created.cause : null
       expect(cause instanceof InvariantDefect ? cause.reason : String(cause)).toContain(reason)
     }

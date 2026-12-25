@@ -117,7 +117,7 @@ export const hold = program({
 })({
   name: 'Hold',
   keys: ['expiry'],
-  init: (_, at) => ({ _tag: 'Held', until: DateTime.add(at, { minutes: 15 }) }),
+  init: (_, { at }) => ({ _tag: 'Held', until: DateTime.add(at, { minutes: 15 }) }),
   // `Expired` arrives only while the state holds its timer, so only while the seat is held.
   update: (message) => (state) =>
     message._tag === 'Expired' ? { _tag: 'Released' } : state._tag === 'Held' ? { _tag: 'Confirmed' } : reject,

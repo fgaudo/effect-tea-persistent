@@ -51,8 +51,8 @@ are written more than once, so two steps say which row is later, and never how m
 `projection` is the JSON of the projection the step left, the public contract of the entity. `version` is the version of
 the program that wrote both, and `written_at` the step's time in milliseconds. No column says who sent the message. A
 program whose readers must know who did what keeps the sender in its state, from `meta.from`, and shows it in its
-projection. `init` is given no sender, so a creation carries who asked in its flags. After an order is created and
-paid, its rows read:
+projection. `init` is given `meta.from` too, so the state can hold who asked for the entity. After an
+order is created and paid, its rows read:
 
 ```ts
 const rows = yield* outbox

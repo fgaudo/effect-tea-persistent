@@ -29,7 +29,7 @@ A row and an entity that must change together change in [one transaction](#rows-
 | `schemas`    | `state`, `flags`, `inbound`, `internal`, `operation`, `rejection`, `sender`, `projection` |
 | `name`       | what the runtime stores the entity under, and what other entities see it as               |
 | `keys`       | every key the work under way is held under: a name, or `key` with its parameter's schema  |
-| `init`       | the first state, from the flags and the time of the creation, or a rejection of the flags |
+| `init`       | `(flags, meta) =>` the first state, or a rejection of the creation                        |
 | `update`     | `(message, meta) => (state) =>` the next state, a rejection, or a defect                  |
 | `work`       | the work under way in each state, by key: operations, as data, and timers                 |
 | `operations` | how each kind of operation runs, what it answers, and what a crash does to it             |
@@ -107,9 +107,9 @@ does not compile: a retry would read that reason as none.
   in silence. A retry stepped after that time is a new request, applied again. Its step reads the time once it holds the
   entity's lock. No least `keep` is imposed, since a lock may be waited for longer than any. A `keep` of 0 stores no
   reply, and `'forever'` keeps it. [The sweep](#the-sweep) deletes the replies past their time, and no step does.
-- **The sender is no part of the request.** It is given with each call, reaches `update` as `meta.from`, and a caller's
-  is never stored. The boundary authenticates the caller and gives its identity, which the runtime trusts. No schema a
-  browser shares holds a sender, so a caller cannot forge one. What a sender may do is domain, so a sender that may not
+- **The sender is no part of the request.** It is given with each call, reaches `init` or `update` as `meta.from`, and a
+  caller's is never stored. The boundary authenticates the caller and gives its identity, which the runtime trusts. No
+  schema a browser shares holds a sender, so a caller cannot forge one. What a sender may do is domain, so a sender that may not
   is rejected. Another entity's operation is the sender `Entity`, with its name and id, which the runtime fills in and
   stores. A program whose sender is `null` takes none.
 
@@ -122,9 +122,11 @@ that its time has passed, and `update` never compares `meta.at` with the deadlin
 
 **A creation** is a request of its own, `create(id, { flags, requestId, sender })`, answered `Created` once and
 `AlreadyExists` after. A retry of the creating request is answered `Created`, whatever its flags, so flags are stored
-nowhere. A message to an entity that does not exist is answered `NotFound`. A creation and a message are answered apart,
-and `init` sees no sender. `init` may reject the flags with the program's reasons, for a rule their schema cannot hold,
-as one that reads the time. A rejected creation, or a defect at creation, stores nothing, and a retry runs `init` again.
+nowhere. A message to an entity that does not exist is answered `NotFound`. A creation and a message are answered apart.
+`init` is given the `meta` of the creation, as `update` is given a message's: the time of the step, and who asked, a
+caller or another entity. A program takes who asked from `meta.from`, and not from a flag, which may name someone else.
+`init` may reject the creation with the program's reasons, for a rule the schema of the flags cannot hold. Two such rules
+are who may create the entity, and one that reads the time. A rejected creation, or a defect at creation, stores nothing, and a retry runs `init` again.
 
 ## Work
 
@@ -216,8 +218,8 @@ that talk both ways import only each other's types. A program whose name is type
 
 A program that sends to its own kind writes the return type of each runner that does. Of two programs that send to
 each other, one writes the return type of each runner that sends to the other. The types of a program hold the
-services of its runners, so TypeScript finds a circle where these are inferred. An `update` that compares a sender
-with the name of such a reference does so in a function of its own, whose return type is written too.
+services of its runners, so TypeScript finds a circle where these are inferred. An `init` or an `update` that compares a
+sender with the name of such a reference does so in a function of its own, whose return type is written too.
 [`examples/transfer`](../examples/transfer) shows both, with accounts that pay each other.
 
 ## Persistence
@@ -298,7 +300,7 @@ stores nothing of a browser, so no migration stands between the two, and one sch
 | `schemas.rejection`                   | has the reasons of its stored replies read by the migrations of `rejection`                                                                                                                                                                 | decodes a reason by its own schema, so the new schema writes what the old one reads                              |
 | `schemas.projection`                  | has its row of the read model read by the migrations of `projection`, until a step or `reindex` writes it                                                                                                                                   | decodes a reading by its own schema. One it refuses stops a screen written as [the guide](guide/screen.md) says, which asks for a reload |
 | a key's name, or its parameter's JSON | holds another key. A timer or a droppable operation under the old key ends, and starts anew under the new one. Any other operation under way is dropped, a defect                                                                           | reads no key                                                                                                     |
-| `init`                                | is left as it is, since `init` runs for a new entity alone                                                                                                                                                                                  | sends flags the new `init` may reject                                                                            |
+| `init`                                | is left as it is, since `init` runs for a new entity alone                                                                                                                                                                                  | sends a creation the new `init` may reject                                                                        |
 | `update`                              | steps by the new one from then on, and keeps its stored replies. A suspended one is resumed by a version that handles the message it died on                                                                                               | sends a message the new `update` may reject, as any message that does not apply                                  |
 | `work`                                | has its stored work compared with the new work, by key. The same work keeps its incarnation, and new work starts. A timer or a droppable operation that changed starts anew. Any other operation under way that changed or left is a defect | reads no work                                                                                                    |
 | `operations`                          | runs an operation under way again by the new runner, as its stored delivery says. Another delivery, or no runner, is a defect. A droppable one delivered otherwise starts as new work, since its run acted on nothing                       | reads none                                                                                                       |
@@ -535,7 +537,8 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
   with `Entities` from the world, and `{ crash: true }` drops its message and restarts the world. A run that is
   interrupted or has no reply sends nothing more, from its finalizers either. A fiber left by a runner that ended sends
   on, until a restart or the end. A rehearsal's or a member's `sendFrom(message, address)` delivers a message as an
-  operation of the entity at `address` would, whether or not it exists. A run asks for every service of its program's
+  operation of the entity at `address` would, whether or not it exists, and `world.createFrom(program, id, address, flags)`
+  creates an entity so. A run asks for every service of its program's
   runners. The effect `world.handle(program, { keep })` gives a `Handle`, for a boundary.
 - **A transaction of a world**, `world.transaction`, is the runtime's, on the world's database, which `world.sql` gives.
   It is one act, with the steps after it, and the test may give it up. Any other act within it is a defect, save a call
@@ -556,7 +559,7 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
 | a model, with the messages the view sends               | a projection, JSON, with the actions it allows                | a caller is remote: it receives data, never functions                  |
 | a rejection is silent                                   | a rejection is answered, with its reason                      | a remote caller must know whether its message applied                  |
 | a defect ends the run                                   | a defect fails one request, or suspends one entity            | one entity's bug must not stop the others                              |
-| `init` never rejects                                    | `init` may reject the flags                                   | a caller's flags may break a rule of the domain                        |
+| `init` is given the flags, and never rejects            | `init` is given who asked and when too, and may reject        | a creation is a remote request, which may break a rule of the domain   |
 | one program, with one state                             | many entities of a program, by id, each with one state        | an entity is the unit of storage and of concurrency                    |
 | a parent holds children, and the library routes their messages, commands, subscriptions and models | no children: an item inside an entity is a value of its state, with its work under a key with a parameter | a child spares its parent the mapping of a view, commands and subscriptions, and an entity has none: its work is data, which `work` lists by key |
 | a child is a program two parents may hold               | a concern two programs share is an entity, which each asks by a request | an entity has a name, rows and migrations of its own, which a child would leave to each of its parents |

@@ -29,6 +29,7 @@ import {
   isTimer,
   type Json,
   key,
+  type Meta,
   type Migration,
   noWork,
   operation,
@@ -47,11 +48,15 @@ import { failure, together } from './rehearse.test_shared.ts'
 
 const placedAt = DateTime.makeUnsafe('2026-10-30T10:00:00Z')
 
-const start = { flags: { order: { customer: 'ada', totalInCents: 4_200 } }, at: placedAt }
-
 const ada: Sender = { _tag: 'Customer', id: 'ada' }
 
+const asked = { flags: { order: { customer: 'ada', totalInCents: 4_200 } }, sender: ada }
+
+const start = { ...asked, at: placedAt }
+
 const warehouse: Sender = { _tag: 'Warehouse' }
+
+const organizer = { _tag: 'Organizer' } as const
 
 // A new version that gives an hour more to pay.
 const patient: typeof order = {
@@ -249,11 +254,11 @@ describe('a rehearsal', () => {
     const closed = { ...inventory, init: () => rejectWith('SalesClosed' as const) }
     const exit = await Effect.runPromiseExit(rehearse(
       closed,
-      { flags: { capacity: 4 }, at: placedAt },
+      { flags: { capacity: 4 }, sender: organizer, at: placedAt },
       () => Effect.sync(() => void ran.push('ran')),
     ))
     expect(Exit.isFailure(exit) && Cause.squash(exit.cause))
-      .toBe("the init of Inventory rejected the flags of 'rehearsal'")
+      .toBe("the init of Inventory rejected the creation of 'rehearsal'")
     expect(ran).toEqual([])
   })
 
@@ -266,7 +271,7 @@ describe('a rehearsal', () => {
     return Effect.runPromise(rehearse.together(
       placedAt,
       Effect.fnUntraced(function*(world) {
-        const placed = yield* world.create(order, 'order-1', start.flags)
+        const placed = yield* world.create(order, 'order-1', asked)
         const deadline = yield* placed.pending('payment-deadline')
         expect(String(deadline.idempotencyKey)).toBe(`["Order","order-1","payment-deadline",${deadline.incarnation}]`)
         yield* placed.send({ _tag: 'PayRequested', payment: 'card-1' }, { sender: ada })
@@ -354,7 +359,7 @@ describe('a rehearsal', () => {
     }
     return Effect.runPromise(rehearse(
       clock,
-      { flags: {}, at: placedAt },
+      { flags: {}, sender: { _tag: 'Tester' }, at: placedAt },
       Effect.fnUntraced(function*(rehearsal) {
         const early = yield* rehearsal.pending('early')
         const late = yield* rehearsal.pending('late')
@@ -371,7 +376,7 @@ describe('a rehearsal', () => {
   test('gives the state and the projection as the runtime reads them back from their JSON, -0 as 0', () =>
     Effect.runPromise(rehearse(
       inventory,
-      { flags: { capacity: -0 }, at: placedAt },
+      { flags: { capacity: -0 }, sender: organizer, at: placedAt },
       Effect.fnUntraced(function*(rehearsal) {
         expect(Object.is((yield* rehearsal.state).capacity, 0)).toBe(true)
         expect(Object.is((yield* rehearsal.projection).available, 0)).toBe(true)
@@ -441,7 +446,7 @@ describe("a rehearsal's request ids", () => {
   })
   const north = { _tag: 'Turnstile', id: 'north' } as const
   const south = { _tag: 'Turnstile', id: 'south' } as const
-  const opened = { at: placedAt }
+  const opened = { sender: north, at: placedAt }
   const entered = { _tag: 'Entered' } as const
 
   test('answers a retry under the same request id from the stored reply, and applies the message once', () =>
@@ -582,7 +587,7 @@ describe("a rehearsal's request ids", () => {
     Effect.runPromise(rehearse.together(
       placedAt,
       Effect.fnUntraced(function*(world) {
-        const member = yield* world.create(door, 'door-1')
+        const member = yield* world.create(door, 'door-1', { sender: north })
         yield* member.send({ _tag: 'Opened' }, { sender: north })
         yield* member.send(entered, { sender: north, requestId: 'entry-1' })
         yield* member.send(entered, { sender: north, requestId: 'entry-1' })
@@ -705,8 +710,8 @@ describe('a world', () => {
   // for them all: a test provides a service it does not run with `Layer.mock`.
   test('asks a run for every service of its program, and takes a mock of the ones it does not run', async () => {
     const scenario = Effect.fnUntraced(function*(world: World) {
-      const seats = yield* world.create(inventory, 'concert-1', { capacity: 4 })
-      const held = yield* world.create(mailing, 'booking-1', flags)
+      const seats = yield* world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
+      const held = yield* world.create(mailing, 'booking-1', { flags, sender: ada })
       expect(yield* held.run('hold')).toBe('Delivered')
       yield* held.send({ _tag: 'ConfirmRequested' }, { sender: { _tag: 'Customer', id: 'ada' } })
       expect(yield* held.answer('confirm', { _tag: 'SeatsConfirmed' })).toBe('Delivered')
@@ -723,8 +728,8 @@ describe('a world', () => {
     const exit = await Effect.runPromiseExit(rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
-        yield* world.create(inventory, 'concert-1', { capacity: 4 })
-        const held = yield* world.create(mailing, 'booking-1', flags)
+        yield* world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
+        const held = yield* world.create(mailing, 'booking-1', { flags, sender: ada })
         yield* held.run('hold')
         yield* held.send({ _tag: 'ConfirmRequested' }, { sender: { _tag: 'Customer', id: 'ada' } })
         yield* held.run('confirm')
@@ -748,8 +753,8 @@ describe('a world', () => {
     const exit = await Effect.runPromiseExit(rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
-        yield* world.create(inventory, 'concert-1', { capacity: 4 })
-        const held = yield* world.create(twice, 'booking-1', flags)
+        yield* world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
+        const held = yield* world.create(twice, 'booking-1', { flags, sender: ada })
         yield* held.run('hold')
       }),
     ))
@@ -770,8 +775,8 @@ describe('a world', () => {
     const exit = await Effect.runPromiseExit(rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
-        yield* world.create(inventory, 'concert-1', { capacity: 4 })
-        const held = yield* world.create(dropping, 'booking-1', flags)
+        yield* world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
+        const held = yield* world.create(dropping, 'booking-1', { flags, sender: ada })
         yield* held.run('hold')
       }),
     ))
@@ -833,7 +838,7 @@ describe('a world', () => {
     const empty = 'the id is empty, and an id is not'
     const created = await Effect.runPromiseExit(rehearse.together(
       at,
-      (world) => Effect.asVoid(world.create(inventory, '', { capacity: 4 })),
+      (world) => Effect.asVoid(world.create(inventory, '', { flags: { capacity: 4 }, sender: organizer })),
     ))
     expect(reasonOf(created)).toBe(empty)
     const sending = holdingBy(operation.atLeastOnce(({ seats }) =>
@@ -842,7 +847,7 @@ describe('a world', () => {
     const sent = await Effect.runPromiseExit(rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
-        const held = yield* world.create(sending, 'booking-1', flags)
+        const held = yield* world.create(sending, 'booking-1', { flags, sender: ada })
         yield* held.run('hold')
       }),
     ))
@@ -863,11 +868,11 @@ describe('a world', () => {
       at,
       Effect.fnUntraced(function*(world) {
         yield* world.deploy(inventory)
-        const held = yield* world.create(creating, 'booking-1', flags)
+        const held = yield* world.create(creating, 'booking-1', { flags, sender: ada })
         yield* held.run('hold', { crash: true })
         expect(yield* held.run('hold')).toBe('Delivered')
         expect((yield* held.state)._tag).toBe('Held')
-        const exit = yield* Effect.exit(world.create(inventory, 'concert-1', { capacity: 4 }))
+        const exit = yield* Effect.exit(world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer }))
         expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBe("Inventory 'concert-1' exists in the world already")
       }),
     ))
@@ -893,8 +898,8 @@ describe('a world', () => {
     return Effect.runPromise(rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
-        const seats = yield* world.create(inventory, 'concert-1', { capacity: 4 })
-        const held = yield* world.create(rebuilding, 'booking-1', flags)
+        const seats = yield* world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
+        const held = yield* world.create(rebuilding, 'booking-1', { flags, sender: ada })
         yield* held.run('hold', { crash: true })
         expect(yield* held.run('hold')).toBe('Delivered')
         expect(told).toEqual(['Created/Accepted/Rejected', 'Created/Accepted/Rejected'])
@@ -918,8 +923,8 @@ describe('a world', () => {
       at,
       Effect.fnUntraced(function*(world) {
         // Another event's inventory makes the world run the program.
-        yield* world.create(inventory, 'concert-0', { capacity: 1 })
-        const held = yield* world.create(creating, 'booking-1', flags)
+        yield* world.create(inventory, 'concert-0', { flags: { capacity: 1 }, sender: organizer })
+        const held = yield* world.create(creating, 'booking-1', { flags, sender: ada })
         expect(yield* held.run('hold')).toBe('Delivered')
         expect((yield* held.state)._tag).toBe('Held')
       }),
@@ -927,7 +932,7 @@ describe('a world', () => {
     const exit = await Effect.runPromiseExit(rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
-        const held = yield* world.create(creating, 'booking-1', flags)
+        const held = yield* world.create(creating, 'booking-1', { flags, sender: ada })
         yield* held.run('hold')
       }),
     ))
@@ -943,7 +948,7 @@ describe('a world', () => {
     const exit = await Effect.runPromiseExit(Effect.provideService(
       rehearse.together(at, (world) =>
         Effect.asVoid(Effect.all(
-          [world.create(inventory, 'concert-1', { capacity: 4 }), world.create(inventory, 'concert-1', { capacity: 4 })],
+          [world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer }), world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })],
           { concurrency: 'unbounded' },
         ))),
       Scheduler.MaxOpsBeforeYield,
@@ -967,14 +972,14 @@ describe('a world', () => {
       at,
       Effect.fnUntraced(function*(world) {
         yield* world.deploy(closed)
-        const held = yield* world.create(creating, 'booking-1', flags)
+        const held = yield* world.create(creating, 'booking-1', { flags, sender: ada })
         expect(yield* held.run('hold')).toBe('Delivered')
         expect((yield* held.state)._tag).toBe('Cancelled')
         // Created, the inventory would be in the world already, and the test fail on that.
-        yield* world.create(closed, 'concert-1', { capacity: 4 })
+        yield* world.create(closed, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
       }),
     ))
-    expect(reasonOf(exit)).toBe("the init of Inventory rejected the flags of 'concert-1'")
+    expect(reasonOf(exit)).toBe("the init of Inventory rejected the creation of 'concert-1'")
   })
 
   // A rejection at creation and a message to no entity store no entity, and the world keeps each for the work that
@@ -982,8 +987,8 @@ describe('a world', () => {
   test('answers a run after a crash as the first, where init rejected its creation or its message found no entity', () => {
     const gated = {
       ...inventory,
-      init: (flags: { capacity: number }, now: DateTime.Utc) =>
-        flags.capacity === 0 ? rejectWith('SalesClosed' as const) : inventory.init(flags, now),
+      init: (flags: { capacity: number }, meta: Meta<{ readonly _tag: 'Organizer' }>) =>
+        flags.capacity === 0 ? rejectWith('SalesClosed' as const) : inventory.init(flags, meta),
     }
     const told: Array<string> = []
     const creating = holdingBy(operation.atLeastOnce(({ event, seats }) =>
@@ -998,11 +1003,11 @@ describe('a world', () => {
       at,
       Effect.fnUntraced(function*(world) {
         yield* world.deploy(gated)
-        const held = yield* world.create(creating, 'booking-1', flags)
+        const held = yield* world.create(creating, 'booking-1', { flags, sender: ada })
         yield* held.run('hold', { crash: true })
         // Another creator makes both entities between the two runs.
-        yield* world.create(gated, 'concert-1', { capacity: 4 })
-        const second = yield* world.create(gated, 'concert-2', { capacity: 4 })
+        yield* world.create(gated, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
+        const second = yield* world.create(gated, 'concert-2', { flags: { capacity: 4 }, sender: organizer })
         expect(yield* held.run('hold')).toBe('Delivered')
         expect(told).toEqual(['Rejected/NotFound', 'Rejected/NotFound'])
         expect((yield* second.state).held).toEqual({})
@@ -1014,8 +1019,8 @@ describe('a world', () => {
     const exit = await Effect.runPromiseExit(rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
-        yield* world.create(inventory, 'concert-1', { capacity: 4 })
-        const held = yield* world.create(booking, 'booking-1', flags)
+        yield* world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
+        const held = yield* world.create(booking, 'booking-1', { flags, sender: ada })
         const hold = yield* held.pending('hold')
         yield* held.run(hold)
         yield* held.run(hold)
@@ -1029,8 +1034,8 @@ describe('a world', () => {
       at,
       Effect.fnUntraced(function*(world) {
         const placed = [
-          yield* world.create(order, 'order-1', start.flags),
-          yield* world.create(order, 'order-2', start.flags),
+          yield* world.create(order, 'order-1', asked),
+          yield* world.create(order, 'order-2', asked),
         ]
         const before: Array<string> = []
         for (const one of placed) {
@@ -1050,11 +1055,11 @@ describe('a world', () => {
     Effect.runPromise(rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
-        const seats = yield* world.create(inventory, 'concert-1', { capacity: 4 })
-        const held = yield* world.create(booking, 'booking-1', flags)
+        const seats = yield* world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
+        const held = yield* world.create(booking, 'booking-1', { flags, sender: ada })
         yield* held.run('hold')
         const deadline = yield* held.pending('deadline')
-        const shipped = yield* world.create(order, 'order-1', start.flags)
+        const shipped = yield* world.create(order, 'order-1', asked)
         yield* shipped.send({ _tag: 'PayRequested', payment: 'card-1' }, { sender: ada })
         yield* shipped.answer('charge', { _tag: 'ChargeSucceeded', charge: 'ch-1' })
         yield* shipped.answer('tell-warehouse', { _tag: 'WarehouseTold' })
@@ -1072,9 +1077,9 @@ describe('a world', () => {
     const exit = await Effect.runPromiseExit(rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
-        yield* world.create(booking, 'booking-1', flags)
+        yield* world.create(booking, 'booking-1', { flags, sender: ada })
         yield* world.deploy(tacit)
-        yield* world.create(booking, 'booking-2', flags)
+        yield* world.create(booking, 'booking-2', { flags, sender: ada })
       }),
     ))
     expect(reasonOf(exit)).toBe("the world runs another program under the name 'Booking'")
@@ -1119,7 +1124,7 @@ describe("a world's handle", () => {
     Effect.runPromise(rehearse.together(
       at,
       Effect.fnUntraced(function*(world) {
-        const member = yield* world.create(inventory, 'concert-1', { capacity: 4 })
+        const member = yield* world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
         const seats = yield* world.handle(inventory, { keep: 'forever' })
         const named = { requestId: 'request-1', sender: organizer } as const
         expect(yield* seats.send('concert-1', close, named)).toEqual(accepted)
@@ -1135,7 +1140,7 @@ describe("a world's handle", () => {
           ...booking,
           operations: { ...booking.operations, Hold: operation.atLeastOnce(() => Effect.die('no seats today')) },
         } as unknown as typeof booking
-        const held = yield* world.create(dying, 'booking-1', { customer: 'ada', event: 'concert-1', seats: 2 })
+        const held = yield* world.create(dying, 'booking-1', { flags: { customer: 'ada', event: 'concert-1', seats: 2 }, sender: ada })
         const bookings = yield* world.handle(dying, { keep: 'forever' })
         expect(Exit.isFailure(yield* Effect.exit(held.run('hold')))).toBe(true)
         const cancel = { requestId: 'cancel-1', sender: { _tag: 'Customer', id: 'ada' } } as const
@@ -1156,7 +1161,7 @@ describe("a world's handle", () => {
           operations: { ...booking.operations, Hold: operation.atLeastOnce(() => Effect.die('no seats today')) },
         } as unknown as typeof booking
         const broken: typeof booking = { ...dying, work: () => Effect.runSync(Effect.die('broken')) }
-        const held = yield* world.create(dying, 'booking-1', { customer: 'ada', event: 'concert-1', seats: 2 })
+        const held = yield* world.create(dying, 'booking-1', { flags: { customer: 'ada', event: 'concert-1', seats: 2 }, sender: ada })
         expect(Exit.isFailure(yield* Effect.exit(held.run('hold')))).toBe(true)
         yield* world.deploy(broken)
         const resumed = yield* (yield* world.handle(broken, { keep: 'forever' })).resume('booking-1')
@@ -1186,7 +1191,7 @@ describe("a world's handle", () => {
           ...booking,
           project: (state) => ({ ...booking.project(state), canCancel: false }),
         }
-        yield* world.create(booking, 'booking-1', { customer: 'ada', event: 'concert-1', seats: 2 })
+        yield* world.create(booking, 'booking-1', { flags: { customer: 'ada', event: 'concert-1', seats: 2 }, sender: ada })
         const bookings = yield* world.handle(booking, { keep: 'forever' })
         expect((yield* bookings.read('booking-1'))?.projection.canCancel).toBe(true)
         yield* world.deploy(tacit)
@@ -1203,7 +1208,7 @@ describe("a world's handle", () => {
       Effect.fnUntraced(function*(world) {
         const seats = yield* world.handle(inventory, { keep: 'forever' })
         const made = yield* Effect.forkChild(seats.readAfter('concert-1', 0))
-        yield* world.create(inventory, 'concert-1', { capacity: 4 })
+        yield* world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
         expect(yield* Fiber.join(made)).toEqual({ step: 1, projection: { open: true, available: 4, canClose: true } })
         const closed = yield* Effect.forkChild(seats.readAfter('concert-1', 1))
         yield* seats.send('concert-1', close, { requestId: 'close-1', sender: organizer })
@@ -1313,7 +1318,7 @@ describe('a rehearsal by a key', () => {
   test('fires a timer by its key, and refuses to answer it', () =>
     Effect.runPromise(rehearse(
       order,
-      { flags: { order: { customer: 'ada', totalInCents: 4_200 } }, at: placedAt },
+      { flags: { order: { customer: 'ada', totalInCents: 4_200 } }, sender: ada, at: placedAt },
       Effect.fnUntraced(function*(rehearsal) {
         expect(failure(yield* Effect.exit(rehearsal.answer('payment-deadline', { _tag: 'WarehouseTold' })))).toBe(
           "the work under 'payment-deadline' is a timer: it fires",
@@ -1332,8 +1337,8 @@ describe('a rehearsal by a key', () => {
     Effect.runPromise(rehearse.together(
       placedAt,
       Effect.fnUntraced(function*(world) {
-        yield* world.create(inventory, 'concert-1', { capacity: 4 })
-        const held = yield* world.create(booking, 'booking-1', { customer: 'ada', event: 'concert-1', seats: 2 })
+        yield* world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
+        const held = yield* world.create(booking, 'booking-1', { flags: { customer: 'ada', event: 'concert-1', seats: 2 }, sender: ada })
         const hold = yield* held.pending('hold')
         yield* held.run('hold', { crash: true })
         expect((yield* held.pending('hold')).idempotencyKey).toBe(hold.idempotencyKey)
@@ -1417,7 +1422,7 @@ describe('time that passes', () => {
   test('handles a message after it at the time it reached', () =>
     Effect.runPromise(rehearse(
       meter('Meter'),
-      { flags: {}, at: placedAt },
+      { flags: {}, sender: tester, at: placedAt },
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.send({ _tag: 'Ping' }, { sender: tester })
         yield* rehearsal.advance('3 hours')
@@ -1435,7 +1440,7 @@ describe('time that passes', () => {
   test('fires each timer due within it at its time, in their order, and none due after it', () =>
     Effect.runPromise(rehearse(
       meter('Meter'),
-      { flags: {}, at: placedAt },
+      { flags: {}, sender: tester, at: placedAt },
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.send({ _tag: 'Arm', key: 'b', at: hours(2), every: null, next: null }, { sender: tester })
         yield* rehearsal.send({ _tag: 'Arm', key: 'a', at: hours(1), every: 30 * 60 * 1000, next: null }, { sender: tester })
@@ -1457,7 +1462,7 @@ describe('time that passes', () => {
   test('fires two timers of an entity due at one time in the order of their keys', () =>
     Effect.runPromise(rehearse(
       meter('Meter'),
-      { flags: {}, at: placedAt },
+      { flags: {}, sender: tester, at: placedAt },
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.send({ _tag: 'Arm', key: 'b', at: hours(1), every: null, next: null }, { sender: tester })
         yield* rehearsal.send({ _tag: 'Arm', key: 'a', at: hours(1), every: null, next: null }, { sender: tester })
@@ -1505,7 +1510,7 @@ describe('time that passes', () => {
   test('fires a timer due before the time already reached when it passes', () =>
     Effect.runPromise(rehearse(
       meter('Meter'),
-      { flags: {}, at: hours(1) },
+      { flags: {}, sender: tester, at: hours(1) },
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.send({ _tag: 'Arm', key: 'a', at: placedAt, every: null, next: null }, { sender: tester })
         yield* rehearsal.advance(0)
@@ -1518,18 +1523,18 @@ describe('time that passes', () => {
   test('fails on a duration or a start between two milliseconds, and a timer armed after whole microseconds fires', async () => {
     const between = await Effect.runPromiseExit(rehearse(
       meter('Meter'),
-      { flags: {}, at: placedAt },
+      { flags: {}, sender: tester, at: placedAt },
       (rehearsal) => rehearsal.advance(Duration.micros(1500n)),
     ))
     expect(failure(between)).toStartWith('time passes by whole milliseconds, not ')
     const startedBetween = DateTime.addDuration(placedAt, Duration.micros(500n))
-    const start = await Effect.runPromiseExit(rehearse(meter('Meter'), { flags: {}, at: startedBetween }, () => Effect.void))
+    const start = await Effect.runPromiseExit(rehearse(meter('Meter'), { flags: {}, sender: tester, at: startedBetween }, () => Effect.void))
     expect(failure(start)).toBe(`a rehearsal starts at a whole millisecond, not ${DateTime.toEpochMillis(startedBetween)}`)
     const world = await Effect.runPromiseExit(rehearse.together(startedBetween, () => Effect.void))
     expect(failure(world)).toBe(`a rehearsal starts at a whole millisecond, not ${DateTime.toEpochMillis(startedBetween)}`)
     await Effect.runPromise(rehearse(
       meter('Meter'),
-      { flags: {}, at: placedAt },
+      { flags: {}, sender: tester, at: placedAt },
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.advance(Duration.micros(2000n))
         yield* rehearsal.send({ _tag: 'Arm', key: 'a', at: placedAt, every: 1000, next: null }, { sender: tester })
@@ -1542,19 +1547,19 @@ describe('time that passes', () => {
   test('fails on a duration below zero or infinite, and on a timer armed again at a time already reached', async () => {
     const backwards = await Effect.runPromiseExit(rehearse(
       meter('Meter'),
-      { flags: {}, at: placedAt },
+      { flags: {}, sender: tester, at: placedAt },
       (rehearsal) => rehearsal.advance('-1 second'),
     ))
     expect(failure(backwards)).toBe('time passes by a finite duration of zero or more, not -1s')
     const endless = await Effect.runPromiseExit(rehearse(
       meter('Meter'),
-      { flags: {}, at: placedAt },
+      { flags: {}, sender: tester, at: placedAt },
       (rehearsal) => rehearsal.advance(Duration.infinity),
     ))
     expect(failure(endless)).toStartWith('time passes by a finite duration of zero or more, not ')
     const looping = await Effect.runPromiseExit(rehearse(
       meter('Meter'),
-      { flags: {}, at: placedAt },
+      { flags: {}, sender: tester, at: placedAt },
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.send({ _tag: 'Arm', key: 'a', at: hours(1), every: 0, next: null }, { sender: tester })
         yield* rehearsal.advance('1 day')
@@ -1570,7 +1575,7 @@ describe('time that passes', () => {
   test('fails on two timers that arm each other again at a time already reached', async () => {
     const looping = await Effect.runPromiseExit(rehearse(
       meter('Meter'),
-      { flags: {}, at: placedAt },
+      { flags: {}, sender: tester, at: placedAt },
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.send({ _tag: 'Arm', key: 'a', at: hours(1), every: 0, next: 'b' }, { sender: tester })
         yield* rehearsal.advance('1 day')
@@ -1586,7 +1591,7 @@ describe('time that passes', () => {
   test('fires two timers that arm each other later, each at its time', () =>
     Effect.runPromise(rehearse(
       meter('Meter'),
-      { flags: {}, at: placedAt },
+      { flags: {}, sender: tester, at: placedAt },
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.send({ _tag: 'Arm', key: 'a', at: hours(1), every: 60 * 60 * 1000, next: 'b' }, { sender: tester })
         yield* rehearsal.advance('3 hours')
@@ -1603,8 +1608,8 @@ describe('time that passes', () => {
     Effect.runPromise(rehearse.together(
       placedAt,
       Effect.fnUntraced(function*(world) {
-        const one = yield* world.create(meter('One'), 'one', {})
-        const other = yield* world.create(meter('Other'), 'other', {})
+        const one = yield* world.create(meter('One'), 'one', { flags: {}, sender: tester })
+        const other = yield* world.create(meter('Other'), 'other', { flags: {}, sender: tester })
         yield* other.send({ _tag: 'Arm', key: 'a', at: hours(1), every: null, next: null }, { sender: tester })
         yield* one.send({ _tag: 'Arm', key: 'a', at: hours(2), every: null, next: null }, { sender: tester })
         yield* world.advance('90 minutes')
@@ -1621,8 +1626,8 @@ describe('time that passes', () => {
     Effect.runPromise(rehearse.together(
       placedAt,
       Effect.fnUntraced(function*(world) {
-        const one = yield* world.create(meter('One'), 'one', {})
-        const other = yield* world.create(meter('Other'), 'other', {})
+        const one = yield* world.create(meter('One'), 'one', { flags: {}, sender: tester })
+        const other = yield* world.create(meter('Other'), 'other', { flags: {}, sender: tester })
         yield* other.send({ _tag: 'Arm', key: 'a', at: hours(1), every: null, next: null }, { sender: tester })
         yield* one.send({ _tag: 'Arm', key: 'a', at: hours(2), every: null, next: null }, { sender: tester })
         expect(yield* one.fire('a')).toBe('Delivered')
@@ -1648,8 +1653,8 @@ describe('time that passes', () => {
     return Effect.runPromise(rehearse.together(
       placedAt,
       Effect.fnUntraced(function*(world) {
-        const first = yield* world.create(logged('First'), 'first', {})
-        const second = yield* world.create(logged('Second'), 'second', {})
+        const first = yield* world.create(logged('First'), 'first', { flags: {}, sender: tester })
+        const second = yield* world.create(logged('Second'), 'second', { flags: {}, sender: tester })
         yield* second.send({ _tag: 'Arm', key: 'a', at: hours(1), every: null, next: null }, { sender: tester })
         yield* first.send({ _tag: 'Arm', key: 'a', at: hours(1), every: null, next: null }, { sender: tester })
         yield* world.advance('1 hour')
@@ -1822,7 +1827,7 @@ describe('a repeating timer that catches up', () => {
   test('a renewal created after the periods it bills fires once for each, as the runtime does', () =>
     Effect.runPromise(rehearse(
       renewing,
-      { flags: {}, at: DateTime.add(placedAt, { hours: 3 }) },
+      { flags: {}, sender: { _tag: 'Tester' }, at: DateTime.add(placedAt, { hours: 3 }) },
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.advance(0)
         expect((yield* rehearsal.state).periods).toBe(3)
@@ -1887,7 +1892,7 @@ describe('a repeating timer that catches up', () => {
   const plan = (stages: Planned['inbound']['stages'], check: (seen: ReadonlyArray<string>) => void = () => {}) =>
     rehearse(
       planned,
-      { flags: {}, at: hours(10) },
+      { flags: {}, sender: tester, at: hours(10) },
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.send({ _tag: 'Plan', stages }, { sender: tester })
         yield* rehearsal.advance('2 hours')
@@ -1953,7 +1958,7 @@ describe("the order of two entities' timers due at one time", () => {
       const seen: Record<string, unknown> = {}
       const exit = yield* Effect.exit(rehearse.together(placedAt, Effect.fnUntraced(function*(world: World) {
         const members: Array<Member<Order>> = []
-        for (const index of creation) members[index] = yield* world.create(program, `order-${index}`, start.flags)
+        for (const index of creation) members[index] = yield* world.create(program, `order-${index}`, asked)
         const ids = Array.from({ length: count }, (_, index) => index)
         const snapshot = Effect.gen(function*() {
           for (const index of ids) {
@@ -2011,7 +2016,7 @@ describe("the order of two entities' timers due at one time", () => {
       const exit = await Effect.runPromiseExit(rehearse.together(placedAt, Effect.fnUntraced(function*(world: World) {
         const created: Record<string, Member<Order>> = {}
         for (const id of brokenFirst ? ['broken', 'sound'] : ['sound', 'broken']) {
-          created[id] = yield* world.create(breaking, id, id === 'broken' ? broken : start.flags)
+          created[id] = yield* world.create(breaking, id, { flags: id === 'broken' ? broken : start.flags, sender: ada })
         }
         const advanced = yield* Effect.exit(world.advance({ minutes: 40 }))
         read.push(advanced._tag, (yield* created['sound']!.state)._tag)
@@ -2040,7 +2045,7 @@ describe("the order of two entities' timers due at one time", () => {
       const exit = await Effect.runPromiseExit(rehearse.together(placedAt, Effect.fnUntraced(function*(world: World) {
         const created: Record<string, Member<Order>> = {}
         for (const id of brokenFirst ? ['broken', 'sound'] : ['sound', 'broken']) {
-          created[id] = yield* world.create(breaking, id, id === 'broken' ? broken : start.flags)
+          created[id] = yield* world.create(breaking, id, { flags: id === 'broken' ? broken : start.flags, sender: ada })
         }
         const sound = created['sound']!
         yield* sound.send({ _tag: 'PayRequested', payment: 'card' }, { sender: ada })
@@ -2077,8 +2082,8 @@ describe("the order of two entities' timers due at one time", () => {
     }
     const read: Array<unknown> = []
     const exit = await Effect.runPromiseExit(rehearse.together(placedAt, Effect.fnUntraced(function*(world: World) {
-      const seats = yield* world.create(breaking, 'concert-1', { capacity: 4 })
-      const held = yield* world.create(booking, 'booking-1', { customer: 'ada', event: 'concert-1', seats: 2 })
+      const seats = yield* world.create(breaking, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
+      const held = yield* world.create(booking, 'booking-1', { flags: { customer: 'ada', event: 'concert-1', seats: 2 }, sender: ada })
       const ran = yield* Effect.exit(held.run('hold'))
       const failed = Exit.isFailure(ran) ? Cause.squash(ran.cause) : null
       read.push(failed instanceof EntitySuspended ? failed.entity : failed)
@@ -2098,8 +2103,8 @@ describe("the order of two entities' timers due at one time", () => {
     const unreadable: Program<Inventory> = { ...inventory, project: () => defect('the inventory cannot be read') }
     const read: Array<unknown> = []
     await Effect.runPromise(rehearse.together(placedAt, Effect.fnUntraced(function*(world: World) {
-      const seats = yield* world.create(inventory, 'concert-1', { capacity: 4 })
-      const held = yield* world.create(booking, 'booking-1', { customer: 'ada', event: 'concert-1', seats: 2 })
+      const seats = yield* world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
+      const held = yield* world.create(booking, 'booking-1', { flags: { customer: 'ada', event: 'concert-1', seats: 2 }, sender: ada })
       yield* world.deploy(unreadable)
       const thrown = (exit: Exit.Exit<unknown, unknown>) =>
         Exit.isFailure(exit) ? exit.cause.reasons.map((one) => (Cause.isDieReason(one) ? one.defect : one)) : []
@@ -2128,8 +2133,8 @@ describe("the order of two entities' timers due at one time", () => {
     const unreadable: Program<Inventory> = { ...inventory, project: () => defect('the inventory cannot be read') }
     const read: Array<unknown> = []
     const exit = await Effect.runPromiseExit(rehearse.together(placedAt, Effect.fnUntraced(function*(world: World) {
-      const seats = yield* world.create(inventory, 'concert-1', { capacity: 4 })
-      const held = yield* world.create(booking, 'booking-1', { customer: 'ada', event: 'concert-1', seats: 2 })
+      const seats = yield* world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
+      const held = yield* world.create(booking, 'booking-1', { flags: { customer: 'ada', event: 'concert-1', seats: 2 }, sender: ada })
       read.push((yield* Effect.exit(world.deploy(unreadable)))._tag, yield* seats.suspension)
       read.push((yield* Effect.exit(held.run('hold')))._tag, (yield* seats.suspension)?.on._tag)
       read.push((yield* held.state)._tag, (yield* held.underWay('hold')) !== null, yield* held.suspension)
@@ -2151,7 +2156,7 @@ describe('a failure a scenario catches', () => {
   test('of a mistake of the test or of update on a caller\'s message suspends no entity, and one of a firing does', async () => {
     const seen: Record<string, unknown> = {}
     await Effect.runPromise(rehearse.together(placedAt, Effect.fnUntraced(function*(world: World) {
-      const placed = yield* world.create(order, 'order-1', start.flags)
+      const placed = yield* world.create(order, 'order-1', asked)
       const cancel = placed.send({ _tag: 'CancelRequested' }, { sender: ada })
       seen['a message its schema refuses'] = [
         yield* ended(placed.send({ _tag: 'PayRequested', payment: 5 as never }, { sender: ada })),
@@ -2162,10 +2167,10 @@ describe('a failure a scenario catches', () => {
         yield* ended(cancel),
       ]
       seen['a creation of an entity that exists'] = [
-        yield* ended(world.create(order, 'order-1', start.flags)),
+        yield* ended(world.create(order, 'order-1', asked)),
         yield* ended(cancel),
       ]
-      seen['an id the runtime refuses'] = [yield* ended(world.create(order, '', start.flags)), yield* ended(cancel)]
+      seen['an id the runtime refuses'] = [yield* ended(world.create(order, '', asked)), yield* ended(cancel)]
       // A defect of `update` on a caller's message fails that request alone, and one on a timer's firing suspends
       // the entity: the next message to it is not handled.
       const breaking: Program<TypesOf<typeof order>> = {
@@ -2178,12 +2183,12 @@ describe('a failure a scenario catches', () => {
             ? defect('the deadline breaks')
             : order.update(message, meta)(state),
       }
-      const broken = yield* world.create(breaking, 'order-2', start.flags)
+      const broken = yield* world.create(breaking, 'order-2', asked)
       seen['a defect of update on a caller\'s message'] = [
         yield* ended(broken.send({ _tag: 'CancelRequested' }, { sender: ada })),
         yield* ended(broken.send({ _tag: 'PayRequested', payment: 'card' }, { sender: ada })),
       ]
-      const late = yield* world.create(breaking, 'order-3', start.flags)
+      const late = yield* world.create(breaking, 'order-3', asked)
       seen['a defect of update on a firing'] = [
         yield* ended(world.advance({ minutes: 40 })),
         yield* ended(late.send({ _tag: 'PayRequested', payment: 'card' }, { sender: ada })),
@@ -2243,7 +2248,7 @@ describe('a failure a scenario catches', () => {
     } as unknown as typeof booking
     const seen: Record<string, unknown> = {}
     await Effect.runPromise(rehearse.together(placedAt, Effect.fnUntraced(function*(world: World) {
-      yield* world.create(inventory, 'concert-1', { capacity: 4 })
+      yield* world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
       const programs = [
         ['a run that sends twice under one name', twice],
         ['a run that sends under a name that is no text', unnamed],
@@ -2251,7 +2256,7 @@ describe('a failure a scenario catches', () => {
         ['a runner that ends interrupted', interrupted],
       ] as const
       for (const [name, program] of programs) {
-        const held = yield* world.create(program, 'booking-1', flags)
+        const held = yield* world.create(program, 'booking-1', { flags, sender: ada })
         seen[name] = [
           yield* ended(held.run('hold')),
           yield* ended(held.send({ _tag: 'CancelRequested' }, { sender: customer })),
@@ -2307,7 +2312,7 @@ describe('a retry after a deploy', () => {
       // Nothing stores a sender, so no migration reads one.
       migrations: [{}],
     }
-    return Effect.runPromise(rehearse(wallet, { at: placedAt }, Effect.fnUntraced(function*(rehearsal) {
+    return Effect.runPromise(rehearse(wallet, { at: placedAt, sender: ann }, Effect.fnUntraced(function*(rehearsal) {
       expect(yield* rehearsal.send({ _tag: 'Spend', n: 3 }, { sender: ann, requestId: 'r' })).toEqual(accepted)
       yield* rehearsal.deploy(prefixed)
       expect(yield* rehearsal.send({ _tag: 'Spend', n: 3 }, { sender: ann, requestId: 'r' })).toEqual(accepted)
@@ -2327,7 +2332,7 @@ describe('a retry after a deploy', () => {
       // Nothing stores an inbound message the library reads back, so no migration reads one.
       migrations: [{}],
     }
-    return Effect.runPromise(rehearse(wallet, { at: placedAt }, Effect.fnUntraced(function*(rehearsal) {
+    return Effect.runPromise(rehearse(wallet, { at: placedAt, sender: ann }, Effect.fnUntraced(function*(rehearsal) {
       expect(yield* rehearsal.send({ _tag: 'Spend', n: 3 }, { sender: ann, requestId: 'r' })).toEqual(accepted)
       yield* rehearsal.deploy(textual)
       expect(yield* rehearsal.send({ _tag: 'Spend', n: 3 }, { sender: ann, requestId: 'r' })).toEqual(accepted)
@@ -2343,7 +2348,7 @@ describe('a retry after a deploy', () => {
         state.spent + message.n > 10 ? rejectWith({ limit: 1_000 }) : { spent: state.spent + message.n },
       migrations: [{ rejection: (json) => ({ limit: Number(fields(json)['limit']) * 100 }) }],
     }
-    return Effect.runPromise(rehearse(wallet, { at: placedAt }, Effect.fnUntraced(function*(rehearsal) {
+    return Effect.runPromise(rehearse(wallet, { at: placedAt, sender: ann }, Effect.fnUntraced(function*(rehearsal) {
       const refused = { _tag: 'Rejected', reason: { limit: 10 } } as const
       expect(yield* rehearsal.send({ _tag: 'Spend', n: 20 }, { sender: ann, requestId: 'big' })).toEqual(refused)
       yield* rehearsal.deploy(cents)
@@ -2408,7 +2413,7 @@ describe('a rehearsal is a host of the process the runtime runs', () => {
     })({
       name,
       keys: ['bell'],
-      init: (_, at) => ({ from: at, rang: null }),
+      init: (_, { at }) => ({ from: at, rang: null }),
       update: (message, { at }) => (state) =>
         message._tag === 'Touch' ? state : { ...state, rang: DateTime.toEpochMillis(at) / 60_000 },
       work: ({ from, rang }) =>

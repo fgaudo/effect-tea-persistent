@@ -253,7 +253,7 @@ const onRehearsal = (
       const declared = programs.map((which) => programOf(which, first, stage.runners))
       yield* world.deploy(late)
       const entities: Array<Rehearsed<T>> = []
-      for (const { program, id } of members) entities.push(yield* world.create(declared[program]!, id, id))
+      for (const { program, id } of members) entities.push(yield* world.create(declared[program]!, id, { flags: id }))
 
       /** An act of the world. One failed by a suspension, or by a program that reads nothing, has done what it does. */
       const acted = (what: string, act: Effect.Effect<unknown>): Effect.Effect<void> =>

@@ -69,7 +69,7 @@ test('a rent sent twice creates one ride, which unlocks the bike', () =>
 test('a ride id drawn anew at each try creates a second ride, which the bike refuses', () =>
   database(Effect.gen(function*() {
     const { runtime, rides } = yield* rental
-    const flags = { customer: 'ann', email: 'ann@example.com', bike: 'bike-7', centsPerMinute: 20 }
+    const flags = { email: 'ann@example.com', bike: 'bike-7', centsPerMinute: 20 }
     const sender = { _tag: 'Customer', id: 'ann' } as const
     for (const id of ['drawn-1', 'drawn-2']) {
       expect(yield* rides.create(id, { flags, requestId: 'r-1', sender })).toEqual({ _tag: 'Created' })
@@ -138,7 +138,7 @@ test('a route under way is interrupted when another station is named, and when t
     const bikes = yield* runtime.deploy(bike, { keep: 'forever' })
     const rides = yield* Effect.provide(runtime.deploy(ride, { keep: 'forever' }), Layer.merge(mailer, slow))
     yield* bikes.create('bike-7', { flags: { centsPerMinute: 20 }, requestId: 'add-bike-7', sender: operator })
-    const flags = { customer: 'ann', email: 'ann@example.com', bike: 'bike-7', centsPerMinute: 20 }
+    const flags = { email: 'ann@example.com', bike: 'bike-7', centsPerMinute: 20 }
     yield* rides.create('ride-1', { flags, requestId: 'r-1', sender: ann })
     yield* runtime.settled
     const heading = (station: string) =>
@@ -235,7 +235,7 @@ const careless: typeof bike = { ...bike, work: () => defect('a bike has no such 
 test('a bike suspended holds up the ride that waits to unlock it, until the bike is resumed', () =>
   database(Effect.gen(function*() {
     const sender = { _tag: 'Customer', id: 'ann' } as const
-    const flags = { customer: 'ann', email: 'ann@example.com', bike: 'bike-7', centsPerMinute: 20 }
+    const flags = { email: 'ann@example.com', bike: 'bike-7', centsPerMinute: 20 }
     yield* Effect.scoped(Effect.gen(function*() {
       const bikes = yield* (yield* launch()).deploy(bike, { keep: 'forever' })
       yield* bikes.create('bike-7', { flags: { centsPerMinute: 20 }, requestId: 'add-bike-7', sender: operator })
