@@ -626,6 +626,11 @@ SQLite needs no server, and gives a rehearsal its own database in milliseconds. 
   deadlock or a lock waited for too long, or a server of PostgreSQL that restarts, ends a session, or is out of memory
   or of connections. The call may have been applied, so a `create` or a `send` is called again under the same request
   id, within the `keep`. A `resume` called again may be answered `NotSuspended`.
+- **A caller may give up its call**, as by `Effect.timeout`, whatever the call waits for: another step, a connection or
+  a transaction left open. The call may have been applied, as one that failed with `Unavailable`, and is called again
+  alike. A `create`, a `send` or a `resume` given up before its commit stores nothing, so a caller that allows less than
+  a step takes is never served. On SQLite a client waits for the write of another client with its whole process, for up
+  to its `busyTimeout`, 5 s by default, and nothing is given up meanwhile.
 - **Texts.** An id, a request id, a name, a key's name, the name an operation sends under and a string an index holds
   have no U+0000, which PostgreSQL holds in no text, and no lone surrogate, which no database gives back. The JSON of
   each, and of a key's parameter, holds at most 256 bytes, since a request holds them as JSON, and the widest key of the
@@ -646,7 +651,9 @@ restarted, or not deployed. A process deploys a name once, so a new version, a f
 **A planned stop** is the closing of a runtime launched with `drain: { millis }`. The timers and the sweeps stop first.
 The closing then waits, up to `millis`, for the at-most-once operations under way, so that a deploy gives none of them
 `unknown`. The next process runs any other again. What runs when the wait ends, or without `drain`, stops as in a crash.
-A scope that a fiber closes within a transaction of the client waits for nothing, as a step may need its connection.
+So does a step of the runtime's own that has not committed, so no transaction left open holds a closing. The closing
+waits for what a runner does in a region that no interruption reaches, save for a `send` or a `create` of `./program`. A
+scope that a fiber closes within a transaction of the client waits for nothing, as a finalizer may need its connection.
 
 **A process that closes starts no operation**, so a drain ends beside callers that never pause. It serves calls, and the
 next process starts the operations they store, an at-most-once one too, since none of them ran. A deploy is the
@@ -725,8 +732,12 @@ read a few as the double beside theirs. No statement of PostgreSQL parses the pr
 
 **An entity has one owner in the process** of [`src/process.ts`](../src/process.ts). A step takes the owner before its
 transaction, and gives it back once the process has acted on its commit. So no two such steps of an entity overlap in a
-process, and a fact of an entity changes under its owner alone. The wait for the owner is the caller's to give up. From
-the owner on, no interruption divides the step, so a caller that gives up after the commit leaves its work to run.
+process, and a fact of an entity changes under its owner alone.
+
+**A step is its caller's to give up until it commits**, whatever it waits for: the owner, a connection, a lock, or a row
+that a `reindex` holds. A transaction left open may hold up each of these, and the closing waits for the fibers it
+interrupts. From the commit on, no interruption divides the step, so what it stored runs though its caller gave up. An
+interruption may hide the commit, so the process learns of it by the `afterCommit` of Effect's client.
 
 **The calls of a transaction pass its door**, of [`src/door.ts`](../src/door.ts), one at a time. The client tells no one
 that its transaction is about to end, and a call of a fiber left behind would else be stored in part. So the end of the
@@ -780,8 +791,10 @@ so and no wait counts the run. The process keeps the run, or the machine would s
 
 **`until` is the wait of every call**, and of a drain. It refuses a transaction of the client. Once the process has
 stopped, it gives what the call says, in the place of a check that the stop made fail: a send ends interrupted, a
-reading interrupted or refused, a deploy dies, and `settled` just ends. Any wait marks its signals before it checks, so
-that what changes meanwhile ends the wait. A signal is told in a transaction that no `Effect.tx` of a caller holds back.
+reading interrupted or refused, a deploy dies, and `settled` just ends. The check runs on a fiber of its own, which the
+stop ends, since a runner may send in a region that no interruption reaches, as one that acquires a resource. Any wait
+marks its signals before it checks, so that what changes meanwhile ends the wait. A signal is told in a transaction that
+no `Effect.tx` of a caller holds back.
 
 **`settled` and a drain ask two questions.** A step may have committed and not acted on it yet, so each waits for the
 owners of all entities at once. An owner serves its waiters in order, so no step that begins later is waited for. A
@@ -851,7 +864,7 @@ pool.
 | The waker                | crossings       | crossings          | crossings        | `read`, `runtime`        | no entry           | no entry         | `transaction.pool`         |
 | The sweep                | crossings       | crossings          | crossings        | `talk`                   | no entry           | no entry         | `transaction.pool`         |
 | A deploy                 | crossings       | crossings          | crossings        | `talk`                   | `launch`           | `launch`         | `transaction.pool`         |
-| The closing of the scope | crossings       | crossings          | crossings        | `read`, `launch`         | `launch`           | no entry         | `transaction.pool`         |
+| The closing of the scope | crossings       | crossings          | crossings        | `read`, `launch`         | `launch`           | no entry         | `transaction`, `transaction.pool` |
 | A newer launch           | crossings       | crossings          | crossings        | `read`, `talk`, `launch` | `launch`           | `launch`         | `transaction.pool`         |
 | A transaction            | crossings       | crossings          | crossings        | `transaction`            | `transaction.pool` | `transaction`    | `transaction.pool`         |
 

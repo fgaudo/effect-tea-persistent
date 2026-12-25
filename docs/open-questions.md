@@ -165,11 +165,6 @@ No question waits for the owner now.
   decided by:
   - a program with an operation that stops its own server, where a signal of the host does not serve;
   - whether the finalizer interrupts the fiber that asked and does not wait for it, or a line of `design.md` forbids it.
-- **A send given up while it waits for its lock.** A send that waits for another step of its entity in the process ends
-  as its caller gives up. The wait for the lock of the database is inside the region no interruption divides, in
-  `step` of `src/process.ts`. On 2026-12-22 `Effect.timeoutOption(send, 200)` ended after three seconds, while a
-  transaction that is none of the runtime's held SQLite's writer, and the message was applied. It would be decided by:
-  - whether a boundary that bounds its caller's wait needs the send to end before its transaction begins.
 - **A page of many late timers.** `due` of `src/storage/entities.ts` reads every timer due to give the first 256 by id.
   With 100,000 timers late, as after a long stop, a page took 70 ms on SQLite, before the 256 transactions that fire
   it. A page by the time would read 256 timers alone, but an entity whose timers catch up would hold back the later

@@ -535,7 +535,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
       }))
 
   // The next process takes the older one's place once every program is deployed in it. A reading asked for until then is
-  // interrupted, since it takes no turn. A send of a run waits for its turn, and then finds its process stopped.
+  // interrupted, since it takes no turn. A send of a run that waits for its turn is ended by the stop of its process.
   const restart = (deployed?: Program<any>): Effect.Effect<void> =>
     Effect.gen(function*() {
       const older = process

@@ -189,8 +189,8 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
     // caller's fiber, which `halt` interrupts.
     yield* Effect.addFinalizer((exit) =>
       Effect.gen(function*() {
-        // A fiber in a step may wait for the connection that a closing within a transaction holds. So that closing
-        // interrupts the fibers and waits for none, as a newer launch does.
+        // The finalizer of an operation may wait for the connection that a closing within a transaction holds. So that
+        // closing interrupts the fibers and waits for none, as a newer launch does.
         if (Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
           yield* Process.halt(p)
           return yield* Effect.logWarning('the runtime closed within a transaction of its client, and waited for no operation')

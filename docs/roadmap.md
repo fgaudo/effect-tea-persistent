@@ -23,12 +23,17 @@ and the fifth hunt missed it. The storage and the pure core had no bug.
 | ----- | ------ | ---------- | -------------------------- |
 | A rule stands in one way in, and another way in lacks it | 189, 190, 195, 201, 204, 209, 212 | | |
 | An end is written by each way to end | 194, 199, 207 | 213 | The stop ends a send by an interruption, which reads as the run's own |
-| A wait is right only beside a quiet process | 192, 203, 206, 208 | | 218, which the reading of the promises found: a step waits for a connection where nothing interrupts it |
+| A wait is right only beside a quiet process | 192, 203, 206, 208 | | 218, which the reading of the promises found: a step waited for a connection where nothing interrupted it |
 | One value has two readings | 193, 197, 198 | 216 | A stored reply and a new one are one output |
 | A failure crosses a border and loses what it says | 196, 200, 211 | 214, 217 | A stop that throws, and a suspension that no act holds as its own |
 | A write lacks a guard that the gate gives | 191 | | |
 | One act reads at two moments | 210 | 215 | A run by a key is two acts |
 | None | 202, 205 | | |
+
+Bug 218 is fixed too. A step is now given up anywhere until it commits, and the stop of the process ends the check of
+every wait, a `send` of `./program` included. A transaction left open holds back a closing only where a runner waits for
+it in a region that no interruption reaches, as by a call of a handle or a statement of its own. On SQLite a write of
+another process holds back the closing too, as the driver waits for that write with the whole process.
 
 Several of these bugs are regressions of fixes that joined two things which look alike and ask different questions. So
 a step joins only what asks one question.
@@ -47,16 +52,11 @@ passed their tests. The builders found one bug: nothing read the sender of `crea
 other entity. `runtime.transaction` answers it since 2026-12-25, and [a page of the
 guide](guide/rows.md) teaches it. The promises were read against the tests on 2026-12-25, and step 91 hunts in it.
 
-- **Step 97. A closing that no open transaction holds.** (Opus 5.6 · high) It depends on no step, and fixes 218. 218
-  is the fifth bug of its class, so the step takes out the cause and not the case: a step of the runtime waits for a
-  connection, as SQLite's one, in the region that no interruption divides, which `owning` of `src/process.ts` begins.
-  A mending of the end of a run alone would leave the step after a transaction. The region stands so that a caller who
-  gives up after the commit leaves its work to run. The step asks whether the wait for the connection can stand before
-  the region. The open question of `docs/open-questions.md` on a send given up while it waits for its lock has the
-  same cause, so one change may answer both.
-- **Step 91. A seventh hunt, as the measure.** (Opus 5.6 · high) It depends on step 97, and follows the skill
+- **Step 91. A seventh hunt, as the measure.** (Opus 5.6 · high) It depends on no step, and follows the skill
   [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md). Its areas are the process with the runtime, the transaction of a
-  caller's with its door and the waker that waits for no entity, which no hunt has read, and the rehearsal. The
+  caller's with its door and the waker that waits for no entity, which no hunt has read, and the rehearsal. The first
+  reads what the fix of 218 changed: a step interrupted anywhere before its commit or as it commits, which `owned` of
+  `src/process.ts` tells apart by `afterCommit`, and the race of `until` between a check and the stop. The
   storage and the pure core held in the sixth, and are areas only if a step changed them. Step 90 only split an output
   of the pure core, `Repeated` from `Replied`, and step 93 only gave `init` the `meta` of the creation. The area of the
   rehearsal reads both. The step is done when the hunt

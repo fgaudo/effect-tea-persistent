@@ -348,13 +348,14 @@ const letters = (prepared: Effect.Effect<void>, sent: Array<string>) =>
   })
 
 // No call is made once the closing begins. The end of a count is stepped as the closing begins. The preparation of a
-// letter ends 10 ms later, and its step stores the mail. Each step takes 50 ms, and the drain has 5 s.
+// letter ends 10 ms later, and its step stores the mail. The process acts on each step 50 ms after its commit, so it
+// has stopped once it would act on the mail's. The drain has 5 s.
 test('a planned stop gives no unknown to a mail that the end of another operation starts within the drain', () =>
   unquiet(Effect.gen(function*() {
     const sent: Array<string> = []
     const [countEnds, prepared] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
     let slow = false
-    const probe = (point: Point) => Effect.suspend(() => point === 'BeforeCommit' && slow ? Effect.sleep(50) : Effect.void)
+    const probe = (point: Point) => Effect.suspend(() => point === 'AfterCommit' && slow ? Effect.sleep(50) : Effect.void)
     const scope = yield* Scope.make()
     const options = { sweep: 'none', drain: { millis: 5000 }, probe } as const
     const runtime = yield* Effect.provideService(launchProbed(options), Scope.Scope, scope)
@@ -492,50 +493,54 @@ test('a scope closed within a transaction of the client stops the operations', (
     expect([heard > 0, beats - heard]).toEqual([true, 0])
   })), 10_000)
 
-// The closing holds the one connection, and waits for the step of the end of the run, which waits for it.
-test('a scope closed within a transaction of the client closes, though a run ends meanwhile', () =>
+// The closing holds the one connection. A closing that waited for the run would wait for its finalizer, which reads.
+test('a scope closed within a transaction of the client closes, though a run reads the database as it is interrupted', () =>
   unquiet(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
-    const ends = yield* Deferred.make<void>()
+    let read = 0
+    const reading = Effect.onInterrupt(Effect.never, () => Effect.andThen(Effect.orDie(sql`SELECT 1`), Effect.sync(() => read++)))
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch({ sweep: 'none' }), Scope.Scope, scope)
-    const counters = yield* runtime.deploy(counter(() => Effect.as(Deferred.await(ends), counted)), { keep })
+    const counters = yield* runtime.deploy(counter(() => reading), { keep })
     yield* counters.create('c', { requestId: 'create' })
     yield* counters.send('c', { _tag: 'Go' }, { requestId: 'go' })
     yield* Effect.sleep(20)
     const closed = yield* Deferred.make<void>()
-    yield* Effect.forkDetach(sql.withTransaction(Effect.gen(function*() {
-      yield* Deferred.succeed(ends, undefined)
-      yield* Effect.sleep(20)
-      yield* Scope.close(scope, Exit.void)
-      yield* Deferred.succeed(closed, undefined)
-    })))
+    yield* Effect.forkDetach(sql.withTransaction(
+      Effect.andThen(Scope.close(scope, Exit.void), Deferred.succeed(closed, undefined)),
+    ))
     expect(yield* within(2000, Effect.as(Deferred.await(closed), 'closed'))).toBe('closed')
+    yield* Effect.sleep(20)
+    expect(read).toBe(1)
   })), 10_000)
 
-// The preparation of a letter ends within the transaction that closes the scope, so its step waits for the connection.
-// The step begins its own transaction in a process that has closed, and stores the mail for the next one.
+// The step of a caller waits for the connection of the transaction that closes the scope, and a closing interrupts no
+// caller. The step begins its own transaction in a process that has closed, and stores the mail for the next one.
 test('a step that waits for the connection of a closing leaves what it stores to the next process, which starts it', () =>
   unquiet(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const sent: Array<string> = []
-    const prepared = yield* Deferred.make<void>()
+    const [open, closes] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch({ sweep: 'none' }), Scope.Scope, scope)
-    const handle = yield* runtime.deploy(letters(Deferred.await(prepared), sent), { keep })
-    yield* handle.create('l', { requestId: 'create' })
-    yield* Effect.sleep(20)
-    yield* sql.withTransaction(Effect.gen(function*() {
-      yield* Deferred.succeed(prepared, undefined)
-      yield* Effect.sleep(20)
+    const handle = yield* runtime.deploy(mailer(Effect.void, sent), { keep })
+    yield* handle.create('m', { requestId: 'create' })
+    const closing = yield* Effect.forkChild(sql.withTransaction(Effect.gen(function*() {
+      yield* Deferred.succeed(open, undefined)
+      yield* Deferred.await(closes)
       yield* Scope.close(scope, Exit.void)
-    }))
-    yield* Effect.sleep(50)
-    expect([(yield* handle.read('l'))?.projection, sent]).toEqual(['Sending', []])
+    })))
+    yield* Deferred.await(open)
+    const going = yield* Effect.forkChild(handle.send('m', { _tag: 'Go' }, { requestId: 'go' }))
+    yield* Effect.sleep(20)
+    yield* Deferred.succeed(closes, undefined)
+    yield* Fiber.join(closing)
+    expect((yield* Fiber.join(going))._tag).toBe('Accepted')
+    expect([(yield* handle.read('m'))?.projection, sent]).toEqual(['Sending', []])
     const again = yield* launch({ sweep: 'none' })
-    const mails = yield* again.deploy(letters(Effect.void, sent), { keep })
+    const mails = yield* again.deploy(mailer(Effect.void, sent), { keep })
     yield* again.settled
-    expect([(yield* mails.read('l'))?.projection, sent]).toEqual(['Sent', ['mail']])
+    expect([(yield* mails.read('m'))?.projection, sent]).toEqual(['Sent', ['mail']])
   })), 10_000)
 
 // One entity is owed a restart, and each try fails in the database after 5 ms. The retry is 50 ms.

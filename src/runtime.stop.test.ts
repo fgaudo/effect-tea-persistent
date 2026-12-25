@@ -91,6 +91,19 @@ test('a run that a closing cuts sends nothing from its finalizers', () =>
     expect((yield* receiving.read('r'))?.projection).toEqual({ told: 0 })
   }), ['sqlite', 'pg']))
 
+test('the closing waits for the finalizer of an operation that it interrupts', () =>
+  unquiet(Effect.gen(function*() {
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
+    let cleaned = false
+    const cleaning = Effect.andThen(Effect.sleep('50 millis'), Effect.sync(() => void (cleaned = true)))
+    const cleaners = yield* runtime.deploy(cleanerBy(cleaning), { keep: 'forever' })
+    yield* cleaners.create('b', { requestId: 'c' })
+    yield* Effect.sleep('20 millis')
+    yield* Scope.close(scope, Exit.void)
+    expect(cleaned).toBe(true)
+  })))
+
 // The commit answers once the process has stopped. No host starts a run of it, and the process holds none.
 test('a process that stopped acts on no commit that answers late', () =>
   unquiet(Effect.gen(function*() {

@@ -49,6 +49,7 @@ import {
   Unavailable,
 } from './runtime.ts'
 import { clientOf, quiet, quietly } from './runtime.test_shared.ts'
+import { desk, World as DeskWorld } from './runtime.test_desk.ts'
 
 /**
  * Runs `call` on a fiber of its own that yields after each step, and interrupts it once the test has yielded `at`
@@ -222,6 +223,35 @@ test('a send whose caller gives up anywhere, for good, leaves running what it st
       })
     )
     // Some callers gave up before the step began, and some after.
+    expect(applied).toBeGreaterThan(1)
+    expect(swept).toBeGreaterThan(applied)
+  }))), 120_000)
+
+// A process that took a commit for lost would step the entity again, on what is stored. It has not stepped the entity
+// before, so it would take the mail for one that a crash interrupted, and give it `unknown`.
+// Who may act: a caller, at a step.
+test('a first send to an entity whose caller gives up anywhere, for good, has the mail that it stored sent', () =>
+  run(Effect.scoped(Effect.gen(function*() {
+    const acts: Array<string> = []
+    const world = { act: (what: string) => Effect.sync(() => void acts.push(what)) }
+    const deploying = Effect.flatMap(launch(), (runtime) => Effect.provideService(runtime.deploy(desk, { keep: 'forever' }), DeskWorld, world))
+    let applied = 0
+    const swept = yield* sweep((at) =>
+      Effect.gen(function*() {
+        const id = `d${at}`
+        acts.length = 0
+        yield* Effect.scoped(Effect.flatMap(deploying, (desks) => desks.create(id, { requestId: 'c' })))
+        return yield* Effect.scoped(Effect.gen(function*() {
+          const desks = yield* deploying
+          const given = yield* interrupted(desks.send(id, { _tag: 'MailRequested' }, { requestId: 'r' }), at)
+          yield* quiet
+          const mail = (yield* desks.read(id))?.projection.mail
+          if (mail !== 'Idle') applied++
+          expect([mail, acts]).toEqual(mail === 'Idle' ? ['Idle', []] : ['Sent', ['mail']])
+          return given
+        }))
+      })
+    )
     expect(applied).toBeGreaterThan(1)
     expect(swept).toBeGreaterThan(applied)
   }))), 120_000)

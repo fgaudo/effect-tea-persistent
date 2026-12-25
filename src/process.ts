@@ -151,7 +151,9 @@ export class Unavailable extends Data.TaggedError('Unavailable')<Readonly<{ caus
  *
  * Each call fails with `Unavailable` where the database failed it for a reason that passes. Where a newer launch holds
  * the database, a call that writes fails with `Unavailable` and stops the process, and `readAfter` fails so from then
- * on. The older process still serves the calls that only read what is stored.
+ * on. The older process still serves the calls that only read what is stored. A caller may give a call up, as by
+ * `Effect.timeout`, while another step or a transaction holds the entity or the connection. A `create`, a `send` or a
+ * `resume` given up has committed, or stores nothing.
  *
  * A request is its request id alone, among the requests to one entity. The boundary makes a request id unique among
  * the callers of an entity, as a UUID is, or as an id a caller chose is once the boundary puts the caller's identity
@@ -267,7 +269,9 @@ const awaiting = <A>(
 /**
  * The wait of every call. It is refused within a transaction of the client, whose connection the step it waits for may
  * need. Once the process has stopped it gives what `stopped` says, in the place of a check that the stop made fail too.
- * It stands in its caller's region: made interruptible, it would lose the send of a finalizer.
+ * It stands in its caller's region: made interruptible, it would lose the send of a finalizer. The check alone runs on a
+ * fiber of its own, which the stop ends. A check that waits for a connection in a region no interruption reaches, as a
+ * send that acquires a resource, would else hold the closing for as long as a transaction is left open.
  */
 export const until = <A>(
   p: Process,
@@ -278,7 +282,9 @@ export const until = <A>(
 ): Effect.Effect<A> => {
   const unlessStopped = (otherwise: Effect.Effect<Option.Option<A>>) =>
     Effect.suspend(() => p.phase === 'Closed' || p.phase === 'Replaced' ? Effect.asSome(stopped(p.phase)) : otherwise)
-  const checked = Effect.catchCause(check, (cause) => unlessStopped(Effect.failCause(cause)))
+  const stop = awaiting([p.stopped], Effect.sync(() => isStopped(p) ? Option.some(undefined) : Option.none()))
+  const raced = Effect.raceFirst(check, Effect.andThen(stop, Effect.interrupt))
+  const checked = Effect.catchCause(raced, (cause) => unlessStopped(Effect.failCause(cause)))
   return outside(p.sql, awaiting([p.stopped, ...signals], unlessStopped(checked), wait))
 }
 
@@ -520,9 +526,8 @@ export interface Transaction<T extends Types> {
 
 /**
  * One step of the entity `id`: its owner, one transaction, and then what the process does for what the transaction
- * stored. The wait for the owner is the caller's to give up. From the owner on, the step is one region no interruption
- * divides, so that a caller that gives up after the commit still leaves the stored operations to run. A call within a
- * transaction of the client is refused before the wait, since the step that owns the entity may need its connection.
+ * stored. A call within a transaction of the client is refused before the wait for the owner, since the step that owns
+ * the entity may need its connection.
  */
 export const step = <T extends Types, A>(
   p: Process,
@@ -547,7 +552,7 @@ const owning = <T extends Types, A>(
     Effect.ensuring(
       entity.owner.withPermit(Effect.andThen(
         Effect.suspend(() => Effect.forEach([...joinedOf(p, d, id)], Deferred.await, { discard: true })),
-        Effect.uninterruptible(Effect.suspend(() => use(entity))),
+        Effect.suspend(() => use(entity)),
       )),
       // What this step still leaves owed: its own commit given as failed, or what a round that found the owner taken owed
       // the entity once this step had met it.
@@ -567,9 +572,7 @@ const joinedOf = <T extends Types>(p: Process, d: Deployment<T>, id: string): Re
 const tried = <T extends Types>(p: Process, d: Deployment<T>, id: string): Effect.Effect<Machine.Due | undefined> =>
   held(p, d, id, (entity) =>
     joinedOf(p, d, id).size > 0 ? Effect.undefined : Effect.map(
-      entity.owner.withPermitsIfAvailable(1)(
-        Effect.uninterruptible(owned(p, d, id, entity, (tx) => Effect.succeed(tx.rang), 'tries')),
-      ),
+      entity.owner.withPermitsIfAvailable(1)(owned(p, d, id, entity, (tx) => Effect.succeed(tx.rang), 'tries')),
       Option.getOrUndefined,
     ))
 
@@ -627,6 +630,10 @@ const writing = <T extends Types, A>(
  * The facts change after the commit alone, in one synchronous act, and stay the entity's owner's until then. A
  * transaction that failed changes none. A commit given as failed may have committed, so its entity is owed a step,
  * which reads what is stored and gives the machine the facts as they were.
+ *
+ * Until the commit the step is its caller's to give up, whatever it waits for: a connection, a lock, or a row that a
+ * `reindex` holds. Each may be held by a transaction left open, for which a closing would else wait. From the commit on,
+ * no interruption divides the step, so that a caller that gives up then leaves the stored operations to run.
  */
 const owned = <T extends Types, A>(
   p: Process,
@@ -643,6 +650,7 @@ const owned = <T extends Types, A>(
     const address = addressText(entity)
     const runs = runsOf(p, entity)
     let reached = false // A failure once the transaction reached its commit is a commit given as failed.
+    let kept: Stepped<T, A> | undefined
     let met: Owed | undefined
     const stepped = (to: Writer<T>) => Effect.gen(function*() {
       // Read once the transaction holds the entity: whatever is owed later may be for what this step does not read.
@@ -652,6 +660,7 @@ const owned = <T extends Types, A>(
       const all = (tx: Transaction<T>) => rings ? Effect.andThen(ringing(tx), () => body(tx)) : body(tx)
       const done = yield* stepping(p, d, id, to, runs, all)
       yield* p.probe('BeforeCommit', entity)
+      yield* p.sql.afterCommit(Effect.sync(() => void (kept = done)))
       reached = true
       return done
     })
@@ -703,8 +712,13 @@ const owned = <T extends Types, A>(
       })
       return Effect.andThen(act, Effect.forEach(told, tell, { discard: true }))
     })
-    const committed = Effect.tap(writing(p, d, id, stepped, how), p.probe('AfterCommit', entity))
-    return Effect.flatMap(Effect.onError(committed, () => lost), (done) => Effect.as(acted(done), done.result))
+    return Effect.uninterruptibleMask((restore) => {
+      // An interruption that comes as the transaction commits hides the commit, of which Effect tells `kept` all the same.
+      const written = Effect.catchCause(restore(writing(p, d, id, stepped, how)), (cause) =>
+        kept !== undefined && Cause.hasInterrupts(cause) ? Effect.succeed(kept) : Effect.failCause(cause))
+      const committed = Effect.tap(written, p.probe('AfterCommit', entity))
+      return Effect.flatMap(Effect.onError(committed, () => lost), (done) => Effect.as(acted(done), done.result))
+    })
   })
 
 /** What a transaction did with its entity, which the process acts on once it has committed. */

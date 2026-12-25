@@ -75,6 +75,8 @@ tried. Leave your files in the worktree.
 - A send that a runner's fiber left, and that has no reply, fails no act of a rehearsal, since its run has ended.
 - The drain of a stopped process waits for the steps under way, and `drain` bounds it.
 - An `answer` given up may still be delivered.
+- A call given up before its commit stores nothing. So a caller, or a runner, that allows less than a step takes is
+  never served.
 - The projection's types let through a schema whose two sides have one type, and the step refuses what it gives.
 - A `sendFrom` to a suspended entity shows in no `suspended`.
 - A closing within a transaction of the client drains nothing.

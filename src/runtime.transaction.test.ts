@@ -22,12 +22,12 @@ import { TestClock } from 'effect/testing'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { noWork, program } from './program.ts'
+import { noWork, program, send } from './program.ts'
 import { launch, launchProbed, type Point, Replaced, type Runtime, Unavailable } from './runtime.ts'
 import { counted, counter } from './runtime.test_counter.ts'
 import { desk, World } from './runtime.test_desk.ts'
 import { first as note, note as versioned } from './runtime.test_note.ts'
-import { clientOf, dropped, onHostClock, onTestClock, quiet, unquiet, within } from './runtime.test_shared.ts'
+import { clientOf, dropped, onHostClock, onTestClock, quiet, quietBeside, unquiet, within } from './runtime.test_shared.ts'
 
 const keep = 'forever' as const
 
@@ -942,6 +942,23 @@ test('on SQLite every call waits for a transaction left open, on another entity 
     expect((yield* notes.read('free'))?.projection).toBe('b')
   }), ['sqlite']))
 
+test('on SQLite a send given up while a transaction left open holds the connection ends in time, and is never applied', () =>
+  onHostClock(Effect.gen(function*() {
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    for (const id of ['held', 'free']) yield* notes.create(id, { requestId: 'c' })
+    const touch = (id: string) => notes.send(id, { _tag: 'Touch' }, { requestId: 't' })
+    yield* beside(runtime, touch('held'), (end) =>
+      Effect.gen(function*() {
+        const begun = Date.now()
+        expect(Option.isNone(yield* Effect.timeoutOption(touch('free'), 50))).toBe(true)
+        expect(Date.now() - begun).toBeLessThan(500)
+        yield* end
+      }))
+    yield* runtime.settled
+    expect((yield* notes.inspect('free'))?.state.touched).toBe(0)
+  }), ['sqlite']))
+
 /**
  * Closes a runtime with a drain of 20 milliseconds beside a transaction left open, and gives whether it has closed 200
  * milliseconds later. A mail of an entity that the transaction did not join is under way, and ends before the closing
@@ -969,15 +986,15 @@ const closedBeside = (ends: boolean) =>
       }))
   })
 
+// Who may act: the closing of the scope, beside an open transaction.
 test('on SQLite a closing beside a transaction left open ends by the drain, with an operation under way', () =>
   onHostClock(Effect.map(closedBeside(false), (closed) => expect(closed).toBe(true)), ['sqlite']))
 
-// Bug 218 of docs/bugs.md.
-test.failing('on SQLite a closing beside a transaction left open ends by the drain, though an operation of another entity has ended meanwhile', () =>
+test('on SQLite a closing beside a transaction left open ends by the drain, though an operation of another entity has ended meanwhile', () =>
   onHostClock(Effect.map(closedBeside(true), (closed) => expect(closed).toBe(true)), ['sqlite']))
 
-// Bug 218 too: the runtime steps the entity that the first transaction joined, and that step waits for the second one.
-test.failing('a closing beside a transaction left open ends, though another transaction has ended just before it', () =>
+// The runtime steps the entity that the first transaction joined. On one connection that step waits for the second one.
+test('a closing beside a transaction left open ends, though another transaction has ended just before it', () =>
   onHostClock(Effect.gen(function*() {
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
@@ -993,10 +1010,10 @@ test.failing('a closing beside a transaction left open ends, though another tran
       notes.create('two', { requestId: 'c' }),
       Deferred.await(open),
     )))
-    yield* quiet
+    yield* quietBeside(2)
     yield* Deferred.succeed(go, undefined)
     yield* Fiber.join(first)
-    yield* quiet
+    yield* quietBeside(1)
     const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
     yield* Effect.sleep(200)
     const closed = closing.pollUnsafe() !== undefined
@@ -1005,6 +1022,52 @@ test.failing('a closing beside a transaction left open ends, though another tran
     yield* Fiber.join(closing)
     expect(closed).toBe(true)
   })))
+
+// A runner that acquires a resource by a send, as by `Effect.acquireRelease`, sends in such a region.
+test('on SQLite a closing beside a transaction left open ends, though an operation sends in a region that no interruption reaches', () =>
+  onHostClock(Effect.gen(function*() {
+    const go = yield* Deferred.make<void>()
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
+    const notes = yield* runtime.deploy(note, { keep })
+    const touching = Effect.uninterruptible(send(note, 'free', { _tag: 'Touch' }, 'touch'))
+    const counters = yield* runtime.deploy(counter(() => Effect.as(Effect.andThen(Deferred.await(go), touching), counted)), { keep })
+    yield* Effect.all([notes.create('free', { requestId: 'c' }), counters.create('c', { requestId: 'c' })])
+    yield* counters.send('c', { _tag: 'Go' }, { requestId: 'go' })
+    yield* beside(runtime, notes.create('held', { requestId: 'c' }), (end) =>
+      Effect.gen(function*() {
+        yield* Deferred.succeed(go, undefined)
+        yield* quiet
+        const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+        yield* Effect.sleep(200)
+        const closed = closing.pollUnsafe() !== undefined
+        yield* end
+        yield* Fiber.join(closing)
+        expect(closed).toBe(true)
+      }))
+    expect([(yield* notes.inspect('free'))?.state.touched, (yield* counters.read('c'))?.projection]).toEqual([0, 0])
+  }), ['sqlite']))
+
+// Each reads the database, and waits for the connection to do so. The closing ends them as it ends a wait for a step.
+test('on SQLite settled and a reading that wait for the connection of a transaction left open end as the runtime closes', () =>
+  onHostClock(Effect.gen(function*() {
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* beside(runtime, notes.create('n', { requestId: 'c' }), (end) =>
+      Effect.gen(function*() {
+        const settled = yield* Effect.forkChild(runtime.settled)
+        const reading = yield* Effect.forkChild(notes.readAfter('n', 0))
+        yield* quiet
+        expect([settled.pollUnsafe(), reading.pollUnsafe()]).toEqual([undefined, undefined])
+        yield* Effect.forkChild(Scope.close(scope, Exit.void))
+        yield* quiet
+        const [ended, read] = [settled.pollUnsafe(), reading.pollUnsafe()]
+        yield* end
+        expect(ended).toEqual(Exit.void)
+        expect(read !== undefined && Exit.isFailure(read) && Cause.hasInterruptsOnly(read.cause)).toBe(true)
+      }))
+  }), ['sqlite']))
 
 test('on SQLite a launch of another process dies once its client has waited too long for a transaction left open', () => {
   const folder = mkdtempSync(join(tmpdir(), 'effecttea-open-'))
@@ -1017,6 +1080,26 @@ test('on SQLite a launch of another process dies once its client has waited too 
       Effect.andThen(Effect.exit(Effect.provideContext(launch(), other)), (exit) => Effect.as(end, exit)))
     expect(Exit.isFailure(ended) && SqlError.isSqlError(Cause.squash(ended.cause))).toBe(true)
     expect(yield* notes.send('n', { _tag: 'Touch' }, { requestId: 'r' })).toEqual({ _tag: 'Accepted' })
+  }))).finally(() => rmSync(folder, { recursive: true }))
+})
+
+// The driver waits with the thread of the process, so no timeout is heard meanwhile.
+test('on SQLite a send given up while another client writes ends once its client has waited too long', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'effecttea-writer-'))
+  const opened = Layer.build(SqliteClient.layer({ filename: join(folder, 'one.db'), busyTimeout: 200 }))
+  return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const runtime = yield* Effect.provideContext(launch(), yield* opened)
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    const other = Context.get(yield* opened, SqlClient.SqlClient)
+    const begun = yield* other.withTransaction(Effect.gen(function*() {
+      yield* other`UPDATE effecttea_launch SET newest = newest`
+      const from = Date.now()
+      yield* Effect.exit(Effect.timeoutOption(notes.send('n', { _tag: 'Touch' }, { requestId: 't' }), 20))
+      return Date.now() - from
+    }))
+    expect(begun).toBeGreaterThanOrEqual(190)
+    expect((yield* notes.inspect('n'))?.state.touched).toBe(0)
   }))).finally(() => rmSync(folder, { recursive: true }))
 })
 

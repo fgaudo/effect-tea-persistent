@@ -752,6 +752,10 @@ was lost. So the boundary answers that its caller may retry, as `503` over HTTP,
 id, within the `keep`. The ride's `rent` lets the error through to its handler, and
 [`examples/seat`](../../examples/seat/boundary.ts) maps it. Any other failure of the database is a defect.
 
+A boundary that bounds its caller's wait gives the call up, as by `Effect.timeout`. The call ends then, though another
+step or a `runtime.transaction` holds the entity, and it may have been applied. So the boundary answers it as
+`Unavailable`. The time it allows is longer than a step takes, since a `send` given up before its commit stores nothing.
+
 The ride's id is derived from the request id:
 
 ```ts

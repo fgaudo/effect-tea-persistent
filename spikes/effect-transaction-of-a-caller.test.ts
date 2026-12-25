@@ -1,12 +1,15 @@
 /**
  * What Effect's `SqlClient` tells of a transaction to a function called within it, at the pinned version: when it
- * commits, and when it does not. The library joins the transaction of a caller on these facts.
+ * commits, and when it does not, though its fiber is interrupted meanwhile. The library joins the transaction of a
+ * caller on these facts, and lets a step be given up until it commits.
  */
 import { PgClient } from '@effect/sql-pg'
 import { PgliteClient } from '@effect/sql-pglite'
 import { SqliteClient as SqliteBun } from '@effect/sql-sqlite-bun'
 import { SqliteClient as SqliteNode } from '@effect/sql-sqlite-node'
 import { describe, expect, test } from 'bun:test'
+import * as Cause from 'effect/Cause'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
@@ -21,7 +24,7 @@ const clients: ReadonlyArray<readonly [string, Layer.Layer<SqlClient.SqlClient, 
   ['SQLite on Bun', SqliteBun.layer({ filename: ':memory:' })],
   ['SQLite on Node', SqliteNode.layer({ filename: ':memory:' })],
   ['PGlite', PgliteClient.layer({})],
-  ...(url === undefined ? [] : [['PostgreSQL', PgClient.layer({ url: Redacted.make(url) })] as const]),
+  ...(url === undefined ? [] : [['PostgreSQL', PgClient.layer({ url: Redacted.make(url), maxConnections: 1 })] as const]),
 ]
 
 describe.each(clients)('%s', (_, layer) => {
@@ -57,6 +60,39 @@ describe.each(clients)('%s', (_, layer) => {
           yield* told('kept')
         }))
         expect(log).toEqual(['kept'])
+      })
+    ), 60_000)
+
+  test('a callback runs though the fiber is interrupted once the transaction has committed, and the fiber ends after it', () =>
+    run((sql, log) =>
+      Effect.gen(function*() {
+        const [committed, go] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+        const fiber = yield* Effect.forkChild(sql.withTransaction(Effect.andThen(
+          sql.afterCommit(Effect.andThen(Deferred.succeed(committed, undefined), Deferred.await(go))),
+          sql.afterCommit(Effect.sync(() => void log.push('called'))),
+        )))
+        yield* Deferred.await(committed)
+        const interrupting = yield* Effect.forkChild(Fiber.interrupt(fiber), { startImmediately: true })
+        yield* Deferred.succeed(go, undefined)
+        yield* Fiber.join(interrupting)
+        const exit = yield* Fiber.await(fiber)
+        expect([log, Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)]).toEqual([['called'], true])
+      })
+    ), 60_000)
+
+  test('a transaction that waits for the one connection, held by another, is given up as its fiber is interrupted', () =>
+    run((sql, log) =>
+      Effect.gen(function*() {
+        const [open, end] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+        const holding = yield* Effect.forkChild(sql.withTransaction(Effect.andThen(Deferred.succeed(open, undefined), Deferred.await(end))))
+        yield* Deferred.await(open)
+        const waiting = yield* Effect.forkChild(sql.withTransaction(Effect.sync(() => void log.push('begun'))))
+        yield* Effect.sleep(20)
+        yield* Fiber.interrupt(waiting)
+        yield* Deferred.succeed(end, undefined)
+        yield* Fiber.join(holding)
+        yield* sql`SELECT 1`
+        expect(log).toEqual([])
       })
     ), 60_000)
 

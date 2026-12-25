@@ -43,7 +43,7 @@ const failing = (cost: number) => {
   const failed = Effect.die(new SqlError.SqlError({ reason: new SqlError.LockTimeoutError({ cause: null }) }))
   return {
     starts: Effect.sync(() => void (failing = true)),
-    /** Lets the step under way end, since the closing of the runtime waits for it and no time passes then. */
+    /** Lets the step under way end, since it holds the connection that a reading needs, and no time passes then. */
     ends: Effect.andThen(Effect.sync(() => void (failing = false)), Effect.suspend(() => passes(1, cost))),
     probe: (point: Point, { id }: Address) =>
       Effect.flatMap(Clock.currentTimeMillis, (now) => {
@@ -73,13 +73,12 @@ const restarting = (count: number) =>
         yield* counters.send(id, { _tag: 'Go' }, { requestId: 'go' })
       }
     }))
-    const { starts, ends, probe, seen } = failing(20)
+    const { starts, probe, seen } = failing(20)
     yield* starts
     const runtime = yield* launchProbed({ sweep: 'none', retry: { millis: retry }, probe })
     yield* Effect.forkScoped(runtime.deploy(counter(() => Effect.never), { keep }))
     yield* quiet
     yield* passes(3 * 16, 20)
-    yield* ends
     return seen()
   }))
 
@@ -118,8 +117,8 @@ test('a page of the due timers: a timer fires within three rounds, though more t
     yield* starts
     yield* passes(1, 10)
     yield* passes(3 * (batch + 16), 1)
-    yield* ends
     expect(seen()).toEqual({ served: true, hasty: [] })
+    yield* ends
     expect((yield* bells.read(last))?.projection).toBe(true)
   })), 60_000)
 

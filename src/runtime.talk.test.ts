@@ -732,13 +732,14 @@ const buyer = program({
     Reserve: operation(() =>
       send(shop, 's', { _tag: 'Reserve' }, 'reserve').pipe(
         Effect.as({ _tag: 'Reserved' } as const),
-        Effect.timeoutOrElse({ duration: 5, orElse: () => Effect.succeed({ _tag: 'NoAnswer' } as const) }),
+        Effect.timeoutOrElse({ duration: 50, orElse: () => Effect.succeed({ _tag: 'NoAnswer' } as const) }),
       )),
   },
   project: ({ tries }) => tries,
 })
 
-// An operation that bounds its wait and asks again leaves a wait at each try, which no step deletes.
+// An operation that bounds its wait and asks again leaves a wait at each try, which no step deletes. Its time is longer
+// than a step of the receiver takes, since a send given up before its commit stores nothing.
 test('the waits of runs that ended leave the storage while their receiver is suspended', () =>
   onEach(dialects, (dialect) =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {

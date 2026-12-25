@@ -626,6 +626,72 @@ onServer('the closing of the runtime waits for no transaction left open, and fir
     expect(acts).toEqual(['mail'])
   })), 20_000)
 
+/** What a step of the entity `d` may wait for in the database, each held until the effect it gives has run. */
+const holds: Readonly<Record<
+  string,
+  (runtime: Runtime, desks: Handle<TypesOf<typeof desk>>) => Effect.Effect<Effect.Effect<unknown>, unknown, SqlClient.SqlClient | Scope.Scope>
+>> = {
+  'a connection of the pool': (runtime, desks) =>
+    Effect.map(
+      Effect.forEach(Array.from({ length: fixed }, (_, at) => `e${at}`), (id) =>
+        leftOpen(runtime, desks.create(id, { requestId: 'c' }))),
+      (ends) => Effect.all(ends),
+    ),
+  'the lock of its entity, which another process holds': () =>
+    Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      const [locked, end] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+      const other = yield* Effect.forkScoped(Effect.exit(sql.withTransaction(Effect.gen(function*() {
+        yield* sql`SELECT pg_advisory_xact_lock(hashtext('Desk'), hashtext('d'))`
+        yield* Deferred.succeed(locked, undefined)
+        yield* Deferred.await(end)
+      }))))
+      yield* Deferred.await(locked)
+      return Effect.andThen(Deferred.succeed(end, undefined), Fiber.join(other))
+    }),
+  // The page of `reindex` locks the row of `d`, and then waits for that of `z`, which the transaction wrote.
+  'its row, which a reindex holds as it waits for a transaction': (runtime, desks) =>
+    Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* desks.create('z', { requestId: 'c' })
+      const end = yield* leftOpen(runtime, desks.send('z', { _tag: 'Added' }, { requestId: 'one' }))
+      const reindex = yield* Effect.forkScoped(Effect.exit(desks.reindex))
+      const waiting = sql`SELECT pid FROM pg_locks JOIN pg_stat_activity USING (pid)
+        WHERE NOT granted AND datname = current_database()`
+      while ((yield* waiting).length === 0) yield* Effect.sleep(5)
+      return Effect.andThen(end, Fiber.join(reindex))
+    }),
+}
+
+// The mail has ended, and the step of its end waits in the database, as the step of a caller did.
+// Who may act: an operation's fiber, beside an open transaction.
+// Who may act: the closing of the scope, beside an open transaction.
+for (const [held, hold] of Object.entries(holds)) {
+  onServer(`a closing waits for no step that waits for ${held}, and neither does a caller that gives up`, () =>
+    run(Effect.gen(function*() {
+      const release = yield* Deferred.make<void>()
+      const scope = yield* Scope.make()
+      const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
+      const desks = yield* Effect.provideService(runtime.deploy(desk, { keep }), World, { act: () => Deferred.await(release) })
+      yield* desks.create('d', { requestId: 'c' })
+      yield* desks.send('d', { _tag: 'MailRequested' }, { requestId: 'mail' })
+      const end = yield* hold(runtime, desks)
+      const begun = Date.now()
+      const sent = yield* Effect.timeoutOption(desks.send('d', { _tag: 'Added' }, { requestId: 'added' }), 200)
+      yield* Deferred.succeed(release, undefined)
+      yield* Effect.sleep(200)
+      const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+      yield* Effect.sleep(300)
+      const closed = closing.pollUnsafe() !== undefined
+      const took = Date.now() - begun
+      yield* end
+      yield* Fiber.join(closing)
+      expect([Option.isNone(sent), closed]).toEqual([true, true])
+      expect(took).toBeLessThan(1_500)
+      expect((yield* desks.read('d'))?.projection).toMatchObject({ count: 0, mail: 'Sending' })
+    })), 20_000)
+}
+
 for (const how of ['a call', 'a statement of the body'] as const) {
   onServer(`a transaction whose connection the server ends under ${how} fails, and does not die`, () =>
     run(Effect.gen(function*() {

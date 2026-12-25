@@ -809,8 +809,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a step takes no lock of its entity',
     file: process,
-    from: 'Effect.tap(writing(p, d, id, stepped, how)',
-    to: 'Effect.tap(writing(p, d, null, stepped, how)',
+    from: 'restore(writing(p, d, id, stepped, how))',
+    to: 'restore(writing(p, d, null, stepped, how))',
     killedBy: [
       ['src/runtime.test.ts', 'a step is at the time its transaction holds the lock of its entity, after the wait for it'],
     ],
@@ -1337,10 +1337,39 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an interruption divides the commit from the start of its work',
     file: process,
-    from: 'Effect.uninterruptible(Effect.suspend(() => use(entity)))',
-    to: 'Effect.suspend(() => use(entity))',
+    from: 'return Effect.uninterruptibleMask((restore) => {',
+    to: 'return Effect.suspend(() => {\n      const restore = <X>(effect: X) => effect',
     killedBy: [
-      ['src/runtime.interruption.test.ts', 'a send whose caller gives up anywhere, for good, leaves running what it stored'],
+      ['src/runtime.interruption.test.ts', 'a first send to an entity whose caller gives up anywhere, for good, has the mail that it stored sent'],
+    ],
+  },
+  {
+    name: 'a commit that an interruption hides is taken for one that failed',
+    file: process,
+    from: 'kept !== undefined && Cause.hasInterrupts(cause)',
+    to: 'false',
+    killedBy: [
+      ['src/runtime.interruption.test.ts', 'a first send to an entity whose caller gives up anywhere, for good, has the mail that it stored sent'],
+    ],
+  },
+  {
+    name: 'a step that waits for its connection or its lock is not given up',
+    file: process,
+    from: 'restore(writing(p, d, id, stepped, how))',
+    to: 'writing(p, d, id, stepped, how)',
+    killedBy: [
+      ['src/runtime.transaction.test.ts', 'on SQLite a send given up while a transaction left open holds the connection ends in time, and is never applied'],
+      ['src/runtime.transaction.test.ts', 'on SQLite a closing beside a transaction left open ends by the drain, though an operation of another entity has ended meanwhile'],
+      ['src/runtime.transaction.test.ts', 'a closing beside a transaction left open ends, though another transaction has ended just before it'],
+    ],
+  },
+  {
+    name: 'a step that waits within its transaction is not given up',
+    file: process,
+    from: 'restore(writing(p, d, id, stepped, how))',
+    to: 'restore(writing(p, d, id, (to) => Effect.uninterruptible(stepped(to)), how))',
+    killedBy: [
+      ['src/runtime.transaction.pool.test.ts', 'a closing waits for no step that waits for its row, which a reindex holds as it waits for a transaction, and neither does a caller that gives up'],
     ],
   },
   {
@@ -2324,12 +2353,21 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
+    name: 'a closing waits for no finalizer of an operation',
+    file: runtime,
+    from: 'yield* Scope.close(work, exit)',
+    to: 'yield* Effect.forkDetach(Scope.close(work, exit))',
+    killedBy: [
+      ['src/runtime.stop.test.ts', 'the closing waits for the finalizer of an operation that it interrupts'],
+    ],
+  },
+  {
     name: 'a closing within a transaction of the client waits for its fibers',
     file: runtime,
     from: 'if (Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {',
     to: 'if (Option.isSome(Option.none())) {',
     killedBy: [
-      ['src/runtime.beside.test.ts', 'a scope closed within a transaction of the client closes, though a run ends meanwhile'],
+      ['src/runtime.beside.test.ts', 'a scope closed within a transaction of the client closes, though a run reads the database as it is interrupted'],
       ['src/runtime.launch.test.ts', 'a scope closed within a transaction of the client stops as in a crash, and says so in the log'],
     ],
   },
@@ -2463,10 +2501,20 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a wait gives its caller the refusal of a step by the stop of the process',
     file: process,
-    from: 'Effect.catchCause(check, (cause) => unlessStopped(Effect.failCause(cause)))',
+    from: 'Effect.catchCause(raced, (cause) => unlessStopped(Effect.failCause(cause)))',
+    to: 'raced',
+    killedBy: [
+      ['src/runtime.transaction.test.ts', 'on SQLite settled and a reading that wait for the connection of a transaction left open end as the runtime closes'],
+    ],
+  },
+  {
+    name: 'a check that waits in a region no interruption reaches outlives the stop of the process',
+    file: process,
+    from: 'Effect.raceFirst(check, Effect.andThen(stop, Effect.interrupt))',
     to: 'check',
     killedBy: [
-      ['src/runtime.launch.test.ts', 'a send whose step the closing refuses gives its runner no defect'],
+      ['src/runtime.transaction.test.ts', 'on SQLite a closing beside a transaction left open ends, though an operation sends in a region that no interruption reaches'],
+      ['src/runtime.launch.test.ts', 'a send that waits for another step as the runtime closes ends, and gives its runner no defect'],
     ],
   },
   {
@@ -2750,13 +2798,9 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a round waits for the owner',
     file: process,
-    from: `      entity.owner.withPermitsIfAvailable(1)(
-        Effect.uninterruptible(owned(p, d, id, entity, (tx) => Effect.succeed(tx.rang), 'tries')),
-      ),
+    from: `      entity.owner.withPermitsIfAvailable(1)(owned(p, d, id, entity, (tx) => Effect.succeed(tx.rang), 'tries')),
       Option.getOrUndefined,`,
-    to: `      entity.owner.withPermit(
-        Effect.uninterruptible(owned(p, d, id, entity, (tx) => Effect.succeed(tx.rang), 'tries')),
-      ),
+    to: `      entity.owner.withPermit(owned(p, d, id, entity, (tx) => Effect.succeed(tx.rang), 'tries')),
       (x) => x,`,
     killedBy: [
       ['src/runtime.transaction.pool.test.ts', 'an entity that another process holds holds back no timer of another entity, nor does a caller that waits for it'],

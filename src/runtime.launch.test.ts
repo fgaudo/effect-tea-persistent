@@ -853,9 +853,9 @@ test('the closing of the scope ends over an operation that acquires by a send to
     expect(told).toEqual([])
   })), 60_000)
 
-// Another creation of the note holds it as the scope closes, so the send of the run is refused once that one commits.
-// That refusal is the process's, and a runner that handles the receiver's defects would take it for one.
-test('a send whose step the closing refuses gives its runner no defect', () =>
+// Another creation of the note holds it as the scope closes, so the send of the run waits for its turn. The closing waits
+// for neither, and a runner that handles the receiver's defects is told of none.
+test('a send that waits for another step as the runtime closes ends, and gives its runner no defect', () =>
   run(Effect.gen(function*() {
     const held = yield* Deferred.make<void>()
     const go = yield* Deferred.make<void>()
@@ -876,10 +876,9 @@ test('a send whose step the closing refuses gives its runner no defect', () =>
     yield* quietBeside(1)
     const closing = yield* Effect.forkDetach(Scope.close(scope, Exit.void))
     yield* quietBeside(1)
-    expect(closing.pollUnsafe()).toBeUndefined()
+    expect(closing.pollUnsafe()).toBeDefined()
     yield* Deferred.succeed(go, undefined)
     yield* quiet
-    expect(closing.pollUnsafe()).toBeDefined()
     expect(told).toEqual([])
   })), 60_000)
 
