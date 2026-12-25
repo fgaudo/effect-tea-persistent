@@ -14,7 +14,7 @@ import { TestClock } from 'effect/testing'
 import { check, type Handle, launch, type TypesOf } from '@fgaudo/effect-tea-persistent'
 import { defect } from '@fgaudo/effect-tea-persistent/program'
 import { bike } from './bike.ts'
-import { createCustomers, rent, rideOf } from './boundary.ts'
+import { createCustomers, rent, rentAndWait, rideOf } from './boundary.ts'
 import { Mailer, ride, Routes } from './ride.ts'
 
 const operator = { _tag: 'Operator' } as const
@@ -104,6 +104,17 @@ test('a customer the application does not know rents nothing', () =>
     expect(yield* rent(rides)({ customer: 'bob', bike: 'bike-7', centsPerMinute: 20, requestId: 'r-1' }))
       .toEqual({ _tag: 'NoSuchCustomer' })
     expect(yield* rides.query({ limit: 10 })).toHaveLength(0)
+  })))
+
+test('a customer who waits is told in one call whether the bike unlocked', () =>
+  database(Effect.gen(function*() {
+    const { rides } = yield* rental
+    const request = { customer: 'ann', bike: 'bike-7', centsPerMinute: 20, requestId: 'r-1' }
+    const wait = rentAndWait(rides, '10 seconds')
+    expect(yield* wait(request)).toEqual({ _tag: 'Unlocked', ride: rideOf(request) })
+    const second = { ...request, requestId: 'r-2' }
+    expect(yield* wait(second)).toEqual({ _tag: 'Refused', ride: rideOf(second), reason: 'InUse' })
+    expect(yield* wait({ ...request, customer: 'bob' })).toEqual({ _tag: 'NoSuchCustomer' })
   })))
 
 // The ride's flags check the rate as the bike's schema does, so a rate no bike holds stores nothing.
@@ -236,6 +247,7 @@ test('a bike suspended holds up the ride that waits to unlock it, until the bike
   database(Effect.gen(function*() {
     const sender = { _tag: 'Customer', id: 'ann' } as const
     const flags = { email: 'ann@example.com', bike: 'bike-7', centsPerMinute: 20 }
+    const request = { customer: 'ann', bike: 'bike-7', centsPerMinute: 20, requestId: 'r-2' }
     yield* Effect.scoped(Effect.gen(function*() {
       const bikes = yield* (yield* launch()).deploy(bike, { keep: 'forever' })
       yield* bikes.create('bike-7', { flags: { centsPerMinute: 20 }, requestId: 'add-bike-7', sender: operator })
@@ -253,6 +265,11 @@ test('a bike suspended holds up the ride that waits to unlock it, until the bike
       expect(held?.waiting).toMatchObject([{ entity: { name: 'Ride', id: 'ride-1' }, key: { name: 'unlock' }, name: 'unlock' }])
       expect(yield* rides.suspended).toEqual([])
       expect((yield* rides.read('ride-1'))?.projection).toMatchObject({ status: 'Unlocking' })
+      // A customer who waits is answered in time, though the bike answers nobody.
+      yield* createCustomers
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`INSERT INTO customers (id, email) VALUES ('ann', 'ann@example.com')`
+      expect(yield* rentAndWait(rides, '50 millis')(request)).toEqual({ _tag: 'StillUnlocking', ride: rideOf(request) })
     }))
 
     yield* Effect.scoped(Effect.gen(function*() {
@@ -261,7 +278,9 @@ test('a bike suspended holds up the ride that waits to unlock it, until the bike
       const rides = yield* Effect.provide(runtime.deploy(ride, { keep: 'forever' }), services)
       expect(yield* bikes.resume('bike-7')).toEqual({ _tag: 'Resumed' })
       yield* runtime.settled
-      expect((yield* rides.read('ride-1'))?.projection).toMatchObject({ status: 'Riding' })
+      const ended = [yield* rides.read('ride-1'), yield* rides.read(rideOf(request))].map((read) => read?.projection.status)
+      // The two rides waited for one bike, which took the one that asked first since its resumption.
+      expect(ended.sort()).toEqual(['Refused', 'Riding'])
     }))
   })))
 

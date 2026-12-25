@@ -44,28 +44,15 @@ and built by two others from the documents alone: the records and the workshop o
 leases and burials of a board of seven cemeteries. Both verdicts were not to adopt the library, though both applications
 passed their tests. The builders found one bug: nothing read the sender of `create`, which `init` is given since
 2026-12-25. The first reason of both was one: a step committed with no row of the application, and with no
-other entity. `runtime.transaction` answers it since 2026-12-25, and steps 94, 88 and 91 teach it, read it and hunt in
-it.
+other entity. `runtime.transaction` answers it since 2026-12-25, and [a page of the
+guide](guide/rows.md) teaches it. Steps 88 and 91 read it and hunt in it.
 
-- **Step 94. What the guide does not teach yet.** (Opus 5.6 · medium) It depends on no step. Both trials wrote
-  each of these by hand, or looked for a page on it. The step is done when each has a paragraph with code of an example
-  that a test runs, or a line of its commit that says why not.
-  - Telling another entity a value that changes while it is being told. An operation under way may not change, so the
-    state holds what was told and what is being told, or a queue under one key. The page says too that a message of
-    another entity may arrive before the answer to a request sent to it earlier.
-  - A caller that needs the outcome in one call, where `Accepted` says only that the work began. The boundary sends,
-    then reads with `readAfter` until the status is final, with a bound, since a suspended entity answers nobody.
-  - Rows and entities that change together, by `runtime.transaction`: an example whose boundary commits a row and an
-    entity or neither, what it does with a `Rejected` within, how it runs again after `Unavailable`, and its rehearsal by
-    `world.transaction` and `world.sql`. The guide has a paragraph with no code, under What is an entity, and what is a
-    row. The customers of `examples/rental` are a row beside a ride, and a first candidate.
-  - Entities loaded from what the application had before: the request ids, the cost, and the timers already past, which
-    fire at once.
 - **Step 88. The promises are read against the tests again.** (Opus 5.6 · high, and its readers as the skill says) It
-  depends on step 94, which changes the guide. The last reading, by
+  depends on no step. The last reading, by
   [`promise-reading`](../.claude/skills/promise-reading/SKILL.md), read `5d67967`, of 2026-12-13. Most of the design
-  and of the guide changed since, and `docs/guide/items.md` and `docs/guide/screen.md` are new. The step is done when
-  each gap has its test, its bug, its cut or its line in a step of this file, and the skill names the commit read.
+  and of the guide changed since, and `docs/guide/items.md`, `docs/guide/screen.md` and `docs/guide/rows.md` are
+  new. The step is done when each gap has its test, its bug, its cut or its line in a step of this file, and the skill
+  names the commit read.
 - **Step 91. A seventh hunt, as the measure.** (Opus 5.6 · high) It depends on step 88, and follows the skill
   [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md). Its areas are the process with the runtime, the transaction of a
   caller's with its door and the waker that waits for no entity, which no hunt has read, and the rehearsal. The

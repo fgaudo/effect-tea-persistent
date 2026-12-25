@@ -2,6 +2,7 @@
  * The rental's boundary: what the application runs for a customer's request, between its HTTP handler and the
  * runtime. The handler authenticates the customer, and gives the identity it authenticated as the sender.
  */
+import type * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
@@ -74,4 +75,28 @@ export const rent = (rides: Handle<TypesOf<typeof ride>>) => (request: RentReque
       sender: { _tag: 'Customer', id: request.customer },
     })
     return { _tag: 'Rented', ride: id } as const
+  })
+
+/** The status of a ride once its bike has answered, however many steps that takes. */
+const answered = Effect.fnUntraced(function*(rides: Handle<TypesOf<typeof ride>>, id: string) {
+  // A `step` of 0 is before the ride's creation, so the first reading is given at once.
+  let reading = yield* rides.readAfter(id, 0)
+  while (reading.projection.status === 'Unlocking') reading = yield* rides.readAfter(id, reading.step)
+  return reading.projection
+})
+
+/**
+ * Rents, and waits for the bike's answer up to `patience`. A bike that is suspended gives none, so the wait has a bound.
+ * The ride goes on past it, and the same request sent again waits for the same ride.
+ */
+export const rentAndWait = (rides: Handle<TypesOf<typeof ride>>, patience: Duration.Input) =>
+  Effect.fn('rentAndWait')(function*(request: RentRequested) {
+    const rented = yield* rent(rides)(request)
+    if (rented._tag === 'NoSuchCustomer') return rented
+    const found = yield* Effect.timeoutOption(answered(rides, rented.ride), patience)
+    return Option.isNone(found)
+      ? { _tag: 'StillUnlocking', ride: rented.ride } as const
+      : found.value.status === 'Refused'
+      ? { _tag: 'Refused', ride: rented.ride, reason: found.value.refusal } as const
+      : { _tag: 'Unlocked', ride: rented.ride } as const
   })

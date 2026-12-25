@@ -83,10 +83,10 @@ The library checks nothing of the rules below. A rule that no type and no defect
 - **Only the library writes its tables.** An application reads them, and deletes the rows of the outbox it handled.
   The library reads a row as it wrote it, and promises nothing of a row written by hand.
 - **A `runtime.transaction` is short, and may run twice.** The entities it joined wait for it, so its caller bounds it,
-  as by `Effect.timeout`. One that failed with `Unavailable` may have committed. So it is run again whole, under the
-  same request ids, and writes its own rows so that a second run changes nothing. One that failed by an `SqlError` of its
-  own statement is run again alike, where that error `isRetryable`. An answer given within it is believed
-  only once it has committed.
+  as by `Effect.timeout`. One given up so, or that failed with `Unavailable`, may have committed. So it is run again
+  whole, under the same request ids, and writes its own rows so that a second run changes nothing. One that failed by an
+  `SqlError` of its own statement is run again alike, where that error `isRetryable`. An answer given within it is
+  believed only once it has committed.
 
 ## Messages
 

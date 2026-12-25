@@ -14,7 +14,8 @@ what the documents lack. The reader is a subagent of the session, as [`AGENTS.md
    requirement used by an earlier check is not used again: the rental of bikes, the gym membership, the loan of
    books, the bank of parcel lockers, the appointments of a clinic, the print shop,
    the parcel from its quote to its delivery, the tab of a restaurant's table, the waiting list of a restaurant, the
-   records and the workshop of piano technicians, and the plots, leases and burials of a cemeteries' board are taken.
+   records and the workshop of piano technicians, the plots, leases and burials of a cemeteries' board, and the
+   adoptions of an animal shelter are taken.
 2. Make sure `scratch/` does not exist, since the reader writes there.
 
 ## The reader's brief

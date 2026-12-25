@@ -21,7 +21,9 @@ Read the [README](../../README.md) first: its sections The problem and How a pro
 - [An attempt after a long outage](#an-attempt-after-a-long-outage)
 - [A projection reads no clock](#a-projection-reads-no-clock)
 - [A reply carries no data](#a-reply-carries-no-data)
+- [A value that changes while it is told](#a-value-that-changes-while-it-is-told)
 - [The boundary](#the-boundary)
+- [An outcome in one call](#an-outcome-in-one-call)
 - [A list across entities](#a-list-across-entities)
 - [Rehearsing, then running](#rehearsing-then-running)
 - [The rules, in one list](#the-rules-in-one-list)
@@ -67,13 +69,9 @@ starts with `effecttea_` is the runtime's, so an application names nothing of it
 
 **A row and an entity that change together do so in `runtime.transaction`.** A handler that writes a row and then
 creates an entity runs both within `runtime.transaction(…)`, on that same `SqlClient`. Both are stored, or neither is,
-so no crash falls between the two. The work of the entity starts once the transaction has committed. `create` and
-`send` are a defect inside a transaction that the client's own `withTransaction` opened. A transaction that failed with
-`Unavailable` may have committed, so the handler runs it again whole, under the same request ids, and its own
-statements change nothing a second time. A statement of the handler that may fail, as an `INSERT` of a row already
-there, is written not to, by `ON CONFLICT DO NOTHING`, since PostgreSQL refuses all that follows a failed statement.
-The entity stays locked until the transaction ends, so a transaction calls no service and waits for nobody. [The
-design](../design.md#rows-and-entities-in-one-transaction) says the rest.
+so no crash falls between the two. `create` and `send` are a defect inside a transaction that the client's own
+`withTransaction` opened. The guide's page on [rows and entities together](rows.md) writes such a handler. It also makes
+entities of the rows an application had before.
 
 **`update` still reads no table.** What one decision reads lies in the entity's state, or comes with the message.
 
@@ -602,7 +600,14 @@ The two programs name each other, so each imports only the other's types, throug
 `reference<typeof bike>('Bike')`. Only the ride sends. Where a program sends to its own kind, each runner that does
 has its return type written, since TypeScript cannot infer types that depend on themselves. Where two programs send to
 each other, the runners of one that send to the other do. An `init` or an `update` that asks whether its `from`
-is such a program does so in a function of its own, whose return type is written too. The accounts of
+is such a program does so in a function of its own, whose return type is written too, as the bike does:
+
+```ts
+const rideOf = (from: Origin<Sender>): string | null =>
+  from._tag === 'Entity' && from.entity.name === Ride.name ? from.entity.id : null
+```
+
+The accounts of
 [`examples/transfer`](../../examples/transfer/account.ts) pay each other this way:
 
 ```ts
@@ -611,6 +616,66 @@ const pay = Effect.fn('Pay')(function*({ to, cents }: Operation): Effect.fn.Retu
 ```
 
 Design.md's [entities that talk](../design.md#entities-that-talk) says the rest.
+
+## A value that changes while it is told
+
+No entity of the rental needs this section. Its code is in [`examples/lease`](../../examples/lease/lease.ts), the lease
+of a room whose door opens with a code. The tenant changes the code at any time, and the lease tells the room each time.
+The tenant may change it again before the room has answered. A state whose operation carried the new code would change an
+operation under way, which is a defect.
+
+**So the state holds two values: the one it wants told, and the one it is telling.** The lease's `terms.code` is what the
+tenant wants, and `lock` is what the room's lock knows:
+
+```ts
+// What the room's lock knows of the code: the last one it was told, or the one it is being told now.
+const Lock = Schema.Union([
+  Schema.TaggedStruct('Told', { code: Schema.NullOr(Schema.String) }),
+  Schema.TaggedStruct('Telling', { code: Schema.NullOr(Schema.String) }),
+])
+
+// …
+
+/** The code the lock should know: the tenant's, and none once the lease has ended. */
+const wanted = (state: State) => state._tag === 'Active' ? state.terms.code : null
+
+// While the lock is being told a code, the state keeps that code, and tells the wanted one afterwards.
+const tellingWanted = (state: State): State =>
+  state.lock._tag === 'Telling' || state.lock.code === wanted(state)
+    ? state
+    : { ...state, lock: { _tag: 'Telling', code: wanted(state) } }
+```
+
+Each step that may change the wanted code ends with `tellingWanted`. So does the step that is given the room's answer,
+and it starts the next telling where the code has changed meanwhile:
+
+```ts
+// in update:
+return state._tag === 'Active' && from._tag === 'Caller' && from.sender._tag === 'Tenant' &&
+    from.sender.id === state.terms.tenant
+  ? tellingWanted({ ...state, terms: { ...state.terms, code: message.code } })
+  : reject
+// …
+return state.lock._tag === 'Telling'
+  ? tellingWanted({ ...state, lock: { _tag: 'Told', code: state.lock.code } })
+  : defect('the lock was told while nothing was telling it')
+
+// in work:
+...(state.lock._tag === 'Telling'
+  ? { lock: Operation.make({ room: state.terms.room, code: state.lock.code }) }
+  : noWork),
+```
+
+A code changed twice during one telling is told once more, with the last value. The code between the two is never told,
+since the room needs only the last. At the end of the lease the wanted code is null, which the room is told in the same
+way. Where the receiver needs every value, as each reading of a meter, the state holds a list of those not told yet.
+`work` gives the first of the list under one key, and its answer takes it out.
+
+**A message of another entity may arrive before the answer to a request sent to it earlier.** The receiver starts its
+own work once it has committed, and the answer reaches the sender in a step of its own. A kitchen asked to cook a dish
+may so tell the table `Ready` while the table is still asking. So the state that asks takes that message too, and keeps
+its operation under its key until the answer arrives. An `update` that rejected the message as too early would lose it,
+since the other entity is told `Rejected`.
 
 ## The boundary
 
@@ -701,10 +766,64 @@ creates an entity follows the same rule: the id comes from the operation's own d
 `a ride id drawn anew at each try creates a second ride, which the bike refuses` of
 [`runtime.test.ts`](../../examples/rental/runtime.test.ts) shows what goes wrong otherwise.
 
+An entity that the application has one of, or a few, is created as the server starts, under a constant request id. Each
+later start is answered `Created`, and changes nothing. The depots of
+[`examples/parcel`](../../examples/parcel/runtime.ts) are made so:
+
+```ts
+for (const { id, capacity } of openDepots) {
+  yield* depots.create(id, { flags: { capacity }, requestId: 'open' })
+}
+```
+
 The answer of `create` says only that the ride exists. The customer's app then reads the ride's projection with
 `read`, to learn whether the bike unlocked, or why it refused. A reading gives the projection with its `step`. An
 app that follows the ride passes that step to `readAfter(id, step)`, and is answered once a step has changed the
 projection, with no request in between. The guide's page on [a screen](screen.md) follows an entity so, from a browser.
+
+## An outcome in one call
+
+The answer of `create` or `send` says that the message applied, and not what came of it. A customer who stands beside the
+bike wants one answer: it unlocked, or it did not. So the boundary creates the ride, and then reads it until its status
+says that the bike has answered:
+
+```ts
+/** The status of a ride once its bike has answered, however many steps that takes. */
+const answered = Effect.fnUntraced(function*(rides: Handle<TypesOf<typeof ride>>, id: string) {
+  // A `step` of 0 is before the ride's creation, so the first reading is given at once.
+  let reading = yield* rides.readAfter(id, 0)
+  while (reading.projection.status === 'Unlocking') reading = yield* rides.readAfter(id, reading.step)
+  return reading.projection
+})
+```
+
+**The wait has a bound, and passing it is an answer of its own.** `readAfter` waits with no limit. A bike that is
+suspended answers nobody until an operator resumes it, and the ride then stays in `Unlocking`. So the boundary waits for a
+time that its caller chooses:
+
+```ts
+export const rentAndWait = (rides: Handle<TypesOf<typeof ride>>, patience: Duration.Input) =>
+  Effect.fn('rentAndWait')(function*(request: RentRequested) {
+    const rented = yield* rent(rides)(request)
+    if (rented._tag === 'NoSuchCustomer') return rented
+    const found = yield* Effect.timeoutOption(answered(rides, rented.ride), patience)
+    return Option.isNone(found)
+      ? { _tag: 'StillUnlocking', ride: rented.ride } as const
+      : found.value.status === 'Refused'
+      ? { _tag: 'Refused', ride: rented.ride, reason: found.value.refusal } as const
+      : { _tag: 'Unlocked', ride: rented.ride } as const
+  })
+```
+
+The test `a bike suspended holds up the ride that waits to unlock it, until the bike is resumed` of
+[`runtime.test.ts`](../../examples/rental/runtime.test.ts) passes the bound, with a patience of 50 ms.
+
+`StillUnlocking` is no failure. The ride goes on, and the customer may still be given the bike. The answer carries the
+ride's id, so the customer's app reads the ride later, or sends the same request again and waits for the same ride. A
+status the wait ends on is one that the entity never goes back from: a loop until `Riding` alone would never end for a
+ride that was refused.
+
+The boundary waits after its `create` or `send`, and never within a `runtime.transaction`.
 
 ## A list across entities
 
@@ -773,13 +892,14 @@ one state, as one whose time a failed attempt left as it was, or where an operat
 end. An operation takes no time in a rehearsal, so a test of a timer due at the time of a step calls `advance(1)` before
 it answers.
 
-`pending('email')` gives the work under way under a key, with its `idempotencyKey`, and fails the test when there
-is none; `underWay('email')` gives null instead. `state` and `projection` are effects that read the entity, and
-`restart` is an effect that stands for the process dying: the email under way then delivers its
-`StartEmailUnsure`. A rehearsal starts from `start`, `{ flags, sender, at }`, the flags, the sender and the time of
-the creation, as `examples/rental/scenarios.test.ts` declares it. It starts from a creation that `init` accepts, and
-dies on one it rejects. A test of a rejection calls `init` itself, `ride.init(flags, { at, from })`, or creates the
-entity on the runtime. An entity that only another entity may create is rehearsed in a world, by `world.createFrom`.
+`pending('email')` gives the work under way under a key, and fails the test when there is none. Its `work` is the
+operation or the timer, as the state holds it, and its `idempotencyKey` is what the runner is given. `underWay('email')`
+gives null where there is none. `state` and `projection` are effects that read the entity, and `restart` is an effect
+that stands for the process dying: the email under way then delivers its `StartEmailUnsure`. A rehearsal starts from
+`start`, `{ flags, sender, at }`, the flags, the sender and the time of the creation, as
+`examples/rental/scenarios.test.ts` declares it. It starts from a creation that `init` accepts, and dies on one it
+rejects. A test of a rejection calls `init` itself, `ride.init(flags, { at, from })`, or creates the entity on the
+runtime. An entity that only another entity may create is rehearsed in a world, by `world.createFrom`.
 
 A rehearsal's `send` gives each message a new request id, unless the test names one. A second send under the same
 request id is a retry, answered from the stored reply and not applied again:
@@ -893,10 +1013,15 @@ expect(first._tag === 'Rented' ? (yield* rides.read(first.ride))?.projection : n
    when it is not known, and droppable for a read or a computation, which a state may drop or change.
 10. **An attempt after an answer that was lost carries the key of the attempt before**, which the application makes of
     the entity's own data.
-11. **A list is a query by an index of the projection**, and a page starts after the last row of the page before.
+11. **A value that changes while it is told is held twice**, as the value wanted and the value being told. The answer
+    starts the next telling.
+12. **A caller that needs the outcome in one call reads until the status is final**, with a bound, and passing the bound
+    is an answer.
+13. **A list is a query by an index of the projection**, and a page starts after the last row of the page before.
 
 The pages of this guide by topic are read when a program needs them. [A screen](screen.md) shows an entity in the
 browser, follows it, and sends it messages. [Items](items.md) holds a list of items
-inside an entity, each with work of its own. [The outbox](outbox.md) tells other systems what an entity did.
+inside an entity, each with work of its own. [Rows and entities together](rows.md) commits the application's rows with
+entities, and loads what the application had before. [The outbox](outbox.md) tells other systems what an entity did.
 [Schemas that change](schemas.md) changes a program whose entities are stored. [The operator's calls](operator.md)
 handle an entity suspended on its own work, and keep the database small.
