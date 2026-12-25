@@ -2,7 +2,9 @@
  * Applies each mutation of `scripts/mutations.ts` to a copy of the repository, one at a time, and runs each test the
  * mutation names alone, in a process of its own. It fails when one of those tests passes under its mutation: the check
  * the mutation takes out is then held by no test it names. Before any mutation runs, each test named runs alone on the
- * code unchanged, and must pass, since a test that fails there would kill every mutation that names it.
+ * code unchanged, and must pass, since a test that fails there would kill every mutation that names it. Each test runs
+ * on PGlite, and one that only a server of PostgreSQL holds runs on the server that `POSTGRES_URL` names. Where it names
+ * none, the runner ends by naming each mutation that such tests alone kill, which it did not check.
  *
  *     bun run mutations [<name>…]              the mutations whose name holds one of the arguments, or all of them
  *     bun run mutations --discover <name>…     each file of the tests under each, listing every test that fails
@@ -58,11 +60,11 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
  * The environment of a run, without `SCHEDULES`, `HISTORY_SEED` and `HISTORY_PATH`: one left in the shell would run
- * other histories than `bun test` runs.
+ * other histories than `bun test` runs. It names the server only where the run is `onServer`.
  */
-const environment = () => {
-  const { SCHEDULES: _schedules, HISTORY_SEED: _seed, HISTORY_PATH: _path, ...rest } = Bun.env
-  return rest
+const environment = (onServer: boolean) => {
+  const { SCHEDULES: _schedules, HISTORY_SEED: _seed, HISTORY_PATH: _path, POSTGRES_URL: server, ...rest } = Bun.env
+  return onServer && server ? { ...rest, POSTGRES_URL: server } : rest
 }
 
 /**
@@ -70,10 +72,10 @@ const environment = () => {
  * is killed, and hung: a test that fails may leave a fiber that keeps the process alive. What the process printed
  * before it was killed is kept, and names a test that timed out.
  */
-const tested = async (at: string, args: ReadonlyArray<string>) => {
+const tested = async (at: string, args: ReadonlyArray<string>, onServer = false) => {
   const child = Bun.spawn(['bun', 'test', ...args], {
     cwd: at,
-    env: environment(),
+    env: environment(onServer),
     stdout: 'pipe',
     stderr: 'pipe',
     timeout: 300_000,
@@ -84,14 +86,14 @@ const tested = async (at: string, args: ReadonlyArray<string>) => {
 }
 
 /**
- * Runs the test alone, and says whether it passed, failed, hung or was not found. A test that hangs under a mutation
- * fails by it, since the same test passes in time on the code unchanged.
+ * Runs the test alone, and says whether it passed, failed, hung, was skipped or was not found. A test that hangs under
+ * a mutation fails by it, since the same test passes in time on the code unchanged.
  */
-const alone = async (at: string, [file, name]: Test): Promise<'passed' | 'failed' | 'hung' | 'missing'> => {
+const alone = async (at: string, [file, name]: Test, onServer = false): Promise<'passed' | 'failed' | 'hung' | 'skipped' | 'missing'> => {
   const pattern = `^${name.split(' > ').map(escaped).join(' ')}$`
-  const { passed, hung, output } = await tested(at, [`./${file}`, '-t', pattern])
+  const { passed, hung, output } = await tested(at, [`./${file}`, '-t', pattern], onServer)
   if (hung) return 'hung'
-  if (passed) return / [1-9]\d* pass/.test(output) ? 'passed' : 'missing'
+  if (passed) return / [1-9]\d* pass/.test(output) ? 'passed' : / [1-9]\d* skip/.test(output) ? 'skipped' : 'missing'
   return output.includes(`(fail) ${name}`) ? 'failed' : 'missing'
 }
 
@@ -162,7 +164,7 @@ if (import.meta.main) {
     const files = testFiles()
     const runs = chosen.flatMap((mutation) => files.map((file) => ({ mutation, file })))
     const found = await pooled(runs, jobs, async (at, { mutation, file }) => {
-      const { hung, output } = await mutated(at, mutation, () => tested(at, [`./${file}`]))
+      const { hung, output } = await mutated(at, mutation, () => tested(at, [`./${file}`], true))
       // A file that hangs still names the tests that failed or timed out before, as the hung one may be among them.
       return hung ? [`${file} hangs`, ...failures(file, output)] : failures(file, output)
     })
@@ -175,28 +177,47 @@ if (import.meta.main) {
   }
 
   const tests = [...new Map(chosen.flatMap((m) => m.killedBy).map((test) => [JSON.stringify(test), test])).values()]
-  const unmutated = await pooled(tests, jobs, alone)
-  const broken = tests.filter((_, at) => unmutated[at] !== 'passed')
+  const textOf = (test: Test) => JSON.stringify(test)
+  const ofServer = new Set<string>()
+  const unmutated = await pooled(tests, jobs, async (at, test) => {
+    const status = await alone(at, test)
+    if (status !== 'skipped' || !Bun.env['POSTGRES_URL']) return status
+    ofServer.add(textOf(test))
+    // A test skipped on a server too would check nothing anywhere.
+    const there = await alone(at, test, true)
+    return there === 'skipped' ? 'missing' : there
+  })
+  const skipped = new Set(tests.filter((_, at) => unmutated[at] === 'skipped').map(textOf))
+  const broken = tests.flatMap((test, at) =>
+    unmutated[at] === 'passed' || unmutated[at] === 'skipped' ? [] : [`${unmutated[at]} unmutated: ${test.join(': ')}`])
   if (broken.length > 0) {
-    for (const [at, test] of tests.entries()) {
-      if (unmutated[at] !== 'passed') console.error(`${unmutated[at]} unmutated: ${test.join(': ')}`)
-    }
+    console.error(broken.join('\n'))
     process.exit(1)
   }
-  console.error(`${tests.length} tests pass unmutated, in ${seconds()}s`)
+  console.error(`${tests.length - skipped.size} tests pass unmutated and ${skipped.size} are skipped, in ${seconds()}s`)
 
-  const results = await pooled(chosen, jobs, async (at, mutation) => {
+  const runs = (mutation: Mutation) => mutation.killedBy.filter((test) => !skipped.has(textOf(test)))
+  const checked = chosen.filter((mutation) => runs(mutation).length > 0)
+  const results = await pooled(checked, jobs, async (at, mutation) => {
     const passed: Array<string> = []
     await mutated(at, mutation, async () => {
-      for (const test of mutation.killedBy) {
-        const status = await alone(at, test)
+      for (const test of runs(mutation)) {
+        const status = await alone(at, test, ofServer.has(textOf(test)))
         if (status !== 'failed' && status !== 'hung') passed.push(`  ${status}: ${test.join(': ')}`)
       }
     })
     console.log(passed.length === 0 ? `killed\t${mutation.name}` : `SURVIVED\t${mutation.name}\n${passed.join('\n')}`)
     return passed.length === 0
   })
+  // A server that went down meanwhile would have failed each of its tests, and so killed each of their mutations.
+  const last = tests.find((test) => ofServer.has(textOf(test)))
+  if (last !== undefined && (await pooled([last], 1, (at, test) => alone(at, test, true)))[0] !== 'passed') {
+    console.error(`the server answers no more, so its mutations tell nothing: ${last.join(': ')}`)
+    process.exit(1)
+  }
   const survived = results.filter((killed) => !killed).length
-  console.log(`\n${chosen.length} mutations, ${survived} survived, ${tests.length} tests, in ${seconds()}s`)
+  const unchecked = chosen.filter((mutation) => !checked.includes(mutation))
+  for (const { name } of unchecked) console.log(`UNCHECKED, as POSTGRES_URL names no server\t${name}`)
+  console.log(`\n${chosen.length} mutations, ${survived} survived, ${unchecked.length} unchecked, ${tests.length} tests, in ${seconds()}s`)
   process.exit(survived === 0 ? 0 : 1)
 }

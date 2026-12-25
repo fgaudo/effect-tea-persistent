@@ -275,14 +275,18 @@ const answeredBy = (answer: Deferred.Deferred<void>): Runner => (operation) =>
 test('the closing of a runtime with a drain waits for the at-most-once operation under way, fires no timer and serves a call meanwhile', () =>
   run(Effect.gen(function*() {
     const answer = yield* Deferred.make<void>()
-    const { handle, closed, close } = yield* draining(answeredBy(answer))
+    let steps = 0
+    const probe = (point: Point) => Effect.sync(() => void (point === 'BeforeCommit' && steps++))
+    const { handle, closed, close } = yield* draining(answeredBy(answer), { probe })
     yield* handle.send('e', { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't' })
     yield* close
     yield* quiet
     expect(closed.now).toBe(false)
-    // The timer under `t` comes due while the closing waits, and the waker has stopped.
+    steps = 0
+    // The timer under `t` comes due while the closing waits. The waker has stopped, and does not even try the entity.
     yield* TestClock.adjust(100)
     yield* quiet
+    expect(steps).toBe(0)
     expect(yield* seenBy(handle, 'e')).toEqual([])
     expect(yield* handle.send('e', { _tag: 'Refuse', nonce: 'r' }, { requestId: 'r' }))
       .toEqual({ _tag: 'Rejected', reason: 'Refused' })
@@ -612,11 +616,20 @@ test('a timer that comes due after a newer launch fires once, in the newer proce
     const waiting = yield* Effect.forkChild(replacedIn(before.readAfter('e', 1_000)))
     yield* TestClock.adjust(10)
     yield* quiet
+    const stop = after.send('e', { _tag: 'Stop', key: 't', nonce: 'stop' }, { requestId: 'stop' })
+    // On a pool one process may hold the entity as the other tries it, which then tries again after the retry. The timer
+    // would fire again by then, so the newer process drops it once it has fired.
+    const rang = (yield* seenBy(after, 'e')).includes('Rang')
+    if (!rang || interrupted.count === 0) {
+      if (rang) yield* stop
+      yield* TestClock.adjust(50)
+      yield* quiet
+    }
     expect(yield* seenBy(after, 'e')).toEqual(['Unknown', 'Rang'])
     expect([interrupted.count, yield* Fiber.join(waiting), errors]).toEqual([1, 'Unavailable', [new Replaced().message]])
     // The newer process drops the timer, which would fire again. The waker and the sweep of the older process
     // have stopped: it runs no statement at any time.
-    yield* after.send('e', { _tag: 'Stop', key: 't', nonce: 'stop' }, { requestId: 'stop' })
+    yield* stop
     expect(statements).toBeGreaterThan(0)
     statements = 0
     yield* TestClock.adjust('1 hour')

@@ -187,6 +187,9 @@ what the one before stored. This library writes it once, so that a program holds
   nothing of storage, locks, retries or timers in them, and the scenarios read as the use case does, crashes
   included. Whoever writes a program can get only the use case wrong, and a type error or a failed scenario says
   so with no database to set up and no clock. What holds where the process may die is checked once, in the library.
+- **An entity commits with the application's rows.** `runtime.transaction` runs a boundary's writes to its own tables
+  and its calls to several entities in one transaction of the database. They are all stored or none is, so a boundary
+  undoes them all where one entity rejects its message. The work they start begins after the commit.
 - **One model, in the browser and on the server.** A program is written as in effect-tea: who writes the Elm
   architecture for a screen writes it the same way for an order. The screen and the entity import one module of
   schemas, and the screen takes from `@fgaudo/effect-tea-persistent/program` the schemas of an id, a request id and
@@ -197,12 +200,8 @@ what the one before stored. This library writes it once, so that a program holds
 
 - **A row with no life of its own**, such as a profile or a product. A request handler and a table already serve it,
   with Effect's HTTP and SQL modules. Such a table may live in the runtime's database, under a name that does not
-  start with `effecttea_`, which the runtime keeps for its own tables.
-- **An application that is mostly records.** `create` and `send` refuse to run inside a transaction of the
-  application's, and a step writes no table of the application. So a record and an entity that must change together
-  are two transactions, and the application writes what brings them back in step after a crash.
-- **A decision over several entities in one transaction.** A step reads and writes one entity. A decision that needs
-  two is messages between them, with a state for each answer still awaited.
+  start with `effecttea_`, which the runtime keeps for its own tables. A row and an entity that must change together
+  change in one `runtime.transaction`.
 - **A reply that carries data.** A reply says whether a message applied, or why it did not. A caller reads the
   projection after, and an entity that needs a value of another one receives it in the message itself.
 - **Entities spread across machines.** The runtime runs where its database is, and nothing assigns the entities to

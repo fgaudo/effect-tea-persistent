@@ -43,77 +43,9 @@ The two trials of 2026-12-25 began from a need. Two applications were invented b
 and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
 leases and burials of a board of seven cemeteries. Both verdicts were not to adopt the library, though both applications
 passed their tests, and neither builder found a bug but the sender that step 93 mends. The first reason of both was one:
-a step commits with no row of the application, and with no other entity. Step 95 is about that reason, and comes first,
-since what it changes would be read and hunted again.
+a step committed with no row of the application, and with no other entity. `runtime.transaction` answers it since
+2026-12-25, and steps 94, 88 and 91 teach it, read it and hunt in it.
 
-- **Step 95. The application's rows and entities in one transaction.** (Opus 5.6 · high) It depends on no step. The
-  owner chose on 2026-12-25 that the library is also for an application whose records and entities change together.
-  Step 92 was the design. Its prototype, [`92.patch`](../spikes/joined/92.patch), applies on `392de22` and has a test
-  for each rule below. Fable read it twice, and what it found is mended. This step brings it to `main`, the runtime and
-  the rehearsal together, since a world plays a transaction on both.
-  - **What a user calls.** `runtime.transaction(effect)` runs `effect` in a transaction of the runtime's client. A
-    `create` or a `send` of a handle within it joins it. What the call stores commits with the caller's rows and with
-    the steps of other entities, or not at all. Within a transaction or a savepoint that the client's `withTransaction`
-    opened, all three are a defect. `transaction` fails as its body does, or with `Unavailable`, and may then have
-    committed.
-  - **The door**, `src/door.ts`. The calls of a transaction pass it one at a time. The end of the body waits for the
-    call under way, or gives it up where the body failed, and shuts the door before the commit or the rollback. The
-    client tells no one that its transaction is about to end, so a call of a fiber left behind would else be stored in
-    part. A `transaction` within another is a savepoint, passes the outer door as a call does, and has a door of its
-    own.
-  - **A call undone fails the transaction**, even where its body handled the failure. A call is a savepoint, so what
-    another fiber of the body wrote beside it is undone with it, in silence. A defect of the program undoes no call. A
-    body that may go on without a call makes the call in a `transaction` within.
-  - **A joined step** activates the entity, stores what a process that closes stores, gives no operation `unknown`,
-    takes no owner and changes no fact of the process, since its transaction may roll back and may hold the connection.
-  - **How the work starts.** Each entity joined is owed a step with no event, from when the door shuts, so `settled`
-    waits for it. Once the transaction has ended, however it ended, a fiber of the runtime takes these steps, each in
-    its turn. In the choice before, the caller took them, and so waited after its commit for whoever held the entity
-    since.
-  - **A step waits in memory** for the transactions of its process that had joined its entity as the wait began. In the
-    database it would keep a connection, and as many such steps as the pool has connections stopped the whole runtime.
-    It waits for later ones in the database, so that transactions which follow one another do not hold it back for
-    ever.
-  - **The waker waits for no entity.** It owes a due timer to the entity, and then tries the owner and the lock. An
-    entity that it found held counts for nothing in its share of a round, or many of them had it spin. The next step of
-    the entity, whoever takes it, fires that timer before its own event, unless the process closes. A step that lets go
-    tells the waker where something is still owed. A step pays only what was owed as it took the lock.
-  - **A launch waits for no open transaction** on PostgreSQL, save behind a `reindex` that waits for one. A joined call
-    takes no share of the launch's lock. The end of the body takes it, and reads the launch's number again, so what a
-    process replaced meanwhile has stored is undone. The server breaks the ring of the three after a second.
-  - **A rehearsal** has `world.transaction`, which is one turn, and `world.sql`, its database by name. Within the turn
-    any act but a call of a handle that joins or reads is refused. `rehearse` of one program has neither.
-  - **What it costs**, for `docs/design.md`. An entity stays locked until the transaction ends, and on SQLite every
-    call of the process waits for it, as does a closing. On PostgreSQL two transactions that take two entities in
-    another order deadlock, and so may one and a `reindex`: the server fails one of the two after a second. A deploy
-    that restarts an entity waits for a transaction of the older process that holds it. An operation that ended while a
-    transaction holds its entity is under way until its end is stored. So the drain waits for that transaction, and
-    past the drain an at-most-once one is `unknown`, as after a crash. On SQLite a launch of another process fails
-    after the client's wait for the writer, 5 s by default.
-  - **What is left to the user**, for What is left to you. A transaction is short, and its caller bounds it, as by
-    `Effect.timeout`. One that failed with `Unavailable` is run again whole, under the same request ids, with its own
-    rows written so that a second run changes nothing. An answer within it is stored only by the commit, and a rollback
-    forgets a `Rejected` too. A `keep` and `meta.at` count from the step, not from the commit. Rows written by another
-    client than the runtime's are no part of it.
-  - **What it gains.** Both applications of the trials were built again on the first prototype. Four states that
-    waited, six operations between entities, a mark, a reconciliation and a race went.
-  - **What it measured.** On SQLite in a file a row and a send took 7 ms together and 13 to 17 apart, and on a server
-    that did not wait for its disk 1.5 together and 1.0 apart. A fire costs what it did. The runtime grows by 340
-    lines.
-  - **Dropped.** To join whatever transaction of the client is open, since the library cannot tell the fiber that
-    opened it from one that outlives it. A call that is no savepoint, since one of the caller's beside it could undo a
-    call that was answered. An effect of the caller's within a step's own transaction serves one entity. Rows derived
-    by the program are what a reader of the outbox writes, later and exactly once.
-  - **What the patch lacks.** Three tests of `src/form.test.ts` fail under it: the budget of the runtime, the list of
-    what a rehearsal takes from the process, and the texts of 25 mutations of `main` that moved. It adds 37 mutations,
-    one for each rule at least. Thirteen die only under `src/runtime.transaction.pool.test.ts`, which a run without
-    `POSTGRES_URL` skips, so `scripts/mutate.ts` learns to run these where there is a server and to name them where
-    there is none.
-  - **It is done when** the patch is on `main` and gone from `spikes/`, but for the spike of Effect's `afterCommit`.
-    `docs/design.md` says the choice in every section it touches, the table Who may act too, and "no cycle of locks
-    comes of it" of `reindex` goes. The glossary has its words, and `CONTRIBUTING.md` its module. In the README two
-    points leave What it is not for, the application that is mostly records and the decision over several entities in
-    one transaction. `bun run test:postgres` passes on a server, and so do the mutations.
 - **Step 93. The sender of a creation.** (Opus 5.6 · medium) It depends on no step. The types of `create` ask for the
   `sender` of a program that has one, and nothing reads it: `init` is given the flags and the time, and the `create` of
   `handleOf` in `src/process.ts` drops the sender. The doc comment of `Handle` says that it reaches `update`. The trial
@@ -123,7 +55,7 @@ since what it changes would be read and hunted again.
   "`init` sees no sender" under Messages in `docs/design.md`, the same sentence in `docs/guide/outbox.md`, and the
   creations of a rehearsal, `{ flags, at }` and `world.create`, which take no sender. The step is done when no call
   takes a value that nothing reads, with a test that fails without it.
-- **Step 94. What the guide does not teach yet.** (Opus 5.6 · medium) It depends on steps 93 and 95. Both trials wrote
+- **Step 94. What the guide does not teach yet.** (Opus 5.6 · medium) It depends on step 93. Both trials wrote
   each of these by hand, or looked for a page on it. The step is done when each has a paragraph with code of an example
   that a test runs, or a line of its commit that says why not.
   - Telling another entity a value that changes while it is being told. An operation under way may not change, so the
@@ -131,17 +63,20 @@ since what it changes would be read and hunted again.
     another entity may arrive before the answer to a request sent to it earlier.
   - A caller that needs the outcome in one call, where `Accepted` says only that the work began. The boundary sends,
     then reads with `readAfter` until the status is final, with a bound, since a suspended entity answers nobody.
-  - Rows and entities that change together, by the `transaction` of step 95: an example whose boundary commits a row
-    and an entity or neither, what it does with a `Rejected` within, and its rehearsal.
+  - Rows and entities that change together, by `runtime.transaction`: an example whose boundary commits a row and an
+    entity or neither, what it does with a `Rejected` within, how it runs again after `Unavailable`, and its rehearsal by
+    `world.transaction` and `world.sql`. The guide has a paragraph with no code, under What is an entity, and what is a
+    row. The customers of `examples/rental` are a row beside a ride, and a first candidate.
   - Entities loaded from what the application had before: the request ids, the cost, and the timers already past, which
     fire at once.
 - **Step 88. The promises are read against the tests again.** (Opus 5.6 · high, and its readers as the skill says) It
-  depends on steps 93 to 95, which change the design and the guide. The last reading, by
+  depends on steps 93 and 94, which change the design and the guide. The last reading, by
   [`promise-reading`](../.claude/skills/promise-reading/SKILL.md), read `5d67967`, of 2026-12-13. Most of the design
   and of the guide changed since, and `docs/guide/items.md` and `docs/guide/screen.md` are new. The step is done when
   each gap has its test, its bug, its cut or its line in a step of this file, and the skill names the commit read.
 - **Step 91. A seventh hunt, as the measure.** (Opus 5.6 · high) It depends on step 88, and follows the skill
-  [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md). Its areas are the process with the runtime, and the rehearsal. The
+  [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md). Its areas are the process with the runtime, the transaction of a
+  caller's with its door and the waker that waits for no entity, which no hunt has read, and the rehearsal. The
   storage and the pure core held in the sixth, and are areas only if a step changed them. Step 90 only split an output
   of the pure core, `Repeated` from `Replied`, and the area of the rehearsal reads that. The step is done when the hunt
   finds no bug above Low, and no regression.
@@ -150,7 +85,8 @@ since what it changes would be read and hunted again.
 
 - **Several databases.** It is not planned, and no step builds it until an application needs it. It stays possible
   while a step's transaction writes its own entity's rows alone, the second rule of the review's section Where it
-  must be able to go.
+  must be able to go. `runtime.transaction` gives that up for whoever calls it, by the owner's choice of 2026-12-25: the
+  entities it joins and the application's rows then lie in one database.
 
 ## Parked
 

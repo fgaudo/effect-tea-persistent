@@ -256,12 +256,14 @@ test('a call within a transaction of the client is refused while another step ow
     const touch = (requestId: string) => counters.send('c', { _tag: 'Touch' }, { requestId })
     const opened = yield* Deferred.make<void>()
     const step = yield* Effect.forkChild(Effect.andThen(Deferred.await(opened), touch('owner')))
-    const exit = yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
+    // Two checks refuse them, since a `send` may join a transaction of the runtime's and a `resume` joins none.
+    const failed = yield* sql.withTransaction(Effect.gen(function*() {
       yield* Deferred.succeed(opened, undefined)
       yield* Effect.sleep(20)
-      return yield* touch('within')
-    }))).pipe(Effect.timeoutOption('2 seconds'))
-    expect(Option.isSome(exit) && Exit.isFailure(exit.value)).toBe(true)
+      const sent = yield* Effect.exit(touch('within'))
+      return [Exit.isFailure(sent), Exit.isFailure(yield* Effect.exit(counters.resume('c')))]
+    })).pipe(Effect.timeoutOption('2 seconds'))
+    expect(Option.getOrUndefined(failed)).toEqual([true, true])
     expect(yield* Fiber.join(step)).toEqual({ _tag: 'Accepted' })
   })))
 

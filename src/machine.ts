@@ -1399,7 +1399,20 @@ export const meet = <T extends Types>(
   const machine = heldBy(stored, runs ?? [], closing)
   const whole = unended(stored).every(([text]) => Object.hasOwn(machine.running, text))
   if (runs !== null && whole) return { machine, outputs: [], written: null }
-  const moved = activate(program, machine, runs === null, { _tag: 'Activation' })
+  return activated(program, machine, runs === null)
+}
+
+/**
+ * The entity as a step within a transaction of the caller's meets it. The step can tell nothing of the process, which
+ * may be about to hold a run that is stored. So it activates the entity by the program whatever the process holds,
+ * starts no operation, as a process that closes, and gives none `unknown`.
+ */
+export const visit = <T extends Types>(program: Program<T>, stored: Stored<T>): Transition<T> =>
+  activated(program, heldBy(stored, [], true), false)
+
+const activated = <T extends Types>(program: Program<T>, machine: Machine<T>, mayHaveRun: boolean): Transition<T> => {
+  const { stored } = machine
+  const moved = activate(program, machine, mayHaveRun, { _tag: 'Activation' })
   return {
     ...moved,
     written: moved.machine.stored === stored ? null : writes(program, stored, moved.machine.stored, null, null),

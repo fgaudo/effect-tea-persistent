@@ -60,6 +60,8 @@ message the program dies on dies with that **defect**, and stores nothing.
 Any call may also fail with `Unavailable`, the one error in the types of a handle: the call failed for a reason that
 passes, in the database or since a newer process holds it, and the caller calls again, a `create` or a `send` under
 the same request id.
+Within a `runtime.transaction`, a `create` and a `send` commit with the rows the caller writes beside them, or none of it
+is stored ([Rows and entities](design.md#rows-and-entities-in-one-transaction)).
 [Messages](design.md#messages), [Defects](design.md#defects) and [Databases](design.md#databases) say the rules.
 
 ## Who calls what
@@ -90,7 +92,7 @@ stateDiagram-v2
 - **Created.** `create` runs `init` on the flags. An entity whose flags `init` rejects is never stored.
 - **Stored.** Nothing of the entity is held in memory. Each event, a caller's message, an operation's completion or
   a timer's firing, is one **step**: one transaction that locks the entity, reads it, steps it, and stores the next
-  state with its reply. Then the runtime starts the work of each new key, and ends the work of each key that left
+  state with its reply. A caller's message may be a part of the caller's own transaction. Then the runtime starts the work of each new key, and ends the work of each key that left
   the state. A stored timer fires once its time comes, and nothing is replayed.
 - **Suspended.** A **defect** in the entity's own work stopped the entity: on an operation's completion or a
   timer's firing, in an operation, or at its activation. Its state stays as it was before the message, and the

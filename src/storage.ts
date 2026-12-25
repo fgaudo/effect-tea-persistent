@@ -17,7 +17,7 @@ import { checkProgram, type Program, type Request, type Types } from './program.
 import { type Due, entitiesOf, type Examined, type Inspection, type Suspended } from './storage/entities.ts'
 import { heldOf } from './storage/held.ts'
 import { type Found, type Page, projectionsOf, type Query, type Reading } from './storage/projections.ts'
-import { gate, migrate, outside, type Replaced } from './storage/tables.ts'
+import { type Entrance, gate, migrate, outside, type Replaced } from './storage/tables.ts'
 
 export { keptForRuns, type Suspended, type Suspension, type Waiting } from './storage/entities.ts'
 export { batch } from './storage/rows.ts'
@@ -30,18 +30,32 @@ export {
   type Reading,
   type Reindexed,
 } from './storage/projections.ts'
-export { type Dialect, dialectOf, migrate, outside, passes, raise, Replaced, tablesMade } from './storage/tables.ts'
+export {
+  type Dialect,
+  dialectOf,
+  type Entrance,
+  migrate,
+  outside,
+  passes,
+  raise,
+  Replaced,
+  sealed,
+  tablesMade,
+  Taken,
+  transaction,
+} from './storage/tables.ts'
 
 export interface Storage<T extends Types> {
   /**
    * Runs `body` in one transaction, through the gate of [`tables.ts`](storage/tables.ts), which alone gives a `Writer`:
    * so no entrance writes with a guard left out. It fails where a launch newer than `launch` holds the database. It
-   * holds the lock of the entity `id` until it ends, or of none for null.
+   * holds the lock of the entity `id` until it ends, or of none for null. `how` says how it passes the gate.
    */
   readonly writing: <A, R>(
     launch: number,
     id: string | null,
     body: (to: Writer<T>) => Effect.Effect<A, never, R>,
+    how?: Entrance,
   ) => Effect.Effect<A, Replaced, R>
   /** What is stored for the entity `id`, its replies left out, or null when there is none. */
   readonly load: (id: string) => Effect.Effect<Machine.Stored<T> | null>
@@ -145,8 +159,8 @@ export const storage = <T extends Types>(
   return {
     ...entities.reads,
     ...projections.reads,
-    writing: (launch, id, body) =>
-      gate(held.sql, launch, id === null ? null : { name: program.name, id }, Effect.suspend(() => body(writer))),
+    writing: (launch, id, body, how) =>
+      gate(held.sql, launch, id === null ? null : { name: program.name, id }, Effect.suspend(() => body(writer)), how),
   }
 }
 

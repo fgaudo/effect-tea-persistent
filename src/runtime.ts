@@ -15,7 +15,7 @@ import { SqlClient } from 'effect/sql'
 import { type Address, type Entities, type Program, type Types } from './program.ts'
 import { createTables } from './storage.ts'
 import * as Process from './process.ts'
-import { type Handle, type Keep, keptFor, type Point } from './process.ts'
+import { type Handle, type Keep, keptFor, type Point, type Unavailable } from './process.ts'
 
 export {
   type Handle,
@@ -31,8 +31,9 @@ export {
 /** What a launch takes. */
 export interface Options {
   /**
-   * How long the runtime waits before it tries again an operation's send to a receiver that has no reply yet, and a
-   * transaction that failed in the database: a positive integer of milliseconds, 50 by default. A receiver resumed in
+   * How long the runtime waits before it tries again an operation's send to a receiver that has no reply yet, a
+   * transaction that failed in the database, and a timer of an entity that another process holds: a positive integer of
+   * milliseconds, 50 by default. A receiver resumed in
    * this process ends the wait of a send sooner.
    */
   readonly retry?: Readonly<{ millis: number }>
@@ -79,6 +80,24 @@ export interface Runtime {
     program: Program<T>,
     options: Readonly<{ keep: Keep; outbox?: boolean }>,
   ) => Effect.Effect<Handle<T>, never, Exclude<T['services'], Entities>>
+  /**
+   * Runs `effect` in one transaction of the client the runtime was launched on. What `effect` writes with that client
+   * commits with every `create` and `send` that it calls on a handle, or none of it is stored. The work these calls start
+   * begins once the transaction has ended.
+   *
+   * It gives what `effect` gives, and fails as `effect` fails, with the `SqlError` of a statement of `effect` that the
+   * database failed. It fails with `Unavailable` where the database failed a call within it, its beginning or its commit
+   * for a reason that passes, or where a newer launch holds the database. It may then have committed, so its caller runs
+   * it again whole, under the same request ids. It fails too where a call within it was undone, as one given up or one
+   * the database failed, though `effect` handled the failure. A call that `effect` may go on without is made in a
+   * `transaction` within, which is undone alone.
+   *
+   * Each entity called stays locked until the transaction ends, and on SQLite every call of the process waits for it. So
+   * `effect` is short, and its caller bounds it. The calls go one at a time. A call of a fiber that outlives the
+   * transaction is that fiber's defect, and so is any other call that writes or waits within the transaction. So is a
+   * `transaction` within one that the client's own `withTransaction` opened.
+   */
+  readonly transaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | Unavailable, R>
   /**
    * Ends once no operation runs in this process, no stored timer is due, save one the waker passed over, and the waker
    * owes no entity a step. It ends too once a newer launch or the closing of its scope has stopped this process.
@@ -192,9 +211,13 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
       // Forks from the deploy's context: the deploy refuses a transaction before its first fork.
       Effect.map(FiberSet.runtime(set)(), (fork): Fork => (effect) => Process.isStopped(p) ? null : fork(effect))
 
-    /** Starts the run of `job`, or stops the fiber of one. A run that a later step dropped calls no runner, by `ran`. */
+    /**
+     * Starts the run of `job`, stops the fiber of one, or takes the steps that a transaction left. A run that a later step
+     * dropped calls no runner, by `ran`.
+     */
     const performed = (job: Process.Job): void => {
       if (job._tag === 'Stop') return void job.fiber.interruptUnsafe()
+      if (job._tag === 'Visit') return void forks.get(job.d)?.(Process.visiting(p, job.d, job.ids))
       const entity: Address = { name: job.d.program.name, id: job.id }
       // The fiber is forked with the context of the deploy, which holds the program's services.
       const life = Process.life(p, job.d, job.id, job.started, job.run, sends) as Effect.Effect<void>
@@ -224,7 +247,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
         return Process.handleOf(p, d, keep)
       }) as Effect.Effect<Handle<T>, never, Exclude<T['services'], Entities>>
 
-    return { deploy, settled: Process.settled(p) }
+    return { deploy, transaction: (effect) => Process.transaction(p, effect), settled: Process.settled(p) }
   })
 
 /**

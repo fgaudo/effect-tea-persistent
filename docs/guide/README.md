@@ -65,11 +65,17 @@ export const createCustomers = Effect.gen(function*() {
 written on the same `SqlClient` the runtime was launched with. Every table, index, trigger and function whose name
 starts with `effecttea_` is the runtime's, so an application names nothing of its own with `effecttea_`.
 
-**A row and an entity never change in one transaction.** `create` and `send` are a defect inside a transaction of that
-`SqlClient`, and `update` reads no table. So what must change together, or be decided together, lies in one entity's
-state. Where a handler writes a row and then creates an entity, a crash may fall between the two. So the row carries a
-mark that its entity is still to be created. A task that reads the marked rows creates each entity, under the same id
-and the same request id at every try, and then clears the mark.
+**A row and an entity that change together do so in `runtime.transaction`.** A handler that writes a row and then
+creates an entity runs both within `runtime.transaction(…)`, on that same `SqlClient`. Both are stored, or neither is,
+so no crash falls between the two. The work of the entity starts once the transaction has committed. `create` and
+`send` are a defect inside a transaction that the client's own `withTransaction` opened. A transaction that failed with
+`Unavailable` may have committed, so the handler runs it again whole, under the same request ids, and its own
+statements change nothing a second time. A statement of the handler that may fail, as an `INSERT` of a row already
+there, is written not to, by `ON CONFLICT DO NOTHING`, since PostgreSQL refuses all that follows a failed statement.
+The entity stays locked until the transaction ends, so a transaction calls no service and waits for nobody. [The
+design](../design.md#rows-and-entities-in-one-transaction) says the rest.
+
+**`update` still reads no table.** What one decision reads lies in the entity's state, or comes with the message.
 
 An item is an entity when others address it, or when it has a life of its own: a timer, an operation, a rule
 that holds across its messages. Otherwise it is a row, or a field of an entity's state. The guide's page on
@@ -861,7 +867,7 @@ expect(first._tag === 'Rented' ? (yield* rides.read(first.ride))?.projection : n
 ## The rules, in one list
 
 1. **A row with no life of its own is a table of the application**, in the runtime's database if it likes, under a
-   name that does not start with `effecttea_`.
+   name that does not start with `effecttea_`. A row and an entity that change together do so in `runtime.transaction`.
 2. **Each state is named for what is under way**, and holds what that case needs.
 3. **An inbound message that does not apply is rejected; an internal message that cannot arrive is a defect.**
 4. **Work is derived from the state.** A state that holds no timer has no timer, and nothing cancels anything.

@@ -644,10 +644,11 @@ test('an id or a request id that is no such value is the caller’s defect', () 
     // A call that steps the entity within the caller's transaction would commit with it, so it is refused.
     const sql = yield* SqlClient.SqlClient
     const within = 'the call runs within a transaction of the client of the runtime'
-    expect(yield* defect(Effect.orDie(sql.withTransaction(handle.create('e', { requestId: 'c' }))))).toBe(within)
+    const unjoined = `the call runs within a transaction of the client that the runtime's 'transaction' did not open`
+    expect(yield* defect(Effect.orDie(sql.withTransaction(handle.create('e', { requestId: 'c' }))))).toBe(unjoined)
     const refused = { _tag: 'Refuse', nonce: 'n' } as const
     expect(yield* defect(Effect.orDie(sql.withTransaction(handle.send('e', refused, { requestId: 'r' })))))
-      .toBe(within)
+      .toBe(unjoined)
     expect(yield* defect(Effect.orDie(sql.withTransaction(handle.resume('e'))))).toBe(within)
     const relaunched = Effect.scoped(Effect.flatMap(launch(), (runtime) =>
       Effect.orDie(sql.withTransaction(runtime.deploy(toy(first), { keep: 'forever' })))))

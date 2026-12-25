@@ -89,6 +89,7 @@ const everyAct: World = [
       { act: 'Reindex', program: 0 },
     ],
   },
+  { act: 'Joined', sends: [{ to: 0, say: { _tag: 'Hear' } }, { to: 1, say: { _tag: 'Hear' } }], rolls: false },
   { act: 'Send', to: 0, say: { _tag: 'Postpone' } },
   { act: 'Retry', pick: 0 },
   { act: 'Advance', ticks: 6 },

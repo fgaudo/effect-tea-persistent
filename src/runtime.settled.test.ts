@@ -17,6 +17,7 @@ import * as Scope from 'effect/Scope'
 import { SqlClient, Statement } from 'effect/sql'
 import { Entities, InvariantDefect, noWork, operation, program, timer } from './program.ts'
 import { counted, counter } from './runtime.test_counter.ts'
+import { desk, World } from './runtime.test_desk.ts'
 import { dropped, unquiet, within } from './runtime.test_shared.ts'
 import * as Process from './process.ts'
 import { launch, launchProbed, type Point } from './runtime.ts'
@@ -82,6 +83,38 @@ test('settled waits for the operation that a due timer starts while settled read
       })
     yield* runtime.settled.pipe(Effect.provideService(Statement.CurrentTransformer, firing))
     expect((yield* relays.read('r'))?.projection).toBe('done')
+  })))
+
+// The step that moves the timer changes no fact that `settled` waits on, and neither does the round, which finds nothing
+// to fire. So the end of the round alone tells `settled` to look again.
+test('settled ends where a caller’s step moves the due timer to a later time before the waker fires it', () =>
+  unquiet(Effect.gen(function*() {
+    const [blocked, go] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+    let armed = false
+    const holding: Statement.Transformer = (statement) =>
+      Effect.suspend(() => {
+        if (!armed || !statement.compile()[0].includes('due <=')) return Effect.succeed(statement)
+        armed = false
+        return Effect.as(Effect.andThen(Deferred.succeed(blocked, undefined), Deferred.await(go)), statement)
+      })
+    const runtime = yield* launch({ sweep: 'none' })
+    const desks = yield* runtime.deploy(desk, { keep }).pipe(
+      Effect.provideService(Statement.CurrentTransformer, holding),
+      Effect.provideService(World, { act: () => Effect.void }),
+    )
+    yield* desks.create('d', { requestId: 'c' })
+    yield* Effect.sleep(20)
+    armed = true
+    yield* desks.send('d', { _tag: 'AlarmSet', at: DateTime.makeUnsafe(0) }, { requestId: 'due' })
+    yield* Deferred.await(blocked)
+    const settled = yield* Effect.forkChild(runtime.settled)
+    yield* Effect.sleep(50)
+    expect(settled.pollUnsafe()).toBeUndefined()
+    const later = DateTime.add(yield* DateTime.now, { hours: 1 })
+    yield* desks.send('d', { _tag: 'AlarmSet', at: later }, { requestId: 'later' })
+    yield* Deferred.succeed(go, undefined)
+    expect(yield* within(2_000, Effect.as(Fiber.join(settled), 'settled'))).toBe('settled')
+    expect((yield* desks.read('d'))?.projection.rang).toBe(0)
   })))
 
 /**

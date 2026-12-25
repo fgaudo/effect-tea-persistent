@@ -5,8 +5,9 @@
  * entities it activated, at most `remembered` of them. Each transaction gives them to the machine, which decides.
  *
  * A step has one owner in the process, from before its transaction until the process has acted on its commit. So no two
- * steps of an entity overlap in a process, and a fact of an entity changes only under its owner, save that a run has
- * ended, which the run's own fiber records. A step performs nothing itself: it changes the facts, tells the signals,
+ * such steps of an entity overlap in a process, and a fact of an entity changes only under its owner, save that a run has
+ * ended, which the run's own fiber records. A step that joins a transaction of a caller's takes no owner, and changes no
+ * fact. A step performs nothing itself: it changes the facts, tells the signals,
  * and leaves each run to start or to stop as a job to its host. The runtime and a rehearsal are the two hosts. Each
  * decides only when a run lives, a round of the timers is taken, a send is tried, and one with no reply is tried again.
  */
@@ -14,6 +15,7 @@ import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
 import * as Data from 'effect/Data'
 import * as DateTime from 'effect/DateTime'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import type * as Fiber from 'effect/Fiber'
@@ -21,6 +23,7 @@ import * as Option from 'effect/Option'
 import * as Semaphore from 'effect/Semaphore'
 import { SqlClient, SqlError } from 'effect/sql'
 import * as TxRef from 'effect/TxRef'
+import { behind, doorOf, passing } from './door.ts'
 import * as Machine from './machine.ts'
 import {
   type Address,
@@ -49,6 +52,7 @@ import {
 } from './program.ts'
 import {
   batch,
+  type Entrance,
   type Found,
   outside,
   passes,
@@ -57,9 +61,12 @@ import {
   type Reading,
   type Reindexed,
   Replaced,
+  sealed,
   type Storage,
   storage,
   type Suspended,
+  Taken,
+  transaction as transacting,
   type Writer,
 } from './storage.ts'
 
@@ -124,8 +131,8 @@ const share = 16
  * that dropped, a server that restarts or a deadlock, and any other failure of the database is a defect. Or a newer
  * launch holds the database, and the call succeeds at its process. The call may have been applied, since the answer to
  * its commit may be what was lost. So `create` and `send` are called again under the same request id, which applies
- * them once while the reply is kept. Within a transaction the caller left open, the caller runs the whole transaction
- * again.
+ * them once while the reply is kept. A call that failed so within a `Runtime.transaction` fails that transaction, which
+ * its caller runs again whole. Within any other transaction the caller left open, the caller runs that one again.
  */
 export class Unavailable extends Data.TaggedError('Unavailable')<Readonly<{ cause: unknown }>> {
   override readonly message = 'the call failed for a reason that passes'
@@ -133,10 +140,11 @@ export class Unavailable extends Data.TaggedError('Unavailable')<Readonly<{ caus
 
 /**
  * What a caller does with one program's entities. An id that is empty or no text a database holds is the caller's
- * defect, and so is a request id that is no such text. Nothing is read or stored for a call refused. A call that writes,
- * which is `create`, `send`, `resume`, `reindex` or `expire`, is refused within a transaction of the runtime's client,
- * since it commits on a connection of its own. So is `readAfter`, whose wait would hold the connection that the step it
- * waits for may need. From the start of the closing of the scope the runtime was launched in, an operation that a call
+ * defect, and so is a request id that is no such text. Nothing is read or stored for a call refused. A `create` or a
+ * `send` within a transaction that `Runtime.transaction` opened commits with it, or not at all. In any other transaction
+ * of the runtime's client a call that writes, which is `create`, `send`, `resume`, `reindex` or `expire`, is its caller's
+ * defect, and the last three are one in that of the runtime too. So is `readAfter` in either, whose wait would hold the
+ * connection that the step it waits for may need. From the start of the closing of the scope the runtime was launched in, an operation that a call
  * stores is started by the next process. Once the scope has closed, `create`, `send` and `resume` are the caller's defect.
  *
  * Each call fails with `Unavailable` where the database failed it for a reason that passes. Where a newer launch holds
@@ -299,6 +307,19 @@ const change = (
     )
   }))
 
+/**
+ * A step an entity is owed. Each is an object of its own, so that a step that met one leaves a later one.
+ */
+type Owed = Readonly<{
+  /** The time from which a round takes the step, in milliseconds. */
+  from: number
+  /**
+   * Whether a timer of the entity was due and no round could fire it. The step then fires it before its own event, and
+   * after the ends of the operations that it steps.
+   */
+  rings: boolean
+}>
+
 export interface Deployment<T extends Types> {
   readonly program: Program<T>
   readonly storage: Storage<T>
@@ -317,11 +338,12 @@ export interface Deployment<T extends Types> {
   readonly passed: ReadonlyMap<string, Cause.Cause<never>>
   /**
    * The entities a round owes a step: those whose step's commit was given as failed, which may have stored a run to
-   * start or to stop, and those the deploy read as holding an operation. One leaves at its next commit, whoever
-   * began the step, since the entity's owner orders its steps. Each has the time from which a round takes the step,
-   * in milliseconds, which is `retry` after a step that failed in the database.
+   * start or to stop, those the deploy read as holding an operation, those that a transaction of a caller's joined, and
+   * those that a round found held by another step or transaction. One leaves at the commit of a step that met it once
+   * it held the entity, whoever began the step. A round takes the step after `retry` where one failed in the database
+   * or found the entity held.
    */
-  readonly owed: ReadonlyMap<string, number>
+  readonly owed: ReadonlyMap<string, Owed>
   /** The entities the deploy read as holding an operation, or null until a round has read them. */
   readonly restarts: ReadonlySet<string> | null
 }
@@ -346,8 +368,12 @@ export interface Held {
 
 export type Started<T extends Types> = Extract<Machine.Output<T>, Readonly<{ _tag: 'Started' }>>
 
-/** What a committed step leaves to the host of the process: a run to start, or the fiber of a run dropped to stop. */
+/**
+ * What the process leaves to its host: a run to start, the fiber of a run dropped to stop, or the entities that a
+ * transaction of a caller's stepped, once it has ended.
+ */
 export type Job =
+  | Readonly<{ _tag: 'Visit'; d: Deployment<any>; ids: ReadonlyArray<string> }>
   | Readonly<{ _tag: 'Start'; d: Deployment<any>; id: string; started: Started<any>; run: Held }>
   | Readonly<{ _tag: 'Stop'; fiber: Fiber.Fiber<void> }>
 
@@ -374,7 +400,10 @@ export interface Process {
    * act may drop a run after its job to start, and `ran` then calls no runner.
    */
   readonly perform: (job: Job) => void
-  /** Hears what a committed step gave, whoever began it, in the act that makes it facts of the process. */
+  /**
+   * Hears what a committed step gave, whoever began it, in the act that makes it facts of the process. It hears what a
+   * call within a transaction gave once that transaction has committed.
+   */
   readonly stepped: (entity: Address, program: Program<any>, outputs: ReadonlyArray<Machine.Output<any>>) => void
   /** Hears that a round passed an entity over, as its step or its fire died, in the act that makes it a fact. */
   readonly passed: (entity: Address, cause: Cause.Cause<never>) => void
@@ -393,6 +422,8 @@ export interface Process {
   readonly activated: Set<string>
   /** The owner and the signal of each entity that a step or a reading holds, and of no other. */
   readonly entities: Map<string, Entity>
+  /** The open transactions of callers that joined each entity, and of no other, each done once it has ended. */
+  readonly joined: Map<string, Set<Deferred.Deferred<void>>>
   /**
    * Told by `change` as a fact changes, and as a round ends, which may have fired what was due in the database. It is
    * what `settled`, a drain and a deploy wait on.
@@ -423,6 +454,7 @@ export const make = (
   changes: 0,
   activated: new Set(),
   entities: new Map(),
+  joined: new Map(),
   changed: signal(),
   resumed: signal(),
   stopped: signal(),
@@ -439,10 +471,10 @@ const runsOf = (p: Process, entity: Address) => [...(p.operations.get(addressTex
 /** Whether the process holds `run`, and not a run started again under its name. */
 export const holds = (p: Process, entity: Address, run: Held) => runOf(p, entity, run.key, run.incarnation) === run
 
-/** Owes the entity `id` a step from `at`, behind every other, so that one that goes on failing holds back none. */
-const owe = ({ owed }: Open<Deployment<any>>, id: string, at: number): void => {
+/** Owes the entity `id` a step from `from`, behind every other, so that one that goes on failing holds back none. */
+const owe = ({ owed }: Open<Deployment<any>>, id: string, from: number, rings = owed.get(id)?.rings ?? false): void => {
   owed.delete(id)
-  owed.set(id, at)
+  owed.set(id, { from, rings })
 }
 
 /** Forgets a run that the process holds of `entity`, as its owner alone may. */
@@ -472,6 +504,8 @@ export interface Transaction<T extends Types> {
   readonly to: Writer<T>
   /** What the machine gave for the events stepped so far. */
   readonly outputs: Array<Machine.Output<T>>
+  /** The timer that the step fired before its body, as a round found it due. */
+  rang?: Machine.Due | undefined
   /**
    * Steps an event and writes what it gives, then handles the mailbox until it is empty or the entity is suspended.
    * It gives the entity as the event left it, before the mailbox was handled.
@@ -492,8 +526,49 @@ export const step = <T extends Types, A>(
   d: Deployment<T>,
   id: string,
   body: (tx: Transaction<T>) => Effect.Effect<A>,
+): Effect.Effect<A> => outside(p.sql, owning(p, d, id, (entity) => owned(p, d, id, entity, body)))
+
+/**
+ * Runs `use` as the owner of the entity `id`, once its turn comes and the transactions of callers that hold the entity
+ * have ended. It waits for these in memory, since a step that waits for their lock keeps a connection, and as many such
+ * steps as the pool has connections would stop the runtime. It waits for no transaction that joins after it began to
+ * wait, so transactions that follow one another do not hold it back for ever.
+ */
+const owning = <T extends Types, A>(
+  p: Process,
+  d: Deployment<T>,
+  id: string,
+  use: (entity: Entity) => Effect.Effect<A>,
 ): Effect.Effect<A> =>
-  outside(p.sql, held(p, d, id, (entity) => entity.owner.withPermit(Effect.uninterruptible(owned(p, d, id, entity, body)))))
+  held(p, d, id, (entity) =>
+    Effect.ensuring(
+      entity.owner.withPermit(Effect.andThen(
+        Effect.suspend(() => Effect.forEach([...joinedOf(p, d, id)], Deferred.await, { discard: true })),
+        Effect.uninterruptible(Effect.suspend(() => use(entity))),
+      )),
+      // What this step still leaves owed: its own commit given as failed, or what a round that found the owner taken owed
+      // the entity once this step had met it.
+      Effect.suspend(() => d.owed.has(id) ? tell(d.poked) : Effect.void),
+    ))
+
+/** The open transactions that hold the entity `id`, or that wait for it. */
+const joinedOf = <T extends Types>(p: Process, d: Deployment<T>, id: string): ReadonlySet<Deferred.Deferred<void>> =>
+  p.joined.get(addressText({ name: d.program.name, id })) ?? new Set()
+
+/**
+ * The step that a round takes of an entity that is owed one, which gives the timer it fired. A round waits for no
+ * entity, since a transaction of a caller's may hold one for long. Where a step owns the entity it does nothing, and
+ * that step tells the waker once it lets go. Where a transaction of this process holds the entity, the steps taken once it
+ * has ended do what is owed. Where another process holds the lock, it dies of `Taken`.
+ */
+const tried = <T extends Types>(p: Process, d: Deployment<T>, id: string): Effect.Effect<Machine.Due | undefined> =>
+  held(p, d, id, (entity) =>
+    joinedOf(p, d, id).size > 0 ? Effect.undefined : Effect.map(
+      entity.owner.withPermitsIfAvailable(1)(
+        Effect.uninterruptible(owned(p, d, id, entity, (tx) => Effect.succeed(tx.rang), 'tries')),
+      ),
+      Option.getOrUndefined,
+    ))
 
 /**
  * Runs `use` with what the process holds of the entity `id`, which it holds until `use` ends, however it ends.
@@ -533,7 +608,8 @@ const writing = <T extends Types, A>(
   d: Deployment<T>,
   id: string | null,
   body: (to: Writer<T>) => Effect.Effect<A>,
-): Effect.Effect<A> => Effect.catch(d.storage.writing(p.launch, id, body), () => replaced(p))
+  how?: Entrance,
+): Effect.Effect<A> => Effect.catch(d.storage.writing(p.launch, id, body, how), () => replaced(p))
 
 /**
  * The step of the entity `id` under its owner. The transaction takes the entity's lock in the database as it begins,
@@ -555,6 +631,7 @@ const owned = <T extends Types, A>(
   id: string,
   mine: Entity,
   body: (tx: Transaction<T>) => Effect.Effect<A>,
+  how?: Entrance,
 ): Effect.Effect<A> =>
   Effect.suspend(() => {
     // The process goes on with nothing of what this step would store, and tells no reading that waits of it.
@@ -562,77 +639,24 @@ const owned = <T extends Types, A>(
     const entity: Address = { name: d.program.name, id }
     const address = addressText(entity)
     const runs = runsOf(p, entity)
-    const outputs: Array<Machine.Output<T>> = []
-    const ended = new Map<Held, ReadonlyArray<Machine.Output<T>>>()
-    let woken = false
-    let published = false
     let reached = false // A failure once the transaction reached its commit is a commit given as failed.
-    let stored: Machine.Stored<T> | null = null
+    let met: Owed | undefined
     const stepped = (to: Writer<T>) => Effect.gen(function*() {
-      const now = yield* p.now
-      const millis = DateTime.toEpochMillis(now)
-      // Read under the owner, for which a drain waits, and once the transaction holds its connection and its lock, so
-      // that a step that waited for them while the process closed starts nothing either.
-      const closing = p.phase !== 'Running'
-      const write = (moved: Machine.Transition<T>) =>
-        Effect.gen(function*() {
-          tx.machine = moved.machine
-          for (const output of moved.outputs) outputs.push(output)
-          if (moved.written !== null) yield* to.write(id, moved.written, millis)
-          if (moved.written?.woken === true) woken = true
-          if (moved.written !== null && moved.written.published !== null) published = true
-          return moved.machine
-        })
-      /** Writes what `moved` gives, then handles the mailbox until it is empty or the entity is suspended. */
-      const settled = (moved: Machine.Transition<T>) =>
-        Effect.gen(function*() {
-          const after = yield* write(moved)
-          let machine = after
-          while (machine.stored.suspension === null && machine.stored.mailbox.length > 0) {
-            yield* p.probe('Recorded', entity)
-            machine = yield* write(Machine.step(d.program, machine, { _tag: 'Handle', at: now }))
-          }
-          return after
-        })
-      const tx: Transaction<T> = {
-        machine: null,
-        now,
-        closing,
-        to,
-        outputs,
-        apply: (event) =>
-          Effect.suspend(() =>
-            tx.machine === null
-              ? Effect.die(new Error(`an event of '${id}', which is not stored`))
-              : settled(Machine.step(d.program, tx.machine, event))
-          ),
-        created: (started) => Effect.asVoid(write(started)),
-      }
-      const read = yield* d.storage.load(id)
-      if (read !== null) {
-        const facts = runs.length === 0 && !p.activated.has(address) ? null : runs
-        yield* settled(Machine.meet(d.program, read, facts, closing))
-        for (const run of runs) {
-          if (run.end === null) continue
-          const from = outputs.length
-          yield* tx.apply(run.end)
-          ended.set(run, outputs.slice(from))
-        }
-      }
-      const result = yield* body(tx)
-      stored = (tx.machine as Machine.Machine<T> | null)?.stored ?? null
+      // Read once the transaction holds the entity: whatever is owed later may be for what this step does not read.
+      met = d.owed.get(id)
+      // No timer fires once the process closes.
+      const rings = met?.rings === true && p.phase === 'Running'
+      const all = (tx: Transaction<T>) => rings ? Effect.andThen(ringing(tx), () => body(tx)) : body(tx)
+      const done = yield* stepping(p, d, id, to, runs, all)
       yield* p.probe('BeforeCommit', entity)
       reached = true
-      return result
+      return done
     })
     // The caller of a commit given as failed may never step the entity again, so a round owes it a step.
-    const lost = Effect.suspend(() => {
-      if (!reached) return Effect.void
-      return Effect.andThen(change(p, (open) => owe(open(d), id, 0)), tell(d.poked))
-    })
+    const lost = Effect.suspend(() => reached ? change(p, (open) => owe(open(d), id, 0)) : Effect.void)
     // What the process does for what the transaction stored is one synchronous act, so that no other fiber changes
     // the process between a check and the change it guards. It starts and stops no fiber: its host does.
-    const acted = Effect.suspend(() => {
+    const acted = ({ outputs, ended, stored, woken, published }: Stepped<T, A>) => Effect.suspend(() => {
       // The work of a process that stopped is the next one's, which reads what is stored.
       if (isStopped(p)) return Effect.void
       remember(p, address)
@@ -665,20 +689,209 @@ const owned = <T extends Types, A>(
         }
         // A sender that was answered `Suspended` sends again once an entity leaves its suspension.
         if (woken) told.add(p.resumed)
-        // The readings that wait read again once a step has committed another projection. A commit given as failed
-        // told none, and this step took the owner after it, so what it stored is there to read.
-        if (d.owed.has(id)) {
-          open(d).owed.delete(id)
-          published = true
-        }
-        if (published) told.add(mine.published)
+        // The readings that wait read again once a step has committed another projection. A commit given as failed told
+        // none, nor did one of a caller's, and a step that met what they left owed has read what they stored.
+        const pays = met !== undefined && d.owed.get(id) === met
+        if (pays) open(d).owed.delete(id)
+        if (published || pays) told.add(mine.published)
+        // What the step was owed for may have armed a timer that no one told of. A round reads the timers after it anyway.
+        if (pays && how !== 'tries') told.add(d.poked)
         p.stepped(entity, d.program, outputs)
       })
       return Effect.andThen(act, Effect.forEach(told, tell, { discard: true }))
     })
-    const committed = Effect.tap(writing(p, d, id, stepped), p.probe('AfterCommit', entity))
-    return Effect.flatMap(Effect.onError(committed, () => lost), (result) => Effect.as(acted, result))
+    const committed = Effect.tap(writing(p, d, id, stepped, how), p.probe('AfterCommit', entity))
+    return Effect.flatMap(Effect.onError(committed, () => lost), (done) => Effect.as(acted(done), done.result))
   })
+
+/** What a transaction did with its entity, which the process acts on once it has committed. */
+type Stepped<T extends Types, A> = Readonly<{
+  /** What the body gave. */
+  result: A
+  outputs: ReadonlyArray<Machine.Output<T>>
+  /** The runs whose ends it stepped, each with what the machine gave for it. */
+  ended: ReadonlyMap<Held, ReadonlyArray<Machine.Output<T>>>
+  /** What it left stored, or null for no entity. */
+  stored: Machine.Stored<T> | null
+  woken: boolean
+  published: boolean
+}>
+
+/**
+ * Steps the entity `id` in the transaction that holds its lock. It reads the time and what is stored, which the machine
+ * meets by the facts of the process, steps the ends of `runs`, and runs `body`. A step within a caller's transaction may
+ * read no fact, and so gives null for `runs`.
+ */
+const stepping = <T extends Types, A>(
+  p: Process,
+  d: Deployment<T>,
+  id: string,
+  to: Writer<T>,
+  runs: ReadonlyArray<Held> | null,
+  body: (tx: Transaction<T>) => Effect.Effect<A>,
+): Effect.Effect<Stepped<T, A>> =>
+  Effect.gen(function*() {
+    const entity: Address = { name: d.program.name, id }
+    // Read under the owner, for which a drain waits, and once the transaction holds its connection and its lock, so
+    // that a step that waited for them while the process closed starts nothing either.
+    const closing = runs === null || p.phase !== 'Running'
+    const outputs: Array<Machine.Output<T>> = []
+    const ended = new Map<Held, ReadonlyArray<Machine.Output<T>>>()
+    let woken = false
+    let published = false
+    const now = yield* p.now
+    const millis = DateTime.toEpochMillis(now)
+    const write = (moved: Machine.Transition<T>) =>
+      Effect.gen(function*() {
+        tx.machine = moved.machine
+        for (const output of moved.outputs) outputs.push(output)
+        if (moved.written !== null) yield* to.write(id, moved.written, millis)
+        if (moved.written?.woken === true) woken = true
+        if (moved.written !== null && moved.written.published !== null) published = true
+        return moved.machine
+      })
+    /** Writes what `moved` gives, then handles the mailbox until it is empty or the entity is suspended. */
+    const settled = (moved: Machine.Transition<T>) =>
+      Effect.gen(function*() {
+        const after = yield* write(moved)
+        let machine = after
+        while (machine.stored.suspension === null && machine.stored.mailbox.length > 0) {
+          yield* p.probe('Recorded', entity)
+          machine = yield* write(Machine.step(d.program, machine, { _tag: 'Handle', at: now }))
+        }
+        return after
+      })
+    const tx: Transaction<T> = {
+      machine: null,
+      now,
+      closing,
+      to,
+      outputs,
+      apply: (event) =>
+        Effect.suspend(() =>
+          tx.machine === null
+            ? Effect.die(new Error(`an event of '${id}', which is not stored`))
+            : settled(Machine.step(d.program, tx.machine, event))
+        ),
+      created: (started) => Effect.asVoid(write(started)),
+    }
+    const read = yield* d.storage.load(id)
+    if (read !== null) {
+      const facts = runs?.length === 0 && !p.activated.has(addressText(entity)) ? null : runs
+      yield* settled(runs === null ? Machine.visit(d.program, read) : Machine.meet(d.program, read, facts, closing))
+      for (const run of runs ?? []) {
+        if (run.end === null) continue
+        const from = outputs.length
+        yield* tx.apply(run.end)
+        ended.set(run, outputs.slice(from))
+      }
+    }
+    const result = yield* body(tx)
+    return { result, outputs, ended, stored: tx.machine?.stored ?? null, woken, published }
+  })
+
+/**
+ * Fires the next timer of the entity due by the transaction's time. The timers are read inside the transaction, so a
+ * timer a step dropped since the storage read it as due fires nothing.
+ */
+const ringing = <T extends Types>(tx: Transaction<T>): Effect.Effect<void> =>
+  Effect.gen(function*() {
+    tx.rang = tx.machine === null ? undefined : Machine.nextTimer(tx.machine, tx.now)
+    if (tx.rang !== undefined) yield* tx.apply({ _tag: 'Fire', key: tx.rang.key, incarnation: tx.rang.incarnation })
+  })
+
+/** What the calls of a transaction joined: the entities they stepped, or tried to, and what is done once it has ended. */
+type Joined = Readonly<{
+  entities: Map<string, Readonly<{ d: Deployment<any>; id: string }>>
+  ended: Deferred.Deferred<void>
+}>
+
+/**
+ * A step for a caller's `create` or `send`: one of its own, or a part of the transaction that `transaction` opened and
+ * the call runs within. That transaction may yet roll back, so a step within it changes no fact of the process and reads
+ * none. It stores what a process that closes stores, and starts nothing. It takes no owner, since the step that holds
+ * the owner may wait for the lock or for the connection of this transaction.
+ */
+const called = <T extends Types, A>(
+  p: Process,
+  d: Deployment<T>,
+  id: string,
+  body: (tx: Transaction<T>) => Effect.Effect<A>,
+): Effect.Effect<A> =>
+  Effect.flatMap(doorOf<Joined>(p.sql), (door) => {
+    if (door === null) return step(p, d, id, body)
+    const { entities, ended } = door.joined
+    const entity: Address = { name: d.program.name, id }
+    const address = addressText(entity)
+    const visited = (to: Writer<T>) =>
+      Effect.gen(function*() {
+        const { result, outputs } = yield* stepping(p, d, id, to, null, body)
+        // A rehearsal hears what the call gave once it is stored, and never where it was undone.
+        yield* p.sql.afterCommit(Effect.sync(() => p.stepped(entity, d.program, outputs)))
+        return result
+      })
+    return passing(door, Effect.suspend(() => {
+      if (p.phase === 'Closed') return defect('the runtime has closed, and steps no entity')
+      entities.set(address, { d, id })
+      p.joined.set(address, (p.joined.get(address) ?? new Set()).add(ended))
+      return Effect.onError(writing(p, d, id, visited, 'joins'), (cause) => Effect.sync(() => void (door.undone ??= cause)))
+    }))
+  })
+
+/**
+ * `Runtime.transaction`. The calls of `effect` pass a door, which is shut before the transaction ends. A transaction
+ * within another passes the outer door as a call does, and is a savepoint.
+ *
+ * Each entity that a call stepped is owed a step with no event, from when the door shuts. The host takes these steps
+ * once the transaction has ended, however it ended, since a commit given as failed may have committed.
+ */
+export const transaction = <A, E, R>(p: Process, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | Unavailable, R> =>
+  Effect.gen(function*() {
+    const outer = yield* doorOf<Joined>(p.sql)
+    if (p.phase === 'Closed') return defect('the runtime has closed, and opens no transaction')
+    // A transaction that the body begins on another client begins as its caller says, and not as this one.
+    const begins = yield* SqlClient.BeginTransaction
+    const joined: Joined = outer?.joined ?? { entities: new Map(), ended: Deferred.makeUnsafe() }
+    let failed = false
+    const own = Effect.onError(
+      Effect.provideService(effect, SqlClient.BeginTransaction, begins),
+      () => Effect.sync(() => void (failed = true)),
+    )
+    const body = behind(p.sql, joined, own)
+    // A failure of the body is its own. Any other is one of the database, or of a launch that is newer.
+    const opened = (whole: Effect.Effect<A, unknown, R>): Effect.Effect<A, E | Unavailable, R> =>
+      Effect.catchCause(transacting(p.sql, whole), (cause): Effect.Effect<never, E | Unavailable> => {
+        if (failed) return Effect.failCause(cause as Cause.Cause<E>)
+        const thrown = Cause.squash(cause)
+        return answering(thrown instanceof Replaced ? replaced(p) : Effect.die(thrown))
+      })
+    if (outer !== null) return yield* passing(outer, opened(body))
+    const owed = change(p, (open) => {
+      for (const { d, id } of joined.entities.values()) owe(open(d), id, 0)
+    })
+    const left = Effect.suspend(() => {
+      for (const address of joined.entities.keys()) {
+        const open = p.joined.get(address)
+        if (open?.delete(joined.ended) === true && open.size === 0) p.joined.delete(address)
+      }
+      for (const d of p.deployments.values()) {
+        const ids = [...joined.entities.values()].flatMap((one) => one.d === d ? [one.id] : [])
+        if (ids.length > 0) p.perform({ _tag: 'Visit', d, ids })
+      }
+      return Deferred.succeed(joined.ended, undefined)
+    })
+    const whole = Effect.tap(Effect.ensuring(body, owed), () => sealed(p.sql, p.launch))
+    return yield* Effect.onExit(opened(whole), () => left)
+  })
+
+/**
+ * Takes the steps owed to the entities `ids`, which a transaction stepped. Each waits for its turn, where a round only
+ * tries: a round alone would find an entity that such transactions hold one after the other never free.
+ */
+export const visiting = <T extends Types>(p: Process, d: Deployment<T>, ids: ReadonlyArray<string>): Effect.Effect<void> =>
+  Effect.forEach(ids, (id) =>
+    guarded(p, d, id, owning(p, d, id, (entity) =>
+      d.owed.has(id) ? owned(p, d, id, entity, () => Effect.void) : Effect.void)), { discard: true })
 
 /**
  * The event one run of the operation `started` ends with: `Complete` with its message, or `Die` with its cause. The
@@ -866,7 +1079,7 @@ export const send = <T extends Types>(
       const kept = yield* d.storage.answer(id, 'Message', request)
       if (kept?._tag === 'NotFound') return kept
     }
-    const answered = yield* step(p, d, id, (tx) =>
+    const answered = yield* called(p, d, id, (tx) =>
       Effect.gen(function*() {
         if (tx.machine === null) {
           const none = { _tag: 'NotFound' } as const
@@ -906,12 +1119,11 @@ export const create = <T extends Types>(
       const kept = yield* d.storage.answer(id, 'Create', request)
       if (kept?._tag === 'Rejected') return kept
     }
-    return yield* step(p, d, id, (tx): Effect.Effect<Creation<T['rejection']>> =>
+    const answered = yield* called(p, d, id, (tx): Effect.Effect<Creation<T['rejection']> | Readonly<{ _tag: 'Defect'; cause: unknown }>> =>
       Effect.gen(function*() {
         if (tx.machine === null) {
           const started = Machine.start(d.program, id, flags, tx.now, request, tx.closing)
-          // A defect at creation stores nothing, and its creator is given the defect.
-          if (started._tag === 'Defect') return yield* Effect.die(started.cause)
+          if (started._tag === 'Defect') return started
           if (started._tag === 'Rejected') {
             if (request._tag === 'Operation') yield* tx.to.keepAnswer(id, 'Create', request, started.reply)
             return started.reply
@@ -920,6 +1132,8 @@ export const create = <T extends Types>(
         } else yield* tx.apply({ _tag: 'Create', request })
         return answerOf(tx, (output) => output._tag === 'CreationReplied' ? output.reply : undefined)
       }))
+    // A defect at creation stores nothing, and undoes no step, so that a transaction of the caller's may go on.
+    return answered._tag === 'Defect' ? yield* Effect.die(answered.cause) : answered
   })
 
 /** An operator's resumption, in one transaction, with what it did read off the entity around it. */
@@ -998,19 +1212,6 @@ const entitiesOf = (
 }
 
 /**
- * Fires the next timer of the entity `id` due by the transaction's time, in a step of the entity, and gives the
- * timer it fired, or undefined for none. The timers are read inside the transaction, so a timer a step dropped since
- * the storage read it as due fires nothing.
- */
-const firing = <T extends Types>(p: Process, d: Deployment<T>, id: string): Effect.Effect<Machine.Due | undefined> =>
-  step(p, d, id, (tx) =>
-    Effect.gen(function*() {
-      const next = tx.machine === null ? undefined : Machine.nextTimer(tx.machine, tx.now)
-      if (next !== undefined) yield* tx.apply({ _tag: 'Fire', key: next.key, incarnation: next.incarnation })
-      return next
-    }))
-
-/**
  * A page of the entities with a timer due by `now`, past the id `from`, without the entities passed over. A page of
  * those alone is read past, so that they hold back no other timer. `after` is the id the next page begins past, and
  * empty where this one ended the entities.
@@ -1048,20 +1249,24 @@ const alone = <T extends Types, A>(
   )
 
 /**
- * A step or a fire of a round on the entity `id`. One that fails in the database owes the entity a step after `retry`.
- * One that dies otherwise passes the entity over in this process.
+ * A step that the entity `id` is owed, with no caller to hear how it ends. One that fails in the database, or that found
+ * the entity held by another transaction, stays owed, from after `retry`. One that dies otherwise passes the entity over in
+ * this process.
  */
 const guarded = <T extends Types, A>(
   p: Process,
   d: Deployment<T>,
   id: string,
-  what: string,
   effect: Effect.Effect<A | undefined>,
 ): Effect.Effect<A | undefined> => {
-  const stepped = Effect.catchCauseIf(effect, failedInDatabase, (cause) =>
-    Effect.flatMap(Effect.andThen(retried(cause), p.now), (now) =>
-      Effect.as(change(p, (open) => owe(open(d), id, DateTime.toEpochMillis(now) + p.retry)), undefined)))
-  return alone(p, d, id, what, stepped, (cause) => {
+  const isHeld = (cause: Cause.Cause<never>) => Cause.squash(cause) instanceof Taken
+  const stepped = Effect.catchCauseIf(effect, (cause) => failedInDatabase(cause) || isHeld(cause), (cause) =>
+    Effect.flatMap(Effect.andThen(isHeld(cause) ? Effect.void : retried(cause), p.now), (now) => {
+      const from = DateTime.toEpochMillis(now) + p.retry
+      // Another step may have paid what was owed since this one let the entity go. Owed again, it would wake no one.
+      return Effect.as(change(p, (open) => d.owed.has(id) && owe(open(d), id, from)), undefined)
+    }))
+  return alone(p, d, id, 'a step', stepped, (cause) => {
     const entity: Address = { name: d.program.name, id }
     // The step may be owed for a commit that stored what a reading waits for, and no other step comes to tell it.
     const waited = p.entities.get(addressText(entity))
@@ -1092,20 +1297,23 @@ export const owing = <T extends Types>(p: Process, d: Deployment<T>, most = Infi
       })
     }
     const now = DateTime.toEpochMillis(yield* p.now)
-    const taken = new Set<string>()
-    for (const id of d.owed.keys()) {
+    const tries = new Set<string>()
+    let taken = 0
+    for (const [id, owed] of d.owed) {
       // A step that fails is owed again behind the others, where this loop meets it again.
-      if (taken.has(id) || isLater(p, d, id, now)) continue
-      if (taken.size === most) return true
-      taken.add(id)
-      yield* guarded(p, d, id, 'a step', step(p, d, id, () => Effect.void))
+      if (tries.has(id) || isLater(p, d, id, now)) continue
+      if (taken === most) return true
+      tries.add(id)
+      yield* guarded(p, d, id, tried(p, d, id))
+      // One that found the entity held took nothing. Counted, a share of these alone would have the next round begin at once.
+      if (d.owed.get(id) !== owed) taken++
     }
     return false
   })
 
-/** Whether the entity `id` is owed a step at a later time than `now`, as one whose step or fire failed is. */
+/** Whether the entity `id` is owed a step at a later time than `now`, as one whose step or fire failed or was held is. */
 const isLater = <T extends Types>(p: Process, d: Deployment<T>, id: string, now: number): boolean => {
-  const from = d.owed.get(id)
+  const from = d.owed.get(id)?.from
   // A time further than `retry` was written before the clock was set back.
   return from !== undefined && from > now && from - now <= p.retry
 }
@@ -1143,7 +1351,9 @@ export const round = <T extends Types>(
     for (const id of due.ready) {
       // An entity whose step or fire failed waits for the retry, however soon the next round begins.
       if (isLater(p, d, id, now)) continue
-      const timer = yield* guarded(p, d, id, 'a fire', firing(p, d, id))
+      // Owed before it is tried, so that a step that holds the entity finds it owed once it lets go.
+      yield* change(p, (open) => owe(open(d), id, now, true))
+      const timer = yield* guarded(p, d, id, tried(p, d, id))
       if (timer === undefined) continue
       pass.fired++
       if (each(id, timer)) break

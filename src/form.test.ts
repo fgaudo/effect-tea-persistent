@@ -371,7 +371,7 @@ describe('the form of src', () => {
   test('src/rehearse.ts takes from the process whole jobs alone, and no other than these', () => {
     const text = readFileSync(join(import.meta.dir, 'rehearse.ts'), 'utf8')
     const named = [...text.matchAll(/^import (.*) from '\.\/process\.ts'$/gm)].map((match) => match[1])
-    expect(named).toEqual(['* as Process', '{ type Deployment, type Handle, type Keep, keptFor, type Operated }'])
+    expect(named).toEqual(['* as Process', '{ type Deployment, type Handle, type Keep, keptFor, type Operated, type Unavailable }'])
     expect([...new Set([...codeOf(text).matchAll(/\bProcess\.(\w+)/g)].map((match) => match[1]!))].sort()).toEqual([
       'Process',
       'Sends',
@@ -389,6 +389,7 @@ describe('the form of src', () => {
       'round',
       'runOf',
       'send',
+      'transaction',
       'until',
     ])
   })
@@ -710,12 +711,12 @@ const outsideTheRuntime = new Set(
 const budgets: ReadonlyArray<Budget> = [
   {
     part: 'the process, the runtime and the storage',
-    under: 3_400,
+    under: 3_800,
     holds: (file) =>
       file.startsWith('src/') && !file.startsWith('src/fixtures/') && !outsideTheRuntime.has(file),
   },
   { part: 'AGENTS.md', under: 180, holds: (file) => file === 'AGENTS.md' },
-  { part: 'docs/design.md', under: 760, holds: (file) => file === 'docs/design.md' },
+  { part: 'docs/design.md', under: 870, holds: (file) => file === 'docs/design.md' },
   { part: 'docs/roadmap.md', under: 260, holds: (file) => file === 'docs/roadmap.md' },
 ]
 

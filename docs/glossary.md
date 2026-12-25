@@ -34,6 +34,8 @@ so.
   program in a runtime and the deployment of its version to production are one act, and the word names both.
 - **Dialect.** The SQL a database speaks: SQLite or PostgreSQL, the two the storage speaks, in the same tables. A
   query finds and orders the same rows in both.
+- **Door.** What the calls of one `runtime.transaction` pass, one at a time. The end of the transaction's body shuts it, so
+  no call is stored in part.
 - **Entity.** One long-lived thing with an id, an order or a booking, with one state, one mailbox and one message
   handled at a time.
 - **Event.** What moves the machine: a message arriving, an operation completing or dying, a timer firing, a step, the
@@ -41,7 +43,7 @@ so.
 - **Flags.** What an entity is created with, which `init` reads and nothing else keeps. `init` may reject them, and
   the entity is then not created.
 - **Gate.** The one function of the storage that every transaction that writes passes. It refuses a transaction of the
-  client and a process whose launch is behind, and alone gives what writes.
+  client, save for a call that joins one, and a process whose launch is behind, and alone gives what writes.
 - **Handle.** What `deploy` gives: `create`, `send`, `read`, `readAfter` and `query` for callers, `reindex` and
   `expire`, and `suspended`, `inspect` and `resume` for an operator.
 - **Host.** What runs a process: the runtime, or a rehearsal. A host decides only when a run of an operation lives,
@@ -55,6 +57,8 @@ so.
 - **Index.** A pure function from the projection to a string, a number or a boolean, or null, named by the program
   and declared with its type, as `index.number(…)`. A query filters and orders by it. Its values are stored with the
   projection's row.
+- **Join, joined.** A `create` or a `send` of a handle joins the `runtime.transaction` it is called within. What it stores
+  commits with that transaction or not at all, and the work it starts begins after it. The entity is then joined too.
 - **Key.** A name the program declares, under which `work` returns one piece of work, or one piece for each
   *parameter* of a key declared with a schema for it. Two parameters are one when they encode alike. The names are
   finite, and one the program does not declare is a defect. A key is stored as its name and its parameter's JSON,
@@ -88,8 +92,9 @@ so.
   commit in the order of `step`, and no order holds across entities. The library never deletes a row, and a reader
   deletes the rows it handled.
 - **Owner.** Of an entity, in a process: what a step holds from before its transaction until the process has acted on
-  its commit, so that no two steps of the entity overlap in the process. The lock is the database's, and holds off
-  another process.
+  its commit, so that no two such steps of the entity overlap in the process. A step that joins a transaction of a
+  caller's takes no owner, but the lock alone. The lock is the database's, and holds off that transaction and another
+  process.
 - **Planned stop, drain.** The closing of the scope of a runtime launched with `drain: { millis }`: the timers and
   the sweeps stop, and the closing waits up to `millis` for the at-most-once operations under way, so that a deploy
   gives none of them `unknown`. An operation stored meanwhile is the next process's to start. Whatever runs after the
@@ -138,7 +143,7 @@ so.
 - **State.** The one truth of an entity, an object, stored after each step. Everything durable is derived from it.
 - **Step.** `update` applied to one message: the next state, checked, and stored in one transaction that locks the
   entity, with the message, its reply, the work that changed, the row a query reads, and the row of the outbox
-  where the program is deployed with it. The `step` of a row of the outbox, and of a reading, is a number: the count
+  where the program is deployed with it. That transaction is the step's own, or the one its call joined. The `step` of a row of the outbox, and of a reading, is a number: the count
   of the entity's writes, which only grows. One message may write more than once, so it is no count of messages.
 - **Suspended.** An entity after a defect in its own work: on an internal message, in an operation, or at its
   activation. Its state stays, the message stays unhandled, its timers are disarmed, and nothing is handled until an
@@ -151,6 +156,9 @@ so.
   schemas `Id` and `RequestId` decode a caller's.
 - **Timer.** Work that delivers one internal message at its time, derived from the state. It may be dropped in any
   state, and one that changes is armed again as new work.
+- **Transaction, `runtime.transaction`.** Of a caller: one transaction of the runtime's client, in which the
+  application's rows and the entities joined change together. Any other transaction of the client is opened by the
+  client's own `withTransaction`, and no call that writes joins it.
 - **Types, `TypesOf`.** Of a program: the type of its state, flags, messages, operations, keys and their
   parameters, reasons, sender, projection, indexes and services, which `Program`, `Handle` and `Rehearsal` take.
   `TypesOf<typeof p>` gives them, of a program or of a reference to it.
@@ -162,7 +170,8 @@ so.
   and is read by migrating its JSON to the program's.
 - **Waker.** The fiber of a deployment that takes its rounds. Between two rounds it sleeps until the earliest time
   stored, an hour at most, or until a step arms an earlier timer or a step is owed. A step is owed to each entity that a
-  deploy restarts, and to each whose commit was given as failed. A step or a fire that failed in the database is taken
+  deploy restarts, to each whose commit was given as failed, to each that a transaction joined, and to each that the waker
+  found held with a timer due. A step or a fire that failed in the database is taken
   again after `retry`, behind the other steps owed.
 - **Work.** What the state holds under its keys, operations and timers, computed by `work(state)` and compared with
   the previous state's after each step: a new key starts its work, a missing one ends it.

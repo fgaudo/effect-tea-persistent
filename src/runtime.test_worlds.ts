@@ -18,6 +18,7 @@ import * as Exit from 'effect/Exit'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import type * as Scope from 'effect/Scope'
+import { SqlError } from 'effect/sql'
 import fc from 'fast-check'
 import {
   create,
@@ -309,6 +310,8 @@ export type Forked =
   | Readonly<{ act: 'Release'; pick: number; then: Then; answered?: boolean }>
   | Readonly<{ act: 'Reindex'; program: Which }>
   | Readonly<{ act: 'Expire'; program: Which }>
+  /** Messages sent one after another in one transaction of the caller's, which then commits, or `rolls` back. */
+  | Readonly<{ act: 'Joined'; sends: ReadonlyArray<Readonly<{ to: Member; say: Said }>>; rolls: boolean }>
 
 /** What became of a transaction whose commit is given as failed. */
 export type Lost = 'rolled back' | 'committed'
@@ -368,6 +371,7 @@ export const playedBy: Readonly<
   resume: 'Resume',
   deploy: 'Deploy',
   settled: 'each act',
+  transaction: 'Joined',
 }
 
 /** The encoded values of `schema`: `ends` first, which a failure shrinks to, then those Effect draws from the schema. */
@@ -437,6 +441,14 @@ const forked: fc.Arbitrary<Forked> = fc.oneof(
   },
   { weight: 1, arbitrary: fc.record({ act: fc.constant('Reindex' as const), program: which }) },
   { weight: 1, arbitrary: fc.record({ act: fc.constant('Expire' as const), program: which }) },
+  {
+    weight: 5,
+    arbitrary: fc.record({
+      act: fc.constant('Joined' as const),
+      sends: fc.array(fc.record({ to: member, say }), { minLength: 1, maxLength: 3 }),
+      rolls: fc.constantFrom(false, false, true),
+    }),
+  },
 )
 
 const version: fc.Arbitrary<Version> = fc.record({
@@ -742,6 +754,11 @@ export interface Host {
     after: Effect.Effect<void>,
     firing?: Member,
   ) => Effect.Effect<void>
+  /**
+   * Runs `effect` in a transaction that the host opens, and gives whether it has committed, or `unsure` where its commit
+   * is given as failed.
+   */
+  readonly transaction: (effect: Effect.Effect<void, 'rolled back'>) => Effect.Effect<'committed' | 'rolled back' | 'unsure'>
   /** Has each commit from here on answered `yields` yields after it. A rehearsal has no fiber beside its commits. */
   readonly slow: (yields: number) => Effect.Effect<void>
   /** An operator resumes the entity `on`, by its member where `own` says so and the host has one. */
@@ -799,6 +816,9 @@ type Settling = {
 
 /** Whether a call failed since a newer launch holds the database, as an older process beside one is told. */
 export const isReplaced = (thrown: unknown) => thrown instanceof Unavailable && thrown.cause instanceof Replaced
+
+const isDeadlock = (thrown: unknown): boolean =>
+  thrown instanceof Unavailable && SqlError.isSqlError(thrown.cause) && thrown.cause.reason._tag === 'DeadlockError'
 
 const messageOf = Schema.decodeUnknownSync(Inbound)
 
@@ -889,13 +909,24 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
       }
     }
 
-    const asked = (request: Request, requestId: string, message: Inbound) => {
+    /** The answer to a send of `message` under `request`, of which nothing is noted until `heard` notes it. */
+    const sending = (request: Request, requestId: string, message: Inbound, within = false): Effect.Effect<string, 'rolled back'> => {
       const { program, id } = members[request.to]
       const call = host.handle(program).send(id, message, { requestId })
       const may = () => refusable(request.to, message)
       dated(request.to, message)
       request.calls++
-      return Effect.map(answered('a send', call, (answer) => JSON.stringify(answer), may), (answer) => {
+      // Two transactions that take two entities in another order deadlock on a server, and the one that fails is given up.
+      const taken = within
+        ? Effect.catchIf(call, isDeadlock, () => Effect.fail('rolled back' as const))
+        : call
+      return Effect.flatMap(Effect.exit(taken), (exit) =>
+        Exit.isFailure(exit) && Cause.squash(exit.cause) === 'rolled back'
+          ? Effect.fail('rolled back' as const)
+          : answered('a send', exit, (answer) => JSON.stringify(answer), may))
+    }
+
+    const heard = (request: Request, message: Inbound, answer: string): string => {
         met.add(request.to)
         const alone = request.calls-- === 1
         if (answer === 'Unavailable') request.unsure = true
@@ -911,8 +942,10 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
           }
         }
         return answer
-      })
     }
+
+    const asked = (request: Request, requestId: string, message: Inbound): Effect.Effect<string> =>
+      Effect.map(Effect.orDie(sending(request, requestId, message)), (answer) => heard(request, message, answer))
 
     const waited = (on: Member, beyond: number) =>
       Effect.gen(function*() {
@@ -1025,14 +1058,42 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
             request.messages.push(message)
             return asked(request, `q${at}`, message)
           }
+          case 'Joined': {
+            const sends = act.sends.filter(({ to }) => !unread(to))
+            if (sends.length === 0) return Effect.succeed('unread')
+            const begun: Array<{ readonly request: Request; readonly message: Inbound; answer: string }> = []
+            const all = Effect.gen(function*() {
+              for (const { to, say } of sends) {
+                const at = sent++
+                const message = messageOf({ ...say, nonce: `n${at}` })
+                const request: Request = { to, messages: [message], reply: null, taken: null, calls: 0, unsure: false }
+                requests[at] = request
+                const one = { request, message, answer: 'given up' }
+                begun.push(one)
+                one.answer = yield* sending(request, `q${at}`, message, true)
+              }
+              if (act.rolls) return yield* Effect.fail('rolled back' as const)
+            })
+            return Effect.map(host.transaction(all), (how) => {
+              for (const { request, message, answer } of begun) {
+                if (how === 'committed') heard(request, message, answer)
+                // The request was never made, or no one knows, and it may be sent again.
+                else request.calls--
+                if (how === 'unsure') request.unsure = true
+              }
+              return `${how}: ${begun.map(({ answer }) => answer).join()}`
+            })
+          }
           case 'Wait':
             return unread(act.on) ? Effect.succeed('unread') : waited(act.on, act.beyond)
           case 'Release':
             return Effect.sync(() => stage.release(act.pick, act.then, act.answered))
           case 'Reindex':
             if (versions[act.program].unread) return Effect.succeed('unread')
-            return answered('a reindex', host.handle(act.program).reindex, ({ failed }) => {
-              if (failed.length > 0) fault('a reindex leaves a row', failed)
+            // It locks the rows of a page by their ids, and a transaction may have taken two entities in another order.
+            return answered('a reindex', Effect.catchIf(host.handle(act.program).reindex, isDeadlock, () => Effect.succeed(null)), (done) => {
+              if (done === null) return 'given up'
+              if (done.failed.length > 0) fault('a reindex leaves a row', done.failed)
               reindexed.add(act.program)
               return 'reindexed'
             })
@@ -1107,6 +1168,7 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
                 // A process that drains leaves a timer due to the next one, a tick later. A rehearsal fires it before the
                 // tick, since its test moves the time. So no act of a drain arms a timer that is due already.
                 if ('say' in one && one.say._tag === 'Alarm' && Number(one.say.at) <= now) continue
+                if ('sends' in one && one.sends.some(({ say }) => say._tag === 'Alarm' && Number(say.at) <= now)) continue
                 answers.push(yield* forkedAct(one))
                 yield* host.quiet
               }

@@ -449,10 +449,32 @@ describe('a call that waits for a step, within a transaction of a pool', () => {
         { concurrency: 'unbounded' },
       )
       expect(exits.map(reasonOf)).toEqual(
-        Array.from({ length: transactions }, () => 'the call runs within a transaction of the client of the runtime'),
+        Array.from({ length: transactions }, () => `the call runs within a transaction of the client that the runtime's 'transaction' did not open`),
       )
       expect(yield* handle.create('free', { requestId: 'free', sender: null })).toEqual({ _tag: 'Created' })
       expect(yield* handle.query({ limit: 100 })).toHaveLength(1)
+    }))
+
+  onServer('creates within transactions of the runtime that hold every connection of the pool are applied', (url) =>
+    Effect.gen(function*() {
+      const transactions = 2
+      const owned = yield* connect(url, { maxConnections: transactions })
+      const runtime = yield* on(owned)(launch({}))
+      const handle = yield* runtime.deploy(ranked, { keep: 'forever' })
+      const all = yield* Deferred.make<void>()
+      let entered = 0
+      const answers = yield* Effect.forEach(
+        Array.from({ length: transactions }, (_, index) => index),
+        (index) =>
+          runtime.transaction(Effect.gen(function*() {
+            if (++entered === transactions) yield* Deferred.succeed(all, undefined)
+            yield* Deferred.await(all)
+            return yield* handle.create(`held-${index}`, { requestId: `held-${index}`, sender: null })
+          })),
+        { concurrency: 'unbounded' },
+      )
+      expect(answers).toEqual([{ _tag: 'Created' }, { _tag: 'Created' }])
+      expect(yield* handle.query({ limit: 100 })).toHaveLength(2)
     }))
 
   // A transaction of another pool on the same database holds a connection the runtime's steps do not use, so a call

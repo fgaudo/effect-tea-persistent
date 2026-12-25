@@ -108,7 +108,7 @@ test('a due timer of a row of a version the program does not have waits for a de
     yield* TestClock.adjust(30)
     yield* quiet
     expect((yield* before.read('b'))?.projection).toEqual({ rang: true })
-    expect(errors).toEqual(["a fire of Bell 'a' died; it waits for a deploy"])
+    expect(errors).toEqual(["a step of Bell 'a' died; it waits for a deploy"])
     yield* earlier.die
     const again = yield* (yield* launch()).deploy(bell([{}]), { keep })
     yield* quiet
@@ -137,7 +137,7 @@ test('the waker reads a row whose fire died once in a deploy, however often it w
     yield* runtime.settled
     expect((yield* dying.read('b'))?.projection).toEqual({ rang: true })
     expect(reads).toBe(1)
-    expect(errors).toEqual(["a fire of Bell 'a' died; it waits for a deploy"])
+    expect(errors).toEqual(["a step of Bell 'a' died; it waits for a deploy"])
   })))
 
 // The test steps a page of entities and one more on each dialect, which takes seconds on a fast host. The fire of `c`

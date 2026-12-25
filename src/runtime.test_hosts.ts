@@ -15,12 +15,13 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { EntitySuspended, type Member as Rehearsed, type Pending, Unanswered, watched } from './rehearse.ts'
 import type { TypesOf } from './program.ts'
-import { type Handle, launch, type Operated } from './runtime.ts'
+import { type Handle, launch, type Operated, type Runtime, Unavailable } from './runtime.ts'
 import { scheduled } from './runtime.test_scheduler.ts'
 import { clientOf, quiet, quietly } from './runtime.test_shared.ts'
 import {
@@ -69,6 +70,10 @@ const pooled = (
     Effect.fail(new SqlError.SqlError({ reason: new SqlError.ConnectionError({ cause: null }) })),
   )
   const withTransaction = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | SqlError.SqlError, R> =>
+    // A savepoint commits nothing.
+    Effect.flatMap(Effect.serviceOption(real.transactionService), (open) =>
+      Option.isSome(open) ? real.withTransaction(effect) : opened(effect))
+  const opened = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | SqlError.SqlError, R> =>
     Effect.flatMap(Effect.suspend(opening), () => {
       const next = lost.shift()
       if (next === undefined) return Effect.tap(real.withTransaction(effect), answer)
@@ -81,6 +86,17 @@ const pooled = (
   return new Proxy(real, {
     get: (target, property) => property === 'withTransaction' ? withTransaction : Reflect.get(target, property),
   })
+}
+
+/** What a transaction that the host opened came to. */
+const cameTo = (exit: Exit.Exit<void, 'rolled back' | Unavailable>): 'committed' | 'rolled back' | 'unsure' => {
+  if (Exit.isSuccess(exit)) return 'committed'
+  const thrown = Cause.squash(exit.cause)
+  if (thrown === 'rolled back') return 'rolled back'
+  // A suspension is told once the transaction has committed.
+  if (thrown instanceof EntitySuspended) return 'committed'
+  if (thrown instanceof Unavailable) return 'unsure'
+  throw thrown
 }
 
 /**
@@ -107,12 +123,14 @@ const onRuntime = (name: string, world: World, stage: Stage, quiet: Effect.Effec
     let ended = false
     let scope = yield* Scope.make()
     let settled: Effect.Effect<void> = Effect.void
+    let transaction: Runtime['transaction'] = () => Effect.die('no launch')
     let closed = false
     const start = (versions: readonly [Version, Version]) =>
       Effect.gen(function*() {
         const drain = { millis: drains.shift() === true ? tick : 0 }
         const runtime = yield* launch({ retry: { millis: tick }, sweep: 'none', drain })
         settled = runtime.settled
+        transaction = runtime.transaction
         lateHandle = yield* runtime.deploy(late, { keep: 'forever' })
         for (const which of programs) {
           const deployed = yield* Effect.exit(
@@ -190,6 +208,7 @@ const onRuntime = (name: string, world: World, stage: Stage, quiet: Effect.Effec
           ticks,
           { discard: true },
         ),
+      transaction: (effect) => Effect.map(Effect.exit(transaction(effect)), cameTo),
       slow: (yields) => Effect.sync(() => void (lag = yields)),
       resume: (on) => Effect.suspend(() => host.handle(members[on].program).resume(members[on].id)),
       losing: (commits) => Effect.sync(() => void lost.splice(0, lost.length, ...commits)),
@@ -390,6 +409,7 @@ const onRehearsal = (
           }),
         advance: (ticks, _beside, _after, firing) =>
           acted('time', firing === undefined ? world.advance(ticks * tick) : entities[firing]!.fire('alarm')),
+        transaction: (effect) => Effect.map(Effect.exit(world.transaction(effect)), cameTo),
         slow: () => Effect.void,
         resume: (on, own) =>
           own ? resuming(on, entities[on]!.resume) : handles[members[on].program]!.resume(members[on].id),

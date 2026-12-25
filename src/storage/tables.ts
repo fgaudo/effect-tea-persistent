@@ -71,34 +71,80 @@ export class Replaced extends Error {
   override readonly message = 'a newer launch holds the database, and this runtime has stopped'
 }
 
+/** What the gate gives a transaction that only tries an entity, whose lock another transaction holds. */
+export class Taken extends Error {
+  override readonly message = 'another transaction holds the entity'
+}
+
 /**
- * The gate: every transaction that writes a row or an index of a program is one of these. It runs outside any
- * transaction of its caller, and fails with `Replaced`, with nothing written, where a launch newer than `launch` holds
- * the database. Only `Migrator`, which makes the table the gate reads, and `raise`, which moves its number, write
- * past it.
+ * How a transaction passes the gate. One that `waits` waits for the lock of its entity, and one that `tries` dies of
+ * `Taken` where another holds it. One that `joins` is a part of the caller's transaction that `runtime.transaction`
+ * opened, which passes the rest of the gate as it ends, by `sealed`.
+ */
+export type Entrance = 'waits' | 'tries' | 'joins'
+
+/**
+ * The gate: every transaction that writes a row or an index of a program is one of these. It fails with `Replaced`, with
+ * nothing written, where a launch newer than `launch` holds the database. It runs outside any transaction of its caller,
+ * save one that `joins`. Only `Migrator`, which makes the table the gate reads, and `raise`, which moves its number,
+ * write past it.
  *
  * Where `entity` is given, the transaction first takes its lock until it ends, whether the entity is stored or not. On
  * PostgreSQL that is an advisory lock, so that two creations of one id wait for each other. The transaction shares the
- * lock of the database after it, and then reads the number, so a launch that raised it meanwhile has committed. On
- * SQLite the transaction's `BEGIN IMMEDIATE` already holds the one writer.
+ * lock of the database after it, and then reads the number, so a launch that raised it meanwhile has committed. One that
+ * waits for its entity does not hold the share yet, so a launch does not wait for it. On SQLite the transaction's `BEGIN
+ * IMMEDIATE` already holds the one writer.
+ *
+ * One that `joins` takes no share, since a launch would wait for the caller. It refuses another level than `READ
+ * COMMITTED`, which the caller may have set, since its step would then read a snapshot older than the lock.
  */
 export const gate = <A, R>(
   sql: SqlClient.SqlClient,
   launch: number,
   entity: Address | null,
   effect: Effect.Effect<A, never, R>,
-): Effect.Effect<A, Replaced, R> =>
-  outside(sql, transaction(sql, Effect.gen(function*() {
+  how: Entrance = 'waits',
+): Effect.Effect<A, Replaced, R> => {
+  const gated = transaction(sql, Effect.gen(function*() {
     if (dialectOf(sql) === 'pg') {
-      const own = entity === null
-        ? sql``
-        : sql`pg_advisory_xact_lock(hashtext(${entity.name}), hashtext(${entity.id})), `
-      yield* sql`SELECT ${own}pg_advisory_xact_lock_shared(${sql.literal(launchLock)})`
+      const share = sql`pg_advisory_xact_lock_shared(${sql.literal(launchLock)})`
+      const lock = entity === null ? sql`` : sql`(hashtext(${entity.name}), hashtext(${entity.id}))`
+      const [row] = yield* sql<{ level?: string; free?: boolean }>`SELECT ${
+        entity === null
+          ? share
+          : how === 'waits'
+          ? sql`pg_advisory_xact_lock${lock}, ${share}`
+          : how === 'tries'
+          ? sql`CASE WHEN pg_try_advisory_xact_lock${lock} THEN ${share} IS NOT NULL ELSE false END AS free`
+          : sql`pg_advisory_xact_lock${lock}, current_setting('transaction_isolation') AS level`
+      }`
+      if (row?.free === false) return yield* Effect.die(new Taken())
+      if (row?.level !== undefined && row.level !== 'read committed') {
+        return defect(`the call joins a transaction at the level '${row.level}', and a step reads what is committed`)
+      }
     }
-    const [{ newest }] = yield* Effect.flatMap(sql`SELECT newest FROM effecttea_launch`, Rows.launch)
-    if (newest > launch) return yield* Effect.fail(new Replaced())
+    yield* newestIs(sql, launch)
     return yield* effect
-  }))).pipe(Effect.catch((error) => error instanceof Replaced ? Effect.fail(error) : Effect.die(error)))
+  }))
+  return Effect.catch(how === 'joins' ? gated : outside(sql, gated), (error) =>
+    error instanceof Replaced ? Effect.fail(error) : Effect.die(error))
+}
+
+/** Fails with `Replaced` where a launch newer than `launch` holds the database. */
+const newestIs = (sql: SqlClient.SqlClient, launch: number) =>
+  Effect.flatMap(Effect.flatMap(sql`SELECT newest FROM effecttea_launch`, Rows.launch), ([{ newest }]) =>
+    newest > launch ? Effect.fail(new Replaced()) : Effect.void)
+
+/**
+ * The end of a transaction that joined calls: it shares the lock of the database until the commit, and reads the number
+ * again. So a launch that raised it while the transaction was open undoes what the calls stored, which the newer process
+ * may have looked for already.
+ */
+export const sealed = (sql: SqlClient.SqlClient, launch: number) =>
+  Effect.gen(function*() {
+    if (dialectOf(sql) === 'pg') yield* sql`SELECT pg_advisory_xact_lock_shared(${sql.literal(launchLock)})`
+    yield* newestIs(sql, launch)
+  })
 
 /**
  * Raises the number of the newest launch, and gives it: what a launch holds the database by. On PostgreSQL it waits

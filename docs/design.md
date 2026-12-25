@@ -20,6 +20,7 @@ whatever the code does. That last section is for whoever changes the runtime.
 
 This library is for entities that live in time, as an order that waits for its payment. Their costly bugs are a timer
 that fires after a cancellation and a payment taken twice. Rows with no life of their own are for Effect's HTTP modules.
+A row and an entity that must change together change in [one transaction](#rows-and-entities-in-one-transaction).
 
 ## A program
 
@@ -81,6 +82,11 @@ The library checks nothing of the rules below. A rule that no type and no defect
   and an operation changed in place is never seen to change.
 - **Only the library writes its tables.** An application reads them, and deletes the rows of the outbox it handled.
   The library reads a row as it wrote it, and promises nothing of a row written by hand.
+- **A `runtime.transaction` is short, and may run twice.** The entities it joined wait for it, so its caller bounds it,
+  as by `Effect.timeout`. One that failed with `Unavailable` may have committed. So it is run again whole, under the
+  same request ids, and writes its own rows so that a second run changes nothing. One that failed by an `SqlError` of its
+  own statement is run again alike, where that error `isRetryable`. An answer given within it is believed
+  only once it has committed.
 
 ## Messages
 
@@ -323,8 +329,9 @@ integer under 2^53, and 0 gives the counts alone. The failures of each kind come
 
 ## Execution
 
-- **An event is one transaction.** It locks the entity, reads the time and the entity, steps the machine, handles the
-  mailbox until it is empty or the entity is suspended, and commits. The time is read after the lock.
+- **An event is one transaction**, or a part of [its caller's](#rows-and-entities-in-one-transaction). It locks the
+  entity, reads the time and the entity, steps the machine, handles the mailbox until it is empty or the entity is
+  suspended, and commits. The time is read after the lock.
 - **Activation** reads the stored work, computes `work(state)`, compares them, starts the operations, unless the process
   [closes](#deployments), and arms the timers. It happens in an entity's first transaction of the process, which
   remembers the last 10,000 entities it stepped. It happens too where a commit given as failed stored an operation the
@@ -334,9 +341,10 @@ integer under 2^53, and 0 gives the counts alone. The failures of each kind come
 - **A message** is handled in the transaction that records it: `meta.at`, `update`, the checks of `work`, `project`
   and the indexes, the write, the answer, and the work whose keys changed. An inbound message is never queued, and a
   burst waits for the lock. A suspended entity queues its completions behind the message it died on.
-- **A timer** is fired by the deployment's waker, in a transaction of its entity. The waker sleeps until the earliest
-  time stored, or until a step arms an earlier one. Of two timers of one entity due at one time, the key whose JSON
-  comes first fires first, by the machine's order. A suspended entity's timers wait for its resumption.
+- **A timer** is fired by the deployment's waker, in a transaction of its entity. Where a transaction holds the entity,
+  the next step of the entity that joins no transaction fires the timer. The waker sleeps until the earliest time
+  stored, or until a step arms an earlier one. Of two timers of one entity due at one time, the key whose JSON comes
+  first fires first, by the machine's order. A suspended entity's timers wait for its resumption.
 
 ## What survives a crash
 
@@ -428,8 +436,8 @@ and `false` before `true`. Rows with no value come first, and a descending order
 
 A question added is an index, a deploy and a `reindex`. Any other question, as a count or a search, is a **report**,
 built from the outbox in a store made for it. **`reindex`** writes each row from its stored state. It reads and writes a
-page of entities in one transaction that locks their rows first, as a step does, so no step lands between the two and no
-cycle of locks comes of it. An entity whose row cannot be computed keeps its row, and `reindex` names it with its cause.
+page of entities in one transaction that locks their rows first, as a step does, so no step lands between the two. An
+entity whose row cannot be computed keeps its row, and `reindex` names it with its cause.
 
 ## Publishing what happened
 
@@ -443,6 +451,52 @@ message, a suspension, a deploy or `reindex`. A fact other systems need is shown
 The rows of one entity commit in the order of `step`, and no order holds across entities. The library deletes no row. A
 reader deletes the rows it handled in its own transaction, or deduplicates by the key. A row's JSON is as its `version`
 wrote it, not migrated. Its integers are `BIGINT` on PostgreSQL, which `@effect/sql-pg` gives as a bigint.
+
+## Rows and entities in one transaction
+
+`runtime.transaction(effect)` runs `effect` in one transaction of the client the runtime was launched on. A `create` or a
+`send` of a handle within it **joins** the transaction. What the call stores commits with the rows that `effect` writes
+by that client and with the steps of other entities, or none of it is stored. The owner chose on 2026-12-25 that the
+library is also for an application whose records and entities change together.
+
+- **The runtime opens the transaction.** A `create`, a `send` and `transaction` are a defect within a transaction or a
+  savepoint that the client's own `withTransaction` opened. The library cannot tell the fiber that opened one of these
+  from a fiber that outlives it, whose call would be stored in part.
+- **It fails as `effect` fails, or with `Unavailable`**, after which it may have committed. It fails with `Unavailable`
+  too, and stores nothing, where a newer launch took the database before its end. A statement of `effect` that the
+  database fails is a failure of `effect`, by its own `SqlError`. An `effect` that handles it goes on and commits on
+  SQLite. PostgreSQL refuses the rest of that transaction, which then dies of the error and stores nothing. So a statement
+  that may fail runs in a `transaction` within, or is written not to fail, as by `ON CONFLICT DO NOTHING`.
+- **Its calls go one at a time**, from whatever fiber. The end of `effect` waits for the call under way, and gives it up
+  where `effect` failed. A call made after the end is a defect. `meta.at` and the `keep` of a reply count from the step
+  and not from the commit, and a rollback forgets a reply, a `Rejected` too.
+- **A call that is undone fails the transaction**, though `effect` handled the failure. A call is undone where the
+  database fails it, where its caller gives it up, or where it dies as it reads the entity, as on a row that no migration
+  reads. It is a savepoint, so a row that another fiber of `effect` wrote meanwhile is undone with it, and
+  nothing would say so. A defect of the program on the message or the flags undoes no call. An `effect` that can go on
+  without a call makes the call in a `transaction` within, which may fail alone. That too undoes what another fiber wrote
+  meanwhile, so an `effect` that does so writes from one fiber.
+- **The work starts after the transaction.** A call within it activates the entity and stores its work, and starts no
+  operation, since a rollback may follow. It gives `unknown` to none. Once the transaction has ended, the runtime steps
+  each entity joined, which starts the operations. `settled` waits for these steps. The caller of `transaction` does
+  not, since another transaction may hold the entity by then.
+- **Any other call that writes or waits is a defect within it**, as [Databases](#databases) says. A `read` gives what
+  the transaction wrote. It locks nothing, so a step elsewhere may change what it gave before the commit. A decision
+  over several entities rests on the answers of its calls.
+
+**What it costs.** An entity stays locked until the transaction ends. Its other steps wait, and so does a deploy that
+restarts it. An operation that ended meanwhile is under way until its end is stored. So a drain waits for that
+transaction within its `millis`, and after them an at-most-once operation is `unknown`, as after a crash.
+
+- On SQLite every call of the process waits for the transaction, and so does a closing. The launch of another process
+  dies once its client has waited long enough for the one writer, 5 s by default.
+- On PostgreSQL two transactions that take two entities in opposite orders deadlock, and so may a transaction and a
+  `reindex`. The server fails one of the two after a second, and that one fails with `Unavailable`.
+- On SQLite in a file a row and a `send` took 7 ms in one transaction, and 13 to 17 ms in two. On a server that did not
+  wait for its disk they took 1.5 ms in one, and 1.0 ms in two.
+
+A step runs no effect of the caller's in its own transaction, since that would serve one entity alone. Rows derived from
+an entity are what a reader of the [outbox](#publishing-what-happened) writes, later and exactly once.
 
 ## Testing
 
@@ -483,6 +537,10 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
   on, until a restart or the end. A rehearsal's or a member's `sendFrom(message, address)` delivers a message as an
   operation of the entity at `address` would, whether or not it exists. A run asks for every service of its program's
   runners. The effect `world.handle(program, { keep })` gives a `Handle`, for a boundary.
+- **A transaction of a world**, `world.transaction`, is the runtime's, on the world's database, which `world.sql` gives.
+  It is one act, with the steps after it, and the test may give it up. Any other act within it is a defect, save a call
+  of a handle that joins it or that reads. One whose call suspended an entity fails once it has committed. The rehearsal
+  of one program has neither, since a boundary that writes rows and entities is rehearsed in a world.
   [`examples/booking`](../examples/booking/scenarios.test.ts) rehearses a world.
 
 ## Where it departs from effect-tea
@@ -512,18 +570,20 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
 On one database, of SQLite or PostgreSQL, which holds the mailbox, the states and the timers, so each step is one
 transaction. `launch` gives a runtime, and `deploy(program, { keep })` a handle: `create`, `send`, `read`, `readAfter`,
 `query`, `reindex` and `expire`, and `suspended`, `inspect` and `resume` for an operator. The operations run with the
-services of the deploy ([`src/runtime.ts`](../src/runtime.ts)). `runtime.settled` ends once no operation runs in the
+services of the deploy ([`src/runtime.ts`](../src/runtime.ts)). `runtime.transaction` is
+[above](#rows-and-entities-in-one-transaction). `runtime.settled` ends once no operation runs in the
 process, no stored timer is due, save one the waker passed over, and no step is owed, or once a newer launch or the
 closing has stopped the process. So a test waits for it.
 
 **A database has one runtime: the newest launch holds it.** Two runtimes would start each other's operations, and an
 older version would suspend an entity whose operation a newer one started. So a launch raises a number the database
-keeps, and a process whose number is behind is refused at its next write: a step, a deploy, a `reindex`, or an `expire`,
-as its sweep runs. A call that writes or waits there fails with `Unavailable`, since the same request succeeds at the
-newer process, and a deploy dies. The process then stops as a closing with no drain stops it, since its work is the
-newer launch's. Until that write it stores and starts nothing, it still reads, its readings that wait go on waiting, and
-its operations run on, beside those the newer process ran again, which the idempotency key is for. So a launcher that
-wants no `unknown`, and no operation run twice at once, stops the old process first, by a [planned stop](#deployments).
+keeps, and a process whose number is behind is refused at its next write: a step, the end of a `runtime.transaction`, a
+deploy, a `reindex`, or an `expire`, as its sweep runs. A call that writes or waits there fails with `Unavailable`,
+since the same request succeeds at the newer process, and a deploy dies. The process then stops as a closing with no
+drain stops it, since its work is the newer launch's. Until that write it stores and starts nothing, it still reads,
+its readings that wait go on waiting, and its operations run on, beside those the newer process ran again, which the
+idempotency key is for. So a launcher that wants no `unknown`, and no operation run twice at once, stops the old
+process first, by a [planned stop](#deployments).
 
 A launch runs the tables' migrations not yet recorded in `effecttea_migrations`, in one transaction. Where every one is
 recorded it waits for no reader of the database, as a `pg_dump`. A deploy makes the indexes of its program that are
@@ -545,7 +605,8 @@ SQLite needs no server, and gives a rehearsal its own database in milliseconds. 
   SQLite a write takes the one writer as it begins, and a reading never takes it, so it waits for no write.
 - **A call that writes or waits is a defect within a transaction of the runtime's client**, a runner's `send`,
   `createTables`, `settled` and `readAfter` included. What it stores would commit with the caller's transaction, or not
-  at all, after the process acted on it, and its wait would hold the connection that a step needs.
+  at all, after the process acted on it, and its wait would hold the connection that a step needs. A `create` and a
+  `send` of a handle alone may join one, which [`runtime.transaction`](#rows-and-entities-in-one-transaction) opened.
 - **A call within an `Effect.tx` commits by itself**, and is made again where that transaction runs again, so its
   request id is drawn outside. It is not refused, since a fiber forked there still holds the transaction once it has
   ended, and Effect does not tell the two apart.
@@ -624,6 +685,14 @@ the migrations and a launch, which make and move what it reads. It refuses a tra
 entity's lock where it has one, and reads the launch. A process takes its launch's number as it is made, a rehearsal's
 too, so none writes without one. The gate alone gives what writes, so no entrance leaves a guard out.
 
+**A call that joins a transaction passes the gate in two parts.** It takes the lock of its entity and reads the launch,
+as a savepoint of the transaction. On PostgreSQL it takes no share of the launch's lock, since a launch would wait for
+the caller. The end of the transaction takes the share, holds it until the commit, and reads the launch again. So a
+launch waits for no open transaction, and what a replaced process stored meanwhile is undone, which the newer process may
+have looked for already. A launch waits behind a `reindex` that waits for a transaction, whose end then waits for the
+launch. The server breaks that ring after a second. The call refuses a level other than `READ COMMITTED`, which the
+caller may have set, since its step would read a snapshot older than its lock.
+
 **What another entity was given** is deleted in the transaction that ends the work that asked, or in the one that stores
 it if that work has ended, since only the storage sees another entity's keys. An answer no entity stores lies in
 `effecttea_answers`, keyed by the receiver, the request and whether it was a creation, and is kept before the operation
@@ -648,9 +717,26 @@ read a few as the double beside theirs. No statement of PostgreSQL parses the pr
 ### Fibers and locks
 
 **An entity has one owner in the process** of [`src/process.ts`](../src/process.ts). A step takes the owner before its
-transaction, and gives it back once the process has acted on its commit. So no two steps of an entity overlap in a
+transaction, and gives it back once the process has acted on its commit. So no two such steps of an entity overlap in a
 process, and a fact of an entity changes under its owner alone. The wait for the owner is the caller's to give up. From
 the owner on, no interruption divides the step, so a caller that gives up after the commit leaves its work to run.
+
+**The calls of a transaction pass its door**, of [`src/door.ts`](../src/door.ts), one at a time. The client tells no one
+that its transaction is about to end, and a call of a fiber left behind would else be stored in part. So the end of the
+body waits for the call under way and shuts the door, before the commit or the rollback. A body that failed cuts that
+call first. A transaction within another is a savepoint. It passes the outer door as a call does, and has a door of its
+own. A door is found by what the client holds its transaction by, so a savepoint of the client's has none.
+
+**A joined step reads no fact of the process and changes none**, since its transaction may roll back. The machine's
+`visit` activates the entity whatever the process holds, and starts nothing. The step takes no owner, since the step
+that holds the owner may wait for the connection of the transaction. The lock of the database orders the two. Each
+entity joined is owed a step from when the door shuts. Once the transaction has ended, however it ended, a fiber of the
+runtime takes these steps, each in its turn, since a waker that only tries would never find a much used entity free.
+
+**A step waits in memory for the transactions of its process that hold its entity**, under the owner and before its own
+transaction. In the database it would keep a connection, and as many such steps as the pool has would stop the runtime.
+It waits for those that had joined as its wait began, and for a later one in the database. So transactions that follow
+one another do not hold it back for ever.
 
 **The database's lock holds off another process**: `pg_advisory_xact_lock` of the name and the id on PostgreSQL, so two
 creations of one id wait for each other, and `BEGIN IMMEDIATE` on SQLite. On PostgreSQL the gate then shares an advisory
@@ -676,8 +762,9 @@ finalizers stand before any interruption. The wakers and the sweeps live in one 
 operations in a second. One finalizer closes the first, drains, and closes the second.
 
 **A commit given as failed owes its entity a step.** It may have committed a run to start or to stop, and its caller may
-never step the entity again. It reads what is stored, under the owner, and the machine starts what the process does not
-hold. An entity leaves the steps owed at its next commit, whoever began the step, or once its owed step dies. Either
+never step the entity again. The step owed reads what is stored, under the owner, and the machine starts what the process
+does not hold. An entity leaves the steps owed at the next commit of a step that met what was owed once it held the lock,
+whoever began the step, or once its owed step dies. What is owed later may be for what that step did not read. Either end
 tells the entity's readings, which the lost commit did not. The entities a deploy restarts are steps owed too, read and
 taken by the waker, so a deploy whose caller gives up leaves them restarted. The deploy waits for them, and dies of what
 a restart died of. A run's end whose step failed is not owed: the run's fiber takes the step again after `retry`, since
@@ -708,7 +795,16 @@ given no reply. No runner is called once the process has dropped its run, or has
 
 **A round** takes a share of the steps owed, reads a page of the entities with a timer due, and fires one timer of each.
 So the restarts of a deploy hold back no timer, an entity whose timers catch up holds back no other, and the next round
-reads past the page. **The storage has an index for every statement**: a round reads the timers due and the next, and a
+reads past the page.
+
+**The waker waits for no entity**, since a transaction may hold one for long. It owes the entity whose timer is due a
+step, and then tries the owner and the lock. Where either is taken it goes on, and the entity counts for nothing in the
+round's share, or many held entities would have the waker spin. The next step that takes the owner fires that timer
+before its own event, and after the ends of operations that it steps, unless the process closes. A joined step reads no
+such fact, and leaves the timer to the step after its transaction. A step that lets the owner go with something still owed tells the waker. An entity
+that another process holds is tried again after `retry`.
+
+**The storage has an index for every statement**: a round reads the timers due and the next, and a
 sweep the replies past their time and those to operations under way. A step or a fire that fails in the database is
 taken again after `retry`, behind every other step owed, and one that dies is passed over. The waker sleeps until the
 earliest time stored, an hour at most, since a sleep counts no time while the host is suspended, and for a signal alone
@@ -718,7 +814,8 @@ integer of milliseconds within 2^53, so no row written by hand stops it.
 
 ### Who may act, and when
 
-The table crosses seven actors with six moments: three of a step another fiber began, and three states of the process.
+The table crosses eight actors with seven moments: three of a step another fiber began, three states of the process, and
+a transaction left open.
 
 - **Before the lock**: the step has checked its call, and holds nothing of the entity in the database. It waits for
   the entity's owner, or holds it.
@@ -729,24 +826,27 @@ The table crosses seven actors with six moments: three of a step another fiber b
 - **In a wait**: a reading waits for a step, a sender for its retry, or `settled` for the process.
 - **In the drain**: the closing has stopped the timers and the sweeps, starts no operation, refuses a deploy, and waits.
 - **Once closed**: the scope has closed. A deploy and a step are refused, and a fork runs nothing.
+- **Beside an open transaction**: a `runtime.transaction` holds the lock of an entity, for as long as its caller likes.
 
 Each cell names the files of the tests that reach it, each marked by a comment, as `// Who may act: the waker, in a
-wait.`, with `at a step` for the first three moments. A crossing is a test of `runtime.interruption.test.ts`, on SQLite,
-whose step yields after each of its own steps. The test "a crossing reaches a step before its lock, in its transaction,
-and after its commit before the process acts" is what the crossings rest on. `runtime` is `runtime.test.ts`, and any
-other name `runtime.<name>.test.ts`. "No entry" is a cell where the actor cannot act: the closing stops the waker and
-the sweep first, the operations last, and a scope closes once. A crossing orders two fibers on one connection, and
-`runtime.pool.test.ts` overlaps two on a pool.
+wait.`, with `at a step` for the first three moments. A crossing is a test of `runtime.interruption.test.ts`, on
+SQLite, whose step yields after each of its own steps, by itself and within a transaction. The test "a crossing reaches
+a step before its lock, in its transaction, and after its commit before the process acts" is what the crossings rest
+on. `runtime` is `runtime.test.ts`, and any other name `runtime.<name>.test.ts`. "No entry" is a cell where the actor
+cannot act: the closing stops the waker and the sweep first, the operations last, and a scope closes once. A crossing
+orders two fibers on one connection, and `runtime.pool.test.ts` and `runtime.transaction.pool.test.ts` overlap two on a
+pool.
 
-|                          | Before the lock | In the transaction | After the commit | In a wait                | In the drain | Once closed      |
-| ------------------------ | --------------- | ------------------ | ---------------- | ------------------------ | ------------ | ---------------- |
-| A caller                 | crossings       | crossings          | crossings        | `read`, `talk`           | `launch`     | `read`, `launch` |
-| An operation's fiber     | crossings       | crossings          | crossings        | `read`, `runtime`        | `launch`     | no entry         |
-| The waker                | crossings       | crossings          | crossings        | `read`, `runtime`        | no entry     | no entry         |
-| The sweep                | crossings       | crossings          | crossings        | `talk`                   | no entry     | no entry         |
-| A deploy                 | crossings       | crossings          | crossings        | `talk`                   | `launch`     | `launch`         |
-| The closing of the scope | crossings       | crossings          | crossings        | `read`, `launch`         | `launch`     | no entry         |
-| A newer launch           | crossings       | crossings          | crossings        | `read`, `talk`, `launch` | `launch`     | `launch`         |
+|                          | Before the lock | In the transaction | After the commit | In a wait                | In the drain       | Once closed      | Beside an open transaction |
+| ------------------------ | --------------- | ------------------ | ---------------- | ------------------------ | ------------------ | ---------------- | -------------------------- |
+| A caller                 | crossings       | crossings          | crossings        | `read`, `talk`           | `launch`           | `read`, `launch` | `transaction.pool`         |
+| An operation's fiber     | crossings       | crossings          | crossings        | `read`, `runtime`        | `launch`           | no entry         | `transaction.pool`         |
+| The waker                | crossings       | crossings          | crossings        | `read`, `runtime`        | no entry           | no entry         | `transaction.pool`         |
+| The sweep                | crossings       | crossings          | crossings        | `talk`                   | no entry           | no entry         | `transaction.pool`         |
+| A deploy                 | crossings       | crossings          | crossings        | `talk`                   | `launch`           | `launch`         | `transaction.pool`         |
+| The closing of the scope | crossings       | crossings          | crossings        | `read`, `launch`         | `launch`           | no entry         | `transaction.pool`         |
+| A newer launch           | crossings       | crossings          | crossings        | `read`, `talk`, `launch` | `launch`           | `launch`         | `transaction.pool`         |
+| A transaction            | crossings       | crossings          | crossings        | `transaction`            | `transaction.pool` | `transaction`    | `transaction.pool`         |
 
 ### How the machine and the runtime are tested
 

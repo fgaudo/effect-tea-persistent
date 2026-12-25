@@ -79,7 +79,7 @@ or fails its third review, or when every open step waits for the owner.
 - **A rule the code keeps has a test that fails without it.** A fact about a dependency that a rule rests on has a
   spike. Each check of `src/machine.ts`, and each region, lock and fork of `src/process.ts` and `src/runtime.ts` that a
   rule rests on, has a mutation in `scripts/mutations.ts` with the tests that fail under it. A commit that changes one
-  of the three passes `bun run mutations`, and mends in the list a text it moved, as a test of `src/form.test.ts` checks.
+  of the three passes `bun run mutations`, with a server in `POSTGRES_URL` for those it names as unchecked, and mends in the list a text it moved, as a test of `src/form.test.ts` checks.
 - **Removing comes first.** A change asks what it can take out before it asks what to add. An edge case is refused
   where it enters, before it is given a mechanism. One job has one mechanism.
 - **Budgets.** The process with the runtime and the storage, this file, the design and the roadmap each stay under a
