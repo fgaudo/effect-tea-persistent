@@ -109,7 +109,7 @@ export interface Storage<T extends Types> {
    * no JSON included, fails the call.
    */
   readonly examine: (id: string) => Effect.Effect<Examined<T> | null>
-  /** For `check`: a page of the program's entities past the id `after`, by id, each with whether it is suspended. */
+  /** A page of the program's entities past the id `after`, by id, each with whether it is suspended. */
   readonly entities: (after: string) => Effect.Effect<ReadonlyArray<Readonly<{ id: string; suspended: boolean }>>>
 }
 
@@ -137,8 +137,11 @@ export interface Writer<T extends Types> {
    * run it, and leave behind an index the program no longer declares.
    */
   readonly indexed: Effect.Effect<void>
-  /** A page of `Handle.reindex`: the entities past the id `after`, read and written in this transaction. */
-  readonly reindex: (after: string) => Effect.Effect<Page>
+  /**
+   * A part of `Handle.reindex`: the entities `ids`, read and written in this transaction, save those that another
+   * transaction holds, which it names. It waits for none, since it holds others.
+   */
+  readonly reindex: (ids: ReadonlyArray<string>) => Effect.Effect<Page>
   /** A batch of `Handle.expire` at the time `at`, in milliseconds. It gives how many rows it deleted. */
   readonly expire: (at: number) => Effect.Effect<number>
 }

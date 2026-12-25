@@ -87,13 +87,11 @@ No question waits for the owner now.
   CI's server, in `src/postgres.test.ts`, and no test runs those three readings beside a step on a server.
   - A test of `src/postgres.test.ts` that holds a step between two of its statements while `inspect` reads the
     entity, and finds the step read whole or not at all, would decide it.
-- **Orders of the storage no test holds.** Three premises of the read model rest on an order of the code that no test
-  fails without. A step writes its entity's row before its projection, and `reindex` locks the rows of a page of entities
-  with `FOR UPDATE` before it writes their projections, so the two close no cycle of locks. Every event writes its row of the
-  read model in the same transaction, and a caller is answered only once its step has committed, so a read after the
-  answer finds the row. And `reindex` passes over an entity whose projection's encoding dies, as it passes over one
-  whose state or index dies, which `src/storage.test.ts` tests. It would be decided by:
-  - a test of `src/postgres.test.ts` that holds a step after the update of its entity's row while `reindex` runs;
+- **Orders of the storage no test holds.** Two premises of the read model rest on an order of the code that no test
+  fails without. Every event writes its row of the read model in the same transaction, and a caller is answered only once
+  its step has committed, so a read after the answer finds the row. And `reindex` passes over an entity whose
+  projection's encoding dies, as it passes over one whose state or index dies, which `src/storage.test.ts` tests. It
+  would be decided by:
   - a test that checks after each history that every row of the read model is the projection of the stored state,
     and a test that reads after an answer while the commit is held;
   - a test of `src/storage.test.ts` whose projection's schema refuses to encode a state.

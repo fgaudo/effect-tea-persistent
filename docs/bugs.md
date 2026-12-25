@@ -25,16 +25,11 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 ## The list
 
 The seventh hunt, of 2026-12-25, found bugs 219 to 230 at `d946323`, and its analysis found 231. All show in
-`runtime.transaction`, save 229. The number of a bug stands above its test. The test of 226 needs a server in
-`POSTGRES_URL`. The steps of the [roadmap](roadmap.md) that fix them say what the bugs share.
+`runtime.transaction`, save 229. The number of a bug stands above its test. The steps of the
+[roadmap](roadmap.md) that fix them say what the bugs share.
 
 ### Low
 
-- **226. A transaction left open beside a `reindex` holds back the timers of every entity.** A page of `reindex` holds
-  the rows of its entities while it waits for one more, and holds no lock that the waker tries. So the waker waits for
-  a row. It is Low, since it takes a `reindex`, a transaction on an entity of its page and a timer of another one, all
-  at once. Step 102 fixes it. The test is `a transaction left open beside a reindex holds back no timer of an entity
-  that neither holds`, of `src/runtime.transaction.pool.test.ts`.
 - **227. A rehearsal never ends beside a transaction that its test left open, and hides what the test failed with.** The
   end of the scenario takes a turn, whose lock the transaction holds. A `restart` waits so too. Step 103 fixes it. The
   tests are two of `src/rehearse.transaction.test.ts`: `a scenario that fails beside a transaction left open ends, and

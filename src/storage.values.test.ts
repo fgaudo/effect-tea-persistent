@@ -13,7 +13,7 @@ import { index, type Json, type Migration, noWork, program, type Scalar } from '
 import { batch, type Comparison, createTables, type Found } from './storage.ts'
 import { client } from './storage.test_databases.ts'
 import { droppedBy } from './storage.test_wire.ts'
-import { writable } from './storage.test_writes.ts'
+import { reindexed as pageOf, writable } from './storage.test_writes.ts'
 
 const Shape = Schema.Struct({ value: Schema.Number, text: Schema.String })
 type Shape = typeof Shape.Type
@@ -295,7 +295,7 @@ test('a query over rows of three versions gives the rows and the pages of a mode
       const failed: Array<string> = []
       let from: string | null = ''
       while (from !== null) {
-        const page: Effect.Success<ReturnType<typeof store.reindex>> = yield* store.reindex(from)
+        const page: Effect.Success<ReturnType<typeof pageOf>> = yield* pageOf(store, from)
         failed.push(...page.failed.map(({ id }) => id))
         from = page.next
       }

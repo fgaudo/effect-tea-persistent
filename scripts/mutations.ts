@@ -25,6 +25,7 @@ const runtime = 'src/runtime.ts'
 const rehearse = 'src/rehearse.ts'
 const tables = 'src/storage/tables.ts'
 const entities = 'src/storage/entities.ts'
+const projections = 'src/storage/projections.ts'
 
 /** What a deploy does from the making of its indexes to its look at the name. */
 const deployChecked = `    yield* writing(p, d, null, (to) => to.indexed)
@@ -1369,7 +1370,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: 'restore(writing(p, d, id, stepped, how))',
     to: 'restore(writing(p, d, id, (to) => Effect.uninterruptible(stepped(to)), how))',
     killedBy: [
-      ['src/runtime.transaction.pool.test.ts', 'a closing waits for no step that waits for its row, which a reindex holds as it waits for a transaction, and neither does a caller that gives up'],
+      ['src/runtime.transaction.pool.test.ts', 'a closing waits for no step that waits for the table that a deploy waits to index, and neither does a caller that gives up'],
     ],
   },
   {
@@ -3124,6 +3125,87 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: '[] as Array<Deferred.Deferred<void>>, Deferred.await',
     killedBy: [
       ['src/runtime.transaction.pool.test.ts', 'callers that wait for as many held entities as the pool has connections hold back no other entity'],
+    ],
+  },
+  {
+    name: 'a page of a reindex waits for the entities it takes',
+    file: tables,
+    from: "SELECT id, pg_try_advisory_xact_lock${entityLock(sql, sql.literal('name'), sql.literal('id'))} AS free",
+    to: "SELECT id, pg_advisory_xact_lock${entityLock(sql, sql.literal('name'), sql.literal('id'))} IS NOT NULL AS free",
+    killedBy: [
+      ['src/runtime.transaction.pool.test.ts', 'a transaction and a reindex that take two entities in another order both end, and neither fails'],
+      ['src/runtime.transaction.pool.test.ts', 'a transaction left open beside a reindex holds back no timer of an entity that neither holds'],
+    ],
+  },
+  {
+    name: 'a page of a reindex locks no entity',
+    file: tables,
+    from: "dialectOf(sql) === 'sqlite' || ids.length === 0 ? Effect.succeed(ids)",
+    to: 'true ? Effect.succeed(ids)',
+    killedBy: [
+      ['src/runtime.transaction.pool.test.ts', 'a reindex writes an entity that another process holds once it is let go, from the state that the other stored'],
+    ],
+  },
+  {
+    name: 'a page of a reindex reads its entities before it takes them',
+    file: projections,
+    from: `      const taken = yield* taking(sql, name, ids)
+      // Read by a statement of its own, which reads what the last holder of each lock committed.
+      const page = taken.length === 0 ? [] : yield*`,
+    to: `      const early = yield* rows('effecttea_entities', Rows.state)(sql\`
+        SELECT id, state, version FROM effecttea_entities WHERE name = \${name} AND \${sql.in('id', ids)} ORDER BY id\`)
+      const taken = yield* taking(sql, name, ids)
+      const page = true ? early.filter(({ id }) => taken.includes(id)) : yield*`,
+    killedBy: [
+      ['src/runtime.transaction.pool.test.ts', 'a reindex writes a row from the state that a step left before the page took the entity'],
+    ],
+  },
+  {
+    name: 'a reindex forgets the entities that another transaction held',
+    file: process,
+    from: 'for (const id of yield* taken(ids, null)) passed.push(id)',
+    to: 'yield* taken(ids, null)',
+    killedBy: [
+      ['src/runtime.transaction.pool.test.ts', 'a reindex writes an entity that another process holds once it is let go, from the state that the other stored'],
+      ['src/runtime.transaction.pool.test.ts', 'a transaction and a reindex that take two entities in another order both end, and neither fails'],
+    ],
+  },
+  {
+    name: 'a reindex only tries again an entity that was held',
+    file: process,
+    from: 'taken([id], id)',
+    to: 'taken([id], null)',
+    killedBy: [
+      ['src/runtime.transaction.pool.test.ts', 'a reindex writes an entity that another process holds once it is let go, from the state that the other stored'],
+    ],
+  },
+  {
+    name: 'a reindex waits for a transaction in the database',
+    file: process,
+    from: 'Effect.andThen(freed(p, d, id), taken([id], id))',
+    to: 'taken([id], id)',
+    killedBy: [
+      ['src/runtime.transaction.pool.test.ts', 'as many reindexes as the pool has connections, which wait for a transaction, hold back no caller'],
+    ],
+  },
+  {
+    name: 'a page of no entity passes no gate',
+    file: process,
+    from: 'for (const id of yield* taken(ids, null)) passed',
+    to: 'if (ids.length > 0) for (const id of yield* taken(ids, null)) passed',
+    killedBy: [
+      ['src/runtime.transaction.test.ts', 'a reindex of a program with no entity passes the gate, as one with entities does'],
+    ],
+  },
+  {
+    name: 'a reindex within a transaction reads a page before it is refused',
+    file: process,
+    from: `  outside(p.sql, Effect.gen(function*() {
+    let written = 0`,
+    to: `  ((_: unknown, whole: any) => whole)(p.sql, Effect.gen(function*() {
+    let written = 0`,
+    killedBy: [
+      ['src/runtime.transaction.test.ts', 'a call that waits, and a call of an operator, are refused within a transaction'],
     ],
   },
   {

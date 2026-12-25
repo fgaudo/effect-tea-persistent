@@ -10,6 +10,7 @@ import { declaredIndexes, defect, isHeld, type Json, readFrom, type Scalar, type
 import type { Storage, Writer } from '../storage.ts'
 import type { Held } from './held.ts'
 import { batch, Rows } from './rows.ts'
+import { taking } from './tables.ts'
 
 /** A caller's value as a reason shows it: a string as JSON writes it, so that U+0000 is read. */
 const shownValue = (value: unknown): string =>
@@ -81,8 +82,8 @@ export type Reindexed = Readonly<{
   failed: ReadonlyArray<Readonly<{ id: string; cause: string }>>
 }>
 
-/** What one transaction of a `reindex` did, and the id the next begins past, or null where it ended the entities. */
-export type Page = Reindexed & Readonly<{ next: string | null }>
+/** What one transaction of a `reindex` did, and the entities it left, since another transaction held them. */
+export type Page = Reindexed & Readonly<{ held: ReadonlyArray<string> }>
 
 /** An identifier a database reads as written: a program's name is the author's, and is quoted, not escaped away. */
 const quoted = (identifier: string) => `"${identifier.replaceAll('"', '""')}"`
@@ -145,7 +146,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
   reads: Pick<Storage<T>, 'query' | 'projected'>
   writes: Pick<Writer<T>, 'indexed' | 'reindex'>
 }> => {
-  const { program, sql, name, dialect, rows, read, snapshot, lockingTheCondition } = held
+  const { program, sql, name, dialect, rows, read, snapshot } = held
   const row = rowOf(held)
 
   const declared = declaredIndexes(program)
@@ -391,14 +392,15 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
         : { step: held.step, projection: read('projection', held.projection, held.version) }
     }).pipe(Effect.orDie)
 
-  // The page is read with its rows locked, so no step moves an entity between the state read and the row computed from
+  // The page is read with its entities locked, so no step moves an entity between the state read and the row computed from
   // it: a step under way has committed, or waits. A row written again keeps its `step`, since no step of the entity
   // changed what callers read: the program deployed did.
-  const reindex = (after: string) =>
+  const reindex = (ids: ReadonlyArray<string>) =>
     Effect.gen(function*() {
-      const page = yield* rows('effecttea_entities', Rows.state)(sql`
-        SELECT id, state, version FROM effecttea_entities
-        WHERE name = ${name} AND id > ${after} ORDER BY id LIMIT ${batch} ${lockingTheCondition}
+      const taken = yield* taking(sql, name, ids)
+      // Read by a statement of its own, which reads what the last holder of each lock committed.
+      const page = taken.length === 0 ? [] : yield* rows('effecttea_entities', Rows.state)(sql`
+        SELECT id, state, version FROM effecttea_entities WHERE name = ${name} AND ${sql.in('id', taken)} ORDER BY id
       `)
       const failed: Array<Readonly<{ id: string; cause: string }>> = []
       for (const held of page) {
@@ -423,8 +425,8 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
         }
         yield* row(held.id, shown, false)
       }
-      const next = page.length < batch ? null : page[page.length - 1]!.id
-      return { written: page.length - failed.length, failed, next }
+      const free = new Set(taken)
+      return { written: page.length - failed.length, failed, held: ids.filter((id) => !free.has(id)) }
     }).pipe(Effect.orDie)
 
   return { reads: { query, projected }, writes: { indexed, reindex } }

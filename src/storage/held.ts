@@ -87,15 +87,10 @@ export const heldOf = <T extends Types>(program: Program<T>, given: SqlClient.Sq
   const snapshot = <A, E, R>(effect: Effect.Effect<A, E, R>) => transaction(sql, effect, 'snapshot')
 
   /**
-   * The clause that locks the rows a statement reads its condition from, on PostgreSQL. A statement that writes or
-   * deletes a row on a condition reads the condition from a row it has locked: on a pool at `READ COMMITTED` the
-   * statement then waits for a transaction that holds the row, and reads the condition again on the row committed. On SQLite one transaction writes at a time, and the clause is empty.
-   */
-  const lockingTheCondition = sql.literal(dialect === 'pg' ? 'FOR UPDATE' : '')
-  /**
-   * The clause of `lockingTheCondition` for a batch of a sweep, which skips a row another transaction holds rather
-   * than waiting for it. A row skipped is read again by a later batch or sweep, and a row a transaction committed
-   * meanwhile is read again on the row committed. On SQLite the clause is empty.
+   * The clause that locks the rows a statement reads its condition from, on PostgreSQL, and skips a row another
+   * transaction holds rather than waiting for it. A statement that writes or deletes a row on a condition reads the
+   * condition from a row it has locked, on the row committed. On SQLite one transaction writes at a time, and the clause is
+   * empty.
    */
   const lockingTheConditionSkipping = sql.literal(dialect === 'pg' ? 'FOR UPDATE SKIP LOCKED' : '')
 
@@ -110,7 +105,6 @@ export const heldOf = <T extends Types>(program: Program<T>, given: SqlClient.Sq
     read,
     readWork,
     snapshot,
-    lockingTheCondition,
     lockingTheConditionSkipping,
   }
 }

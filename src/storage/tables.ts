@@ -4,7 +4,7 @@
  */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
-import { Migrator, SqlClient, SqlError } from 'effect/sql'
+import { Migrator, SqlClient, SqlError, type Statement } from 'effect/sql'
 import { type Address, defect } from '../program.ts'
 import { Rows } from './rows.ts'
 
@@ -108,7 +108,7 @@ export const gate = <A, R>(
   const gated = transaction(sql, Effect.gen(function*() {
     if (dialectOf(sql) === 'pg') {
       const share = sql`pg_advisory_xact_lock_shared(${sql.literal(launchLock)})`
-      const lock = entity === null ? sql`` : sql`(hashtext(${entity.name}), hashtext(${entity.id}))`
+      const lock = entity === null ? sql`` : entityLock(sql, entity.name, entity.id)
       const [row] = yield* sql<{ level?: string; free?: boolean }>`SELECT ${
         entity === null
           ? share
@@ -129,6 +129,22 @@ export const gate = <A, R>(
   return Effect.catch(how === 'joins' ? gated : outside(sql, gated), (error) =>
     error instanceof Replaced ? Effect.fail(error) : Effect.die(error))
 }
+
+/** The key of the advisory lock that holds an entity on PostgreSQL. */
+const entityLock = (sql: SqlClient.SqlClient, name: Statement.Fragment | string, id: Statement.Fragment | string) =>
+  sql`(hashtext(${name}), hashtext(${id}))`
+
+/**
+ * Takes the locks of the entities `ids` of `name` that no other transaction holds, until its transaction ends, and gives
+ * their ids. It waits for none, since a transaction that holds some and waits for another holds back whoever wants these.
+ */
+export const taking = (sql: SqlClient.SqlClient, name: string, ids: ReadonlyArray<string>) =>
+  dialectOf(sql) === 'sqlite' || ids.length === 0 ? Effect.succeed(ids) : Effect.map(
+    sql<{ id: string; free: boolean }>`
+      SELECT id, pg_try_advisory_xact_lock${entityLock(sql, sql.literal('name'), sql.literal('id'))} AS free
+      FROM effecttea_entities WHERE name = ${name} AND ${sql.in('id', ids)}`,
+    (rows) => rows.flatMap(({ id, free }) => free ? [id] : []),
+  )
 
 /** Fails with `Replaced` where a launch newer than `launch` holds the database. */
 const newestIs = (sql: SqlClient.SqlClient, launch: number) =>

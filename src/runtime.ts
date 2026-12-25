@@ -32,9 +32,9 @@ export {
 export interface Options {
   /**
    * How long the runtime waits before it tries again an operation's send to a receiver that has no reply yet, a
-   * transaction that failed in the database, and a timer or a restart of an entity that another process holds: a
-   * positive integer of milliseconds, 50 by default. A receiver resumed in this process, or a deploy of its program,
-   * ends the wait of a send sooner.
+   * transaction that failed in the database, and a timer or a restart of an entity that another process or a `reindex`
+   * holds: a positive integer of milliseconds, 50 by default. A receiver resumed in this process, or a deploy of its
+   * program, ends the wait of a send sooner.
    */
   readonly retry?: Readonly<{ millis: number }>
   /**

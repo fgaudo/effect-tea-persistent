@@ -1090,7 +1090,7 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
             return Effect.sync(() => stage.release(act.pick, act.then, act.answered))
           case 'Reindex':
             if (versions[act.program].unread) return Effect.succeed('unread')
-            // It locks the rows of a page by their ids, and a transaction may have taken two entities in another order.
+            // It may wait behind two transactions in a deadlock, and be the one that the server fails.
             return answered('a reindex', Effect.catchIf(host.handle(act.program).reindex, isDeadlock, () => Effect.succeed(null)), (done) => {
               if (done === null) return 'given up'
               if (done.failed.length > 0) fault('a reindex leaves a row', done.failed)

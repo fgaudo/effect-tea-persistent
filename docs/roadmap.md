@@ -51,32 +51,23 @@ passed their tests. The builders found one bug: nothing read the sender of `crea
 other entity. `runtime.transaction` answers it since 2026-12-25, and [a page of the
 guide](guide/rows.md) teaches it. The promises were read against the tests on 2026-12-25.
 
-Steps 102 to 104 are designed, by the analysis of the seventh hunt, on the level that the owner chose, Opus 5.6 ·
-xhigh. The owner asked for causes mended, for no patch that only closes a finding, and for no change likely to bring
-new bugs. So each step was built and tried first, and read twice by a reviewer on Fable. Its code is a patch in
-[`spikes/seventh-hunt/`](../spikes/seventh-hunt), each on the one before, with the tests that it changes or adds. A
-step applies its patch by `git apply --index`, before any other edit, so that a later patch whose lines moved applies
-by `git apply --3way`. It turns the `test.failing` of its bugs into `test`, and their `failingOnServer` into
-`onServer`. It writes what the patch lacks: the mutations, the sentences of the design, and the budget. It then deletes
-the patch. The three left take the runtime and the storage to some 3,883 lines, where their budget is 3,860. With all the
-patches on, `bun test` passed but for the lists of the mutations and of the budget, and so did `bun run test:postgres` on
-PostgreSQL 18. In their last form no fault showed in 416 drawn worlds and 2,061 orders, nor in random transactions with
-callbacks, beside `reindex`, restarts and killed sessions. The reviews of steps 100 and 101 found a fault in each patch
-all the same. A transaction within, given up while the client kept its savepoint, lost what its calls gave. And a query
-refused for its cursor failed the transaction, though it undid nothing. So the review of each step left cuts what it
-changes at each yield, as `src/rehearse.transaction.test.ts` does. A step runs all the mutations too, since a new guard
-may do the work of an older one, whose test then holds it no more. Step 101 met two such.
+Steps 103 and 104 are designed, by the analysis of the seventh hunt, on the level that the owner chose, Opus 5.6 ·
+xhigh. The owner asked for causes mended, for no patch that only closes a finding, and for no change likely to bring new
+bugs. So each step was built and tried first, and read twice by a reviewer on Fable. Its code is a patch in
+[`spikes/seventh-hunt/`](../spikes/seventh-hunt), each on the one before, with the tests that it changes or adds. A step
+applies its patch by `git apply --index`, before any other edit, so that a later patch whose lines moved applies by `git
+apply --3way`. It turns the `test.failing` of its bugs into `test`. It writes what the patch lacks: the mutations, the
+sentences of the design, and the budget. It then deletes the patch. The two left add some 5 lines to the runtime and the
+storage, which are 3,887 under a budget of 3,890. With all the patches on, `bun test` passed but for the lists of the
+mutations and of the budget, and so did `bun run test:postgres` on PostgreSQL 18. In their last form no fault showed in
+416 drawn worlds and 2,061 orders, nor in random transactions with callbacks, beside `reindex`, restarts and killed
+sessions. The steps done found a fault in each patch all the same. A transaction within, given up while the client kept
+its savepoint, lost what its calls gave. And a query refused for its cursor failed the transaction, though it undid
+nothing. And each `reindex` that waited for a transaction kept a connection of the pool. So the review of each step left
+cuts what it changes at each yield, as `src/rehearse.transaction.test.ts` does. A step runs all the mutations too, since
+a new guard may do the work of an older one, whose test then holds it no more. Step 101 met two such. The test of a bug
+may also hold less than the fix, as that of 226 did.
 
-- **Step 102. `reindex` holds no entity while it waits for another.** (Opus 5.6 · high) It depends on no step,
-  and fixes 226.
-  - A page takes the locks that steps take, each by a try, and leaves an entity that is held to a transaction of its
-    own, which waits for it as a step does. `FOR UPDATE` on the entities goes, so an entity has one lock.
-  - Two costs that the design lists go with it: a transaction and a `reindex` that deadlock, and the ring of a launch, a
-    `reindex` and a transaction. The three tests of them change, or go.
-  - Dropped: a page that waits for its locks. It shares the launch's lock before them, and a step shares it after its
-    entity's. So a step, a launch and a page would wait for one another.
-  - A program with no entity passes the gate too, so that its `reindex` is refused as any other.
-  - `docs/open-questions.md` names the older lock, under Orders of the storage no test holds.
 - **Step 103. A transaction of a rehearsal holds its turn no longer than it lasts.** (Opus 5.6 · high) It depends on
   no step, and fixes 227, 228, 229 and 230.
   - The transaction gives the world's lock back once the steps after it are taken, and before the callbacks of its body,
@@ -95,7 +86,7 @@ may do the work of an older one, whose test then holds it no more. Step 101 met 
     moved by less than a millisecond, which leaves the file. A step owed at once is owed from `-Infinity` and not from
     0, which is a time: a rehearsal that starts one millisecond before 1970 restarts no operation.
   - It writes the two tests, which the patch lacks.
-- **Step 105. An eighth hunt, where the seventh found its bugs.** (Opus 5.6 · high) It depends on steps 102 to 104, and
+- **Step 105. An eighth hunt, where the seventh found its bugs.** (Opus 5.6 · high) It depends on steps 103 and 104, and
   follows the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md).
   - Its areas are two: `runtime.transaction` with its door, its end, its readings and `reindex`, and the rehearsal. The
     process apart from these held in the seventh hunt, and the storage and the pure core in the sixth.

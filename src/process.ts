@@ -201,7 +201,8 @@ export interface Handle<T extends Types> {
   readonly query: (query: Query<T>) => Effect.Effect<ReadonlyArray<Found<T>>, Unavailable>
   /**
    * Writes the read model of every entity of the program again from its stored state, a page of entities in each
-   * transaction. A step of an entity of the page waits for the transaction, or `reindex` for the step.
+   * transaction. A step of an entity of the page waits for the transaction. An entity that a step or a
+   * `Runtime.transaction` holds is written last, once it is let go.
    */
   readonly reindex: Effect.Effect<Reindexed, Unavailable>
   /**
@@ -543,9 +544,7 @@ export const step = <T extends Types, A>(
 
 /**
  * Runs `use` as the owner of the entity `id`, once its turn comes and the transactions of callers that hold the entity
- * have ended. It waits for these in memory, since a step that waits for their lock keeps a connection, and as many such
- * steps as the pool has connections would stop the runtime. It waits for no transaction that joins after it began to
- * wait, so transactions that follow one another do not hold it back for ever.
+ * have ended.
  */
 const owning = <T extends Types, A>(
   p: Process,
@@ -556,7 +555,7 @@ const owning = <T extends Types, A>(
   held(p, d, id, (entity) =>
     Effect.ensuring(
       entity.owner.withPermit(Effect.andThen(
-        Effect.suspend(() => Effect.forEach([...joinedOf(p, d, id)], Deferred.await, { discard: true })),
+        freed(p, d, id),
         Effect.suspend(() => use(entity)),
       )),
       // What this step still leaves owed: its own commit given as failed, or what a round that found the owner taken owed
@@ -569,10 +568,18 @@ const joinedOf = <T extends Types>(p: Process, d: Deployment<T>, id: string): Re
   p.joined.get(addressText({ name: d.program.name, id })) ?? new Set()
 
 /**
+ * Ends once the open transactions that hold the entity `id` have ended. What steps the entity waits here, in memory, since
+ * a wait for their lock keeps a connection, and as many such waits as the pool has connections would stop the runtime. It
+ * waits for no transaction that joins after it began, so transactions that follow one another do not hold it for ever.
+ */
+const freed = <T extends Types>(p: Process, d: Deployment<T>, id: string): Effect.Effect<void> =>
+  Effect.suspend(() => Effect.forEach([...joinedOf(p, d, id)], Deferred.await, { discard: true }))
+
+/**
  * The step that a round takes of an entity that is owed one, which gives the timer it fired. A round waits for no
  * entity, since a transaction of a caller's may hold one for long. Where a step owns the entity it does nothing, and
  * that step tells the waker once it lets go. Where a transaction of this process holds the entity, the steps taken once it
- * has ended do what is owed. Where another process holds the lock, it dies of `Taken`.
+ * has ended do what is owed. Where another process or a `reindex` holds the lock, it dies of `Taken`.
  */
 const tried = <T extends Types>(p: Process, d: Deployment<T>, id: string): Effect.Effect<Machine.Due | undefined> =>
   held(p, d, id, (entity) =>
@@ -636,8 +643,8 @@ const writing = <T extends Types, A>(
  * transaction that failed changes none. A commit given as failed may have committed, so its entity is owed a step,
  * which reads what is stored and gives the machine the facts as they were.
  *
- * Until the commit the step is its caller's to give up, whatever it waits for: a connection, a lock, or a row that a
- * `reindex` holds. Each may be held by a transaction left open, for which a closing would else wait. From the commit on,
+ * Until the commit the step is its caller's to give up, whatever it waits for: a connection, a lock, or a table that a
+ * deploy waits to index. Each may be held by a transaction left open, for which a closing would else wait. From the commit on,
  * no interruption divides the step, so that a caller that gives up then leaves the stored operations to run.
  */
 const owned = <T extends Types, A>(
@@ -1507,21 +1514,33 @@ export const expiring = <T extends Types>(p: Process, d: Deployment<T>): Effect.
     }
   })
 
-/** `Handle.reindex`. Each page is a transaction, so a crash leaves the rest to the next run. */
+/**
+ * `Handle.reindex`. Each page is a transaction, so a crash leaves the rest to the next run. An entity that another
+ * transaction holds is left to one of its own, which waits for the entity as a step does. So `reindex` holds no entity
+ * while it waits for another, which would hold back a step, a timer or a launch for as long as a caller's transaction
+ * lasts. It is refused within a transaction before it reads a page.
+ */
 const reindexing = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<Reindexed> =>
-  Effect.gen(function*() {
-    let after: string | null = ''
+  outside(p.sql, Effect.gen(function*() {
     let written = 0
     const failed: Array<Reindexed['failed'][number]> = []
-    while (after !== null) {
-      const from: string = after
-      const page = yield* writing(p, d, null, (to) => to.reindex(from))
-      written += page.written
-      for (const one of page.failed) failed.push(one)
-      after = page.next
+    const taken = (ids: ReadonlyArray<string>, alone: string | null) =>
+      Effect.map(writing(p, d, alone, (to) => to.reindex(ids)), (page) => {
+        written += page.written
+        for (const one of page.failed) failed.push(one)
+        return page.held
+      })
+    const passed: Array<string> = []
+    let after: string | undefined = ''
+    while (after !== undefined) {
+      const ids: ReadonlyArray<string> = (yield* d.storage.entities(after)).map(({ id }) => id)
+      // A page of none passes the gate too, which refuses a process that a newer launch replaced.
+      for (const id of yield* taken(ids, null)) passed.push(id)
+      after = ids.length < batch ? undefined : ids[ids.length - 1]
     }
+    for (const id of passed) yield* Effect.andThen(freed(p, d, id), taken([id], id))
     return { written, failed }
-  })
+  }))
 
 /** What `inspect` gives of what the storage read: the work under way by incarnation, and last what has none yet. */
 const inspected = <T extends Types>(

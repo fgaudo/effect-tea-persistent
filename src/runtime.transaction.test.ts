@@ -438,7 +438,11 @@ test('a call that waits, and a call of an operator, are refused within a transac
     yield* notes.create('n', { requestId: 'c' })
     const refused = 'the call runs within a transaction of the client of the runtime'
     for (const call of [notes.resume('n'), notes.reindex, notes.expire, notes.readAfter('n', 5), runtime.settled, runtime.deploy(note, { keep })]) {
-      expect(yield* defectOf(runtime.transaction(call as Effect.Effect<unknown, unknown>))).toBe(refused)
+      let ran = 0
+      const counting: Statement.Transformer = (statement) => Effect.sync(() => (ran++, statement))
+      const counted = Effect.provideService(call as Effect.Effect<unknown, unknown>, Statement.CurrentTransformer, counting)
+      expect(yield* defectOf(runtime.transaction(counted))).toBe(refused)
+      expect(ran).toBe(0)
     }
     expect(yield* within(500, notes.read('n'))).toMatchObject({ projection: 'a' })
   })))
@@ -1464,3 +1468,14 @@ test('the end of a transaction waits for a savepoint that a fiber of its body ha
     expect(Option.isNone(yield* Effect.timeoutOption(leaving('never', Effect.never), 100))).toBe(true)
     expect(yield* ids).toEqual(['whole'])
   })), 20_000)
+
+test('a reindex of a program with no entity passes the gate, as one with entities does', () =>
+  onHostClock(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const older = yield* launch()
+    const notes = yield* older.deploy(note, { keep })
+    expect(Exit.isFailure(yield* Effect.exit(sql.withTransaction(notes.reindex)))).toBe(true)
+    expect(yield* notes.reindex).toEqual({ written: 0, failed: [] })
+    yield* launch()
+    expect(yield* Effect.flip(notes.reindex)).toBeInstanceOf(Unavailable)
+  })))

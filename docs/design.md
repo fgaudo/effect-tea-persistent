@@ -441,8 +441,9 @@ and `false` before `true`. Rows with no value come first, and a descending order
 
 A question added is an index, a deploy and a `reindex`. Any other question, as a count or a search, is a **report**,
 built from the outbox in a store made for it. **`reindex`** writes each row from its stored state. It reads and writes a
-page of entities in one transaction that locks their rows first, as a step does, so no step lands between the two. An
-entity whose row cannot be computed keeps its row, and `reindex` names it with its cause.
+page of entities in one transaction that first locks them, as a step does, so no step lands between the two. An entity
+that a step or a `runtime.transaction` holds is written last, once it is let go. An entity whose row cannot be computed
+keeps its row, and `reindex` names it with its cause.
 
 ## Publishing what happened
 
@@ -496,16 +497,17 @@ library is also for an application whose records and entities change together.
   the transaction wrote. It locks nothing, so a step elsewhere may change what it gave before the commit. A decision
   over several entities rests on the answers of its calls.
 
-**What it costs.** An entity stays locked until the transaction ends. Its other steps wait, and so does a deploy that
-restarts it, or that makes an index, behind which each step that changes a state waits. A drain waits for these steps,
-within its `millis`. After them an at-most-once operation whose end is not stored is `unknown`, as after a crash. The end
-of the transaction is a savepoint, which costs two statements and waits for each savepoint that a fiber has open. So a
-transaction whose `effect` left one open for ever ends only as its caller gives it up.
+**What it costs.** An entity stays locked until the transaction ends. Its other steps wait, and so do a `reindex`, a
+deploy that restarts it, and a deploy or a `createTables` that makes an index, behind which each step that changes a
+state waits. A drain waits for these steps, within its `millis`. After them an at-most-once operation whose end is not
+stored is `unknown`, as after a crash. The end of the transaction is a savepoint, which costs two statements and waits
+for each savepoint that a fiber has open. So a transaction whose `effect` left one open for ever ends only as its caller
+gives it up.
 
 - On SQLite every call of the process waits for the transaction. The launch of another process dies once its client has
   waited long enough for the one writer, 5 s by default.
-- On PostgreSQL two transactions that take two entities in opposite orders deadlock, and so may a transaction and a
-  `reindex`. The server fails one of the two after a second, and that one fails with `Unavailable`.
+- On PostgreSQL two transactions that take two entities in opposite orders deadlock. After a second the server fails one
+  of the two with `Unavailable`. A step or a `reindex` that waits between them may fail so too.
 - On SQLite in a file a row and a `send` took 7 ms in one transaction, and 13 to 17 ms in two. On a server that did not
   wait for its disk they took 1.5 ms in one, and 1.0 ms in two.
 
@@ -630,7 +632,7 @@ SQLite needs no server, and gives a rehearsal its own database in milliseconds. 
   ended, and Effect does not tell the two apart.
 - **Failures.** A transaction that fails in the database, as a deadlock, is tried again after the launch's `retry`, by
   whoever owns it: a sender, an operation's fiber at its end, or the waker. Each is logged as a warning. The waker also
-  tries again after `retry` a timer or a restart of an entity that another process holds. A commit given
+  tries again after `retry` a timer or a restart of an entity that another process or a `reindex` holds. A commit given
   as failed may have committed, and its event tried again is ignored. The process acts on nothing of such a commit, so
   the waker owes the entity a step with no event, on what was stored. A closing leaves it to the next process.
 - **A caller's call is not tried again**, since only the boundary knows how long its caller waits. It fails with
@@ -717,9 +719,10 @@ as a savepoint of the transaction. On PostgreSQL it takes no share of the launch
 the caller. The end of the transaction takes the share, holds it until the commit, and reads the launch again. It does
 so in a savepoint of its own, which waits for one that a fiber has open. That one, rolled back later, would let go of
 the share. So a launch waits for no open transaction, and what a replaced process stored meanwhile is undone, which the
-newer process may have looked for already. A launch waits behind a `reindex` that waits for a transaction, whose end
-then waits for the launch. The server breaks that ring after a second. The call and the end refuse a level other than
-`READ COMMITTED`, which the caller may have set, since each would read a snapshot older than its lock.
+newer process may have looked for already. It waits for one only behind a deploy or a `createTables` that makes an
+index, which shares the launch's lock and waits for each transaction that wrote a projection. The end of that
+transaction then waits for the launch, and the server breaks the ring after a second. The call and the end refuse a
+level other than `READ COMMITTED`, which the caller may have set, since each would read a snapshot older than its lock.
 
 **What another entity was given** is deleted in the transaction that ends the work that asked, or in the one that stores
 it if that work has ended, since only the storage sees another entity's keys. An answer no entity stores lies in
@@ -748,10 +751,10 @@ read a few as the double beside theirs. No statement of PostgreSQL parses the pr
 transaction, and gives it back once the process has acted on its commit. So no two such steps of an entity overlap in a
 process, and a fact of an entity changes under its owner alone.
 
-**A step is its caller's to give up until it commits**, whatever it waits for: the owner, a connection, a lock, or a row
-that a `reindex` holds. A transaction left open may hold up each of these, and the closing waits for the fibers it
-interrupts. From the commit on, no interruption divides the step, so what it stored runs though its caller gave up. An
-interruption may hide the commit, so the process learns of it by the `afterCommit` of Effect's client.
+**A step is its caller's to give up until it commits**, whatever it waits for: the owner, a connection, a lock, or a
+table that a deploy waits to index. A transaction left open may hold up each of these, and the closing waits for the
+fibers it interrupts. From the commit on, no interruption divides the step, so what it stored runs though its caller
+gave up. An interruption may hide the commit, so the process learns of it by the `afterCommit` of Effect's client.
 
 **The calls and the readings of a transaction pass its door**, of [`src/door.ts`](../src/door.ts), one at a time. The
 client tells no one that its transaction is about to end, and a call of a fiber left behind would else be stored in
@@ -779,6 +782,12 @@ the transaction that ended. The fiber takes no two steps at once, which would le
 transaction. In the database it would keep a connection, and as many such steps as the pool has would stop the runtime.
 It waits for those that had joined as its wait began, and for a later one in the database. So transactions that follow
 one another do not hold it back for ever.
+
+**A `reindex` holds no entity while it waits for another.** A page tries the lock of each of its entities, and leaves
+one that is held to a transaction of its own, which waits for it as a step does, in memory first. A page that waited
+would hold back the steps and the timers of its other entities for as long as a caller's transaction lasts. A page also
+shares the launch's lock before it tries its entities, and a step after it holds its own. So a step, a launch and a page
+that waited would each wait for another.
 
 **The database's lock holds off another process**: `pg_advisory_xact_lock` of the name and the id on PostgreSQL, so two
 creations of one id wait for each other, and `BEGIN IMMEDIATE` on SQLite. On PostgreSQL the gate then shares an advisory
@@ -845,8 +854,8 @@ reads past the page.
 step, and then tries the owner and the lock. Where either is taken it goes on, and the entity counts for nothing in the
 round's share, or many held entities would have the waker spin. The next step that takes the owner fires that timer
 before its own event, and after the ends of operations that it steps, unless the process closes. A joined step reads no
-such fact, and leaves the timer to the step after its transaction. A step that lets the owner go with something still owed tells the waker. An entity
-that another process holds is tried again after `retry`.
+such fact, and leaves the timer to the step after its transaction. A step that lets the owner go with something still
+owed tells the waker. An entity that another process or a `reindex` holds is tried again after `retry`.
 
 **The storage has an index for every statement**: a round reads the timers due and the next, and a
 sweep the replies past their time and those to operations under way. A step or a fire that fails in the database is

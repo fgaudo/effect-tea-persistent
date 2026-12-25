@@ -14,7 +14,7 @@ import * as Machine from './machine.ts'
 import { index, noWork, program } from './program.ts'
 import { createTables, type Dialect, dialectOf, raise, sealed, tablesMade } from './storage.ts'
 import { client, onEach } from './storage.test_databases.ts'
-import { writable } from './storage.test_writes.ts'
+import { reindexed as pageOf, writable } from './storage.test_writes.ts'
 
 /** One reading of a table by a statement: the index it goes by, or null for none, and the columns the index is searched by. */
 type Access = Readonly<{ table: string; index: string | null; by: ReadonlyArray<string> }>
@@ -39,7 +39,6 @@ const small = new Set([
  */
 const pages = [
   /^SELECT id, CASE WHEN suspended_on .* ORDER BY id LIMIT \S+$/,
-  /^SELECT id, state, version FROM effecttea_entities .* ORDER BY id LIMIT \S+( FOR UPDATE)?$/,
   /^SELECT id, projection, .* ORDER BY id ASC LIMIT \S+$/,
 ]
 
@@ -188,7 +187,7 @@ const everyCall = (sql: SqlClient.SqlClient) =>
     yield* store.write('new', { ...step, created: true }, 0)
     yield* store.write('e000002', step, 0)
     yield* store.keepAnswer('e000002', 'Message', asked('r', 1), { _tag: 'NotFound' })
-    yield* store.reindex('e002990')
+    yield* pageOf(store, 'e002990')
     yield* sealed(sql, Infinity)
     // The work of two entities ends unseen by the replies and the answers it was given, which the sweep then finds.
     yield* sql`UPDATE effecttea_entity_keys SET incarnation = 2 WHERE name = 'P' AND id IN ('e001001', 'e002001')`

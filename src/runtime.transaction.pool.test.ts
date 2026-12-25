@@ -9,11 +9,12 @@ import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Logger from 'effect/Logger'
 import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { server } from './storage.test_databases.ts'
-import type { TypesOf } from './program.ts'
+import { index, noWork, program, type TypesOf } from './program.ts'
 import { type Handle, launch, launchProbed, type Point, Replaced, type Runtime, Unavailable } from './runtime.ts'
 import { clientOf, dropped, fixed, quietBeside, quietly } from './runtime.test_shared.ts'
 import { counted, counter } from './runtime.test_counter.ts'
@@ -66,8 +67,8 @@ onServer('a read within a transaction locks nothing: another caller steps the en
     }))
   })), 20_000)
 
-// The page of `reindex` locks `a`, and then waits for `b`, which the transaction holds.
-onServer('a transaction and a reindex that take two entities in another order end in one failure that passes', () =>
+// The page of `reindex` takes `a`, and leaves `b`, which the transaction holds, to a transaction of its own.
+onServer('a transaction and a reindex that take two entities in another order both end, and neither fails', () =>
   run(Effect.gen(function*() {
     const runtime = yield* launch()
     const notes = yield* runtime.deploy(note, { keep })
@@ -79,14 +80,12 @@ onServer('a transaction and a reindex that take two entities in another order en
     )))
     yield* Deferred.await(joined)
     const reindex = yield* Effect.forkChild(Effect.exit(notes.reindex))
-    const sql = yield* SqlClient.SqlClient
-    const waiting = sql`SELECT pid FROM pg_locks JOIN pg_stat_activity USING (pid)
-      WHERE NOT granted AND datname = current_database()`
-    while ((yield* waiting).length === 0) yield* Effect.sleep(5)
+    yield* Effect.sleep(200)
+    expect(reindex.pollUnsafe()).toBeUndefined()
     yield* Deferred.succeed(go, undefined)
     const ends: ReadonlyArray<Exit.Exit<unknown, unknown>> = [yield* Fiber.join(reindex), yield* Fiber.join(both)]
-    const failed = ends.flatMap((exit) => Exit.isFailure(exit) ? [Cause.squash(exit.cause)] : [])
-    expect(failed).toEqual([expect.any(Unavailable)])
+    expect(ends[0]).toEqual(Exit.succeed({ written: 2, failed: [] }))
+    expect(ends[1]!._tag).toBe('Success')
   })), 20_000)
 
 for (const nested of [false, true]) onServer(`a transaction left open holds back no timer of another entity, nor the work of another caller${nested ? ', where it joined within another transaction' : ''}`, () =>
@@ -430,27 +429,109 @@ onServer('a launch waits for a transaction that is about to commit, and reads wh
     expect(Exit.isSuccess(yield* Fiber.join(ending))).toBe(true)
   })), 20_000)
 
-// The page of `reindex` shares the launch's lock and waits for the entity, the launch waits for the page, and the end
-// of the transaction asks for the share behind the launch. The server sees the ring after `deadlock_timeout`, and lets
-// the share pass before the launch.
-onServer('a launch behind a reindex that waits for a transaction ends, and so do all three', () =>
+/** Takes the lock of the entity `id` of `name` as another process does, and gives what lets it go. */
+const lockedBeside = (name: string, id: string) =>
+  Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const [locked, end] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+    const other = yield* Effect.forkScoped(Effect.exit(sql.withTransaction(Effect.gen(function*() {
+      yield* sql`SELECT pg_advisory_xact_lock(hashtext(${name}), hashtext(${id}))`
+      yield* Deferred.succeed(locked, undefined)
+      yield* Deferred.await(end)
+    }))))
+    yield* Deferred.await(locked)
+    return Effect.andThen(Deferred.succeed(end, undefined), Fiber.join(other))
+  })
+
+// `reindex` waits for the entity as a step does, before it shares the launch's lock.
+for (const by of ['a transaction', 'another process'] as const) {
+  onServer(`a launch waits for no reindex that waits for an entity that ${by} holds, and replaces it`, () =>
+    run(Effect.gen(function*() {
+      const older = yield* launch()
+      const notes = yield* older.deploy(note, { keep })
+      yield* notes.create('held', { requestId: 'c' })
+      const end = yield* by === 'a transaction'
+        ? leftOpen(older, notes.send('held', { _tag: 'Set', value: 'b' }, { requestId: 's' }))
+        : lockedBeside('Note', 'held')
+      const reindex = yield* Effect.forkChild(Effect.exit(notes.reindex))
+      yield* Effect.sleep(200)
+      expect(reindex.pollUnsafe()).toBeUndefined()
+      const newer = yield* Effect.timeout(launch(), 5_000)
+      expect(Exit.isSuccess(yield* end)).toBe(by === 'another process')
+      const exit = yield* Fiber.join(reindex)
+      expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBeInstanceOf(Unavailable)
+      expect((yield* (yield* newer.deploy(note, { keep })).read('held'))?.projection).toBe('a')
+    })), 20_000)
+}
+
+// The deploy shares the launch's lock and waits for the table, the launch waits for the deploy, and the end of the
+// transaction asks for the share behind the launch. The server sees the ring after `deadlock_timeout`, and lets the share
+// pass before the launch.
+onServer('a launch behind a deploy that waits for a transaction to make an index ends, and the transaction commits', () =>
   run(Effect.gen(function*() {
     const older = yield* launch()
     const notes = yield* older.deploy(note, { keep })
-    yield* notes.create('held', { requestId: 'c' })
-    const end = yield* leftOpen(older, notes.send('held', { _tag: 'Set', value: 'b' }, { requestId: 's' }))
-    const reindex = yield* Effect.forkChild(Effect.exit(notes.reindex))
-    yield* Effect.sleep(100)
+    yield* notes.create('n', { requestId: 'c' })
+    const end = yield* leftOpen(older, notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 's' }))
+    const deploying = yield* Effect.forkChild(Effect.exit(older.deploy(ranked, { keep })))
+    yield* Effect.sleep(200)
     const launching = yield* Effect.forkChild(launch())
-    yield* Effect.sleep(100)
-    expect(launching.pollUnsafe()).toBeUndefined()
+    yield* Effect.sleep(200)
+    expect([deploying.pollUnsafe(), launching.pollUnsafe()]).toEqual([undefined, undefined])
     const begun = Date.now()
-    const transaction = yield* end
+    expect(Exit.isSuccess(yield* end)).toBe(true)
     const newer = yield* Fiber.join(launching)
     expect(Date.now() - begun).toBeLessThan(5_000)
-    expect(Exit.isSuccess(transaction)).toBe(true)
-    expect(Exit.isSuccess(yield* Fiber.join(reindex))).toBe(true)
-    expect((yield* (yield* newer.deploy(note, { keep })).read('held'))?.projection).toBe('b')
+    yield* Fiber.join(deploying)
+    expect((yield* (yield* newer.deploy(note, { keep })).read('n'))?.projection).toBe('b')
+  })), 20_000)
+
+onServer('a reindex writes an entity that another process holds once it is let go, from the state that the other stored', () =>
+  run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    for (const id of ['a', 'held', 'z']) yield* notes.create(id, { requestId: 'c' })
+    const end = yield* lockedBeside('Note', 'held')
+    const reindex = yield* Effect.forkChild(notes.reindex)
+    yield* Effect.sleep(200)
+    expect(reindex.pollUnsafe()).toBeUndefined()
+    yield* sql`UPDATE effecttea_entities SET state = ${JSON.stringify({ last: 'b', touched: 0 })} WHERE id = 'held'`
+    yield* end
+    expect(yield* Fiber.join(reindex)).toEqual({ written: 3, failed: [] })
+    expect((yield* Effect.forEach(['a', 'held', 'z'], notes.read)).map((read) => read?.projection)).toEqual(['a', 'b', 'a'])
+  })), 20_000)
+
+// Each waits in memory, as a step does. In the database each would keep a connection, and the pool has no more.
+onServer('as many reindexes as the pool has connections, which wait for a transaction, hold back no caller', () =>
+  run(Effect.gen(function*() {
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    for (const id of ['free', 'held']) yield* notes.create(id, { requestId: 'c' })
+    const end = yield* leftOpen(runtime, notes.send('held', { _tag: 'Touch' }, { requestId: '1' }))
+    const reindexes = yield* Effect.forEach(Array.from({ length: fixed }), () => Effect.forkChild(notes.reindex))
+    yield* Effect.sleep(200)
+    const sent = yield* Effect.timeoutOption(notes.send('free', { _tag: 'Touch' }, { requestId: '1' }), 1_000)
+    yield* end
+    expect(Option.isSome(sent)).toBe(true)
+    for (const reindex of reindexes) expect(yield* Fiber.join(reindex)).toEqual({ written: 2, failed: [] })
+  })), 20_000)
+
+// A page reads the entities it has taken by a statement after the one that takes them. A step lands before that one.
+onServer('a reindex writes a row from the state that a step left before the page took the entity', () =>
+  run(Effect.gen(function*() {
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    const set = notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 's' })
+    let tries = 0
+    const stepping: Statement.Transformer = (statement) =>
+      statement.compile()[0].includes('SELECT id, pg_try_advisory_xact_lock')
+        ? Effect.as(Effect.promise(() => (tries++, Effect.runPromise(set))), statement)
+        : Effect.succeed(statement)
+    const reindexed = yield* Effect.provideService(notes.reindex, Statement.CurrentTransformer, stepping)
+    expect([reindexed.written, tries]).toEqual([1, 1])
+    expect((yield* notes.read('n'))?.projection).toBe('b')
   })), 20_000)
 
 for (const how of ['its own', 'of a fiber it left'] as const) {
@@ -626,6 +707,18 @@ onServer('the closing of the runtime waits for no transaction left open, and fir
     expect(acts).toEqual(['mail'])
   })), 20_000)
 
+/** A program that declares an index. */
+const ranked = program({ state: Schema.Struct({ rank: Schema.Int }), flags: Schema.Null, inbound: Schema.Never, projection: Schema.Int })({
+  name: 'Ranked',
+  keys: [],
+  init: () => ({ rank: 0 }),
+  update: () => (state) => state,
+  work: () => noWork,
+  operations: {},
+  project: ({ rank }) => rank,
+  indexes: { rank: index.number((rank) => rank) },
+})
+
 /** What a step of the entity `d` may wait for in the database, each held until the effect it gives has run. */
 const holds: Readonly<Record<
   string,
@@ -637,29 +730,15 @@ const holds: Readonly<Record<
         leftOpen(runtime, desks.create(id, { requestId: 'c' }))),
       (ends) => Effect.all(ends),
     ),
-  'the lock of its entity, which another process holds': () =>
+  'the lock of its entity, which another process holds': () => lockedBeside('Desk', 'd'),
+  // The transaction has written to the table of the read model, and the deploy waits for it to make its index.
+  'the table that a deploy waits to index': (runtime, desks) =>
     Effect.gen(function*() {
-      const sql = yield* SqlClient.SqlClient
-      const [locked, end] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
-      const other = yield* Effect.forkScoped(Effect.exit(sql.withTransaction(Effect.gen(function*() {
-        yield* sql`SELECT pg_advisory_xact_lock(hashtext('Desk'), hashtext('d'))`
-        yield* Deferred.succeed(locked, undefined)
-        yield* Deferred.await(end)
-      }))))
-      yield* Deferred.await(locked)
-      return Effect.andThen(Deferred.succeed(end, undefined), Fiber.join(other))
-    }),
-  // The page of `reindex` locks the row of `d`, and then waits for that of `z`, which the transaction wrote.
-  'its row, which a reindex holds as it waits for a transaction': (runtime, desks) =>
-    Effect.gen(function*() {
-      const sql = yield* SqlClient.SqlClient
-      yield* desks.create('z', { requestId: 'c' })
-      const end = yield* leftOpen(runtime, desks.send('z', { _tag: 'Added' }, { requestId: 'one' }))
-      const reindex = yield* Effect.forkScoped(Effect.exit(desks.reindex))
-      const waiting = sql`SELECT pid FROM pg_locks JOIN pg_stat_activity USING (pid)
-        WHERE NOT granted AND datname = current_database()`
-      while ((yield* waiting).length === 0) yield* Effect.sleep(5)
-      return Effect.andThen(end, Fiber.join(reindex))
+      const end = yield* leftOpen(runtime, desks.create('z', { requestId: 'c' }))
+      const deploying = yield* Effect.forkScoped(Effect.exit(runtime.deploy(ranked, { keep })))
+      yield* Effect.sleep(200)
+      expect(deploying.pollUnsafe()).toBeUndefined()
+      return Effect.andThen(end, Fiber.join(deploying))
     }),
 }
 
@@ -838,8 +917,6 @@ onServer('a timer of a transaction that commits after its commit was given as fa
     expect(yield* rung(desks, 'd')).toBe(1)
   })), 20_000)
 
-const failingOnServer = server === undefined ? test.skip : test.failing
-
 /**
  * One transaction joins `a` and `b`, and commits. Another one that waited for `a` meanwhile then holds it, and nothing
  * holds `b`. It gives what is done of what the first one left, one second later: the mail, the alarm and a reading.
@@ -894,28 +971,25 @@ onServer('a transaction that its caller set at REPEATABLE READ, and that a newer
     expect(yield* sql`SELECT id FROM reports`).toEqual([])
   })), 20_000)
 
-// Bug 226. The page of `reindex` holds the row of `a`, and waits for that of `x`. The lock of `a` is free, and so the waker
-// waits for its row.
-failingOnServer('a transaction left open beside a reindex holds back no timer of an entity that neither holds', () =>
+// A page that waited for `x` would hold `a`, whose timer would fire once the transaction ends.
+onServer('a transaction left open beside a reindex holds back no timer of an entity that neither holds', () =>
   run(Effect.gen(function*() {
-    const sql = yield* SqlClient.SqlClient
     const runtime = yield* launch()
     const desks = yield* Effect.provideService(runtime.deploy(desk, { keep }), World, { act: () => Effect.void })
     for (const id of ['a', 'x']) yield* desks.create(id, { requestId: 'c' })
     yield* alarmed(desks, 'a', 400)
     const end = yield* leftOpen(runtime, desks.send('x', { _tag: 'Added' }, { requestId: 'one' }))
     const reindex = yield* Effect.forkScoped(desks.reindex)
-    const waiting = sql`SELECT pid FROM pg_locks JOIN pg_stat_activity USING (pid)
-      WHERE NOT granted AND datname = current_database()`
-    while ((yield* waiting).length === 0) yield* Effect.sleep(5)
+    yield* Effect.sleep(200)
+    expect(reindex.pollUnsafe()).toBeUndefined()
     // Created since, so that no page holds it.
     yield* desks.create('free', { requestId: 'c' })
     yield* alarmed(desks, 'free', 500)
     yield* Effect.sleep(1_500)
-    const rang = yield* rung(desks, 'free')
+    const rang = [yield* rung(desks, 'a'), yield* rung(desks, 'free')]
     yield* end
     yield* Fiber.join(reindex)
-    expect(rang).toBe(1)
+    expect(rang).toEqual([1, 1])
   })), 20_000)
 
 // An end that shared the launch's lock within the savepoint that the fiber has open would lose the lock by its rollback.

@@ -44,7 +44,7 @@ import {
   tablesMade,
 } from './storage.ts'
 import { client, onEach, session } from './storage.test_databases.ts'
-import { writable } from './storage.test_writes.ts'
+import { reindexed as pageOf, writable } from './storage.test_writes.ts'
 import fc from 'fast-check'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -684,7 +684,7 @@ test('a row the runtime never writes fails the call that meets it, and is read a
       }
       // A write runs outside a transaction of the client, so the test mends the row it broke.
       yield* sql`UPDATE effecttea_entities SET version = 0 WHERE name = 'Receiver' AND id = 'r'`
-      expect(yield* diesWith(store.reindex(''))).toContain('no row the runtime writes')
+      expect(yield* diesWith(pageOf(store, ''))).toContain('no row the runtime writes')
       yield* sql`UPDATE effecttea_entities SET version = 1 WHERE name = 'Receiver' AND id = 'r'`
       yield* sql`UPDATE effecttea_mailbox SET seq = -5 WHERE name = 'Receiver' AND id = 'r'`
       expect(yield* diesWith(store.write('r', written({ queued: [internal('two')] }), 0)))
@@ -1231,20 +1231,21 @@ test('a step that comes between the reading of reindex and its writes waits for 
       const store = writable(receiver, sql)
       for (const id of ['a', 'b']) yield* store.write(id, created({ entity: { state: { last: 'x' }, creation } }), 0)
       const read = yield* Deferred.make<void>()
+      // A step holds the lock of its entity.
       const step = yield* Effect.forkChild(Effect.andThen(
         Deferred.await(read),
-        store.write('b', written({
+        Effect.orDie(store.writing(Infinity, 'b', (to) => to.write('b', written({
           entity: { state: { last: 'y' }, creation },
           shown: { projection: 'y', indexes: {} },
           published: { kind: 'Inbound', message: 'y', projection: 'y' },
-        }), 0),
+        }), 0))),
       ))
       // The first row is written once the page is read, and the step is given the time to land between the two.
       const stepping: Statement.Transformer = (statement) =>
         statement.compile()[0].includes('INSERT INTO effecttea_projections')
           ? Deferred.succeed(read, undefined).pipe(Effect.andThen(Effect.sleep(50)), Effect.as(statement))
           : Effect.succeed(statement)
-      const reindexed = yield* Effect.provideService(store.reindex(''), Statement.CurrentTransformer, stepping)
+      const reindexed = yield* Effect.provideService(pageOf(store, ''), Statement.CurrentTransformer, stepping)
       expect(reindexed).toEqual({ written: 2, failed: [], next: null })
       yield* Fiber.join(step)
       expect((yield* store.query({ limit: all })).map(({ id, step, projection }) => [id, step, projection]))
@@ -1271,7 +1272,7 @@ test('reindex passes over a state a migration or the schema dies on, and fails o
         }],
       }
       const after = writable(dying, sql)
-      const reindexed = yield* after.reindex('')
+      const reindexed = yield* pageOf(after, '')
       expect(reindexed.written).toBe(1)
       expect(reindexed.failed.map(({ id }) => id)).toEqual(['b', 'c'])
       expect(reindexed.failed[0]?.cause).toBe('Error: the migration dies')
@@ -1282,7 +1283,7 @@ test('reindex passes over a state a migration or the schema dies on, and fails o
         { id: 'c', step: 1, projection: 'start', indexes: {} },
       ])
       yield* sql`UPDATE effecttea_entities SET state = 'no json' WHERE name = 'Receiver' AND id = 'a'`
-      const exit = yield* Effect.exit(after.reindex(''))
+      const exit = yield* Effect.exit(pageOf(after, ''))
       expect(Exit.isFailure(exit) && Cause.squash(exit.cause) instanceof SyntaxError).toBe(true)
     }).pipe(Effect.orDie)))
 
@@ -1513,7 +1514,7 @@ test('a row holds no value of an index its version declared with another type, u
       expect(yield* ranks(after)).toEqual([['a', null], ['b', '1']])
       expect(yield* ranks(before)).toEqual([['b', null], ['a', 1]])
       expect(yield* after.query({ limit: all, where: [{ index: 'rank', is: '<>', value: null }] })).toHaveLength(1)
-      expect(yield* after.reindex('')).toMatchObject({ written: 1 })
+      expect(yield* pageOf(after, '')).toMatchObject({ written: 1 })
       expect(yield* ranks(after)).toEqual([['b', '1'], ['a', 'x']])
     }).pipe(Effect.orDie)))
 
@@ -1573,7 +1574,7 @@ test('reindex writes an index that is an integer beyond 2^53 with its exact digi
       const store = writable(ranked, sql)
       const state = { last: JSON.stringify(2 ** 60) }
       yield* store.write('a', created({ entity: { state, creation }, shown: { projection: '0', indexes: { rank: 0 } } }), 0)
-      expect(yield* store.reindex('')).toEqual({ written: 1, failed: [], next: null })
+      expect(yield* pageOf(store, '')).toEqual({ written: 1, failed: [], next: null })
       const stored = yield* sql<{ indexes: string }>`SELECT indexes FROM effecttea_projections`
       expect(stored).toEqual([{ indexes: '{"rank":{"number":1152921504606846976}}' }])
     }).pipe(Effect.orDie)))
@@ -1587,7 +1588,7 @@ test('reindex passes over a state an index dies on, names it, and writes the res
       for (const [id, last] of [['a', '1'], ['b', 'no json'], ['c', '3']] as const) {
         yield* store.write(id, created({ entity: { state: { last }, creation }, shown: { projection: '0', indexes: { rank: 0 } } }), 0)
       }
-      const reindexed = yield* store.reindex('')
+      const reindexed = yield* pageOf(store, '')
       expect(reindexed.written).toBe(2)
       expect(reindexed.failed.map(({ id }) => id)).toEqual(['b'])
       expect(reindexed.failed[0]?.cause).toContain('SyntaxError')
@@ -1667,7 +1668,7 @@ test('reindex passes over an entity whose new index PostgreSQL cannot hold, alik
       for (const [id, last] of [['a', '"a"'], ['b', JSON.stringify(longText)], ['c', '"c"']] as const) {
         yield* store.write(id, created({ entity: { state: { last }, creation }, shown: { projection: '0', indexes: { rank: '0' } } }), 0)
       }
-      const { written, failed } = yield* store.reindex('')
+      const { written, failed } = yield* pageOf(store, '')
       return { written, failed: failed.map(({ id }) => id) }
     }))
   expect(reindexed[0]).toEqual(reindexed[1])

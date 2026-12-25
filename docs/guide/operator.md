@@ -328,8 +328,9 @@ client. PostgreSQL needs nothing of this.
 ## How often a wait is tried again
 
 The runtime tries three things again by itself: an operation's `send` or `create` whose receiver has no reply yet, since
-the receiver is suspended or its program is not deployed; a transaction of its own that failed in the database, as
-a deadlock; and a timer or a restart of an entity that another process holds, as one being replaced. **`retry` of `launch` is the time between two tries**, `{ millis: 50 }` by default:
+the receiver is suspended or its program is not deployed; a transaction of its own that failed in the database, as a
+deadlock; and a timer or a restart of an entity that another process, as one being replaced, or a `reindex` holds.
+**`retry` of `launch` is the time between two tries**, `{ millis: 50 }` by default:
 
 ```ts
 // The ride asks again every second, not every 50 ms, while its bike has no reply.
