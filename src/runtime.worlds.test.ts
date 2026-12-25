@@ -122,6 +122,15 @@ test('the world of every act has each act that plays a call of the public surfac
   expect(Object.values(playedBy).filter((by) => !byItself.includes(by) && !played.has(by))).toEqual([])
 })
 
+// The run sends again under the new program, and the entity that gives it the stored reply suspends in that step. The run
+// is still under way as the world ends.
+kept('a world that ends while a run is under way whose send suspended its receiver', [
+  { act: 'Send', to: 2, say: errand('often', 0, ['Hear', 'Break']) },
+  release(),
+  { act: 'Send', to: 0, say: alarm(8_639_999_999_999_000) },
+  { act: 'Deploy', program: 0, version: { ...first, shift: 4 } },
+])
+
 kept('a world of droppable runs, a request sent otherwise, launches beside a process and an idle version', [
   { act: 'Send', to: 0, say: { _tag: 'Watch' } },
   { act: 'Send', to: 0, say: { _tag: 'Stop', slot: 'loose' } },

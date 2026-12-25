@@ -428,8 +428,16 @@ const playedOn = (world: World, name: HostName, quiet: Effect.Effect<void>): Eff
       )
     }
     let played: Played | undefined
+    // The end of the scenario tells the suspension that a run still under way caused, as one that sent again and was given
+    // the stored reply by an entity whose new program suspends it. The world has been played by then.
     return Effect.map(
-      onRehearsal(stage, quiet, (host) => Effect.map(play(world, host, stage), (all) => void (played = all))),
+      Effect.catchCause(
+        onRehearsal(stage, quiet, (host) => Effect.map(play(world, host, stage), (all) => void (played = all))),
+        (cause) =>
+          played !== undefined && cause.reasons.every((one) => one._tag === 'Die' && one.defect instanceof EntitySuspended)
+            ? Effect.void
+            : Effect.failCause(cause),
+      ),
       () => played!,
     )
   })
