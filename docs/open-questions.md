@@ -11,7 +11,14 @@ What only the owner decides, as [`AGENTS.md`](../AGENTS.md) lists under Deciding
 first, what each answer changes for a user of the library, and whether it can be undone. It names the step of the
 roadmap that waits for it.
 
-No question waits for the owner now.
+- **Is the library also for an application whose records and entities change together?** The agent's choice is yes. Both
+  trials of 2026-12-25 refused the library first of all since a row and an entity, or two entities, change in two
+  transactions. A yes lets a `create` and a `send` join a transaction of the application's, and two lines leave What it is
+  not for in the README. A user then writes no mark, no reconciliation and no saga for what a caller asks. The user writes
+  in the boundary the rule that joins two entities, and may meet a deadlock on PostgreSQL. A no leaves the library as it
+  is, and the guide teaches the mark. Before the first release a yes can be undone, and after it only by breaking who uses
+  it. A no can be reopened at any time. The steps that step 92 of the [roadmap](roadmap.md) plans wait for the answer, and
+  Fable has not reviewed the design yet.
 
 ## Storage and reading
 

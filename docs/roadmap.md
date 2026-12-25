@@ -47,23 +47,49 @@ a step commits with no row of the application, and with no other entity. Step 92
 since what it changes would be read and hunted again.
 
 - **Step 92. A step and the application's rows in one transaction.** (Opus 5.6 · xhigh, a hard design) It depends on no
-  step. The piano technicians needed a table of claims, a flag of what was started, a daily reconciliation and a reader
-  of the outbox, only to keep records and entities in step. Their check that no job is returned while a part taken for
-  it is not refitted runs before the send, so a part labelled between the two is missed. The cemeteries wrote a saga
-  over three programs to place, move and give back one burial, with three states that wait for an answer, and two fields
-  of what is being given back.
-  - The design weighs at least three answers. A `create` or a `send` joins the caller's transaction, and the process
-    acts on it only after the commit. A step writes rows of the application that the program derives, as it writes the
-    projection. Or nothing is added, and the README says whom the library is not for, as it does since the trials.
-  - It says whether each answer serves both applications. Several `send`s that join one transaction would confirm a
-    burial over a plot and a day at once.
-  - It says what each answer does to a pure `update`, to the locks of a step and to the one writer of SQLite, and to a
-    commit given as failed. It weighs the second of the six rules of
-    [`review-2026-11.md`](review-2026-11.md), that a step writes its own entity's rows alone. A step over two entities
-    is weighed only to say why not, or what it would cost.
-  - An answer that changes whom the library is for is a question for the owner.
-  - The step is done when the choice stands in `docs/design.md` with its reason, Fable has reviewed it, and each thing
-    to build is a step of this file, before step 94.
+  step, and is under way. The choice is made and a prototype shows it. Two faults of the prototype, the review by Fable
+  and the text of the design are left. The piano technicians needed marks, a daily reconciliation and a reader of the
+  outbox only to keep records and entities in step, and one check of theirs raced. The cemeteries wrote a saga over three
+  programs to place, move and give back one burial.
+  - **Chosen: a `create` or a `send` of a handle, called within a transaction of the runtime's client, joins it.** Today
+    it is a defect there. What it stores commits with the caller's rows and with the steps of other entities, or not at
+    all. It adds no name, and readings already run so.
+  - **How.** The step stores what a process that closes stores: each operation unstarted. It changes no fact of the
+    process and takes no owner, since the owner may wait for the connection that the transaction holds. The entity is
+    owed a step with no event, as after a commit given as failed, and that step starts the work. `afterCommit` of
+    Effect's client tells the waker of a commit. Of a commit that is lost no one tells, so the waker looks every `retry`
+    whether the transaction has ended, by `activeTransactionConnection`. No step is owed where nothing starts or stops.
+  - **What it keeps.** `update` sees nothing of it. A step still writes its own entity's rows alone, the second rule of
+    [`review-2026-11.md`](review-2026-11.md), since the transaction is the caller's. So several databases stay possible
+    for the entities that no transaction joins. A sweep, a `resume`, a call that waits and a runner's `send` stay refused.
+  - **What it costs.** Each entity stays locked until the transaction ends, and on SQLite so does the one writer. On
+    PostgreSQL two transactions that take two entities in another order deadlock, and the server fails one after a second,
+    as `Unavailable`. The transaction is at `READ COMMITTED` there, or the call is a defect, since a step reads what the
+    last holder of its lock committed. The gate shares the launch before it locks the entity, or a launch may stall both
+    for a second. An operation starts one transaction later. The runtime grows by 93 lines and the rehearsal by 25.
+  - **Both applications of the trials were built again on it.** A burial is confirmed over its plot and its day by one
+    transaction. Four states that waited, six operations between entities and the reader of the outbox went, and the
+    three programs fell from 1,137 lines to 883, while the boundary and the register grew from 200 to 264. The piano
+    technicians lost the mark, the reconciliation and the race. On SQLite a row and a send took 7 ms together, and 21
+    apart. The rule that joins the entities then lies in the boundary, and no longer in a program.
+  - **Dropped.** A function of the runtime that opens the transaction is a second name for `withTransaction`, and serves
+    no caller whose transaction is open. An effect of the caller's within the step's own transaction serves one entity.
+    Rows that the program derives are what a reader of the outbox writes, later and exactly once, and a constraint of the
+    application would then fail a timer. In a step over two entities `update` would give messages and wait for answers.
+  - **A rehearsal** gives the scenario the world's database as its `SqlClient`. A transaction on it is a turn, and the
+    steps it leaves owed are taken in it. An act that joins nothing, as `advance`, is still to be refused within one.
+  - **The prototype** is [`92.patch`](../spikes/joined/92.patch), on `850477e`, with its tests, its spike and an act
+    `Joined` of the drawn worlds. The tests that fail with it hold the old refusal, in `src/runtime.test.ts`,
+    `src/runtime.fibers.test.ts` and `src/postgres.test.ts`, or the budget and a text of `scripts/mutations.ts`. The
+    worlds that `bun test` draws may fail too, until the two faults are mended.
+  - **Two faults, found by the drawn worlds, are open.** After a joined transaction rolls back, `settled` waits for
+    `retry`, and for ever under a test's clock. The entities that an open transaction joined should lie in a map of their
+    own, which the waker alone reads, and `afterCommit` should owe the step. And a joined step activates no entity whose
+    timers all stand, since `meet` is given no runs in place of null. So a defect of a new version fails the caller's
+    message, where it should suspend the entity. A joined step should always activate, and never give `unknown`.
+  - **Next**: mend the two, and draw worlds and orders until none fails. Fable then reviews the design with the patch. The
+    choice goes into `docs/design.md` with its reason, and the runtime's part and the rehearsal's each become a step
+    before step 94. Both wait for the owner's answer to the question of [`open-questions.md`](open-questions.md).
 - **Step 93. The sender of a creation.** (Opus 5.6 · medium) It depends on no step. The types of `create` ask for the
   `sender` of a program that has one, and nothing reads it: `init` is given the flags and the time, and the `create` of
   `handleOf` in `src/process.ts` drops the sender. The doc comment of `Handle` says that it reaches `update`. The trial
