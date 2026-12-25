@@ -22,7 +22,7 @@ import { SqlClient, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { check } from './check.ts'
 import { first as firstToy, type Runner, type T, toy } from './machine.test_histories.ts'
-import { create, InvariantDefect, noWork, operation, program, reject, timer } from './program.ts'
+import { create, InvariantDefect, noWork, operation, program, reject, send, timer } from './program.ts'
 import {
   type Handle,
   type Keep,
@@ -35,6 +35,8 @@ import {
   type Runtime,
   Unavailable,
 } from './runtime.ts'
+import { counted, counter } from './runtime.test_counter.ts'
+import { desk, World } from './runtime.test_desk.ts'
 import { first } from './runtime.test_note.ts'
 import { clientOf, dialects, failure, onTestClock, quiet, quietBeside, quietly } from './runtime.test_shared.ts'
 import type { Dialect } from './storage.ts'
@@ -109,6 +111,37 @@ test('a transaction that fails in the database logs a warning, and is tried agai
     expect(yield* seenBy(handle, 'e')).toEqual(['Done'])
   })), 60_000)
 
+test('a timer’s fire and an operation’s send that fail in the database each log a warning too', () =>
+  run(Effect.gen(function*() {
+    const { armed, probe } = failingOnce()
+    const runtime = yield* launchProbed({ probe })
+    const desks = yield* Effect.provideService(runtime.deploy(desk, { keep: 'forever' }), World, { act: () => Effect.void })
+    yield* desks.create('d', { requestId: 'c' })
+    yield* desks.send('d', { _tag: 'AlarmSet', at: DateTime.makeUnsafe(10) }, { requestId: 'a' })
+    armed.now = true
+    yield* TestClock.adjust(10)
+    yield* quiet
+    const warned = 'a transaction failed in the database; it is tried again after the retry'
+    expect([armed.now, warnings.map(({ message }) => message)]).toEqual([false, [warned]])
+    const notes = yield* runtime.deploy(first, { keep: 'forever' })
+    yield* notes.create('n', { requestId: 'c' })
+    const tells = counter(() =>
+      Effect.gen(function*() {
+        armed.now = true
+        yield* send(first, 'n', { _tag: 'Set', value: 'b' }, 'tell')
+        return counted
+      })
+    )
+    const counters = yield* runtime.deploy(tells, { keep: 'forever' })
+    yield* counters.create('c', { requestId: 'c' })
+    yield* counters.send('c', { _tag: 'Go' }, { requestId: 'go' })
+    yield* quiet
+    expect([armed.now, warnings.map(({ message }) => message)]).toEqual([false, [warned, warned]])
+    yield* TestClock.adjust(50)
+    yield* quiet
+    expect([(yield* desks.read('d'))?.projection.rang, (yield* notes.read('n'))?.projection]).toEqual([1, 'b'])
+  })))
+
 // A caller holds its own call, so the caller is given the failure and chooses whether to send again.
 test('a caller’s call whose transaction fails in the database is not tried again, and the caller is given the failure', () =>
   run(Effect.gen(function*() {
@@ -163,6 +196,20 @@ test('the sweep runs 300 000 milliseconds after the deploy by default, none runs
     yield* TestClock.adjust(1)
     yield* quiet
     expect([yield* repliesKept, yield* published]).toEqual([0, 2])
+  })))
+
+test('the sweep deletes the replies past their time of every program deployed', () =>
+  run(Effect.gen(function*() {
+    const runtime = yield* launch({ sweep: { millis: 100 } })
+    for (const name of ['One', 'Other']) {
+      const notes = yield* runtime.deploy({ ...first, name }, { keep: { millis: 10 } })
+      yield* notes.create('n', { requestId: 'c' })
+      yield* notes.send('n', { _tag: 'Touch' }, { requestId: 's' })
+    }
+    expect(yield* repliesKept).toBe(2)
+    yield* TestClock.adjust(100)
+    yield* quiet
+    expect(yield* repliesKept).toBe(0)
   })))
 
 // The row of the outbox is written in the step's transaction, so a step that does not commit leaves none.
@@ -518,6 +565,9 @@ test('a newer launch holds the database: the older process is refused at its nex
     const deploy = older.deploy({ ...toy(firstToy, () => Effect.never), name: 'Second' }, { keep: 'forever' })
     expect(yield* replacedIn(deploy)).toBeInstanceOf(Replaced)
     expect((yield* before.read('e'))?.projection.applied).toEqual(['t'])
+    expect((yield* before.query({ limit: 10 })).map(({ id }) => id)).toEqual(['e'])
+    expect(yield* before.suspended).toEqual([])
+    expect((yield* before.inspect('e'))?.state.applied).toEqual(['t'])
     // Nothing of the calls refused is stored, and the newer process applies the request sent again to it.
     expect(yield* after.read('f')).toBeNull()
     expect(yield* after.send('e', start, { requestId: 'd' })).toEqual({ _tag: 'Accepted' })

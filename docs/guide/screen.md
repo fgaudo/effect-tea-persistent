@@ -309,7 +309,8 @@ case 'ConnectionLost':
 ```
 
 **The step in the key is the whole loop.** A new reading has a new step, so the key changes, and effect-tea starts the
-subscription of the new key. No timer asks again, and no request is made while the parcel stands. The screen misses no
+subscription of the new key. No timer of the screen asks again: a request waits at the server while the parcel stands,
+for as long as [the boundary lets it](#the-boundary-bounds-the-wait). The screen misses no
 change: a step that comes between two requests answers the second one at once. Two changes that come together may be
 shown as one, since a reading is the projection that stands.
 

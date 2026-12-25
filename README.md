@@ -88,8 +88,9 @@ bun test examples/quick-start
 ```
 
 The examples import the library by its name, `@fgaudo/effect-tea-persistent`, which `package.json` resolves to
-`src/`, so they run on the sources with no build. The runtime runs on any `SqlClient` of Effect for SQLite or
-PostgreSQL. The tests use Bun's SQLite, and PGlite for PostgreSQL.
+`src/`, so they run on the sources with no build. The runtime runs on a `SqlClient` of Effect for SQLite or
+PostgreSQL. The tests run it on Bun's SQLite, on PGlite, and on a server of PostgreSQL through `@effect/sql-pg`. A
+rehearsal runs on Node's SQLite. No test runs the runtime on another client.
 
 ## Quick start
 
@@ -183,10 +184,11 @@ what the one before stored. This library writes it once, so that a program holds
   and the timer follows.
 - **Time is a value.** A timer is data, derived from the state, and a test fires it instead of waiting for it: a
   deadline a month away is tested as fast as one a second away.
-- **A program is read in one place.** `update`, `work` and `project` are pure functions over data, with
-  nothing of storage, locks, retries or timers in them, and the scenarios read as the use case does, crashes
-  included. Whoever writes a program can get only the use case wrong, and a type error or a failed scenario says
-  so with no database to set up and no clock. What holds where the process may die is checked once, in the library.
+- **A program is read in one place.** `update`, `work` and `project` are pure functions over data, with nothing of
+  storage, locks, retries or timers in them, and the scenarios read as the use case does, crashes included. What a
+  program gets wrong is mostly its use case, and a type error or a failed scenario says so with no database to set up
+  and no clock. The few rules that nothing checks are listed in [the design](docs/design.md#what-is-left-to-you). What
+  holds where the process may die is checked once, in the library.
 - **An entity commits with the application's rows.** `runtime.transaction` runs a boundary's writes to its own tables
   and its calls to several entities in one transaction of the database. They are all stored or none is, so a boundary
   undoes them all where one entity rejects its message. The work they start begins after the commit.
@@ -256,9 +258,9 @@ Each example is a program with its scenarios as tests. If an example reads badly
 
 ## Status
 
-The library is experimental, as long as it depends on Effect's unstable module `effect/sql`, whose API may change
-in a minor release. An API that changes under it costs an update of the runtime, never of the pure core or of a program. It pins Effect
-4.2.2.
+The library is experimental, as long as it depends on Effect's unstable modules `effect/sql` and `effect/encoding`,
+whose API may change in a minor release. An API that changes under it costs an update of the runtime, never of the
+pure core or of a program. It pins Effect 4.2.2.
 
 - **What runs:** a program and its rehearsals, and the runtime on SQLite or PostgreSQL.
 - **What does not yet:** a published package, and the entities assigned to several machines. [`docs/roadmap.md`](docs/roadmap.md) lists the steps in order.

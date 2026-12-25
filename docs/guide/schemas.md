@@ -124,8 +124,9 @@ A timer has done nothing yet, and a droppable operation acts on nothing. So one 
 differently is new work, which starts again, and one that the new `work` leaves out ends. Both are still read before
 they are compared. So a stored timer's message or a droppable operation that the new schema cannot decode needs its
 migration as any other does. **An operation under way that does not decode makes the deploy die**, since the deploy
-reads each entity that holds one, and the process then serves no entity of the program. `check` gives it before the
-deploy, [as a failure on `Load`](operator.md#checking-a-fix-before-its-deploy).
+reads each entity that holds one, and the process then has no handle of the program. The launcher lets the defect end
+the process. `check` gives it before the deploy, [as a failure on
+`Load`](operator.md#checking-a-fix-before-its-deploy).
 
 A migration of `operation` or of `internal` is given the JSON of every case, so it reads the `_tag` and changes the
 cases it is for. A message waiting in the mailbox of a suspended entity is an internal message, read through its

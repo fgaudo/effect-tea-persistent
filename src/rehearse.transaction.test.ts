@@ -113,6 +113,18 @@ test('an act that joins no transaction is refused within one, and changes nothin
     expect(yield* desks.suspended).toEqual([])
   })).pipe(Effect.orDie, Effect.provideService(World, world))), 10_000)
 
+test('a call of a handle that only reads is served within a transaction', () =>
+  Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
+    const notes = yield* world_.handle(note, { keep })
+    yield* world_.transaction(Effect.gen(function*() {
+      yield* notes.create('n', { requestId: 'c' })
+      expect(yield* notes.read('n')).toEqual({ step: 1, projection: 'a' })
+      expect((yield* notes.query({ limit: 10 })).map(({ id }) => id)).toEqual(['n'])
+      expect(yield* notes.suspended).toEqual([])
+      expect((yield* notes.inspect('n'))?.state).toEqual({ last: 'a', touched: 0 })
+    }))
+  })).pipe(Effect.orDie)))
+
 test('a scenario reads the client that its test provided, and the world gives its own by name', () =>
   Effect.runPromise(Effect.gen(function*() {
     const mine = yield* SqlClient.SqlClient
@@ -177,6 +189,19 @@ test('a boundary runs on the transaction of a world as on that of the runtime', 
     // The row is there already, so the whole fails with the statement.
     expect(Exit.isFailure(yield* Effect.exit(place(world_.transaction, add, notes, 'one')))).toBe(true)
     expect(yield* ids).toEqual(['one'])
+  })).pipe(Effect.orDie)))
+
+test('a transaction of a world whose body handled a failed statement goes on, and commits', () =>
+  Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
+    const { add, ids } = yield* orders(world_)
+    const notes = yield* world_.handle(note, { keep })
+    yield* world_.transaction(Effect.gen(function*() {
+      yield* add('one')
+      expect(Exit.isFailure(yield* Effect.exit(add('one')))).toBe(true)
+      yield* notes.create('n', { requestId: 'c' })
+    }))
+    expect(yield* ids).toEqual(['one'])
+    expect((yield* notes.read('n'))?.projection).toBe('a')
   })).pipe(Effect.orDie)))
 
 // The program dies only while the transaction within runs, so the entity stands once that one is undone.

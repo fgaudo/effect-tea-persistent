@@ -296,7 +296,8 @@ work: (state) =>
 ```
 
 The runtime compares the work of each new state with the work of the state before. A key that appears starts its
-work, a key that stays keeps it running, and a key that goes ends it. A ride that leaves `Riding` holds no
+work, a key that stays keeps it running, and a key that goes ends it. A key whose value is `undefined` holds no work, as
+a key left out does. A ride that leaves `Riding` holds no
 `cancellation` key, so its timer is gone, and nothing had to cancel it.
 
 There are two kinds of work. A **timer** delivers one message at a time. An **operation** is data, here a case of
@@ -520,7 +521,8 @@ of the state, which a timer changes at that time.
 The projection shows the actions it allows, as `canEnd` and `canCancel`. It shows only actions `update` accepts,
 and every one it accepts. `projectionViolations(program, allows)` checks it for generated states, in
 [`ride.test.ts`](../../examples/rental/ride.test.ts). `allows` gives, for each inbound message, whether the
-projection allows it to its sender, as `{ EndRequested: (projection) => projection.canEnd }`. Each function is
+projection allows it to its sender, as `{ EndRequested: (projection) => projection.canEnd }`. A message left out of
+`allows` is not checked. Each function is
 given the projection, the message and the sender, `(projection, message, sender) => boolean`. The function
 `projectionViolations` returns takes a state, the candidates as `{ message, sender }`, and a time, and gives
 every violation: `Rejected` for a message the projection allows and `update` rejects, `Missing` for the other
@@ -760,7 +762,7 @@ export const rideOf = (request: Pick<RentRequested, 'customer' | 'requestId'>) =
 **The id of an entity a caller creates is derived from the caller's request id.** The customer's app sends its rent
 again when it never received the answer. A boundary that drew a fresh id, such as a UUID, at each try would create a
 second ride on the retry, and that ride would find the bike in use. With the id derived from the request, the retry
-is answered `Created` again from the stored reply, and creates nothing. The customer chose the request id, so the
+is answered `Created` again, however late it comes, and creates nothing. The customer chose the request id, so the
 ride's id holds the customer before it, as JSON, since a separator could appear in either part. An operation that
 creates an entity follows the same rule: the id comes from the operation's own data, never from a random draw. The test
 `a ride id drawn anew at each try creates a second ride, which the bike refuses` of
@@ -980,7 +982,7 @@ The runtime reads time from Effect's `Clock`. A test of a timer days away provid
 [sweep](operator.md) runs on that clock as well, every five minutes, so a move of 21 days sweeps each program 6,000
 times and takes about a second for each. A test that moves the time by days launches with `launch({ sweep: 'none' })`.
 
-The work a step starts runs on its own, after `create` or `send` has answered. A test waits for it with
+The work a step starts runs on its own, and neither `create` nor `send` waits for it. A test waits for it with
 `runtime.settled`, which ends once no operation runs in the process, no step a commit given as failed left is owed,
 and no stored timer is due, save the timers of an entity whose fire died, which the runtime logs:
 

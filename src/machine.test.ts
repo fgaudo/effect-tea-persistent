@@ -1130,14 +1130,17 @@ const resumedBy = (entity: Entity, fixed: Program<Tiny>) =>
 const handled = (machine: Entity, event: Sent<Tiny>) =>
   event._tag === 'Receive' ? stepped(machine, event) : stepped(stepped(machine, event).machine, { _tag: 'Handle', at })
 
-/** An entity of a tiny program whose operations are droppable. */
-const droppable = (...args: Parameters<typeof tiny>): Entity => {
-  const base = tiny(...args)
-  const program: Program<Tiny> = { ...base, operations: { Work: operation.droppable(() => Effect.succeed('done')) } }
+/** An entity of `base` whose operations run by `Work`. */
+const runningBy = (Work: Program<Tiny>['operations']['Work'], base: Program<Tiny>): Entity => {
+  const program: Program<Tiny> = { ...base, operations: { Work } }
   const created = Machine.start(program, 'tiny', null, began, by('creation'))
   if (created._tag !== 'Created') throw created._tag === 'Defect' ? created.cause : created.reply
   return { ...created.machine, program, replies: new Map() }
 }
+
+/** An entity of a tiny program whose operations are droppable. */
+const droppable = (...args: Parameters<typeof tiny>): Entity =>
+  runningBy(operation.droppable(() => Effect.succeed('done')), tiny(...args))
 
 const reasonOfCause = (cause: unknown) =>
   cause instanceof InvariantDefect ? cause.reason : cause === undefined ? null : String(cause)
@@ -1170,6 +1173,16 @@ describe('the checks of a step', () => {
     expect(reasonOfFailure(machine, handled(machine, inbound))).toBe(
       "the step dropped the operation under 'charge' before its completion",
     )
+  })
+
+  // A program that keeps an attempt and its backoff under one key moves so.
+  test('a step, or a deploy, that arms a timer under the key of an operation under way drops the operation', () => {
+    const machine = checked((message) => message, (state) => ({ work: state === 'start' ? 'operation' : 'timer' }))
+    expect(reasonOfFailure(machine, handled(machine, inbound)))
+      .toBe("the step dropped the operation under 'work' before its completion")
+    const armed = tiny((message) => message, () => ({ work: 'timer' }))
+    expect(reasonOfSuspension(stepped(machine, { _tag: 'Restart' }, armed)))
+      .toBe("the program dropped the operation under 'work' before its completion")
   })
 
   test('a step may drop a droppable operation, which no longer runs, and its late completion is dropped', () => {
@@ -1262,6 +1275,25 @@ describe('the checks of a step', () => {
     expect(transition.machine.stored.keys[Machine.keyText({ name: 'charge' })]?.incarnation).toBe(1)
   })
 
+  test('a field that its schema lacks is gone from the state and from the operation a step goes on with', () => {
+    const base = checked((message) => message, () => ({ charge: 'annotated operation' }))
+    // The spread lets the type accept a field that no schema declares.
+    const noted = { last: 'charging', ...{ note: 'lost' } }
+    const seen: Array<unknown> = []
+    const program: Program<Tiny> = {
+      ...base.program,
+      init: () => noted,
+      work: (state) => (seen.push(state), base.program.work(state)),
+      project: (state) => (seen.push(state), base.program.project(state)),
+    }
+    const created = Machine.start(program, 'tiny', null, began, by('creation'))
+    if (created._tag !== 'Created') throw new Error(created._tag)
+    expect(new Set(seen.map((state) => JSON.stringify(state)))).toEqual(new Set(['{"last":"charging"}']))
+    expect(created.machine.stored.state).toEqual({ last: 'charging' })
+    const started = created.outputs.flatMap((output) => (output._tag === 'Started' ? [output.operation] : []))
+    expect(started).toEqual([{ _tag: 'Work', size: 1 }])
+  })
+
   // A record is written with its fields in the order they were set, where a struct writes its schema's order: the
   // JSON is compared with its fields in any order.
   test('an operation is the same whatever the order its schema writes its fields in', () => {
@@ -1301,6 +1333,13 @@ describe('the checks of a step', () => {
     const machine = checked(() => reject, (state) => (state === 'start' ? { charge: 'operation' } : {}))
     const transition = handled(machine, { _tag: 'Complete', key: { name: 'charge' }, incarnation: 1, message: 'done' })
     expect(reasonOfSuspension(transition)).toBe("update rejected the message of the work under 'charge'")
+  })
+
+  test('a timer\'s message that update rejects is a defect', () => {
+    const machine = checked(() => reject, (state) => (state === 'start' ? { deadline: 'timer' } : {}))
+    const transition = handled(machine, { _tag: 'Fire', key: { name: 'deadline' }, incarnation: 1 })
+    expect(reasonOfSuspension(transition)).toBe("update rejected the message of the work under 'deadline'")
+    expect(transition.machine.stored.suspension?.on).toEqual({ _tag: 'Message' })
   })
 
   test('a state that work, project or an index dies on is a defect, and fails the request it was the step of', () => {
@@ -1472,20 +1511,22 @@ describe('what the program throws', () => {
       for (let at = 0; at < depth; at++) json = { a: json }
       return json
     }
-    const places = ['projection', 'operation', 'timer', 'parameter'] as const
-    const holding = (place: (typeof places)[number], json: Json) =>
-      declare({
-        state: Schema.Struct({ deep: Schema.Boolean }),
+    const places = ['state', 'reason', 'projection', 'operation', 'timer', 'parameter'] as const
+    const holding = (place: (typeof places)[number], json: Json) => {
+      const deepened = place === 'reason' ? rejectWith({ why: json }) : { deep: true, held: place === 'state' ? json : 1 }
+      return declare({
+        state: Schema.Struct({ deep: Schema.Boolean, held: Schema.Json }),
         flags: Schema.Boolean,
         inbound: Schema.TaggedStruct('Deepen', {}),
         internal: Schema.TaggedStruct('Done', { json: Schema.Json }),
         operation: Schema.TaggedStruct('Work', { json: Schema.Json }),
+        rejection: Schema.Struct({ why: Schema.Json }),
         projection: Schema.Json,
       })({
         name: 'Deep',
         keys: ['alarm', 'work', keyWithParameter('line', Schema.Json)],
-        init: (deep) => ({ deep }),
-        update: () => () => ({ deep: true }),
+        init: (deep) => (deep ? deepened : { deep, held: 1 }),
+        update: () => () => deepened,
         work: ({ deep }) => ({
           ...(deep && place === 'operation' ? { work: { _tag: 'Work', json } as const } : {}),
           ...(deep && place === 'timer' ? { alarm: timer(epoch, { _tag: 'Done', json } as const) } : {}),
@@ -1494,6 +1535,7 @@ describe('what the program throws', () => {
         operations: { Work: operation(() => Effect.never) },
         project: ({ deep }) => (deep && place === 'projection' ? json : 1),
       })
+    }
     const from = { _tag: 'Caller', sender: null } as const
     const message = { _tag: 'Deepen' } as const
     for (const place of places) {
@@ -1507,7 +1549,8 @@ describe('what the program throws', () => {
         })
         return [begun, outputs[0]!._tag]
       })
-      expect([place, outcomes[0], outcomes.at(-1)]).toEqual([place, ['Created', 'Replied'], ['Defect', 'Failed']])
+      const begun = place === 'reason' ? 'Rejected' : 'Created'
+      expect([place, outcomes[0], outcomes.at(-1)]).toEqual([place, [begun, 'Replied'], ['Defect', 'Failed']])
     }
   })
 
@@ -1908,6 +1951,19 @@ describe('what a suspension stops', () => {
     expect(started.sort()).toEqual(['charge', 'work'])
   })
 
+  test('an at-most-once operation that dies while the entity is suspended gives its unknown at the resumption', () => {
+    const Work = operation.atMostOnce(() => Effect.succeed('done'), () => 'not known')
+    const entity = runningBy(Work, tiny((message) => message, working))
+    const died = stepped(entity, { _tag: 'Die', key: { name: 'work' }, incarnation: 4, cause: 'died' })
+    const again = stepped(died.machine, { _tag: 'Die', key: { name: 'charge' }, incarnation: 1, cause: 'died too' })
+    expect(again.machine.stored.mailbox).toEqual([])
+    const resumed = stepped(again.machine, { _tag: 'Resume' })
+    expect(resumed.outputs.filter((output) => output._tag === 'Started')).toEqual([])
+    // `mail` still runs, so its outcome is not lost.
+    expect(resumed.machine.stored.mailbox.map(({ key, message }) => [key.name, message]))
+      .toEqual([['charge', 'not known'], ['work', 'not known']])
+  })
+
   test('a restart keeps no operation of a suspended entity running, and the resumption starts them again', () => {
     const died = suspended()
     const restarted = stepped(died.machine, { _tag: 'Restart' })
@@ -2222,6 +2278,14 @@ describe('a new program', () => {
     const transition = deployed(machine, () => ({ deadline: 'later timer' }))
     expect(transition.outputs).toContainEqual(
       expect.objectContaining({ _tag: 'Armed', key: { name: 'deadline' }, incarnation: 2, timer: timer(at, 'rang') }),
+    )
+  })
+
+  test('a timer whose message alone it changes is armed again, as new work', () => {
+    const machine = checked((message) => message, () => ({ deadline: 'timer' }))
+    const transition = deployed(machine, () => ({ deadline: 'other timer' }))
+    expect(transition.outputs).toContainEqual(
+      expect.objectContaining({ _tag: 'Armed', key: { name: 'deadline' }, incarnation: 2, timer: timer(epoch, 'rang again') }),
     )
   })
 

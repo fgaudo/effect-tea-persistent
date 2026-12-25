@@ -20,6 +20,7 @@ import { first, type T, toy } from './machine.test_histories.ts'
 import { type Address, operation, type Program, send, type Types } from './program.ts'
 import { server } from './storage.test_databases.ts'
 import { type Handle, launchProbed, type Point, type Probed, Replaced, Unavailable } from './runtime.ts'
+import { first as note } from './runtime.test_note.ts'
 import { clientOf, fixed, quiet, quietBeside, quietly } from './runtime.test_shared.ts'
 
 const onServer = test.skipIf(server === undefined)
@@ -153,6 +154,31 @@ onServer('a step of an entity waits for another step of the entity, and reads wh
     expect((yield* handle.read('e'))?.projection.applied).toEqual(['n1', 'n2'])
     yield* die
   })))
+
+// A reader of the outbox on another connection sees no row of a step before the row of the step it follows.
+onServer('the rows of one entity reach the outbox in the order of their steps', () =>
+  run(Effect.scoped(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const { held, release, state, probe } = gate('n')
+    const runtime = yield* launchProbed({ probe })
+    const notes = yield* runtime.deploy(note, { keep: 'forever', outbox: true })
+    yield* notes.create('n', { requestId: 'c' })
+    state.armed = true
+    const set = (value: string) => notes.send('n', { _tag: 'Set', value }, { requestId: value })
+    const steps = Effect.map(
+      sql<{ step: number }>`SELECT step::int AS step FROM effecttea_outbox ORDER BY step`,
+      (rows) => rows.map(({ step }) => step),
+    )
+    const one = yield* Effect.forkChild(set('b'))
+    yield* Deferred.await(held)
+    const two = yield* Effect.forkChild(set('c'))
+    yield* quietBeside(1)
+    expect(yield* steps).toEqual([1])
+    yield* Deferred.succeed(release, undefined)
+    yield* Fiber.join(one)
+    yield* Fiber.join(two)
+    expect(yield* steps).toEqual([1, 2, 3])
+  }))))
 
 // The server ends the session of a step at its commit, as an administrator or a restart of the server ends it. The
 // tests of `runtime.unavailable.test.ts` hold the same without a server, on the errors that the driver is written.

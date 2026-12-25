@@ -45,6 +45,8 @@ HOW:
   src/process.ts to 2 in your copy, so that a page and a round end early. A review found a page skipped so.
 - Make each statement of a pool take time, as 1 ms added to each. An order that a fast database hides then shows.
 - Draw worlds and orders of the fibers of your own, by `bun run test:worlds` and `bun run test:orders`.
+- Other reviewers work beside you, and a file of the runtime's tests takes 800 MB. Run one process of tests at a time,
+  under a limit of memory, never `bun test --parallel`.
 
 ALREADY KNOWN, not to report: the open bugs of docs/bugs.md, docs/open-questions.md, and the sections "Chosen so, and no
 bug" and "Alike, and kept apart" of .claude/skills/bug-hunt/SKILL.md. The section "Attacked, and held" there says what

@@ -519,6 +519,31 @@ describe('fire', () => {
       })
     ))
 
+  // The timer was due before the scenario began, as one armed in the past is.
+  test('of a timer already late moves time back for nothing after it', () => {
+    const late = declare({
+      state: Schema.Struct({ rung: Schema.Array(Schema.Int) }),
+      flags: Schema.Null,
+      inbound: Schema.Literal('Note'),
+      internal: Schema.Literal('Rang'),
+      projection: Schema.Array(Schema.Int),
+    })({
+      name: 'Late',
+      keys: ['bell'],
+      init: () => ({ rung: [] }),
+      update: (_, { at }) => ({ rung }) => ({ rung: [...rung, DateTime.toEpochMillis(at)] }),
+      work: ({ rung }) => (rung.length === 0 ? { bell: timer(DateTime.subtract(start, { hours: 1 }), 'Rang' as const) } : {}),
+      project: ({ rung }) => rung,
+    })
+    const now = DateTime.toEpochMillis(start)
+    return Effect.runPromise(rehearse(late, { at: start }, (one) =>
+      Effect.gen(function*() {
+        expect(yield* one.fire('bell')).toBe('Delivered')
+        yield* one.send('Note')
+        expect(yield* one.projection).toEqual([now, now])
+      })))
+  })
+
   test('of a timer no longer under way is dropped, and moves no time', () =>
     together((world) =>
       Effect.gen(function*() {
@@ -868,6 +893,16 @@ describe('a rehearsal tells who asked', () => {
         const again = yield* Effect.exit(world.createFrom(deed, 'run', asking))
         expect(failure(again)).toBe("Deed 'run' exists in the world already")
         const refused = yield* Effect.exit(world.create(deed, 'm', { sender: 'mallory' }))
+        expect(failure(refused)).toBe("the init of Deed rejected the creation of 'm'")
+        yield* world.deploy({ ...deed, init: () => reject })
+        const other = yield* Effect.exit(world.createFrom(deed, 'n', asking))
+        expect(failure(other)).toBe("the world runs another program under the name 'Deed'")
+      })))
+
+  test('no member of an entity that another entity’s creation was refused', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const refused = yield* Effect.exit(world.createFrom({ ...deed, init: () => reject }, 'm', asking))
         expect(failure(refused)).toBe("the init of Deed rejected the creation of 'm'")
       })))
 })

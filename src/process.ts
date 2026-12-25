@@ -97,7 +97,9 @@ export type Inspected<T extends Types> = Readonly<{
 
 /** What an operator's `resume` did. */
 export type Operated =
-  /** The entity was stepped again: the message it died on is handled next, by the program deployed. */
+  /**
+   * The entity was stepped again. Where it died on a message, the message is handled next, by the program deployed.
+   */
   | Readonly<{ _tag: 'Resumed' }>
   /** The program deployed dies on the stored state too, with this cause. */
   | Readonly<{ _tag: 'StillSuspended'; cause: string }>

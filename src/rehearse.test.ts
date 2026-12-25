@@ -11,9 +11,11 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as Scheduler from 'effect/Scheduler'
 import * as Schema from 'effect/Schema'
 import * as SchemaTransformation from 'effect/SchemaTransformation'
+import { TestClock } from 'effect/testing'
 import fc from 'fast-check'
 import { booking } from './fixtures/booking.ts'
 import { inventory } from './fixtures/inventory.ts'
@@ -42,6 +44,7 @@ import {
   timer,
   type Timer,
   type TypesOf,
+  type Work,
 } from './program.ts'
 import { accepted, EntitySuspended, type Member, rehearse, type World } from './rehearse.ts'
 import { failure, together } from './rehearse.test_shared.ts'
@@ -234,6 +237,52 @@ describe('a program that cannot run as written', () => {
       }),
     ))
     expect(reasonOf(exit)).toBe("the program 'Order' has an index 'not a word' whose name is not a word")
+  })
+
+  // A process that died would leave the at-most-once operation `unknown`.
+  test('is refused at a deploy before the process dies, and so is one under another name', () => {
+    const mail = declare({
+      state: Schema.Struct({ mail: Schema.String }),
+      flags: Schema.Null,
+      inbound: Schema.Never,
+      internal: Schema.String,
+      operation: Schema.TaggedStruct('Send', {}),
+      projection: Schema.String,
+    })({
+      name: 'Mail',
+      keys: ['send'],
+      init: () => ({ mail: 'sending' }),
+      update: (mail) => () => ({ mail }),
+      work: ({ mail }): Work<'send', {}, { readonly _tag: 'Send' }, string> => (mail === 'sending' ? { send: { _tag: 'Send' } } : {}),
+      operations: { Send: operation.atMostOnce(() => Effect.succeed('sent'), () => 'unknown') },
+      project: ({ mail }) => mail,
+    })
+    const broken = { ...mail, indexes: { 'not a word': index.string(() => null) } } as unknown as typeof mail
+    const renamed = { ...mail, name: 'Post' as typeof mail.name }
+    const refused = "the program 'Mail' has an index 'not a word' whose name is not a word"
+    return Effect.runPromise(Effect.gen(function*() {
+      yield* rehearse(mail, { at: placedAt }, Effect.fnUntraced(function*(rehearsal) {
+        expect(reasonOf(yield* Effect.exit(rehearsal.deploy(broken)))).toBe(refused)
+        expect(reasonOf(yield* Effect.exit(rehearsal.deploy(renamed))))
+          .toBe("the program 'Post' replaces the entity's program 'Mail'")
+        expect(yield* rehearsal.projection).toBe('sending')
+        yield* rehearsal.deploy(mail)
+        expect(yield* rehearsal.projection).toBe('unknown')
+      }))
+      yield* rehearse.together(placedAt, Effect.fnUntraced(function*(world) {
+        const reached = yield* Deferred.make<void>()
+        const waits = Effect.andThen(Deferred.succeed(reached, undefined), Effect.never)
+        const waiting = { ...mail, operations: { Send: operation.atMostOnce(() => waits, () => 'unknown') } }
+        const member = yield* world.create(waiting, 'm')
+        const running = yield* Effect.forkChild(member.run('send'))
+        yield* Deferred.await(reached)
+        expect(reasonOf(yield* Effect.exit(world.deploy(broken)))).toBe(refused)
+        // The death of the process would interrupt the run.
+        expect(Option.isNone(yield* Effect.timeoutOption(Fiber.await(running), 20))).toBe(true)
+        yield* Fiber.interrupt(running)
+        expect(yield* member.projection).toBe('sending')
+      }))
+    }))
   })
 })
 
@@ -670,6 +719,14 @@ describe("a defect on a caller's message", () => {
       // @ts-expect-error a rehearsal has no `discard`
       expect(rehearsal.discard).toBeUndefined()
     }))))
+
+  test('leaves the rehearsal of one entity no transaction and no database, which a world has', () =>
+    Effect.runPromise(rehearse(meter, { at: placedAt }, Effect.fnUntraced(function*(rehearsal) {
+      // @ts-expect-error a boundary that writes rows is rehearsed in a world
+      expect(rehearsal.transaction).toBeUndefined()
+      // @ts-expect-error the database is a world's to give
+      expect(rehearsal.sql).toBeUndefined()
+    }))))
 })
 
 describe('a world', () => {
@@ -933,7 +990,11 @@ describe('a world', () => {
       at,
       Effect.fnUntraced(function*(world) {
         const held = yield* world.create(creating, 'booking-1', { flags, sender: ada })
-        yield* held.run('hold')
+        const before = yield* held.pending('hold')
+        const ran = yield* Effect.exit(held.run('hold'))
+        // The runner was told nothing, or its defect would suspend the entity.
+        expect([yield* held.underWay('hold'), yield* held.suspension]).toEqual([before, null])
+        yield* ran
       }),
     ))
     const failed = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
@@ -1132,6 +1193,20 @@ describe("a world's handle", () => {
       }),
     )))
 
+  test('runs on the clock of the test, which a move of the time of the world leaves', () =>
+    Effect.runPromise(rehearse.together(
+      placedAt,
+      Effect.fnUntraced(function*(world) {
+        const orders = yield* world.handle(order, { keep: 'forever' })
+        const read = Effect.andThen(orders.read('o-1'), DateTime.now)
+        const before = yield* read
+        yield* world.advance({ hours: 1 })
+        expect(yield* read).toEqual(before)
+        yield* TestClock.adjust({ minutes: 1 })
+        expect(DateTime.toEpochMillis(yield* read) - DateTime.toEpochMillis(before)).toBe(60_000)
+      }),
+    ).pipe(Effect.provide(TestClock.layer()))))
+
   test('answers a send to a suspended entity Suspended, and resumes it', () =>
     Effect.runPromise(rehearse.together(
       at,
@@ -1315,6 +1390,64 @@ describe('a rehearsal by a key', () => {
       }),
     )))
 
+  test('fires the timer under a key and its parameter alone, though another is due later', () => {
+    const Slot = Schema.Struct({ slot: Schema.String, at: Schema.DateTimeUtcFromMillis })
+    const slots = declare({
+      state: Schema.Struct({ held: Schema.Array(Slot) }),
+      flags: Schema.Null,
+      inbound: Schema.Never,
+      internal: Schema.TaggedStruct('Ended', { slot: Schema.String }),
+      projection: Schema.Number,
+    })({
+      name: 'Slots',
+      keys: [key('slot', Schema.String)],
+      init: () => ({
+        held: ['b', 'a'].map((slot, index) => ({ slot, at: DateTime.add(placedAt, { hours: 2 - index }) })),
+      }),
+      update: ({ slot: ended }) => ({ held }) => ({ held: held.filter(({ slot }) => slot !== ended) }),
+      work: ({ held }) => ({ slot: held.map(({ slot, at }) => [slot, timer(at, { _tag: 'Ended', slot })] as const) }),
+      project: ({ held }) => held.length,
+    })
+    return Effect.runPromise(rehearse(
+      slots,
+      { at: placedAt },
+      Effect.fnUntraced(function*(rehearsal) {
+        expect(yield* rehearsal.fire('slot', 'a')).toBe('Delivered')
+        expect((yield* rehearsal.state).held.map(({ slot }) => slot)).toEqual(['b'])
+        expect(yield* rehearsal.fire('slot', 'b')).toBe('Delivered')
+        expect((yield* rehearsal.state).held).toEqual([])
+      }),
+    ))
+  })
+
+  test('takes a parameter as the program reads it, and gives the key as its schema encodes it', () => {
+    const counted = declare({
+      state: Schema.Struct({ left: Schema.Array(Schema.Number) }),
+      flags: Schema.Null,
+      inbound: Schema.Never,
+      internal: Schema.Number,
+      operation: Schema.TaggedStruct('Do', {}),
+      projection: Schema.Number,
+    })({
+      name: 'Counted',
+      keys: [key('do', Schema.NumberFromString)],
+      init: () => ({ left: [6, 7] }),
+      update: (done) => ({ left }) => ({ left: left.filter((n) => n !== done) }),
+      work: ({ left }) => ({ do: left.map((n) => [n, { _tag: 'Do' }] as const) }),
+      operations: { Do: operation(() => Effect.succeed(0)) },
+      project: ({ left }) => left.length,
+    })
+    return Effect.runPromise(rehearse(
+      counted,
+      { at: placedAt },
+      Effect.fnUntraced(function*(rehearsal) {
+        expect((yield* rehearsal.pending('do', 7)).key).toEqual({ name: 'do', parameter: '7' })
+        expect(yield* rehearsal.answer('do', 7, 7)).toBe('Delivered')
+        expect(yield* rehearsal.state).toEqual({ left: [6] })
+      }),
+    ))
+  })
+
   test('fires a timer by its key, and refuses to answer it', () =>
     Effect.runPromise(rehearse(
       order,
@@ -1339,6 +1472,7 @@ describe('a rehearsal by a key', () => {
       Effect.fnUntraced(function*(world) {
         yield* world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
         const held = yield* world.create(booking, 'booking-1', { flags: { customer: 'ada', event: 'concert-1', seats: 2 }, sender: ada })
+        expect(failure(yield* Effect.exit(held.fire('hold')))).toBe("the work under 'hold' is an operation: it is answered")
         const hold = yield* held.pending('hold')
         yield* held.run('hold', { crash: true })
         expect((yield* held.pending('hold')).idempotencyKey).toBe(hold.idempotencyKey)
@@ -2516,6 +2650,19 @@ describe('a rehearsal is a host of the process the runtime runs', () => {
         yield* member.resume
         expect(yield* member.projection).toBe(true)
         expect(told).not.toEqual(Exit.succeed('Dropped'))
+      })
+    ))
+
+  test('a run whose end is kept behind the message an entity is suspended on fails with the suspension', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const member = yield* world.create(pair(false), 'p')
+        yield* Effect.exit(member.answer('first', { _tag: 'First' }))
+        const ran = yield* Effect.exit(member.run('second'))
+        expect(Exit.isFailure(ran) && Cause.squash(ran.cause)).toBeInstanceOf(EntitySuspended)
+        yield* world.deploy(pair(true))
+        yield* member.resume
+        expect(yield* member.projection).toBe(true)
       })
     ))
 

@@ -9,8 +9,8 @@ A promise is a sentence, and what holds it is the body of a test, so no tool can
 sentence with no test, or take away the test of one, and every check passes. This reading finds both. It comes from
 effect-tea's skill of the same name, whose first reading found 65 of 488 sentences with no test, and one false.
 
-**The last reading read `5d67967`**, "rehearse: run, fire and restart by the runtime's own functions". A reading names
-the commit it read here, in the commit that ends it.
+**The last reading read `84a7d3a`**, "docs/guide: teach rows with entities, loading, telling and waiting". A reading
+names the commit it read here, in the commit that ends it.
 
 ## What is read
 
@@ -18,7 +18,7 @@ The promises stand in four places:
 
 - `docs/design.md`, every section before "How the runtime keeps it", which is the contract. "What is left to you" is
   a list of rules a program keeps, and adds no promise.
-- `README.md`.
+- `README.md` and `docs/concepts.md`.
 - the pages of `docs/guide/`.
 - the doc comments of what `src/index.ts`, `src/index.program.ts` and `src/index.testing.ts` export.
 
@@ -30,7 +30,7 @@ sentence that changed is matched against every test, and a test that changed aga
 
 ```sh
 last=<the commit of the last reading>
-git diff $last..main -- docs/design.md README.md docs/guide
+git diff $last..main -- docs/design.md README.md docs/concepts.md docs/guide
 git diff $last..main -- src ':!*.test.ts' ':!*.test_*.ts'        # the doc comments, among the code
 git diff $last..main -- '*.test.ts' '*.test_*.ts'
 ```
@@ -101,6 +101,9 @@ HOW:
    moment that no page shows a user reaching. In doubt, CORNER.
 6. Note as you read: a sentence that the code or a test shows to be false; a sentence that two places say with a
    difference, with both quoted; and a doc comment that says what the library does where no page says it.
+
+MEMORY: a file of the runtime's tests takes 800 MB, and other readers work beside you. Run one `bun test` at a time, on
+the few files a doubt names, never with `--parallel` and never on whole groups.
 
 YOUR REPORT, in this order: the table of step 1, each row with its test or its gap; the gaps, each with its kind,
 the tests you read for it, and the test that would hold it; the notes of step 6, each with its file and line; the

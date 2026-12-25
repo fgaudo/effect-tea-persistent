@@ -30,20 +30,26 @@ const inDirectory = async (body: (files: Files) => Promise<void>) => {
   }
 }
 
-/** Runs the process that does `act`, and waits until it stops at `stop`. It gives how to kill the process there. */
-const stoppedAt = async ({ database, world }: Files, act: string, stop: string) => {
-  const child = Bun.spawn(['bun', join(import.meta.dir, 'runtime.test_crash.ts'), database, world, act, stop], {
+/** Runs the module `file` of `src/` in a process of its own, and waits until the process says `word`. */
+const running = async (file: string, word: string, { database, world }: Files, ...rest: ReadonlyArray<string>) => {
+  const child = Bun.spawn(['bun', join(import.meta.dir, file), database, world, ...rest], {
     stdout: 'pipe',
     stderr: 'inherit',
   })
   const reader = child.stdout.getReader()
   let output = ''
-  while (!output.includes('stopped')) {
+  while (!output.includes(word)) {
     const { value, done } = await reader.read()
     if (done) break
     output += new TextDecoder().decode(value)
   }
-  expect(output).toContain('stopped')
+  expect(output).toContain(word)
+  return child
+}
+
+/** Runs the process that does `act`, and waits until it stops at `stop`. It gives how to kill the process there. */
+const stoppedAt = async (files: Files, act: string, stop: string) => {
+  const child = await running('runtime.test_crash.ts', 'stopped', files, act, stop)
   // No finalizer runs: the process dies as on a crash, with its transaction open on the file.
   return async () => {
     child.kill('SIGKILL')
@@ -152,6 +158,18 @@ test('after a timer fired, before its message is handled: the timer fires again 
   inDirectory(async (files) => {
     await killedAt(files, 'alarm', 'Recorded')
     expect(await settled(files)).toMatchObject({ alarm: null, rang: 1 })
+  }), 30_000)
+
+// A platform stops a server by the signal, and `runMain` of Effect then interrupts the program, which closes its scopes.
+test('a process that a signal stops drains: the mail under way is sent once, and the next process knows it', () =>
+  inDirectory(async (files) => {
+    const child = await running('runtime.test_drain.ts', 'mailing', files)
+    expect(acts(files)).toEqual([])
+    child.kill('SIGTERM')
+    await child.exited
+    expect(acts(files)).toEqual(['mail'])
+    expect(await settled(files)).toMatchObject({ mail: 'Sent' })
+    expect(acts(files)).toEqual(['mail'])
   }), 30_000)
 
 // The first process is alive, inside the world, with its mail sent and not recorded. A newer launch on the file

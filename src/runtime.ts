@@ -32,9 +32,9 @@ export {
 export interface Options {
   /**
    * How long the runtime waits before it tries again an operation's send to a receiver that has no reply yet, a
-   * transaction that failed in the database, and a timer of an entity that another process holds: a positive integer of
-   * milliseconds, 50 by default. A receiver resumed in
-   * this process ends the wait of a send sooner.
+   * transaction that failed in the database, and a timer or a restart of an entity that another process holds: a
+   * positive integer of milliseconds, 50 by default. A receiver resumed in this process, or a deploy of its program,
+   * ends the wait of a send sooner.
    */
   readonly retry?: Readonly<{ millis: number }>
   /**
@@ -87,10 +87,10 @@ export interface Runtime {
    *
    * It gives what `effect` gives, and fails as `effect` fails, with the `SqlError` of a statement of `effect` that the
    * database failed. It fails with `Unavailable` where the database failed a call within it, its beginning or its commit
-   * for a reason that passes, or where a newer launch holds the database. It may then have committed, so its caller runs
-   * it again whole, under the same request ids. It fails too where a call within it was undone, as one given up or one
-   * the database failed, though `effect` handled the failure. A call that `effect` may go on without is made in a
-   * `transaction` within, which is undone alone.
+   * for a reason that passes. It may then have committed, so its caller runs it again whole, under the same request
+   * ids. It fails so too where a newer launch holds the database, and stores nothing. It fails too where a call
+   * within it was undone, as one given up or one the database failed, though `effect` handled the failure. A call
+   * that `effect` may go on without is made in a `transaction` within, which is undone alone.
    *
    * Each entity called stays locked until the transaction ends, and on SQLite every call of the process waits for it. So
    * `effect` is short, and its caller bounds it. The calls go one at a time. A call of a fiber that outlives the

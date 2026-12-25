@@ -36,6 +36,9 @@ const counter = program({
 
 const add = { _tag: 'Add' } as const
 
+/** The text of a commit in the protocol, with its end, since `READ COMMITTED` begins a transaction. */
+const commit = 'COMMIT\u0000'
+
 
 /** What a call that ended with `exit` failed with, or died of. */
 const thrown = (exit: Exit.Exit<unknown, unknown>) => {
@@ -47,7 +50,8 @@ const thrown = (exit: Exit.Exit<unknown, unknown>) => {
 
 /**
  * Creates a counter and sends to it over a connection that ends by each of `drops` in turn, each at the first
- * statement that holds its text. It gives how the send ended, what each of its retries was answered, and the count.
+ * statement that holds its text. It gives how the send ended, what each of its retries was answered, and the count. It
+ * gives too the count between the send and its retries, or null where a drop is still to come.
  */
 const dropping = (drops: ReadonlyArray<readonly [text: string, drop: Drop]>, retries = 1) => {
   const plan: Array<readonly [string, Drop]> = []
@@ -58,35 +62,99 @@ const dropping = (drops: ReadonlyArray<readonly [text: string, drop: Drop]>, ret
       yield* counters.create('c', { requestId: 'creation' })
       plan.push(...drops)
       const sent = Effect.exit(counters.send('c', add, { requestId: 'add' }))
+      const count = Effect.map(counters.read('c'), (found) => found?.projection)
       const ends = [thrown(yield* sent)]
+      const between = plan.length === 0 ? yield* count : null
       for (let retry = 0; retry < retries; retry++) {
         const again = yield* sent
         ends.push(Exit.isSuccess(again) ? again.value._tag : thrown(again))
       }
       expect(plan).toEqual([])
-      return { ends, count: (yield* counters.read('c'))?.projection }
+      return { ends, between, count: yield* count }
     })).pipe(Effect.provide(layer)),
   )
 }
 
 test('a send whose connection drops before its commit is given Unavailable, and its retry applies it once', async () => {
-  for (const at of ['BEGIN', 'UPDATE effecttea_entities', 'COMMIT']) {
-    expect({ at, ...await dropping([[at, 'Unsent']]) }).toEqual({ at, ends: ['Unavailable', 'Accepted'], count: 1 })
+  for (const at of ['BEGIN', 'UPDATE effecttea_entities', commit]) {
+    expect({ at, ...await dropping([[at, 'Unsent']]) })
+      .toEqual({ at, ends: ['Unavailable', 'Accepted'], between: 0, count: 1 })
+  }
+}, 30_000)
+
+// The row stands for what the body of the transaction writes itself.
+test('a transaction that the database fails at its beginning or in a call is given Unavailable, and stores nothing', async () => {
+  for (const handled of [false, true]) {
+    for (const at of ['BEGIN', 'UPDATE effecttea_entities']) {
+      let armed = false
+      const layer = droppedBy((text) => {
+        if (!armed || !text.includes(at)) return undefined
+        armed = false
+        return 'Unsent'
+      })
+      await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`CREATE TABLE orders (id TEXT PRIMARY KEY)`
+        const runtime = yield* launch()
+        const counters = yield* runtime.deploy(counter, { keep: 'forever' })
+        yield* counters.create('c', { requestId: 'creation' })
+        const placed = runtime.transaction(Effect.gen(function*() {
+          yield* sql`INSERT INTO orders (id) VALUES ('o')`
+          const sent = counters.send('c', add, { requestId: 'add' })
+          yield* handled ? Effect.exit(sent) : sent
+        }))
+        armed = true
+        expect({ handled, at, ended: thrown(yield* Effect.exit(placed)) }).toEqual({ handled, at, ended: 'Unavailable' })
+        expect(armed).toBe(false)
+        expect(yield* sql`SELECT id FROM orders`).toEqual([])
+        yield* placed
+        expect(yield* sql`SELECT id FROM orders`).toHaveLength(1)
+        expect((yield* counters.read('c'))?.projection).toBe(1)
+      })).pipe(Effect.provide(layer)))
+    }
   }
 }, 30_000)
 
 test('a send whose commit loses its answer is given Unavailable, and its retry the reply stored, applied once', async () => {
-  expect(await dropping([['COMMIT', 'Unanswered']])).toEqual({ ends: ['Unavailable', 'Accepted'], count: 1 })
+  expect(await dropping([[commit, 'Unanswered']])).toEqual({ ends: ['Unavailable', 'Accepted'], between: 1, count: 1 })
+}, 30_000)
+
+test('a resume whose commit loses its answer is given Unavailable, and called again finds the entity not suspended', () => {
+  let armed = false
+  let dies = true
+  const layer = droppedBy((text) => {
+    if (!armed || !text.includes(commit)) return undefined
+    armed = false
+    return 'Unanswered'
+  })
+  const activated = {
+    ...counter,
+    project: (state: { count: number }) => {
+      if (dies) throw new Error('the projection dies')
+      return state.count
+    },
+  }
+  return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    yield* Effect.scoped(Effect.flatMap(launch(), (before) =>
+      Effect.flatMap(before.deploy(counter, { keep: 'forever' }), (counters) => counters.create('c', { requestId: 'c' }))))
+    const counters = yield* (yield* launch()).deploy(activated, { keep: 'forever' })
+    expect(yield* counters.send('c', add, { requestId: 'add' })).toEqual({ _tag: 'Suspended' })
+    dies = false
+    armed = true
+    expect(thrown(yield* Effect.exit(counters.resume('c')))).toBe('Unavailable')
+    expect(yield* counters.resume('c')).toEqual({ _tag: 'NotSuspended' })
+    expect(yield* counters.send('c', add, { requestId: 'add' })).toEqual({ _tag: 'Accepted' })
+  })).pipe(Effect.provide(layer)))
 }, 30_000)
 
 test('a server that ends the session, or refuses a new one for now, gives Unavailable', async () => {
   for (const code of ['08006', '25P03', '25P04', '53200', '57P01', '57P02', '57P05']) {
-    expect({ code, ...await dropping([['COMMIT', { code }]]) })
-      .toEqual({ code, ends: ['Unavailable', 'Accepted'], count: 1 })
+    expect({ code, ...await dropping([[commit, { code }]]) })
+      .toEqual({ code, ends: ['Unavailable', 'Accepted'], between: 0, count: 1 })
   }
   for (const code of ['53300', '57P03']) {
-    expect({ code, ...await dropping([['COMMIT', 'Unsent'], ['startup', { code }]], 2) })
-      .toEqual({ code, ends: ['Unavailable', 'Unavailable', 'Accepted'], count: 1 })
+    expect({ code, ...await dropping([[commit, 'Unsent'], ['startup', { code }]], 2) })
+      .toEqual({ code, ends: ['Unavailable', 'Unavailable', 'Accepted'], between: null, count: 1 })
   }
 }, 60_000)
 
@@ -115,8 +183,8 @@ test('a reading fails with Unavailable where the session ended between two state
 }, 30_000)
 
 test('a server whose disk is full, or that refuses the password, gives a defect', async () => {
-  expect((await dropping([['COMMIT', { code: '53100' }]])).ends[0]).toBe('a defect of the database')
-  expect((await dropping([['COMMIT', 'Unsent'], ['startup', { code: '28P01' }]])).ends)
+  expect((await dropping([[commit, { code: '53100' }]])).ends[0]).toBe('a defect of the database')
+  expect((await dropping([[commit, 'Unsent'], ['startup', { code: '28P01' }]])).ends)
     .toEqual(['Unavailable', 'a defect of the database'])
 }, 30_000)
 

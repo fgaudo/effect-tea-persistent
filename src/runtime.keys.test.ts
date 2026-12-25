@@ -177,3 +177,18 @@ test('an at-most-once operation under a key with a parameter, which a crash inte
     expect(runs).toEqual([])
     expect((yield* newer.inspect('s'))?.state.bins).toEqual([[a, empty], [b, { ...empty, charge: 'Unknown' }]])
   })))
+
+// Only the key and the incarnation of a run name its answer, so the runtime does not compare the bin in the message.
+test('an answer that names another parameter than its key’s reaches update as the runner gave it', () =>
+  onTestClock(Effect.gen(function*() {
+    const runtime = yield* launch()
+    const shelves = yield* runtime.deploy(shelf(() => charged({ _tag: 'Charge', id: b })), { keep: 'forever' })
+    yield* shelves.create('s', { requestId: 'c' })
+    yield* shelves.send('s', { _tag: 'Add', id: a }, { requestId: 'r1' })
+    yield* shelves.send('s', { _tag: 'Add', id: b }, { requestId: 'r2' })
+    yield* shelves.send('s', { _tag: 'Charge', id: a }, { requestId: 'r3' })
+    yield* runtime.settled
+    const found = yield* shelves.inspect('s')
+    expect(found?.suspension?.cause).toContain('a charge completed while nothing was charging')
+    expect(found?.mailbox.map(({ message }) => message)).toEqual([{ _tag: 'Charged', id: b, known: true }])
+  })))

@@ -23,7 +23,7 @@ and the fifth hunt missed it. The storage and the pure core had no bug.
 | ----- | ------ | ---------- | -------------------------- |
 | A rule stands in one way in, and another way in lacks it | 189, 190, 195, 201, 204, 209, 212 | | |
 | An end is written by each way to end | 194, 199, 207 | 213 | The stop ends a send by an interruption, which reads as the run's own |
-| A wait is right only beside a quiet process | 192, 203, 206, 208 | | |
+| A wait is right only beside a quiet process | 192, 203, 206, 208 | | 218, which the reading of the promises found: a step waits for a connection where nothing interrupts it |
 | One value has two readings | 193, 197, 198 | 216 | A stored reply and a new one are one output |
 | A failure crosses a border and loses what it says | 196, 200, 211 | 214, 217 | A stop that throws, and a suspension that no act holds as its own |
 | A write lacks a guard that the gate gives | 191 | | |
@@ -37,7 +37,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` and the code
 of the runtime are at their budgets, which a step raises where no line there can go without a loss. The next number is
-97.
+98.
 
 The two trials of 2026-12-25 began from a need. Two applications were invented by agents that did not know the library,
 and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
@@ -45,15 +45,16 @@ leases and burials of a board of seven cemeteries. Both verdicts were not to ado
 passed their tests. The builders found one bug: nothing read the sender of `create`, which `init` is given since
 2026-12-25. The first reason of both was one: a step committed with no row of the application, and with no
 other entity. `runtime.transaction` answers it since 2026-12-25, and [a page of the
-guide](guide/rows.md) teaches it. Steps 88 and 91 read it and hunt in it.
+guide](guide/rows.md) teaches it. The promises were read against the tests on 2026-12-25, and step 91 hunts in it.
 
-- **Step 88. The promises are read against the tests again.** (Opus 5.6 · high, and its readers as the skill says) It
-  depends on no step. The last reading, by
-  [`promise-reading`](../.claude/skills/promise-reading/SKILL.md), read `5d67967`, of 2026-12-13. Most of the design
-  and of the guide changed since, and `docs/guide/items.md`, `docs/guide/screen.md` and `docs/guide/rows.md` are
-  new. The step is done when each gap has its test, its bug, its cut or its line in a step of this file, and the skill
-  names the commit read.
-- **Step 91. A seventh hunt, as the measure.** (Opus 5.6 · high) It depends on step 88, and follows the skill
+- **Step 97. A closing that no open transaction holds.** (Opus 5.6 · high) It depends on no step, and fixes 218. 218
+  is the fifth bug of its class, so the step takes out the cause and not the case: a step of the runtime waits for a
+  connection, as SQLite's one, in the region that no interruption divides, which `owning` of `src/process.ts` begins.
+  A mending of the end of a run alone would leave the step after a transaction. The region stands so that a caller who
+  gives up after the commit leaves its work to run. The step asks whether the wait for the connection can stand before
+  the region. The open question of `docs/open-questions.md` on a send given up while it waits for its lock has the
+  same cause, so one change may answer both.
+- **Step 91. A seventh hunt, as the measure.** (Opus 5.6 · high) It depends on step 97, and follows the skill
   [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md). Its areas are the process with the runtime, the transaction of a
   caller's with its door and the waker that waits for no entity, which no hunt has read, and the rehearsal. The
   storage and the pure core held in the sixth, and are areas only if a step changed them. Step 90 only split an output

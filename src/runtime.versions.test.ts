@@ -13,8 +13,10 @@ import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { type SqlClient, SqlError } from 'effect/sql'
 import { TestClock } from 'effect/testing'
-import { type IdempotencyKey, type Index, index, type Json, type Migration, noWork, operation, program, timer } from './program.ts'
+import { check } from './check.ts'
+import { create, type Entities, type IdempotencyKey, type Index, index, type Json, type Migration, noWork, operation, program, timer } from './program.ts'
 import { launch, launchProbed, type Point, type Runtime } from './runtime.ts'
+import { counted, counter } from './runtime.test_counter.ts'
 import { onTestClock, quiet } from './runtime.test_shared.ts'
 import { batch } from './storage.ts'
 
@@ -90,11 +92,54 @@ test('a row of a version the program does not have fails each call that meets it
     expect(yield* defect(before.send('a', { _tag: 'Ping' }, { requestId: 'p' }))).toBe(unread)
     expect(yield* defect(before.read('a'))).toBe(unread)
     expect(yield* defect(before.query({ limit: 10 }))).toBe(unread)
+    expect(yield* defect(before.inspect('a'))).toBe(unread)
     expect(yield* before.send('b', { _tag: 'Ping' }, { requestId: 'p' })).toEqual({ _tag: 'Accepted' })
     yield* TestClock.adjust(30)
     yield* quiet
     expect((yield* before.read('b'))?.projection).toEqual({ rang: true })
   })), 60_000)
+
+test('a stored state that the new schema refuses fails each call that meets it, and the process serves the rest', () =>
+  run(Effect.gen(function*() {
+    const first = yield* process
+    const bells = yield* first.deploy(bell([]), { keep })
+    yield* bells.create('a', { requestId: 'c', flags: { at: never } })
+    yield* bells.send('a', { _tag: 'Ping' }, { requestId: 'answered' })
+    yield* bells.create('b', { requestId: 'c', flags: { at: 20 } })
+    yield* first.die
+    const soon = Schema.Struct({ at: Schema.Int.check(Schema.isLessThan(1_000)), rang: Schema.Boolean })
+    const strict = { ...bell([{}]), schemas: { ...bell([{}]).schemas, state: soon } }
+    const later = yield* (yield* launch()).deploy(strict, { keep })
+    const calls = [
+      later.send('a', { _tag: 'Ping' }, { requestId: 'p' }),
+      later.send('a', { _tag: 'Ping' }, { requestId: 'answered' }),
+      later.create('a', { requestId: 'c', flags: { at: 1 } }),
+      later.resume('a'),
+      later.inspect('a'),
+    ]
+    for (const call of calls) expect(yield* defect(call)).toContain('at ["at"]')
+    // `read` gives the row of the read model, and does not meet the state.
+    expect(yield* later.read('a')).toEqual({ step: 1, projection: { rang: false } })
+    yield* TestClock.adjust(30)
+    yield* quiet
+    expect((yield* later.read('b'))?.projection).toEqual({ rang: true })
+  })))
+
+test('a program deployed under another name finds no entity, and the old name finds each as it was', () =>
+  run(Effect.gen(function*() {
+    const first = yield* process
+    yield* (yield* first.deploy(bell([]), { keep })).create('a', { requestId: 'c', flags: { at: 10 } })
+    yield* first.die
+    const runtime = yield* launch()
+    const renamed = yield* runtime.deploy({ ...bell([]), name: 'Chime' }, { keep })
+    yield* TestClock.adjust(30)
+    yield* quiet
+    expect(yield* renamed.read('a')).toBeNull()
+    expect(yield* renamed.send('a', { _tag: 'Ping' }, { requestId: 'p' })).toEqual({ _tag: 'NotFound' })
+    const bells = yield* runtime.deploy(bell([]), { keep })
+    yield* quiet
+    expect((yield* bells.read('a'))?.projection).toEqual({ rang: true })
+  })))
 
 test('a due timer of a row of a version the program does not have waits for a deploy that reads it, and the rest fire', () =>
   run(Effect.gen(function*() {
@@ -257,6 +302,44 @@ test('a deploy that restarts an entity of a version the program does not have di
     yield* later.die
     const before = yield* launch()
     expect(yield* defect(before.deploy(parcel(runs), { keep }))).toBe("'Parcel' is version 1, and has no reading of version 2")
+    expect(yield* defect(before.deploy(parcel(runs), { keep }))).toBe("the program 'Parcel' is deployed already")
+    // The operation of another entity still reaches the program.
+    const makes = counter<Entities>(() => Effect.as(create(parcel(runs), 'q', 'make'), counted))
+    const counters = yield* before.deploy(makes, { keep })
+    yield* counters.create('c', { requestId: 'c' })
+    yield* counters.send('c', { _tag: 'Go' }, { requestId: 'go' })
+    yield* quiet
+    expect((yield* counters.read('c'))?.projection).toBe(1)
+    expect(runs.at(-1)?.key).toBe('["Parcel","q","ship",1]' as IdempotencyKey)
+  })))
+
+test('an operation under way that the new schema refuses fails the check on Load, and its deploy dies, droppable or not', () =>
+  run(Effect.gen(function*() {
+    const runs: Runs = []
+    const droppable = { Ship: operation.droppable(() => Effect.never) }
+    const unmigrated = { ...relabelled(runs, (to) => to), migrations: [{}] }
+    const pairs = [
+      [parcel(runs), unmigrated],
+      [
+        { ...parcel(runs), name: 'Draft', operations: droppable },
+        { ...unmigrated, name: 'Draft', operations: droppable },
+      ],
+    ] as const
+    for (const [stored, next] of pairs) {
+      const first = yield* process
+      yield* (yield* first.deploy(stored, { keep })).create('p', { requestId: 'c' })
+      yield* quiet
+      yield* first.die
+      const { active } = yield* check(next, { limit: 10 })
+      expect(active).toEqual({
+        checked: 1,
+        failing: 1,
+        failed: [{ id: 'p', on: 'Load', cause: expect.stringContaining('["address"]') }],
+      })
+      const second = yield* process
+      expect(yield* defect(second.deploy(next, { keep }))).toContain('["address"]')
+      yield* second.die
+    }
   })))
 
 test('read gives the defect of a migration that dies on the row', () =>
@@ -270,6 +353,16 @@ test('read gives the defect of a migration that dies on the row', () =>
       },
     }]), { keep })
     expect(yield* defect(dying.read('a'))).toBe('the migration dies')
+  })))
+
+test('read gives the defect of a schema of the projection that refuses the row', () =>
+  run(Effect.gen(function*() {
+    const first = yield* process
+    yield* (yield* first.deploy(bell([]), { keep })).create('a', { requestId: 'c', flags: { at: never } })
+    yield* first.die
+    const next = bell([{}])
+    const refusing = { ...next, schemas: { ...next.schemas, projection: Schema.Never as unknown as typeof next.schemas.projection } }
+    expect(yield* defect((yield* (yield* launch()).deploy(refusing, { keep })).read('a'))).toContain('Expected never')
   })))
 
 test('a query by an index a deploy adds misses the rows the version before wrote, until reindex writes them', () =>

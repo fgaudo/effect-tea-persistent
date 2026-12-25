@@ -2,6 +2,7 @@
  * `runtime.transaction`: what a `create` or a `send` within it stores commits with the caller's other writes or not at
  * all, and the work it starts begins after the commit.
  */
+import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
@@ -18,6 +19,9 @@ import * as Scheduler from 'effect/Scheduler'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError } from 'effect/sql'
 import { TestClock } from 'effect/testing'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { noWork, program } from './program.ts'
 import { launch, launchProbed, type Point, Replaced, type Runtime, Unavailable } from './runtime.ts'
 import { counted, counter } from './runtime.test_counter.ts'
@@ -124,6 +128,19 @@ test('several sends of one transaction are applied together, or none is', () =>
     // And a retry of the whole transaction applies nothing twice.
     expect(yield* all('one', 'Refuse')).toEqual({ _tag: 'Accepted' })
     expect(yield* shown).toEqual(['one', 'one', 'one'])
+  })))
+
+test('a transaction whose body goes on after a Rejected, or a NotFound, commits what the body wrote', () =>
+  onHostClock(Effect.gen(function*() {
+    const { add, ids } = yield* orders
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    const adding = (row: string, id: string) =>
+      runtime.transaction(Effect.andThen(add(row), notes.send(id, { _tag: 'Refuse' }, { requestId: row })))
+    expect(yield* adding('rejected', 'n')).toEqual({ _tag: 'Rejected', reason: null })
+    expect(yield* adding('unfound', 'missing')).toEqual({ _tag: 'NotFound' })
+    expect(yield* ids).toEqual(['rejected', 'unfound'])
   })))
 
 test('a call in a transaction within another that rolls back is undone, and the rest commits', () =>
@@ -284,6 +301,30 @@ test('a timer a joined call arms fires in time, and a reading that waits is answ
     yield* TestClock.adjust(5_000)
     yield* quiet
     expect((yield* desks.read('d'))?.projection.rang).toBe(1)
+  })))
+
+// The waker waits for the one connection, and fires the timer once it has it. A pool is tried in
+// `runtime.transaction.pool.test.ts`, where the waker finds the entity held.
+test('a timer due while a transaction holds its entity fires once the transaction has ended', () =>
+  onTestClock(Effect.gen(function*() {
+    const runtime = yield* launch({ sweep: 'none' })
+    const desks = yield* Effect.provideService(runtime.deploy(desk, { keep }), World, { act: () => Effect.void })
+    yield* desks.create('d', { requestId: 'c' })
+    yield* desks.send('d', { _tag: 'AlarmSet', at: DateTime.makeUnsafe(5_000) }, { requestId: 'alarm' })
+    const joined = yield* Deferred.make<void>()
+    const open = yield* Deferred.make<void>()
+    const held = yield* Effect.forkChild(runtime.transaction(Effect.gen(function*() {
+      yield* desks.send('d', { _tag: 'Added' }, { requestId: 'a' })
+      yield* Deferred.succeed(joined, undefined)
+      yield* Deferred.await(open)
+      expect((yield* desks.read('d'))?.projection.rang).toBe(0)
+    })))
+    yield* Deferred.await(joined)
+    yield* TestClock.adjust(5_000)
+    yield* Deferred.succeed(open, undefined)
+    yield* Fiber.join(held)
+    yield* quiet
+    expect((yield* desks.read('d'))?.projection).toMatchObject({ count: 1, rang: 1 })
   })))
 
 // A step has committed and not acted: the process does not hold the run it started yet.
@@ -792,9 +833,206 @@ test('on PostgreSQL a transaction whose statement failed is not given as committ
     const { sql, add, ids } = yield* orders
     const runtime = yield* launch()
     const exit = yield* Effect.exit(runtime.transaction(Effect.andThen(add('o'), Effect.exit(sql`SELECT * FROM missing`))))
-    expect(Exit.isFailure(exit)).toBe(true)
+    expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause) && SqlError.isSqlError(Cause.squash(exit.cause))).toBe(true)
     expect(yield* ids).toEqual([])
   }), ['pg']))
+
+test('a statement that the database fails is a failure of the transaction, by its own SqlError, which stores nothing', () =>
+  onHostClock(Effect.gen(function*() {
+    const { add, ids } = yield* orders
+    const runtime = yield* launch()
+    const failed = yield* Effect.flip(runtime.transaction(Effect.andThen(add('o'), add('o'))))
+    expect(SqlError.isSqlError(failed)).toBe(true)
+    expect(yield* ids).toEqual([])
+  })))
+
+test('a statement that fails in a transaction within fails there alone, and the rest commits', () =>
+  onHostClock(Effect.gen(function*() {
+    const { add, ids } = yield* orders
+    const runtime = yield* launch()
+    yield* add('used')
+    yield* runtime.transaction(Effect.gen(function*() {
+      expect(Exit.isFailure(yield* Effect.exit(runtime.transaction(add('used'))))).toBe(true)
+      yield* add('after')
+    }))
+    expect(yield* ids).toEqual(['after', 'used'])
+  })))
+
+test('a transaction within that fails undoes the row that another fiber of the body wrote meanwhile', () =>
+  onHostClock(Effect.gen(function*() {
+    const { add, ids } = yield* orders
+    const runtime = yield* launch()
+    yield* runtime.transaction(Effect.gen(function*() {
+      const begun = yield* Deferred.make<void>()
+      const beside = yield* Deferred.make<void>()
+      const failing = Effect.all([Deferred.succeed(begun, undefined), Deferred.await(beside), Effect.fail('no')])
+      const inner = yield* Effect.forkChild(Effect.exit(runtime.transaction(failing)))
+      yield* Deferred.await(begun)
+      yield* add('meanwhile')
+      yield* Deferred.succeed(beside, undefined)
+      yield* Fiber.join(inner)
+      yield* add('after')
+    }))
+    expect(yield* ids).toEqual(['after'])
+  })))
+
+test('a call that dies as it reads its entity fails the transaction, though its body handled the death', () =>
+  onHostClock(Effect.gen(function*() {
+    const { sql, add, ids } = yield* orders
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    yield* sql`UPDATE effecttea_entities SET version = 9 WHERE id = 'n'`
+    const exit = yield* Effect.exit(runtime.transaction(Effect.andThen(
+      add('o'),
+      Effect.exit(notes.send('n', { _tag: 'Touch' }, { requestId: 'r' })),
+    )))
+    expect(Exit.isFailure(exit) && String(Cause.squash(exit.cause))).toContain("'Note' is version 1, and has no reading of version 9")
+    expect(yield* ids).toEqual([])
+  })))
+
+test('the reply of a joined call is kept from its step, and not from the commit', () =>
+  onTestClock(Effect.gen(function*() {
+    const runtime = yield* launch({ sweep: 'none' })
+    const counters = yield* runtime.deploy(counter(() => Effect.never), { keep: { millis: 100 } })
+    yield* counters.create('c', { requestId: 'c' })
+    const touch = counters.send('c', { _tag: 'Touch' }, { requestId: 'touch' })
+    yield* runtime.transaction(Effect.andThen(touch, TestClock.adjust(60)))
+    const touched = Effect.map(counters.inspect('c'), (found) => found?.state.touched)
+    yield* TestClock.adjust(39)
+    yield* touch
+    expect(yield* touched).toBe(1)
+    yield* TestClock.adjust(1)
+    yield* touch
+    expect(yield* touched).toBe(2)
+  })))
+
+/** `body` beside a transaction of `runtime` left open, which ends once the effect `body` is given has run. */
+const beside = <A, E, R>(
+  runtime: Runtime,
+  joins: Effect.Effect<unknown, Unavailable>,
+  body: (end: Effect.Effect<void>) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function*() {
+    const joined = yield* Deferred.make<void>()
+    const open = yield* Deferred.make<void>()
+    const fiber = yield* Effect.forkChild(runtime.transaction(Effect.all([
+      joins,
+      Deferred.succeed(joined, undefined),
+      Deferred.await(open),
+    ])))
+    yield* Deferred.await(joined)
+    return yield* body(Effect.andThen(Deferred.succeed(open, undefined), Effect.asVoid(Effect.orDie(Fiber.join(fiber)))))
+  })
+
+test('on SQLite every call waits for a transaction left open, on another entity too', () =>
+  onHostClock(Effect.gen(function*() {
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    for (const id of ['held', 'free']) yield* notes.create(id, { requestId: 'c' })
+    const set = (id: string) => notes.send(id, { _tag: 'Set', value: 'b' }, { requestId: 'b' })
+    yield* beside(runtime, set('held'), (end) =>
+      Effect.gen(function*() {
+        const calls = yield* Effect.forEach([notes.read('free'), set('free')], (call) => Effect.forkChild(call))
+        yield* quiet
+        expect(calls.map((call) => call.pollUnsafe())).toEqual([undefined, undefined])
+        yield* end
+        yield* Effect.forEach(calls, (call) => Fiber.join<unknown, unknown>(call))
+      }))
+    expect((yield* notes.read('free'))?.projection).toBe('b')
+  }), ['sqlite']))
+
+/**
+ * Closes a runtime with a drain of 20 milliseconds beside a transaction left open, and gives whether it has closed 200
+ * milliseconds later. A mail of an entity that the transaction did not join is under way, and ends before the closing
+ * where `ends` says so.
+ */
+const closedBeside = (ends: boolean) =>
+  Effect.gen(function*() {
+    const release = yield* Deferred.make<void>()
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch({ drain: { millis: 20 } }), Scope.Scope, scope)
+    const desks = yield* Effect.provideService(runtime.deploy(desk, { keep }), World, { act: () => Deferred.await(release) })
+    yield* desks.create('mails', { requestId: 'c' })
+    yield* desks.send('mails', { _tag: 'MailRequested' }, { requestId: 'mail' })
+    yield* quiet
+    return yield* beside(runtime, desks.create('joined', { requestId: 'c' }), (end) =>
+      Effect.gen(function*() {
+        if (ends) yield* Deferred.succeed(release, undefined)
+        yield* quiet
+        const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+        yield* Effect.sleep(200)
+        const closed = closing.pollUnsafe() !== undefined
+        yield* end
+        yield* Fiber.join(closing)
+        return closed
+      }))
+  })
+
+test('on SQLite a closing beside a transaction left open ends by the drain, with an operation under way', () =>
+  onHostClock(Effect.map(closedBeside(false), (closed) => expect(closed).toBe(true)), ['sqlite']))
+
+// Bug 218 of docs/bugs.md.
+test.failing('on SQLite a closing beside a transaction left open ends by the drain, though an operation of another entity has ended meanwhile', () =>
+  onHostClock(Effect.map(closedBeside(true), (closed) => expect(closed).toBe(true)), ['sqlite']))
+
+// Bug 218 too: the runtime steps the entity that the first transaction joined, and that step waits for the second one.
+test.failing('a closing beside a transaction left open ends, though another transaction has ended just before it', () =>
+  onHostClock(Effect.gen(function*() {
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
+    const notes = yield* runtime.deploy(note, { keep })
+    const [joined, go, open] = [yield* Deferred.make<void>(), yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+    const first = yield* Effect.forkChild(runtime.transaction(Effect.all([
+      notes.create('one', { requestId: 'c' }),
+      Deferred.succeed(joined, undefined),
+      Deferred.await(go),
+    ])))
+    yield* Deferred.await(joined)
+    const second = yield* Effect.forkChild(runtime.transaction(Effect.andThen(
+      notes.create('two', { requestId: 'c' }),
+      Deferred.await(open),
+    )))
+    yield* quiet
+    yield* Deferred.succeed(go, undefined)
+    yield* Fiber.join(first)
+    yield* quiet
+    const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+    yield* Effect.sleep(200)
+    const closed = closing.pollUnsafe() !== undefined
+    yield* Deferred.succeed(open, undefined)
+    yield* Fiber.join(second)
+    yield* Fiber.join(closing)
+    expect(closed).toBe(true)
+  })))
+
+test('on SQLite a launch of another process dies once its client has waited too long for a transaction left open', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'effecttea-open-'))
+  const opened = Layer.build(SqliteClient.layer({ filename: join(folder, 'one.db'), busyTimeout: 20 }))
+  return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const runtime = yield* Effect.provideContext(launch(), yield* opened)
+    const notes = yield* runtime.deploy(note, { keep })
+    const other = yield* opened
+    const ended = yield* beside(runtime, notes.create('n', { requestId: 'c' }), (end) =>
+      Effect.andThen(Effect.exit(Effect.provideContext(launch(), other)), (exit) => Effect.as(end, exit)))
+    expect(Exit.isFailure(ended) && SqlError.isSqlError(Cause.squash(ended.cause))).toBe(true)
+    expect(yield* notes.send('n', { _tag: 'Touch' }, { requestId: 'r' })).toEqual({ _tag: 'Accepted' })
+  }))).finally(() => rmSync(folder, { recursive: true }))
+})
+
+test('on SQLite a transaction whose body handled a failed statement goes on, and commits', () =>
+  onHostClock(Effect.gen(function*() {
+    const { sql, add, ids } = yield* orders
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* runtime.transaction(Effect.gen(function*() {
+      yield* add('o')
+      expect(Exit.isFailure(yield* Effect.exit(sql`SELECT * FROM missing`))).toBe(true)
+      expect(yield* notes.create('n', { requestId: 'c' })).toEqual({ _tag: 'Created' })
+    }))
+    expect(yield* ids).toEqual(['o'])
+    expect(yield* notes.read('n')).toEqual({ step: 1, projection: 'a' })
+  }), ['sqlite']))
 
 test('a transaction that a body opens on another client begins as its caller says', () =>
   onHostClock(Effect.gen(function*() {

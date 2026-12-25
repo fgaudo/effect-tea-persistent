@@ -14,7 +14,7 @@ import * as Scope from 'effect/Scope'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SqlClient } from 'effect/sql'
+import { SqlClient, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { check } from './check.ts'
 import { defect, index, operation, type Program } from './program.ts'
@@ -163,6 +163,30 @@ describe('the check of a program', () => {
       }])
     })))
 
+  test('passes a droppable operation under way that the new program changes or drops', () =>
+    database(Effect.gen(function*() {
+      const at = yield* DateTime.now
+      const droppable: Program<T> = {
+        ...program,
+        operations: { ...program.operations, C: operation.droppable(({ key }) => acts(key, null)) },
+      }
+      yield* process({}, (runtime) =>
+        Effect.gen(function*() {
+          const { layer } = yield* hands({ holds: true })
+          const toy = yield* Effect.provide(runtime.deploy(droppable, { keep: 'forever' }), layer)
+          yield* ran(toy.create('t-1', { flags: { at }, requestId: 'c', sender: tester }))
+          expect((yield* toy.inspect('t-1'))?.work.map(({ key }) => key.name)).toContain('c')
+        }))
+      const changed: Program<T> = {
+        ...droppable,
+        work: (state) => ({ ...program.work(state), c: { _tag: 'C', key: 'a' } }),
+      }
+      const dropped: Program<T> = { ...droppable, work: (state) => ({ ...program.work(state), c: undefined }) }
+      for (const next of [changed, dropped]) {
+        expect((yield* check(next, { limit: all })).active).toEqual({ checked: 1, failing: 0, failed: [] })
+      }
+    })))
+
   test('gives as Activation an index that dies on the stored state', () =>
     database(Effect.gen(function*() {
       yield* settled
@@ -184,6 +208,44 @@ describe('the check of a program', () => {
       const { active } = yield* check(strict, { limit: all })
       expect(active.checked).toBe(3)
       expect(active.failed).toEqual([{ id: 't-2', on: 'Load', cause: expect.stringContaining('applied') }])
+    })))
+
+  test('gives the suspended entities it cannot read apart, by id, and at most the limit of them', () =>
+    database(Effect.gen(function*() {
+      const at = yield* DateTime.now
+      yield* process({}, (runtime) =>
+        Effect.gen(function*() {
+          const { layer } = yield* hands({ dies: 'a' })
+          const toy = yield* Effect.provide(runtime.deploy(program, { keep: 'forever' }), layer)
+          for (const id of ['t-3', 't-1', 't-2']) {
+            yield* toy.create(id, { flags: { at }, requestId: 'c', sender: tester })
+          }
+          yield* runtime.settled
+          expect(yield* toy.suspended).toHaveLength(3)
+        }))
+      const unread: Program<T> = { ...program, migrations: [{ state: () => defect('migration dies') }] }
+      const cause = expect.stringContaining('migration dies')
+      expect(yield* check(unread, { limit: 2 })).toEqual({
+        active: { checked: 0, failing: 0, failed: [] },
+        suspended: {
+          checked: 3,
+          failing: 3,
+          failed: [{ id: 't-1', on: 'Load', cause }, { id: 't-2', on: 'Load', cause }],
+        },
+      })
+    })))
+
+  test('reads no stored projection, so it passes a migration of projection that dies', () =>
+    database(Effect.gen(function*() {
+      yield* settled
+      const unread: Program<T> = { ...program, migrations: [{ projection: () => defect('migration dies') }] }
+      expect((yield* check(unread, { limit: all })).active).toEqual({ checked: 3, failing: 0, failed: [] })
+      yield* process({}, (runtime) =>
+        Effect.gen(function*() {
+          const { layer } = yield* hands()
+          const toy = yield* Effect.provide(runtime.deploy(unread, { keep: 'forever' }), layer)
+          expect(yield* diesWith(toy.read('t-1'))).toBe('migration dies')
+        }))
     })))
 
   test('gives as Load a row that a migration reads as what JSON does not hold', () =>
@@ -332,6 +394,7 @@ describe('the check of a program', () => {
         'effecttea_answers',
         'effecttea_waiting',
         'effecttea_migrations',
+        'effecttea_launch',
       ]
       const rows = Effect.forEach(tables, (table) =>
         Effect.map(sql.unsafe(`SELECT * FROM ${table}`), (found) => found.map((row) => JSON.stringify(row)).sort()))
@@ -402,7 +465,7 @@ describe('the check of a program', () => {
   // database. On SQLite the runtime holds a file of its own beside the database, and leaves the
   // database to any reader. The check's client is opened `readonly`, with no busy wait, so that it
   // waits for no step of the old version, and a reading it cannot take fails at once.
-  test('a check from a client of its own reads a file of SQLite the old version holds', () => {
+  test('a check from a client of its own waits for no step of the old version, holds none up, and stops no runtime', () => {
     const directory = mkdtempSync(join(tmpdir(), 'effect-tea-persistent-'))
     const filename = join(directory, 'store.db')
     const client = (scope: Scope.Scope, readonly = false) =>
@@ -426,6 +489,29 @@ describe('the check of a program', () => {
               (other) => Effect.provideService(check(program, { limit: all }), SqlClient.SqlClient, other),
             ))
             expect(Exit.isSuccess(exit) ? exit.value.active.checked : Cause.pretty(exit.cause)).toBe(1)
+            const want = (nonce: string) =>
+              toy.send('t-1', { _tag: 'Want', key: 't', on: true, nonce }, { requestId: nonce, sender: tester })
+            const applied = Effect.map(toy.inspect('t-1'), (found) => found?.state.applied)
+            let sent = 0
+            const wanted = Effect.suspend(() => want(`n${++sent}`))
+            for (const readonly of [true, false]) {
+              const checking = Effect.flatMap(
+                client(outer, readonly),
+                (other) => Effect.provideService(check(program, { limit: all }), SqlClient.SqlClient, other),
+              )
+              // The old version holds the writer, with a step of the entity not committed yet.
+              const within = yield* runtime.transaction(Effect.andThen(wanted, checking))
+              expect(within.active).toEqual({ checked: 1, failing: 0, failed: [] })
+              expect(yield* applied).toHaveLength(sent)
+              // The old version steps the entity before each statement of the check, with no wait allowed.
+              const before = sent
+              const stepping: Statement.Transformer = (statement) =>
+                Effect.as(Effect.promise(() => Effect.runPromise(wanted)), statement)
+              const beside = yield* Effect.provideService(checking, Statement.CurrentTransformer, stepping)
+              expect(beside.active).toEqual({ checked: 1, failing: 0, failed: [] })
+              expect(sent).toBeGreaterThan(before + 1)
+              expect(yield* applied).toHaveLength(sent)
+            }
           })),
         SqlClient.SqlClient,
         old,

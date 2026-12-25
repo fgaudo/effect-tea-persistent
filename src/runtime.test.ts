@@ -15,6 +15,7 @@ import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Logger from 'effect/Logger'
 import * as Option from 'effect/Option'
+import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError, Statement } from 'effect/sql'
@@ -39,9 +40,9 @@ import {
   type Types,
 } from './program.ts'
 import { type Handle, type Keep, launch, launchProbed, type Point } from './runtime.ts'
-import { batch, dialectOf } from './storage.ts'
+import { batch, createTables, dialectOf } from './storage.ts'
 import { onEach } from './storage.test_databases.ts'
-import { counter } from './runtime.test_counter.ts'
+import { counted, counter } from './runtime.test_counter.ts'
 import { clientOf, dialects, failure, onHostClock, quiet, quietBeside, quietly } from './runtime.test_shared.ts'
 
 /**
@@ -663,9 +664,19 @@ test('a retry or a sweep that is no positive integer of milliseconds is the laun
   onHostClock(Effect.gen(function*() {
     const launched = Effect.scoped(launch({ retry: { millis: 0 } }))
     expect(yield* defect(launched)).toBe('the retry is {"millis":0}, which is no positive integer of millis')
-    const swept = Effect.scoped(launch({ sweep: { millis: 1.5 } }))
-    expect(yield* defect(swept))
-      .toBe('the sweep is {"millis":1.5}, which is no positive integer of millis')
+    // `JSON.stringify` writes a number that JSON does not hold as null.
+    const refused: ReadonlyArray<readonly [unknown, string]> = [
+      [{ millis: 1.5 }, '{"millis":1.5}'],
+      [{ millis: 0 }, '{"millis":0}'],
+      [{ millis: -1 }, '{"millis":-1}'],
+      [{ millis: Infinity }, '{"millis":null}'],
+      ['never', '"never"'],
+      [null, 'null'],
+    ]
+    for (const [sweep, shown] of refused) {
+      expect(yield* defect(Effect.scoped(launch({ sweep: sweep as 'none' }))))
+        .toBe(`the sweep is ${shown}, which is no positive integer of millis`)
+    }
   })))
 
 /** A counter whose projection is its count times `factor`, indexed by what callers read of it. */
@@ -944,6 +955,52 @@ test('reindex and expire go past one page, and count every entity and every repl
     expect(yield* handle.expire).toBe(0)
   })).pipe(Effect.provide([clientOf('sqlite'), TestClock.layer()]))), 30_000)
 
+// PGlite holds no statistics, and its planner may then delete more than a batch in one statement.
+test('an expire that fails in the database keeps what its batches before deleted, since each is a transaction', () =>
+  onHostClock(Effect.provide(
+    Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      const { handle, die } = yield* processKeeping({ millis: 10 })
+      yield* handle.create('e', { requestId: 'creation' })
+      const refuse = (at: number) => handle.send('e', { _tag: 'Refuse', nonce: `${at}` }, { requestId: `${at}` })
+      yield* Effect.forEach(Array.from({ length: batch + 1 }, (_, at) => at), refuse, { discard: true })
+      yield* TestClock.adjust(10)
+      const kept = yield* repliesKept(sql)
+      let deletions = 0
+      const second: Statement.Transformer = (statement) =>
+        statement.compile()[0].includes('DELETE FROM effecttea_replies') && ++deletions === 2
+          ? Effect.die(failure)
+          : Effect.succeed(statement)
+      const expired = yield* Effect.exit(Effect.provideService(handle.expire, Statement.CurrentTransformer, second))
+      expect(Exit.isFailure(expired)).toBe(true)
+      expect(yield* repliesKept(sql)).toBe(kept - batch)
+      yield* die
+    }),
+    TestClock.layer(),
+  ), ['sqlite']), 30_000)
+
+test('createTables starts nothing of the programs, whose operations and timers wait as they were stored', () =>
+  onHostClock(Effect.provide(
+    Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      const { handle, die } = yield* processOn
+      yield* handle.create('e', { requestId: 'creation' })
+      yield* handle.send('e', { _tag: 'Start', key: 'b', nonce: 'n' }, { requestId: 'r' })
+      yield* quiet
+      yield* die
+      yield* TestClock.adjust({ days: 1 })
+      const before = yield* storedRows(sql)
+      const runs: Array<Operation> = []
+      const read: Array<unknown> = []
+      const toyed = toy(first, recorded(runs))
+      yield* createTables([{ ...toyed, work: (state) => (read.push(state), toyed.work(state)) }])
+      yield* quiet
+      expect([runs, read]).toEqual([[], []])
+      expect(yield* storedRows(sql)).toBe(before)
+    }),
+    TestClock.layer(),
+  )))
+
 test('a reply kept for no time is not stored, and its request sent again is applied again', () =>
   onHostClock(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
@@ -1036,6 +1093,20 @@ test('a retry of the request that created an entity is answered Created, whateve
     expect((yield* tallies.read('a'))?.projection).toEqual({ count: 1 })
     yield* Scope.close(scope, Exit.void)
   })))
+
+test('the request that created an entity is answered Created past every keep, and another AlreadyExists', () =>
+  onHostClock(Effect.provide(
+    Effect.gen(function*() {
+      const { handle, die } = yield* processKeeping({ millis: 0 })
+      expect(yield* handle.create('e', { requestId: 'creation' })).toEqual({ _tag: 'Created' })
+      yield* TestClock.adjust({ hours: 1 })
+      yield* handle.expire
+      expect(yield* handle.create('e', { requestId: 'creation' })).toEqual({ _tag: 'Created' })
+      expect(yield* handle.create('e', { requestId: 'other' })).toEqual({ _tag: 'AlreadyExists' })
+      yield* die
+    }),
+    TestClock.layer(),
+  )))
 
 /** A process on the client with `program` deployed: its runtime, its handle, and how it dies. */
 const processWith = <T extends Types>(deployed: Program<T>) =>
@@ -1146,6 +1217,27 @@ test('a call refused runs no statement, so it reads and stores nothing', () =>
     yield* die
   })))
 
+test('a sender that its schema refuses reaches init and update as it was given', () =>
+  onHostClock(Effect.gen(function*() {
+    const seen: Array<unknown> = []
+    const { handle, die } = yield* processWith(program({
+      state: Schema.Struct({ rings: Schema.Int }),
+      flags: Schema.Null,
+      inbound: Schema.Literal('Ring'),
+      sender: Schema.String.check(Schema.isMaxLength(3)),
+      projection: Schema.Int,
+    })({
+      name: 'Desk',
+      init: (_flags, { from }) => (seen.push(from), { rings: 0 }),
+      update: (_message, { from }) => (state) => (seen.push(from), { rings: state.rings + 1 }),
+      project: ({ rings }) => rings,
+    }))
+    expect(yield* handle.create('d', { requestId: 'c', sender: 'creator' })).toEqual({ _tag: 'Created' })
+    expect(yield* handle.send('d', 'Ring', { requestId: 'r', sender: 'ringer' })).toEqual({ _tag: 'Accepted' })
+    expect(seen).toEqual([{ _tag: 'Caller', sender: 'creator' }, { _tag: 'Caller', sender: 'ringer' }])
+    yield* die
+  })))
+
 /** A gate that adds what its trusted sender sends, and rejects any other sender. */
 const gate = program({
   state: Schema.Struct({ total: Schema.Int }),
@@ -1178,6 +1270,30 @@ test('no table holds the sender of a creation, or of a message accepted or rejec
     expect(rows).toContain('effecttea_outbox: {')
     expect(rows).not.toContain('sender-')
     yield* Scope.close(scope, Exit.void)
+  })))
+
+test('no table holds the flags of a creation, or an inbound message of a program deployed without the outbox', () =>
+  onHostClock(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const { handle, die } = yield* processWith(program({
+      state: Schema.Struct({ size: Schema.Int }),
+      flags: Schema.Struct({ note: Schema.String }),
+      inbound: Schema.TaggedStruct('Write', { note: Schema.String }),
+      projection: Schema.Struct({ size: Schema.Int }),
+    })({
+      name: 'Notes',
+      init: ({ note }) => ({ size: note.length }),
+      update: ({ note }) => (state) => (note === 'text-refused' ? reject : { size: state.size + note.length }),
+      project: (state) => state,
+    }))
+    yield* handle.create('n', { requestId: 'creation', flags: { note: 'text-flags' } })
+    yield* handle.send('n', { _tag: 'Write', note: 'text-accepted' }, { requestId: 'accepted' })
+    yield* handle.send('n', { _tag: 'Write', note: 'text-refused' }, { requestId: 'refused' })
+    const rows = yield* storedRows(sql)
+    expect((yield* handle.read('n'))?.projection).toEqual({ size: 23 })
+    expect(rows).toContain('refused')
+    expect(rows).not.toContain('text-')
+    yield* die
   })))
 
 test('a reply kept for ever outlives expire and the sweep, after a move of the clock by a thousand years', () =>
@@ -1244,6 +1360,24 @@ test('of two resumptions of one entity at once, one resumes it and the other fin
     yield* quiet
     expect(yield* fixed.handle.suspended).toEqual([])
     yield* fixed.die
+  })))
+
+test('inspect gives the mailbox the next message first, each with the run that sent it', () =>
+  onHostClock(Effect.gen(function*() {
+    const go = yield* Deferred.make<void>()
+    const { handle, die } = yield* processWith(toy(first, (run) =>
+      run.key === 'd'
+        ? Effect.succeed({ _tag: 'Done', run, then: 'Break' } as const)
+        : Effect.as(Deferred.await(go), { _tag: 'Done', run, then: 'End' } as const)))
+    yield* handle.create('e', { requestId: 'creation' })
+    yield* handle.send('e', breaking, { requestId: 'd' })
+    yield* quiet
+    yield* Deferred.succeed(go, undefined)
+    yield* quiet
+    const mailbox = (yield* handle.inspect('e'))?.mailbox
+    expect(mailbox?.map(({ key, incarnation, message }) => [key.name, incarnation, message._tag]))
+      .toEqual([['d', 2, 'Done'], ['b', 1, 'Done']])
+    yield* die
   })))
 
 // The clock is the test's, so that the timer under `t` rings at no time of a slow host, which would arm it anew.
@@ -1588,8 +1722,54 @@ test('flags or a message that do not encode are the caller’s defect, whether t
     }
     expect(reached).toEqual([1])
     expect(yield* handle.read('missing')).toBeNull()
+    // A request that has a reply is no exception, though the reply would answer it.
+    const answered = { requestId: 'answered' }
+    expect(yield* handle.send('a', { _tag: 'Add', n: 1 }, answered)).toEqual({ _tag: 'Accepted' })
+    const again = yield* Effect.exit(handle.send('a', { _tag: 'Add', n: 1.5 }, answered))
+    expect(Exit.isFailure(again) && Cause.hasDies(again.cause)).toBe(true)
     yield* die
   })))
+
+test('a message that does not encode is the caller’s defect of a suspended entity too, and no Suspended', () =>
+  onHostClock(Effect.gen(function*() {
+    const { handle, die } = yield* breakingOn
+    yield* handle.create('e', { requestId: 'creation' })
+    yield* handle.send('e', breaking, { requestId: 'd' })
+    yield* quiet
+    const start = { _tag: 'Start', key: 'b', nonce: 'n' } as const
+    expect(yield* handle.send('e', start, { requestId: 'r' })).toEqual({ _tag: 'Suspended' })
+    const sent = yield* Effect.exit(handle.send('e', { ...start, nonce: 1 as never }, { requestId: 'r' }))
+    expect(Exit.isFailure(sent) && Cause.hasDies(sent.cause)).toBe(true)
+    yield* die
+  })))
+
+test('a runner’s own retry waits on the clock of the runtime, which a test moves', () =>
+  onHostClock(Effect.provide(
+    Effect.gen(function*() {
+      let tries = 0
+      const scope = yield* Scope.make()
+      const runtime = yield* Effect.provideService(launch({ sweep: 'none' }), Scope.Scope, scope)
+      const tried = Effect.suspend(() => ++tries < 3 ? Effect.fail('down') : Effect.succeed(counted))
+      const hourly = () => Effect.orDie(Effect.retry(tried, Schedule.spaced({ hours: 1 })))
+      const handle = yield* Effect.provideService(
+        runtime.deploy(counter(hourly), { keep: 'forever' }),
+        Scope.Scope,
+        scope,
+      )
+      yield* handle.create('c', { requestId: 'creation' })
+      yield* handle.send('c', { _tag: 'Go' }, { requestId: 'go' })
+      yield* quiet
+      expect(tries).toBe(1)
+      yield* TestClock.adjust({ minutes: 90 })
+      yield* quiet
+      expect([tries, (yield* handle.read('c'))?.projection]).toEqual([2, 0])
+      yield* TestClock.adjust({ minutes: 30 })
+      yield* quiet
+      expect([tries, (yield* handle.read('c'))?.projection]).toEqual([3, 1])
+      yield* Scope.close(scope, Exit.void)
+    }),
+    TestClock.layer(),
+  )))
 
 test('a deploy of a program the check refuses is the launcher’s defect, and deploys nothing', () =>
   onHostClock(Effect.gen(function*() {
@@ -1656,6 +1836,29 @@ test('a droppable operation a step drops is interrupted', () =>
     yield* handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop' })
     yield* quiet
     expect(interrupted).toBe(1)
+    yield* die
+  })))
+
+test('a step waits for no finalizer of the droppable operation it drops, and neither does the work after it', () =>
+  onHostClock(Effect.gen(function*() {
+    const held = yield* Deferred.make<void>()
+    const started: Array<string> = []
+    const runner: Runner = (run) =>
+      Effect.andThen(
+        Effect.sync(() => started.push(run.key)),
+        run.key === 'd' ? Effect.onInterrupt(Effect.never, () => Deferred.await(held)) : Effect.never,
+      )
+    const { handle, die } = yield* processWith(toy(first, runner))
+    yield* handle.create('e', { requestId: 'creation' })
+    const start = (nonce: string) => handle.send('e', { _tag: 'Start', key: 'd', nonce }, { requestId: nonce })
+    yield* start('one')
+    yield* quiet
+    expect(yield* handle.send('e', { _tag: 'Stop', key: 'd', nonce: 'stop' }, { requestId: 'stop' }))
+      .toEqual({ _tag: 'Accepted' })
+    yield* start('two')
+    yield* quiet
+    expect(started.filter((key) => key === 'd')).toHaveLength(2)
+    yield* Deferred.succeed(held, undefined)
     yield* die
   })))
 

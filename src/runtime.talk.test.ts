@@ -8,6 +8,7 @@ import { expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as DateTime from 'effect/DateTime'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Logger from 'effect/Logger'
@@ -25,6 +26,7 @@ import {
   operation,
   program,
   type Program,
+  reference,
   reject,
   rejectWith,
   send,
@@ -430,8 +432,9 @@ const refused = (Hold: (typeof booking)['operations']['Hold']) =>
     yield* quiet
     const suspended = yield* storage(booking, sql).suspended
     const available = yield* availableIn(inventories.read('gig'))
+    const made = yield* inventories.read('made')
     yield* die
-    return { causes: suspended.map(({ cause }) => cause), available }
+    return { causes: suspended.map(({ cause }) => cause), available, made }
   }))
 
 test('a droppable operation that sends dies, and suspends its entity', async () => {
@@ -441,6 +444,17 @@ test('a droppable operation that sends dies, and suspends its entity', async () 
     expect(causes).toHaveLength(1)
     expect(causes[0]).toContain("the droppable operation under 'hold' sent to Inventory 'gig'")
     expect(available).toBe(10)
+  }
+})
+
+test('a droppable operation that creates an entity dies, suspends its entity, and creates none', async () => {
+  const creating = () => Effect.as(create(inventory, 'made', 'make', { capacity: 1 }), { _tag: 'SeatsHeld' } as const)
+  // The types refuse it as they refuse one that sends.
+  const dropping = operation.droppable(creating as unknown as (op: Hold) => Effect.Effect<{ _tag: 'SeatsHeld' }>)
+  for (const { causes, made } of await refused(dropping as unknown as (typeof booking)['operations']['Hold'])) {
+    expect(causes).toHaveLength(1)
+    expect(causes[0]).toContain("the droppable operation under 'hold' sent to Inventory 'made'")
+    expect(made).toBeNull()
   }
 })
 
@@ -607,6 +621,76 @@ test('an operation that sends within a transaction of the client is refused, whe
     yield* die
   })))
 
+/** A kitchen that tells the table of a dish as soon as it is asked for one. */
+const kitchen = program({
+  state: Schema.Struct({ asked: Schema.Boolean }),
+  flags: Schema.Null,
+  inbound: Schema.TaggedStruct('Cook', {}),
+  internal: Schema.TaggedStruct('Told', {}),
+  operation: Schema.TaggedStruct('Tell', {}),
+  projection: Schema.Boolean,
+})({
+  name: 'Kitchen',
+  keys: ['tell'],
+  init: () => ({ asked: false }),
+  update: (message) => () => ({ asked: message._tag === 'Cook' }),
+  work: ({ asked }) => (asked ? { tell: { _tag: 'Tell' } as const } : {}),
+  operations: {
+    Tell: operation((): Effect.Effect<{ _tag: 'Told' }, never, Entities> =>
+      Effect.as(send(reference<ReturnType<typeof tableOf>>('Table'), 't', { _tag: 'Ready' }, 'ready'), {
+        _tag: 'Told',
+      })
+    ),
+  },
+  project: ({ asked }) => asked,
+})
+
+/** A table that asks the kitchen for a dish. Its run ends once `gate` is open, after the kitchen has answered. */
+const tableOf = (gate: Deferred.Deferred<void>) =>
+  program({
+    state: Schema.Struct({ asking: Schema.Boolean, heard: Schema.Array(Schema.String) }),
+    flags: Schema.Null,
+    inbound: Schema.TaggedStruct('Ready', {}),
+    internal: Schema.TaggedStruct('Asked', { answer: Schema.String }),
+    operation: Schema.TaggedStruct('Ask', {}),
+    projection: Schema.Array(Schema.String),
+  })({
+    name: 'Table',
+    keys: ['ask'],
+    init: () => ({ asking: true, heard: [] }),
+    update: (message) => ({ asking, heard }) =>
+      message._tag === 'Ready'
+        ? { asking, heard: [...heard, 'Ready'] }
+        : { asking: false, heard: [...heard, message.answer] },
+    work: ({ asking }) => (asking ? { ask: { _tag: 'Ask' } as const } : {}),
+    operations: {
+      Ask: operation(() =>
+        Effect.gen(function*() {
+          const { _tag: answer } = yield* send(kitchen, 'k', { _tag: 'Cook' }, 'cook')
+          yield* Deferred.await(gate)
+          return { _tag: 'Asked', answer } as const
+        })
+      ),
+    },
+    project: ({ heard }) => heard,
+  })
+
+test('a message of a receiver arrives while the operation that asked it still runs, and both are applied', () =>
+  run(Effect.gen(function*() {
+    const gate = yield* Deferred.make<void>()
+    const { deploy, die } = yield* launched()
+    const kitchens = yield* deploy(kitchen)
+    const tables = yield* deploy(tableOf(gate))
+    yield* kitchens.create('k', { requestId: 'c' })
+    yield* tables.create('t', { requestId: 'c' })
+    yield* quiet
+    expect((yield* tables.read('t'))?.projection).toEqual(['Ready'])
+    yield* Deferred.succeed(gate, undefined)
+    yield* quiet
+    expect((yield* tables.read('t'))?.projection).toEqual(['Ready', 'Accepted'])
+    yield* die
+  })))
+
 /** Dies on the first ring of its bell. */
 const shop = program({
   state: Schema.Struct({ ringAt: Schema.DateTimeUtcFromMillis }),
@@ -666,9 +750,10 @@ test('the waits of runs that ended leave the storage while their receiver is sus
       yield* buyers.create('b', { requestId: 'create' })
       let seen = { step: 0, projection: 0 }
       while (seen.projection < 10) seen = yield* buyers.readAfter('b', seen.step)
-      yield* shops.expire
       const sql = yield* SqlClient.SqlClient
-      const waits = yield* Effect.orDie(sql`SELECT * FROM effecttea_waiting`)
+      const waits = Effect.orDie(sql`SELECT * FROM effecttea_waiting`)
+      expect((yield* waits).length).toBeGreaterThan(2)
+      yield* shops.expire
       // One operation is under way at most. A run may have asked since the sweep.
-      expect(waits.length).toBeLessThanOrEqual(2)
+      expect((yield* waits).length).toBeLessThanOrEqual(2)
     })).pipe(Effect.provide([clientOf(dialect), Logger.layer([])])))), 60_000)

@@ -187,6 +187,39 @@ test("a program's state, flags, inbound and projection schemas are required", ()
   expect([stateless, flagless, inboundless, projectionless]).toHaveLength(4)
 })
 
+test('a program says what callers read, and what it does with each message, or does not compile', () => {
+  const doors = program({
+    state: Schema.Struct({ open: Schema.Boolean }),
+    flags: Schema.Null,
+    inbound: Schema.Literal('Close'),
+    projection: Schema.Boolean,
+  })
+  const pieces = {
+    name: 'Doors',
+    init: () => ({ open: true }),
+    update: () => () => ({ open: false }),
+    project: ({ open }: { open: boolean }) => open,
+  }
+  const { project, ...unread } = pieces
+  const { update, ...unmoved } = pieces
+  // @ts-expect-error a program says what its callers read
+  const projectless = doors(unread)
+  // @ts-expect-error a program that has a message, though an inbound one alone, says what it does with it
+  const updateless = doors(unmoved)
+  const closing = program({
+    state: Schema.Struct({ open: Schema.Boolean }),
+    flags: Schema.Null,
+    inbound: Schema.Never,
+    internal: Schema.Literal('Closed'),
+    projection: Schema.Boolean,
+  })
+  // @ts-expect-error and so does one whose own work alone sends it messages
+  const unheard = closing(unmoved)
+  // @ts-expect-error `project` is given the state alone, and no clock to read
+  const timed = doors({ ...pieces, project: ({ open }: { open: boolean }, _at: DateTime.Utc) => open })
+  expect([project, update, projectless, updateless, unheard, timed]).toHaveLength(6)
+})
+
 test('a state is an object: a program whose state is a string does not compile', () => {
   // @ts-expect-error a state is an object, as effect-tea's is
   const declaration = program({ ...schemas, state: Schema.String })
@@ -840,6 +873,11 @@ test('an answer and a creation have schemas for a program\'s reasons, and a bare
     _tag: 'Rejected',
     reason: null,
   })
+  expect(() => Schema.decodeUnknownSync(Creation())({ _tag: 'Rejected', reason: 'late' })).toThrow()
+  expect(Schema.decodeUnknownSync(Creation())({ _tag: 'Rejected', reason: null })).toEqual({
+    _tag: 'Rejected',
+    reason: null,
+  })
   expect(() => Schema.decodeUnknownSync(Creation())({ _tag: 'Suspended' })).toThrow()
 })
 
@@ -1086,6 +1124,10 @@ test('a call passes what the program declares: flags and a sender that are not n
   const bare = (handle: Handle<TypesOf<typeof charges>>) => [
     handle.create('charge-1', { requestId: 'r-1' }),
     handle.send('charge-1', 'Charge', { requestId: 'r-2' }),
+    // @ts-expect-error the program's sender is null, so a creation passes none
+    handle.create('charge-1', { requestId: 'r-1', sender: clerk }),
+    // @ts-expect-error the program's sender is null, so a send passes none
+    handle.send('charge-1', 'Charge', { requestId: 'r-2', sender: clerk }),
   ]
   const fromAnOperation = [
     create(hall, 'hall-2', 'hall', { seats: 3 }),

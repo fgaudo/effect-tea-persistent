@@ -357,6 +357,25 @@ describe('projectionViolations reads the projection as a caller does', () => {
     ])
   })
 
+  // The runtime gives `update` a caller's message as it came, and what a boundary decoded is no copy of its JSON.
+  test('gives update the message of a candidate as the test gave it, and not as its JSON reads', () => {
+    const seen: Array<number> = []
+    const program = declareProgram({
+      state: Schema.Struct({ n: Schema.Number }),
+      flags: Schema.Null,
+      inbound: Schema.TaggedStruct('Put', { n: Schema.Number }),
+      projection: Schema.Null,
+    })({
+      name: 'Put',
+      init: () => ({ n: 1 }),
+      update: ({ n }) => () => (seen.push(n), { n }),
+      project: () => null,
+    })
+    const check = projectionViolations(program, { Put: () => true })
+    expect(check({ n: 1 }, [{ message: { _tag: 'Put', n: -0 }, sender: null }], at)).toEqual([])
+    expect(seen).toEqual([-0])
+  })
+
   // The runtime fails a step whose projection does not encode, so no caller reads it, and the check throws.
   test('throws the defect of a projection that does not encode', () => {
     const check = projectionViolations(signed(() => ({ x: Number.NaN })), { Act: () => true })

@@ -9,6 +9,7 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
+import * as Schema from 'effect/Schema'
 import { SqlClient } from 'effect/sql'
 import { launch } from '@fgaudo/effect-tea-persistent'
 import { Mailer, order, Payments, Warehouse } from './order.ts'
@@ -116,6 +117,9 @@ test('what an order wrote to the outbox is what another system learns of it, ste
       ['Internal', 'WarehouseTold', 'Paid'],
     ])
     expect(rows.every(({ version }) => Number(version) === 1)).toBe(true)
+    // A reader inside the application decodes a row by the program's own schema.
+    const shown = Schema.decodeUnknownSync(Schema.fromJsonString(order.schemas.projection))(rows.at(-1)?.projection)
+    expect(shown).toEqual((yield* orders.read('o-1'))!.projection)
     // `step` numbers every write of the entity, so the writes that changed no projection left gaps.
     expect(rows.map(({ step }) => Number(step))).toEqual([1, 2, 4, 6])
 

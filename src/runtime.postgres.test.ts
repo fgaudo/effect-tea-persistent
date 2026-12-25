@@ -16,6 +16,7 @@ import { index, InvariantDefect } from './program.ts'
 import { type Handle, launch } from './runtime.ts'
 import { createTables } from './storage.ts'
 import { client, server, session } from './storage.test_databases.ts'
+import { first as note } from './runtime.test_note.ts'
 import { quiet, quietly } from './runtime.test_shared.ts'
 
 /** `sql`, whose every transaction records its level in `levels` before its first statement. */
@@ -46,6 +47,8 @@ test('on PostgreSQL a step begins at READ COMMITTED, and a page, inspect, suspen
     }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.provideService(Scope.Scope, scope))
     yield* handle.create('e', { requestId: 'creation' })
     yield* quiet
+    // A write states its level, whatever the database begins a transaction at by itself.
+    yield* sql`SET default_transaction_isolation TO 'serializable'`
     const levelOf = <A, E>(effect: Effect.Effect<A, E>) =>
       Effect.gen(function*() {
         levels.length = 0
@@ -58,8 +61,18 @@ test('on PostgreSQL a step begins at READ COMMITTED, and a page, inspect, suspen
     expect(yield* levelOf(handle.query({ limit: 10 }))).toEqual(['repeatable read'])
     expect(yield* levelOf(handle.inspect('e'))).toEqual(['repeatable read'])
     expect(yield* levelOf(handle.suspended)).toEqual(['repeatable read'])
-    expect(yield* levelOf(Effect.provideService(check(program, { limit: 10 }), SqlClient.SqlClient, sql)))
-      .toEqual(['repeatable read'])
+    const checking = Effect.provideService(check(program, { limit: 10 }), SqlClient.SqlClient, sql)
+    expect(yield* levelOf(checking)).toEqual(['repeatable read'])
+    // Within a caller's open transaction each reads at the caller's level.
+    const readings: ReadonlyArray<Effect.Effect<unknown, unknown>> = [
+      handle.query({ limit: 10 }),
+      handle.inspect('e'),
+      handle.suspended,
+      checking,
+    ]
+    for (const reading of readings) {
+      expect(yield* levelOf(sql.withTransaction(reading))).toEqual(['serializable'])
+    }
     yield* Scope.close(scope, Exit.void)
   }).pipe(Effect.provide(client('pg')), quietly)), 60_000)
 
@@ -177,13 +190,23 @@ test.skipIf(server !== undefined)(
       const sql = yield* SqlClient.SqlClient
       // A name PostgreSQL would cut is found in the catalogue as the storage cut it.
       const long = indexed('é'.repeat(40))
-      yield* createTables([indexed('Made'), long])
+      const shown = { ...note, indexes: { shown: index.string((last: string) => last) } } as unknown as typeof note
+      yield* createTables([indexed('Made'), long, shown])
       yield* sql.unsafe('CREATE ROLE effecttea_rows NOLOGIN')
       yield* sql.unsafe('GRANT USAGE ON SCHEMA public TO effecttea_rows')
       yield* sql.unsafe('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO effecttea_rows')
+      // A row stored before its index, which the version before does not declare.
+      yield* Effect.scoped(Effect.gen(function*() {
+        yield* (yield* (yield* launch()).deploy(note, { keep: 'forever' })).create('n', { requestId: 'c' })
+      }))
       yield* sql.unsafe('SET ROLE effecttea_rows')
       const runtime = yield* launch()
       yield* runtime.deploy(indexed('Made'), { keep: 'forever' })
+      const notes = yield* runtime.deploy(shown, { keep: 'forever' })
+      const found = notes.query({ where: [{ index: 'shown', is: '=', value: 'a' }] as never, limit: 10 })
+      expect(yield* found).toEqual([])
+      expect(yield* notes.reindex).toEqual({ written: 1, failed: [] })
+      expect((yield* found).map(({ id }) => id)).toEqual(['n'])
       yield* runtime.deploy(long, { keep: 'forever' })
       const refused = yield* Effect.exit(runtime.deploy(indexed('Missing'), { keep: 'forever' }))
       expect(Exit.isFailure(refused) ? Cause.squash(refused.cause) : null).toEqual(

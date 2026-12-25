@@ -62,7 +62,7 @@ A program is declared by `program(schemas)(…)`. The schemas give every type, a
 may use, the messages each operation answers, the names a query orders by, the services the operations run in. A piece
 left out is empty: an `internal`, `operation` or `rejection` schema is `Schema.Never`, the sender's `Schema.Null`,
 `keys` `[]`, and `operations` and `indexes` `{}`. `work` is left out only where no key is declared, `operations` only
-where there is no operation, and `update` only where there is no own message, so a program says what work it holds.
+where there is no operation, and `update` only where there is no message, so a program says what work it holds.
 
 Everything that leaves the process has a schema, and every schema encodes to JSON. An operation is data, as
 effect-tea's commands are, and its runner sees it, never the state. A state is an object. One state machine per
@@ -106,7 +106,7 @@ does not compile: a retry would read that reason as none.
   retries for, the longest of several. It has no default, since any would grow the tables or apply a late retry again,
   in silence. A retry stepped after that time is a new request, applied again. Its step reads the time once it holds the
   entity's lock. No least `keep` is imposed, since a lock may be waited for longer than any. A `keep` of 0 stores no
-  reply, and `'forever'` keeps it. [The sweep](#the-sweep) deletes the replies past their time, and no step does.
+  reply, and `'forever'` keeps it. [The sweep](#the-sweep) deletes the replies past their time.
 - **The sender is no part of the request.** It is given with each call, reaches `init` or `update` as `meta.from`, and a
   caller's is never stored. The boundary authenticates the caller and gives its identity, which the runtime trusts. No
   schema a browser shares holds a sender, so a caller cannot forge one. What a sender may do is domain, so a sender that may not
@@ -122,11 +122,12 @@ that its time has passed, and `update` never compares `meta.at` with the deadlin
 
 **A creation** is a request of its own, `create(id, { flags, requestId, sender })`, answered `Created` once and
 `AlreadyExists` after. A retry of the creating request is answered `Created`, whatever its flags, so flags are stored
-nowhere. A message to an entity that does not exist is answered `NotFound`. A creation and a message are answered apart.
-`init` is given the `meta` of the creation, as `update` is given a message's: the time of the step, and who asked, a
-caller or another entity. A program takes who asked from `meta.from`, and not from a flag, which may name someone else.
-`init` may reject the creation with the program's reasons, for a rule the schema of the flags cannot hold. Two such rules
-are who may create the entity, and one that reads the time. A rejected creation, or a defect at creation, stores nothing, and a retry runs `init` again.
+nowhere. The entity keeps that request's id, so no `keep` ends this answer. A message to an entity that does not exist
+is answered `NotFound`. A creation and a message are answered apart. `init` is given the `meta` of the creation, as
+`update` is given a message's: the time of the step, and who asked, a caller or another entity. A program takes who
+asked from `meta.from`, and not from a flag, which may name someone else. `init` may reject the creation with the
+program's reasons, for a rule the schema of the flags cannot hold. Two such rules are who may create the entity, and
+one that reads the time. A rejected creation, or a defect at creation, stores nothing, and a retry runs `init` again.
 
 ## Work
 
@@ -161,10 +162,11 @@ literal tag, which `work` checks. A timer due between two milliseconds, past the
 that is none, is a defect. On the runtime a timer whose time has passed fires at once.
 
 **Work is compared by what is stored.** A kept key keeps its work if the operation encodes to the same JSON, or the
-timer's time and message encode alike. A timer that changes is armed again as new work, and a key whose kind changes
-is new work. After a crash or a deploy the runtime computes `work(state)` again and compares it with the stored work,
-so the same work keeps its incarnation and anything else starts anew. What a new program may change of the work
-under way is under [What a deploy may change](#what-a-deploy-may-change), and one of another name is a defect.
+timer's time and message encode alike. A timer that changes is armed again as new work, and an operation that takes a
+timer's key is new work. A timer that takes the key of an operation under way drops the operation. After a crash or a
+deploy the runtime computes `work(state)` again and compares it with the stored work, so the same work keeps its
+incarnation and anything else starts anew. What a new program may change of the work under way is under [What a deploy
+may change](#what-a-deploy-may-change), and one of another name is a defect.
 
 **A stream is no work**, since it dies with the process. The boundary sends each item as an inbound message, under a
 request id from its offset, and acknowledges it once `send` answers `Accepted` or `Rejected`, which store it. A source
@@ -200,7 +202,7 @@ An operation sends to another entity with `send(receiver, id, message, name)`, a
 `create(receiver, id, name, flags)`. `update` never sends, so a step never waits on another entity.
 
 - **A request is its run's.** The runtime gives each run its own `Entities`, so a request is the run's entity, key and
-  incarnation under the name. A run that sends twice under one name to one entity dies.
+  incarnation under the name. A run that sends twice, or creates twice, under one name to one entity dies.
 - **A run after a crash sends the same requests**, and is given the stored replies, kept while the work that asked is
   stored. A rejected creation and a `NotFound` are kept for it alike, though another creator made the entity since. A
   run that builds another message under a used name is given the first reply, so a completion that reports what it
@@ -296,7 +298,7 @@ stores nothing of a browser, so no migration stands between the two, and one sch
 | `schemas.state`                       | is read by the migrations of `state`, then by the schema. A row they refuse fails each call that meets it, and `check` gives it as `Load`                                                                                                   | reads no state                                                                                                   |
 | `schemas.inbound`, `flags`, `sender`  | stores none of them. A retry under a used request id is given the stored reply, whatever it carries                                                                                                                                         | sends what the boundary decodes by the new schema, which reads what the old one writes, or refuses it. A refusal stops a screen written as the guide says |
 | `schemas.internal`                    | has its timers' messages read by the migrations of `internal`, and its mailbox where it is suspended. A timer whose message then differs from the one `work` gives is armed anew                                                            | reads none                                                                                                       |
-| `schemas.operation`                   | has its operations under way read by the migrations of `operation`. One that is then not the one `work` derives is a defect, unless it is droppable                                                                                                                 | reads none                                                                                                       |
+| `schemas.operation`                   | has its operations under way read by the migrations of `operation`. One that is then not the one `work` derives is a defect, unless it is droppable. One that the schema refuses makes the deploy die, and `check` gives it as `Load`                                                                                                                 | reads none                                                                                                       |
 | `schemas.rejection`                   | has the reasons of its stored replies read by the migrations of `rejection`                                                                                                                                                                 | decodes a reason by its own schema, so the new schema writes what the old one reads                              |
 | `schemas.projection`                  | has its row of the read model read by the migrations of `projection`, until a step or `reindex` writes it                                                                                                                                   | decodes a reading by its own schema. One it refuses stops a screen written as [the guide](guide/screen.md) says, which asks for a reload |
 | a key's name, or its parameter's JSON | holds another key. A timer or a droppable operation under the old key ends, and starts anew under the new one. Any other operation under way is dropped, a defect                                                                           | reads no key                                                                                                     |
@@ -305,8 +307,8 @@ stores nothing of a browser, so no migration stands between the two, and one sch
 | `work`                                | has its stored work compared with the new work, by key. The same work keeps its incarnation, and new work starts. A timer or a droppable operation that changed starts anew. Any other operation under way that changed or left is a defect | reads no work                                                                                                    |
 | `operations`                          | runs an operation under way again by the new runner, as its stored delivery says. Another delivery, or no runner, is a defect. A droppable one delivered otherwise starts as new work, since its run acted on nothing                       | reads none                                                                                                       |
 | `project`                             | keeps its row of the read model until a step or `reindex` writes it. Its `step` stays, and no row of the outbox is written                                                                                                                  | reads the row of the version before until then                                                                   |
-| `indexes`                             | keeps the indexes of the version that wrote its row until a step or `reindex` writes it, so a query by an index that is new, or declared with another type, misses it                                                                       | reads no index                                                                                                   |
-| `migrations`                          | is read by a migration added. A migration removed, or a deploy of a version before, leaves rows of a version the program does not have. Each fails the call that meets it, and the process serves the rest. A fire that dies, on such a row or in a migration, is logged once, and the waker reads that entity again only when a new process deploys the program, which fires its timers if it reads the row. A deploy that must restart such an entity dies, and its process serves no call of the program | reads no version                                                                                                 |
+| `indexes`                             | keeps the indexes of the version that wrote its row until a step or `reindex` writes it, so an index that is new, or declared with another type, has no value in the row                                                                       | reads no index                                                                                                   |
+| `migrations`                          | is read by a migration added. A migration removed, or a deploy of a version before, leaves rows of a version the program does not have. Each fails the call that meets it, and the process serves the rest. A fire that dies, on such a row or in a migration, is logged once, and the waker reads that entity again only when a new process deploys the program, which fires its timers if it reads the row. A deploy that must restart such an entity dies, and gives no handle of the program. The program stays deployed in that process, where the operations of other entities still reach it, so a launcher lets the defect end the process | reads no version                                                                                                 |
 
 **No migration reads a stored key.** A key is its name and its parameter's JSON, which the idempotency key of a run and
 the requests the run sent are made of. A key read otherwise would run the operation again under another idempotency key,
@@ -343,10 +345,10 @@ integer under 2^53, and 0 gives the counts alone. The failures of each kind come
 - **A message** is handled in the transaction that records it: `meta.at`, `update`, the checks of `work`, `project`
   and the indexes, the write, the answer, and the work whose keys changed. An inbound message is never queued, and a
   burst waits for the lock. A suspended entity queues its completions behind the message it died on.
-- **A timer** is fired by the deployment's waker, in a transaction of its entity. Where a transaction holds the entity,
-  the next step of the entity that joins no transaction fires the timer. The waker sleeps until the earliest time
-  stored, or until a step arms an earlier one. Of two timers of one entity due at one time, the key whose JSON comes
-  first fires first, by the machine's order. A suspended entity's timers wait for its resumption.
+- **A timer** is fired by the deployment's waker, in a transaction of its entity. Where a transaction holds the
+  entity, the next step of the entity that joins no transaction fires the timer. The waker sleeps until the earliest
+  time stored, an hour at most, or until a step arms an earlier one. Of two timers of one entity due at one time, the
+  key whose JSON comes first fires first, by the machine's order. A suspended entity's timers wait for its resumption.
 
 ## What survives a crash
 
@@ -490,8 +492,8 @@ library is also for an application whose records and entities change together.
 restarts it. An operation that ended meanwhile is under way until its end is stored. So a drain waits for that
 transaction within its `millis`, and after them an at-most-once operation is `unknown`, as after a crash.
 
-- On SQLite every call of the process waits for the transaction, and so does a closing. The launch of another process
-  dies once its client has waited long enough for the one writer, 5 s by default.
+- On SQLite every call of the process waits for the transaction. The launch of another process dies once its client has
+  waited long enough for the one writer, 5 s by default.
 - On PostgreSQL two transactions that take two entities in opposite orders deadlock, and so may a transaction and a
   `reindex`. The server fails one of the two after a second, and that one fails with `Unavailable`.
 - On SQLite in a file a row and a `send` took 7 ms in one transaction, and 13 to 17 ms in two. On a server that did not
@@ -580,13 +582,13 @@ closing has stopped the process. So a test waits for it.
 
 **A database has one runtime: the newest launch holds it.** Two runtimes would start each other's operations, and an
 older version would suspend an entity whose operation a newer one started. So a launch raises a number the database
-keeps, and a process whose number is behind is refused at its next write: a step, the end of a `runtime.transaction`, a
-deploy, a `reindex`, or an `expire`, as its sweep runs. A call that writes or waits there fails with `Unavailable`,
-since the same request succeeds at the newer process, and a deploy dies. The process then stops as a closing with no
-drain stops it, since its work is the newer launch's. Until that write it stores and starts nothing, it still reads,
-its readings that wait go on waiting, and its operations run on, beside those the newer process ran again, which the
-idempotency key is for. So a launcher that wants no `unknown`, and no operation run twice at once, stops the old
-process first, by a [planned stop](#deployments).
+keeps, and a process whose number is behind is refused at its next write: a step, the end of a `runtime.transaction`,
+a deploy, a `reindex`, or an `expire`, as its sweep runs. From then on a call that writes or waits there fails with
+`Unavailable`, since the same request succeeds at the newer process, and a deploy dies. The process then stops as a
+closing with no drain stops it, since its work is the newer launch's. Until that write it stores and starts nothing,
+it still reads, its readings that wait go on waiting, and its operations run on, beside those the newer process ran
+again, which the idempotency key is for. So a launcher that wants no `unknown`, and no operation run twice at once,
+stops the old process first, by a [planned stop](#deployments).
 
 A launch runs the tables' migrations not yet recorded in `effecttea_migrations`, in one transaction. Where every one is
 recorded it waits for no reader of the database, as a `pg_dump`. A deploy makes the indexes of its program that are
@@ -614,7 +616,8 @@ SQLite needs no server, and gives a rehearsal its own database in milliseconds. 
   request id is drawn outside. It is not refused, since a fiber forked there still holds the transaction once it has
   ended, and Effect does not tell the two apart.
 - **Failures.** A transaction that fails in the database, as a deadlock, is tried again after the launch's `retry`, by
-  whoever owns it: a sender, an operation's fiber at its end, or the waker. Each is logged as a warning. A commit given
+  whoever owns it: a sender, an operation's fiber at its end, or the waker. Each is logged as a warning. The waker also
+  tries again after `retry` a timer or a restart of an entity that another process holds. A commit given
   as failed may have committed, and its event tried again is ignored. The process acts on nothing of such a commit, so
   the waker owes the entity a step with no event, on what was stored. A closing leaves it to the next process.
 - **A caller's call is not tried again**, since only the boundary knows how long its caller waits. It fails with
@@ -628,7 +631,8 @@ SQLite needs no server, and gives a rehearsal its own database in milliseconds. 
   each, and of a key's parameter, holds at most 256 bytes, since a request holds them as JSON, and the widest key of the
   storage, 2,048 bytes, must fit the 2,704 bytes of an entry of an index of PostgreSQL. Otherwise a step whose row
   PostgreSQL refuses would be tried again for ever. A text that breaks a rule is the defect of whoever gave it: the
-  caller's, the operation's, which suspends the sender, or the program's, which suspends the entity.
+  caller's, the operation's, which suspends the sender, or the program's, which suspends the entity. The string that a
+  query compares with an index may be longer.
 - **Ids** are not empty, since the waker and `reindex` page from the empty id up. A request id may be empty. The schemas
   `Id` and `RequestId` of `./program` decode what a handle takes, so a boundary refuses the rest as a bad request.
 

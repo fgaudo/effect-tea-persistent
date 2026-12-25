@@ -571,6 +571,8 @@ test('the mailbox keeps the order its messages were queued in, as its head is ha
       yield* store.write('r', written({ handled: 1 }), 0)
       const mailbox = (yield* store.load('r'))?.mailbox ?? []
       expect(mailbox.map((envelope) => envelope.message)).toEqual(['three', 'four'])
+      // An operator reads them in the same order, each with the run that sent it.
+      expect((yield* store.inspect('r'))?.stored.mailbox).toEqual(mailbox)
     })))
 
 test('the state is written with the request that created the entity, and only when an event changed it', () =>
@@ -1041,8 +1043,9 @@ test('a launch dies on a table of the application under the name of any table or
       Effect.gen(function*() {
         const sql = yield* SqlClient.SqlClient
         yield* createTables([])
-        // `effecttea_migrations` is made by `Migrator` before the migration, and is no object of the migration.
-        return (yield* relations(sql)).map(({ name }) => name).filter((name) => name !== 'effecttea_migrations')
+        // `effecttea_migrations` comes first, so that `bun test` tries it: `Migrator` makes it, before the migration.
+        const names = (yield* relations(sql)).map(({ name }) => name)
+        return ['effecttea_migrations', ...names.filter((name) => name !== 'effecttea_migrations')]
       }).pipe(Effect.provide(client(dialect)), Effect.orDie),
     )
     expect(made.length).toBeGreaterThan(10)
@@ -1317,6 +1320,40 @@ const flagged: Program<Flagged> = {
 
 /** A receiver ranked by an index of any one type, for a test that holds of each. */
 type Sorted = Omit<T, 'index'> & { index: { rank: Scalar } }
+
+test('a row that moves between two pages is given where it stands: again past the last row, and not before it', () =>
+  database((sql) =>
+    Effect.gen(function*() {
+      const store = writable(ranked, sql)
+      const ranking = (id: string, rank: number, write: (rows: Partial<Machine.Written>) => Machine.Written) =>
+        store.write(id, write({ shown: { projection: JSON.stringify(rank), indexes: { rank } } }), 0)
+      for (const [id, rank] of [['a', 1], ['b', 2], ['c', 3], ['d', 4]] as const) yield* ranking(id, rank, created)
+      const query = { order: { index: 'rank' }, limit: 2 } as const
+      const first = yield* store.query(query)
+      yield* ranking('a', 5, written)
+      yield* ranking('d', 0, written)
+      const second = yield* store.query({ ...query, after: first[1] })
+      expect([first, second].map((page) => page.map(({ id }) => id))).toEqual([['a', 'b'], ['c', 'a']])
+    }).pipe(Effect.orDie)))
+
+test('the tables hold the same columns, in the same order, on both dialects', async () => {
+  const held: Array<ReadonlyArray<ReadonlyArray<string>>> = []
+  await database((sql) =>
+    Effect.gen(function*() {
+      const tables = dialectOf(sql) === 'sqlite'
+        ? sql<{ name: string }>`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'effecttea%'`
+        : sql<{ name: string }>`
+          SELECT table_name AS name FROM information_schema.tables
+          WHERE table_schema = current_schema() AND table_name LIKE 'effecttea%'
+        `
+      const names = (yield* tables).map(({ name }) => name).sort()
+      held.push(yield* Effect.forEach(names, (table) =>
+        Effect.map(columnsOf(sql, table), (columns) => [table, ...columns.map(({ name }) => name)])))
+    }).pipe(Effect.orDie))
+  const [sqlite, pg] = held
+  expect(sqlite?.map(([table]) => table)).toContain('effecttea_outbox')
+  expect(pg).toEqual(sqlite)
+})
 
 test('a query pages past the last row it gave, through ties and nulls, in either order', () =>
   database((sql) =>

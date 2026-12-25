@@ -143,7 +143,8 @@ interface Acts<T extends Types> {
   /**
    * Completes an operation with `message`. It is dropped when the operation's incarnation has moved on. It fails the
    * test when the step that handles it returns the same operation under its key, which would run again at once.
-   * Given a key, it completes the work under way under the key, and fails the test when there is none.
+   * Given a key, it completes the work under way under the key, and fails the test when there is none. It fails the test
+   * on a timer too, which `fire` is for.
    */
   readonly answer: {
     <K extends T['key']>(
@@ -156,7 +157,7 @@ interface Acts<T extends Types> {
    * Time moves to the timer's time, never back, and every timer of the world due by then fires, as `advance` fires
    * them. So a test does nothing between two timers due at one time, which the runtime may. It is `Dropped` when the
    * timer is not under way by its turn, and moves no time when it is not under way at the call. Given a key, it is
-   * the timer under way under the key.
+   * the timer under way under the key. It fails the test on an operation, which `answer` is for.
    */
   readonly fire: {
     <K extends T['key']>(key: K, ...parameter: Parameter<T, K>): Effect.Effect<'Delivered' | 'Dropped'>
@@ -239,7 +240,7 @@ export interface Member<T extends Types> extends Acts<T> {
 /**
  * Entities on one process together, with one time for all of them. An act happens whole, as each send of a run does. So
  * an act under way that the test interrupts, as by `Effect.timeout`, goes on to its end, and the next act tells what the
- * interrupted act suspended.
+ * interrupted act suspended. A `transaction` alone is undone.
  */
 export interface World {
   /**

@@ -98,10 +98,10 @@ answer, and not as a failure its clients retry at once, since the entity waits f
 
 The operator's calls are calls of a handle, and a handle is what `deploy` gives. **An operator's script asks the
 server, and launches no runtime of its own.** A database has one runtime, the newest launch's, so the launch of a
-script would stop the server: the server's next call would fail with `Unavailable`, and its operations would stop as
-in a crash. So the server's boundary answers the operator too, on routes that only the operator's key opens, and the
-script is their client. The script of
-[`examples/parcel`](../../examples/parcel/operator.ts) lists the parcels that are suspended so:
+script would stop the server: the server's next call that writes would fail with `Unavailable`, and its operations
+would stop as in a crash. So the server's boundary answers the operator too, on routes that only the operator's key
+opens, and the script is their client. The script of [`examples/parcel`](../../examples/parcel/operator.ts) lists the
+parcels that are suspended so:
 
 ```ts
 const stuck = Command.make('stuck', {}, () =>
@@ -200,13 +200,14 @@ const readOnly = (filename: string) => SqliteClient.layer({ filename, readonly: 
 ```
 
 It gives the entities that are not suspended and the suspended ones apart. For each kind it gives how many it
-`checked`, how many are `failing`, and the first `limit` of them in `failed`, each with its `id`, where it fails
-and the `cause`. A failure `on: 'Load'` is a migration or a schema that does not read a stored row, so every call
-that loads the entity would die. A failure `on: 'Activation'` is a program that dies on the stored state, or that
-changes or drops an operation under way that is not droppable, so its activation would suspend the entity. A suspended entity is checked as a
-`resume` by the new program would activate it. The message it died on is not handled, so a fix that dies on that
-message still passes the check. The check is a reading of a moment: an operation under way at the check may have
-ended by the deploy.
+`checked`, how many are `failing`, and the first `limit` of them in `failed`, each with its `id`, where it fails and
+the `cause`. A failure `on: 'Load'` is a migration or a schema that does not read a stored row, so every call that
+loads the entity would die. A failure `on: 'Activation'` is a program that dies on the stored state, or that changes,
+drops or delivers otherwise an operation under way that is not droppable, so its activation would suspend the entity.
+The stored projections are not read, so a migration of `projection` that dies still passes the check. A suspended
+entity is checked as a `resume` by the new program would activate it. The message it died on is not handled, so a fix
+that dies on that message still passes the check. The check is a reading of a moment: an operation under way at the
+check may have ended by the deploy.
 
 ## Resuming with a fix
 

@@ -2922,6 +2922,15 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
+    name: 'a call that dies as it reads its entity undoes nothing',
+    file: process,
+    from: 'Effect.sync(() => void (door.undone ??= cause))',
+    to: 'Effect.sync(() => void (Cause.hasInterruptsOnly(cause) && (door.undone ??= cause)))',
+    killedBy: [
+      ['src/runtime.transaction.test.ts', 'a call that dies as it reads its entity fails the transaction, though its body handled the death'],
+    ],
+  },
+  {
     name: 'a call given up is an interruption of the body',
     file: door,
     from: 'Cause.hasInterruptsOnly(door.undone)',

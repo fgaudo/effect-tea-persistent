@@ -303,7 +303,7 @@ export type Meta<Sender> = Readonly<{
 
 /**
  * What an inbound message is answered. `Accepted` and `Rejected` are stored under the request, and a retry gets them
- * again.
+ * again. A caller's are kept for the `keep` of the deploy, and an operation's for as long as its work.
  * `NotFound` is the runtime's, and is not: a caller's retry once the entity exists is applied. An operation's is kept
  * for its work, so a run after a crash is given it again. A caller outside may also get `Suspended`,
  * not stored either; `send` never does, since it waits.
@@ -366,7 +366,7 @@ export type Runner<Operation, Message, R> =
     /** Runs the operation, and ends with the internal message its entity is delivered. */
     run: (operation: Operation) => Effect.Effect<Message, never, R>
   }>
-  /** Never runs again: an activation that finds it with no completion delivers `unknown`, since it may have acted. */
+  /** Never runs again: where the process holds no run of it and it may have started, `unknown` is delivered. */
   | Readonly<{
     delivery: 'AtMostOnce'
     /** Runs the operation, and ends with the internal message its entity is delivered. */
@@ -1161,7 +1161,8 @@ export const program = <
 }
 
 /**
- * What creating an entity is answered. Only `Created` is stored, as the request that created the entity.
+ * What creating an entity is answered. Only `Created` is stored, as the request that created the entity, so its retry
+ * is answered so whatever the `keep`.
  * `Rejected` is the program's `init`'s, and is not stored: the entity does not exist, and a caller's retry runs `init`
  * again, as a message's `NotFound` is not stored. An operation's is kept for its work, so a run after
  * a crash is given it again.

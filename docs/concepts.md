@@ -50,7 +50,7 @@ current one, so a late answer of a first attempt never reaches the second. [Work
 |             | `Rejected`, with a reason or `null`                       | `update` rejected the message, and the state did not change                                |
 |             | `NotFound`                                                | no entity has that id, and nothing is created                                              |
 |             | `Suspended`                                               | the entity is suspended, and the request has no reply yet: retry under the same request id |
-| `read`      | the projection with its `step`, or `null`                 | what the last step that changed the state wrote                                            |
+| `read`      | the projection with its `step`, or `null`                 | the projection that stands, written by the last step that changed it, or by `reindex`     |
 | `readAfter` | the projection with its `step`                            | the same, once a step is past the one the caller read                                      |
 | `resume`    | `Resumed`, `StillSuspended`, `NotSuspended` or `NotFound` | what the operator's own resumption did                                                     |
 
@@ -76,7 +76,7 @@ people:
   ([the operator's calls](guide/operator.md)). An operator also calls `check`, a function of the main entry and no
   call of the handle, before a deploy.
 
-A test calls none of them. It calls `rehearse`, which runs the program without a database or a clock
+A test calls none of them. It calls `rehearse`, which runs the program with no database to set up and no clock
 ([Testing](design.md#testing)).
 
 ## The life of an entity
@@ -90,15 +90,17 @@ stateDiagram-v2
 ```
 
 - **Created.** `create` runs `init` on the flags. An entity whose creation `init` rejects is never stored.
-- **Stored.** Nothing of the entity is held in memory. Each event, a caller's message, an operation's completion or
-  a timer's firing, is one **step**: one transaction that locks the entity, reads it, steps it, and stores the next
-  state with its reply. A caller's message may be a part of the caller's own transaction. Then the runtime starts the work of each new key, and ends the work of each key that left
-  the state. A stored timer fires once its time comes, and nothing is replayed.
-- **Suspended.** A **defect** in the entity's own work stopped the entity: on an operation's completion or a
-  timer's firing, in an operation, or at its activation. Its state stays as it was before the message, and the
-  message stays first in its mailbox. Its timers are disarmed, and its operations under way run to their end. Every
-  caller is answered `Suspended` until an operator resumes it, once a fix is deployed. A suspended entity stays
-  suspended across a restart. A defect on a caller's message suspends nothing: it fails that request alone.
+- **Stored.** The entity's state is held in no memory between two events. Each event, a caller's message, an
+  operation's completion or a timer's firing, is one **step**: one transaction that locks the entity, reads it, steps
+  it, and stores the next state with its reply. A caller's message may be a part of the caller's own transaction. Then
+  the runtime starts the work of each new key, and ends the work of each key that left the state. A stored timer fires
+  once its time comes, and nothing is replayed.
+- **Suspended.** A **defect** in the entity's own work stopped the entity: on an operation's completion or a timer's
+  firing, in an operation, or at its activation. Its state stays as it was before the message, and the message stays
+  first in its mailbox. Its timers are disarmed, and its operations under way run to their end. A new message is
+  answered `Suspended` until an operator resumes the entity, once a fix is deployed. A request that has a stored reply
+  is given it, and `read` gives the projection. A suspended entity stays suspended across a restart. A defect on a
+  caller's message suspends nothing: it fails that request alone.
 
 [Execution](design.md#execution) says how a step runs, and
 [what survives a crash](design.md#what-survives-a-crash) says what holds at each point where the process may die.

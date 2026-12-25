@@ -417,7 +417,8 @@ describe('the form of src', () => {
     expect(reached.some((file) => file.includes(join('node_modules', 'effect', 'dist')))).toBe(true)
     expect(found.map((line) => relative(import.meta.dir, line))).toEqual([])
   })
-  test('src/index.ts reaches neither Cluster nor the modules of a test, through src', () => {
+  // A user who installs no optional peer imports the main entry, and `./testing` alone reaches the peer.
+  test('src/index.ts reaches neither Cluster, nor a driver of a database, nor the modules of a test, through src', () => {
     const apart = ['rehearse.ts', 'testing.ts', 'index.testing.ts']
       .map((file) => join(import.meta.dir, file))
     const found = platformModulesReached(
@@ -425,7 +426,7 @@ describe('the form of src', () => {
       // The walk reads the modules of `src/` alone: a module of Effect is named by its specifier.
       (file) => (file.startsWith(import.meta.dir) ? readFileSync(file, 'utf8') : ''),
       (specifier, from) => {
-        if (/^effect\/(cluster|rpc|workflow)\b/.test(specifier)) return specifier
+        if (/^(effect\/(cluster|rpc|workflow)\b|@effect\/)/.test(specifier)) return specifier
         const resolved = Bun.resolveSync(specifier, join(from, '..'))
         return apart.includes(resolved) ? specifier : resolved
       },

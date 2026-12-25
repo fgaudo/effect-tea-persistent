@@ -195,8 +195,9 @@ the room, null for a room that starts vacant.
 **The id and the request id come from the row**, and are never drawn. The lease takes the id of its contract, and the
 contract's id is the request id of both creations.
 
-**Any answer but `Created` stops the loading.** It says that another request made the entity. Here it may be a contract
-that the old application signed after its room was loaded, whose lease would hold no room:
+**Any answer but `Created` stops the loading.** `AlreadyExists` says that another request made the entity. Here it may
+be a contract that the old application signed after its room was loaded, whose lease would hold no room. `Rejected`
+says that `init` refused the row, which the rooms and the leases here never do:
 
 ```ts
 const created = <E>(creation: Effect.Effect<{ readonly _tag: string }, E>) =>

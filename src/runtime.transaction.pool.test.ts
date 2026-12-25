@@ -1,5 +1,6 @@
 /** Transactions of `runtime.transaction` that overlap, on a pool of PostgreSQL. */
 import { expect, test } from 'bun:test'
+import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
 import * as Deferred from 'effect/Deferred'
@@ -49,6 +50,43 @@ onServer('two transactions that take two entities in another order end in one fa
     const b = yield* notes.read('b')
     expect(a).toEqual(b)
     expect(a?.step).toBe(3)
+  })), 20_000)
+
+onServer('a read within a transaction locks nothing: another caller steps the entity before the transaction ends', () =>
+  run(Effect.gen(function*() {
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    yield* runtime.transaction(Effect.gen(function*() {
+      expect((yield* notes.read('n'))?.projection).toBe('a')
+      const set = notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'b' })
+      // A fiber forked with no transaction of its own is another caller.
+      expect(yield* Effect.promise(() => Effect.runPromise(set))).toEqual({ _tag: 'Accepted' })
+      expect((yield* notes.read('n'))?.projection).toBe('b')
+    }))
+  })), 20_000)
+
+// The page of `reindex` locks `a`, and then waits for `b`, which the transaction holds.
+onServer('a transaction and a reindex that take two entities in another order end in one failure that passes', () =>
+  run(Effect.gen(function*() {
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    for (const id of ['a', 'b']) yield* notes.create(id, { requestId: 'c' })
+    const set = (id: string) => notes.send(id, { _tag: 'Set', value: 'one' }, { requestId: 'one' })
+    const [joined, go] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+    const both = yield* Effect.forkChild(Effect.exit(runtime.transaction(
+      Effect.all([set('b'), Deferred.succeed(joined, undefined), Deferred.await(go), set('a')]),
+    )))
+    yield* Deferred.await(joined)
+    const reindex = yield* Effect.forkChild(Effect.exit(notes.reindex))
+    const sql = yield* SqlClient.SqlClient
+    const waiting = sql`SELECT pid FROM pg_locks JOIN pg_stat_activity USING (pid)
+      WHERE NOT granted AND datname = current_database()`
+    while ((yield* waiting).length === 0) yield* Effect.sleep(5)
+    yield* Deferred.succeed(go, undefined)
+    const ends: ReadonlyArray<Exit.Exit<unknown, unknown>> = [yield* Fiber.join(reindex), yield* Fiber.join(both)]
+    const failed = ends.flatMap((exit) => Exit.isFailure(exit) ? [Cause.squash(exit.cause)] : [])
+    expect(failed).toEqual([expect.any(Unavailable)])
   })), 20_000)
 
 for (const nested of [false, true]) onServer(`a transaction left open holds back no timer of another entity, nor the work of another caller${nested ? ', where it joined within another transaction' : ''}`, () =>
@@ -336,7 +374,8 @@ onServer('a deploy that restarts an entity waits for the transaction of the olde
     yield* before.create('d', { requestId: 'c' })
     yield* before.send('d', { _tag: 'ChargeRequested' }, { requestId: 'charge' })
     const end = yield* leftOpen(older, before.send('d', { _tag: 'Added' }, { requestId: 'added' }))
-    const newer = yield* launch()
+    const newer = yield* launch({ retry: { millis: 1_000 } })
+    const begun = Date.now()
     const deploying = yield* Effect.forkChild(Effect.provideService(newer.deploy(desk, { keep }), World, {
       act: (what) => Effect.sync(() => void acts.push(what)),
     }))
@@ -345,6 +384,8 @@ onServer('a deploy that restarts an entity waits for the transaction of the olde
     expect(acts).toEqual([])
     expect(Exit.isFailure(yield* end)).toBe(true)
     const after = yield* Fiber.join(deploying)
+    // The first try found the entity held, and the next one comes after the launch's `retry`.
+    expect(Date.now() - begun).toBeGreaterThan(900)
     yield* newer.settled
     expect(acts).toEqual(['charge ["Desk","d","charge",1]'])
     expect((yield* after.read('d'))?.projection).toMatchObject({ charge: 'Charged', count: 0 })
