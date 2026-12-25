@@ -37,113 +37,83 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` and the code
 of the runtime are at their budgets, which a step raises where no line there can go without a loss. The next number is
-95.
+96.
 
 The two trials of 2026-12-25 began from a need. Two applications were invented by agents that did not know the library,
 and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
 leases and burials of a board of seven cemeteries. Both verdicts were not to adopt the library, though both applications
 passed their tests, and neither builder found a bug but the sender that step 93 mends. The first reason of both was one:
-a step commits with no row of the application, and with no other entity. Step 92 is about that reason, and comes first,
+a step commits with no row of the application, and with no other entity. Step 95 is about that reason, and comes first,
 since what it changes would be read and hunted again.
 
-- **Step 92. A step and the application's rows in one transaction.** (Opus 5.6 · xhigh, a hard design) It depends on no
-  step, and is under way. The owner chose on 2026-12-25 that the library is also for an application whose records and
-  entities change together. Fable reviewed the design on 2026-12-25 and broke its first choice. The choice below is
-  corrected by that review and by a second one, and its prototype is left. The piano technicians needed marks, a daily
-  reconciliation and a reader of the outbox only to keep records and entities in step, and one check of theirs raced.
-  The cemeteries wrote a saga over three programs to place, move and give back one burial.
-  - **Chosen: the runtime opens the transaction.** `runtime.transaction(effect)` runs `effect` in a transaction of the
-    runtime's client, and a `create` or a `send` of a handle within it joins it. What the call stores commits with the
-    caller's rows and with the steps of other entities, or not at all. Within any other transaction of the client all
-    three are a defect. It adds one name to a runtime, and two to a world of a rehearsal.
-  - **How a call joins.** The step always activates the entity, stores what a process that closes stores, each operation
-    unstarted, and gives none `unknown`. It changes no run of the process and takes no owner, since the owner may wait
-    for the connection that the transaction holds.
-  - **The door.** The calls of a transaction pass a door, one at a time. The end of the body waits for the calls under
-    way, or interrupts them where the body failed or was interrupted, and shuts the door before the commit or the
-    rollback. So a fiber that outlives the transaction is refused before its first statement. One `transaction` within
-    another is a savepoint. It passes the outer door as a call does, and has a door of its own. A call within a
-    savepoint that the client's `withTransaction` opened is a defect, since no door waits at its end.
-  - **How the work starts.** Each entity joined is owed a step with no event from when the door shuts, so that `settled`
-    waits for it. However the transaction ends, the caller's fiber then takes these steps, which queue for the owner and
-    the lock as any step. The waker takes what the caller gives up, and what fails, which is logged. Once the
-    transaction has committed, `transaction` gives what the body gave, whatever becomes of the steps after it.
-  - **The waker never waits for an entity.** It tries the owner and the lock, and tries again after `retry`. Where
-    either is taken, it notes that a timer of the entity is due, and the entity's next step, whoever takes it, fires
-    that timer before its own event. Without the note a busy entity's timers would never fire. A rehearsal has no such
-    note, since nothing runs beside its rounds, so its timers still fire only where the test moves the time.
+- **Step 95. The application's rows and entities in one transaction.** (Opus 5.6 · high) It depends on no step. The
+  owner chose on 2026-12-25 that the library is also for an application whose records and entities change together.
+  Step 92 was the design. Its prototype, [`92.patch`](../spikes/joined/92.patch), applies on `392de22` and has a test
+  for each rule below. Fable read it twice, and what it found is mended. This step brings it to `main`, the runtime and
+  the rehearsal together, since a world plays a transaction on both.
+  - **What a user calls.** `runtime.transaction(effect)` runs `effect` in a transaction of the runtime's client. A
+    `create` or a `send` of a handle within it joins it. What the call stores commits with the caller's rows and with
+    the steps of other entities, or not at all. Within a transaction or a savepoint that the client's `withTransaction`
+    opened, all three are a defect. `transaction` fails as its body does, or with `Unavailable`, and may then have
+    committed.
+  - **The door**, `src/door.ts`. The calls of a transaction pass it one at a time. The end of the body waits for the
+    call under way, or gives it up where the body failed, and shuts the door before the commit or the rollback. The
+    client tells no one that its transaction is about to end, so a call of a fiber left behind would else be stored in
+    part. A `transaction` within another is a savepoint, passes the outer door as a call does, and has a door of its
+    own.
+  - **A call undone fails the transaction**, even where its body handled the failure. A call is a savepoint, so what
+    another fiber of the body wrote beside it is undone with it, in silence. A defect of the program undoes no call. A
+    body that may go on without a call makes the call in a `transaction` within.
+  - **A joined step** activates the entity, stores what a process that closes stores, gives no operation `unknown`,
+    takes no owner and changes no fact of the process, since its transaction may roll back and may hold the connection.
+  - **How the work starts.** Each entity joined is owed a step with no event, from when the door shuts, so `settled`
+    waits for it. Once the transaction has ended, however it ended, a fiber of the runtime takes these steps, each in
+    its turn. In the choice before, the caller took them, and so waited after its commit for whoever held the entity
+    since.
+  - **A step waits in memory** for the transactions of its process that had joined its entity as the wait began. In the
+    database it would keep a connection, and as many such steps as the pool has connections stopped the whole runtime.
+    It waits for later ones in the database, so that transactions which follow one another do not hold it back for
+    ever.
+  - **The waker waits for no entity.** It owes a due timer to the entity, and then tries the owner and the lock. An
+    entity that it found held counts for nothing in its share of a round, or many of them had it spin. The next step of
+    the entity, whoever takes it, fires that timer before its own event, unless the process closes. A step that lets go
+    tells the waker where something is still owed. A step pays only what was owed as it took the lock.
   - **A launch waits for no open transaction** on PostgreSQL, save behind a `reindex` that waits for one. A joined call
-    locks its entity and reads the launch's number, without the share of the launch's lock that every other write takes.
-    The end of the body takes that share and reads the number again, so the commit of a process replaced meanwhile
-    fails. Every other write takes its entity's lock before the share, as on `main` and not as in the prototype, or a
-    step that waits for the transaction would hold back the launch. On SQLite a launch of another process fails after
-    the client's wait for the writer, 5 s by default.
-  - **What it keeps.** `update` sees nothing of it. A step still writes its own entity's rows alone, the second rule of
-    [`review-2026-11.md`](review-2026-11.md), so several databases stay possible for the entities that no transaction
-    joins. A sweep, a `resume`, a call that waits and a runner's `send` stay refused.
-  - **What the review broke.** In the first choice a call joined any transaction of the client. Each fault is shown by a
-    `src/attack.*.test.ts` of the patch, which fails on the prototype.
-    - A fiber forked within the transaction and still in its call at the commit left half a step: the state with no
-      reply and no work. On SQLite it could also leave the one connection within a transaction, and every later step
-      failed. The client tells no one that its transaction is about to end.
-    - Under two callers that never paused, the work and the timers of their entity never started, since the waker only
-      tried the lock.
-    - A launch behind an open transaction stopped every step of the older process, as each queued behind the launch.
-    - A timer of a held entity stopped the waker, and with it the timers of every other entity.
-    - The waker asked for the lock of each entity held, at each round: 7,000 to 30,000 times in 2 s for 2,000 entities.
-    - A rehearsal gave the scenario the world's database as its `SqlClient`, and so hid in silence the one a test had
-      provided.
-  - **What was tried of the correction.** The tests `src/door.*.test.ts` of the patch play it from outside the runtime.
-    With the door none of 400 cuts on SQLite left half a step, where 39 did without it. On PostgreSQL none of 180 did,
-    and one without it. With an ordinary step after the commit, the work of the busy entity started in 36 ms. The tests
-    `src/rev.*.test.ts`, of the second review, show what the door and that step alone let through: half a step in 19 of
-    200 cuts and a hang, with a client's savepoint in the transaction; a timer that never fired beside transactions that
-    all rolled back; a launch held back for 3 s by the prototype's order of the locks. The rules above that answer these
-    are reasoned, and no test has shown them yet: the doors within one another, the step after a rollback, the note of
-    the waker, and the launch.
-  - **What it costs.** Each entity stays locked until the transaction ends. On SQLite every call of the process waits
-    for it, readings too, as they share one connection. On PostgreSQL two transactions that take two entities in another
-    order deadlock, and so may one and a `reindex`, whose sentence of `docs/design.md`, "no cycle of locks comes of it",
-    then changes. The server fails one of the two after a second. A closing waits for a transaction that holds an entity
-    whose operation ends, past the `drain`, and so does a deploy that restarts such an entity.
-  - **What it gains in time.** On SQLite in a file a caller waits 21 to 29 ms for a row and a send apart, and 10 to 16
-    together. The step after the commit adds little where it writes nothing. Where it starts work it brings the wait to
-    24 to 30 ms, so the gain goes. On PostgreSQL the first prototype took 1.2 ms together and 1.1 apart. The runtime
-    grows by about 120 lines.
-  - **What `docs/design.md` then leaves to the user**, under What is left to you:
-    - A transaction is short, and its caller bounds it, as by `Effect.timeout`, since what it holds waits for it.
-    - One that fails with `Unavailable` may have committed. It is run again whole, under the same request ids, and its
-      own rows are written so that a second run changes nothing, as under a key made of the request id. To call again
-      within it may deadlock again.
-    - An answer within it is stored only by the commit, and a rollback forgets a `Rejected` too. The work starts after
-      the commit, so no reading within it shows how an operation ended.
-    - `keep` and `meta.at` count from the step, so a transaction open for longer than the `keep` commits a reply that is
-      past its time.
-    - Rows written by another client than the runtime's are no part of it.
-  - **Both applications of the trials were built again** on the first prototype. A burial is confirmed over its plot and
-    its day by one transaction. Four states that waited, six operations between entities, the mark, the reconciliation
-    and the race went. The three programs of the cemeteries fell from 1,137 lines to 883, and their boundary and
-    register grew from 200 to 264, since the rule that joins the entities then lies there.
-  - **Dropped.** To join whatever transaction of the client is open, the first choice, since the library cannot tell the
-    fiber that opened it from one that outlives it, and does not hear of its end. It had dropped `runtime.transaction`
-    as a second name for `withTransaction`, that serves no caller whose transaction is open. Both are true, and weigh
-    less: such a caller lets the runtime open the outer one, and its own become savepoints. An effect of the caller's
-    within the step's own transaction serves one entity. Rows that the program derives are what a reader of the outbox
-    writes, later and exactly once. In a step over two entities `update` would wait for answers.
-  - **A rehearsal** has `world.transaction`, which is a turn, and `world.sql`, its database by name. The scenario gives
-    `world.sql` to its boundary, and no `SqlClient` of a test is hidden. Within the turn any act but a call of a handle
-    that joins or reads is refused. `rehearse` of one program has neither.
-  - **The prototype** is [`92.patch`](../spikes/joined/92.patch), on `09e96b9`, still with the first choice. Its joined
-    step stays: `visit`, `stepping` and `joined`. `isFree`, `isKept`, the look of `settled`, the gate's order of the
-    locks and the rehearsal's `Proxy` go. `afterCommit` stays only where a rehearsal hears what a joined step gave,
-    since a savepoint that rolls back drops it. Its tests pass on SQLite, PGlite and PostgreSQL 18, but `src/attack.*` and `src/rev.*`,
-    the budget of the runtime and the texts of `scripts/mutations.ts`. Its last searches found no fault, in 256 worlds
-    and 1,527 orders.
-  - **Next**: a prototype of the corrected choice, with a test of each rule above, and the attacks written on
-    `transaction`. The attack on a closing and the one on SQLite's readings stay as costs. Fable reads what changed. The
-    runtime's part and the rehearsal's then each become a step before step 94, and `docs/design.md` says the choice in
-    the commit that builds it. In that commit two points leave What it is not for in the README, the application that is
-    mostly records and the decision over several entities in one transaction.
+    takes no share of the launch's lock. The end of the body takes it, and reads the launch's number again, so what a
+    process replaced meanwhile has stored is undone. The server breaks the ring of the three after a second.
+  - **A rehearsal** has `world.transaction`, which is one turn, and `world.sql`, its database by name. Within the turn
+    any act but a call of a handle that joins or reads is refused. `rehearse` of one program has neither.
+  - **What it costs**, for `docs/design.md`. An entity stays locked until the transaction ends, and on SQLite every
+    call of the process waits for it, as does a closing. On PostgreSQL two transactions that take two entities in
+    another order deadlock, and so may one and a `reindex`: the server fails one of the two after a second. A deploy
+    that restarts an entity waits for a transaction of the older process that holds it. An operation that ended while a
+    transaction holds its entity is under way until its end is stored. So the drain waits for that transaction, and
+    past the drain an at-most-once one is `unknown`, as after a crash. On SQLite a launch of another process fails
+    after the client's wait for the writer, 5 s by default.
+  - **What is left to the user**, for What is left to you. A transaction is short, and its caller bounds it, as by
+    `Effect.timeout`. One that failed with `Unavailable` is run again whole, under the same request ids, with its own
+    rows written so that a second run changes nothing. An answer within it is stored only by the commit, and a rollback
+    forgets a `Rejected` too. A `keep` and `meta.at` count from the step, not from the commit. Rows written by another
+    client than the runtime's are no part of it.
+  - **What it gains.** Both applications of the trials were built again on the first prototype. Four states that
+    waited, six operations between entities, a mark, a reconciliation and a race went.
+  - **What it measured.** On SQLite in a file a row and a send took 7 ms together and 13 to 17 apart, and on a server
+    that did not wait for its disk 1.5 together and 1.0 apart. A fire costs what it did. The runtime grows by 340
+    lines.
+  - **Dropped.** To join whatever transaction of the client is open, since the library cannot tell the fiber that
+    opened it from one that outlives it. A call that is no savepoint, since one of the caller's beside it could undo a
+    call that was answered. An effect of the caller's within a step's own transaction serves one entity. Rows derived
+    by the program are what a reader of the outbox writes, later and exactly once.
+  - **What the patch lacks.** Three tests of `src/form.test.ts` fail under it: the budget of the runtime, the list of
+    what a rehearsal takes from the process, and the texts of 25 mutations of `main` that moved. It adds 37 mutations,
+    one for each rule at least. Thirteen die only under `src/runtime.transaction.pool.test.ts`, which a run without
+    `POSTGRES_URL` skips, so `scripts/mutate.ts` learns to run these where there is a server and to name them where
+    there is none.
+  - **It is done when** the patch is on `main` and gone from `spikes/`, but for the spike of Effect's `afterCommit`.
+    `docs/design.md` says the choice in every section it touches, the table Who may act too, and "no cycle of locks
+    comes of it" of `reindex` goes. The glossary has its words, and `CONTRIBUTING.md` its module. In the README two
+    points leave What it is not for, the application that is mostly records and the decision over several entities in
+    one transaction. `bun run test:postgres` passes on a server, and so do the mutations.
 - **Step 93. The sender of a creation.** (Opus 5.6 · medium) It depends on no step. The types of `create` ask for the
   `sender` of a program that has one, and nothing reads it: `init` is given the flags and the time, and the `create` of
   `handleOf` in `src/process.ts` drops the sender. The doc comment of `Handle` says that it reaches `update`. The trial
@@ -153,22 +123,23 @@ since what it changes would be read and hunted again.
   "`init` sees no sender" under Messages in `docs/design.md`, the same sentence in `docs/guide/outbox.md`, and the
   creations of a rehearsal, `{ flags, at }` and `world.create`, which take no sender. The step is done when no call
   takes a value that nothing reads, with a test that fails without it.
-- **Step 94. What the guide does not teach yet.** (Opus 5.6 · medium) It depends on steps 92 and 93, and on what step 92
-  plans, which may change the answers. Both trials wrote each of these by hand, or looked for a page on it. The step is
-  done when each has a paragraph with code of an example that a test runs, or a line of its commit that says why not.
+- **Step 94. What the guide does not teach yet.** (Opus 5.6 · medium) It depends on steps 93 and 95. Both trials wrote
+  each of these by hand, or looked for a page on it. The step is done when each has a paragraph with code of an example
+  that a test runs, or a line of its commit that says why not.
   - Telling another entity a value that changes while it is being told. An operation under way may not change, so the
     state holds what was told and what is being told, or a queue under one key. The page says too that a message of
     another entity may arrive before the answer to a request sent to it earlier.
   - A caller that needs the outcome in one call, where `Accepted` says only that the work began. The boundary sends,
     then reads with `readAfter` until the status is final, with a bound, since a suspended entity answers nobody.
-  - A row and an entity kept in step, if step 92 leaves them in two transactions: the claim, the creation and the mark.
+  - Rows and entities that change together, by the `transaction` of step 95: an example whose boundary commits a row
+    and an entity or neither, what it does with a `Rejected` within, and its rehearsal.
   - Entities loaded from what the application had before: the request ids, the cost, and the timers already past, which
     fire at once.
 - **Step 88. The promises are read against the tests again.** (Opus 5.6 · high, and its readers as the skill says) It
-  depends on steps 92 to 94, and on what step 92 plans, which change the design and the guide. The last reading, by
-  [`promise-reading`](../.claude/skills/promise-reading/SKILL.md), read `5d67967`, of 2026-12-13. Most of the design and
-  of the guide changed since, and `docs/guide/items.md` and `docs/guide/screen.md` are new. The step is done when each
-  gap has its test, its bug, its cut or its line in a step of this file, and the skill names the commit read.
+  depends on steps 93 to 95, which change the design and the guide. The last reading, by
+  [`promise-reading`](../.claude/skills/promise-reading/SKILL.md), read `5d67967`, of 2026-12-13. Most of the design
+  and of the guide changed since, and `docs/guide/items.md` and `docs/guide/screen.md` are new. The step is done when
+  each gap has its test, its bug, its cut or its line in a step of this file, and the skill names the commit read.
 - **Step 91. A seventh hunt, as the measure.** (Opus 5.6 · high) It depends on step 88, and follows the skill
   [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md). Its areas are the process with the runtime, and the rehearsal. The
   storage and the pure core held in the sixth, and are areas only if a step changed them. Step 90 only split an output
