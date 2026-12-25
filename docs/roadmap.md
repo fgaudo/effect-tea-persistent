@@ -41,7 +41,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` and the code
 of the runtime are at their budgets, which a step raises where no line there can go without a loss. The next number is
-106.
+107.
 
 The two trials of 2026-12-25 began from a need. Two applications were invented by agents that did not know the library,
 and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
@@ -51,43 +51,32 @@ passed their tests. The builders found one bug: nothing read the sender of `crea
 other entity. `runtime.transaction` answers it since 2026-12-25, and [a page of the
 guide](guide/rows.md) teaches it. The promises were read against the tests on 2026-12-25.
 
-Steps 103 and 104 are designed, by the analysis of the seventh hunt, on the level that the owner chose, Opus 5.6 ·
-xhigh. The owner asked for causes mended, for no patch that only closes a finding, and for no change likely to bring new
-bugs. So each step was built and tried first, and read twice by a reviewer on Fable. Its code is a patch in
-[`spikes/seventh-hunt/`](../spikes/seventh-hunt), each on the one before, with the tests that it changes or adds. A step
-applies its patch by `git apply --index`, before any other edit, so that a later patch whose lines moved applies by `git
-apply --3way`. It turns the `test.failing` of its bugs into `test`. It writes what the patch lacks: the mutations, the
-sentences of the design, and the budget. It then deletes the patch. The two left add some 5 lines to the runtime and the
-storage, which are 3,887 under a budget of 3,890. With all the patches on, `bun test` passed but for the lists of the
-mutations and of the budget, and so did `bun run test:postgres` on PostgreSQL 18. In their last form no fault showed in
-416 drawn worlds and 2,061 orders, nor in random transactions with callbacks, beside `reindex`, restarts and killed
-sessions. The steps done found a fault in each patch all the same. A transaction within, given up while the client kept
-its savepoint, lost what its calls gave. And a query refused for its cursor failed the transaction, though it undid
-nothing. And each `reindex` that waited for a transaction kept a connection of the pool. So the review of each step left
-cuts what it changes at each yield, as `src/rehearse.transaction.test.ts` does. A step runs all the mutations too, since
-a new guard may do the work of an older one, whose test then holds it no more. Step 101 met two such. The test of a bug
-may also hold less than the fix, as that of 226 did.
+Step 104 is designed, by the analysis of the seventh hunt, on the level that the owner chose, Opus 5.6 · xhigh. The
+owner asked for causes mended, for no patch that only closes a finding, and for no change likely to bring new bugs. So
+the step was built and tried first, and read twice by a reviewer on Fable. Its code is a patch in
+[`spikes/seventh-hunt/`](../spikes/seventh-hunt). The step applies it by `git apply --index`, before any other edit, or
+by `git apply --3way` where its lines moved. It writes what the patch lacks: the tests, the mutations, the sentences of
+the design, and the budget. It then deletes the patch, which adds some 5 lines to the runtime and the storage. These are
+3,887 under a budget of 3,890. The steps done found a fault in each patch all the same. The last had two: a transaction
+given up as it took its turn kept the turn for ever, and a fiber that its body left ended with it. So the review of the
+step cuts what it changes at each yield, and asks for the cut some yields before the moment it aims at, since an
+interruption takes as many to arrive. The step runs all the mutations too, since a new guard may do the work of an older
+one, whose test then holds it no more. The test of a bug may also hold less than the fix.
 
-- **Step 103. A transaction of a rehearsal holds its turn no longer than it lasts.** (Opus 5.6 · high) It depends on
-  no step, and fixes 227, 228, 229 and 230.
-  - The transaction gives the world's lock back once the steps after it are taken, and before the callbacks of its body,
-    whose calls are acts of their own. It does so by `then` of `transaction` of `src/process.ts`, which step 100 left
-    there, and which nobody gives yet. This step adds the mutation of its guard, by which `then` runs once.
-  - What ends the process of the world undoes the transactions asked for before, and only then takes its turn: a
-    restart, a deploy of a new version, a run with `crash`, and the end of the scenario. So a test may stop the process
-    in the middle of a transaction. It changes one thing for a test that passes now: a transaction forked and never
-    joined is undone at the end of the scenario, where the end waited for it.
-  - An answer `StillSuspended` tells the suspension only where the act gives it to someone. The rule on loops counts a
-    timer by its incarnation, so that one found armed again counts once.
-  - Two improvements are in it. `world.create` says the reason of an `init` that rejects. The comment of `Member.run`
-    says that a droppable run that a step drops goes on to its end there, where the runtime interrupts it.
 - **Step 104. The time of a process is a whole millisecond.** (Opus 5.6 · medium) It depends on no step.
   - The runtime floors the time where it reads it. That decides the question of `docs/open-questions.md` on a clock
     moved by less than a millisecond, which leaves the file. A step owed at once is owed from `-Infinity` and not from
     0, which is a time: a rehearsal that starts one millisecond before 1970 restarts no operation.
   - It writes the two tests, which the patch lacks.
-- **Step 105. An eighth hunt, where the seventh found its bugs.** (Opus 5.6 · high) It depends on steps 103 and 104, and
-  follows the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md).
+- **Step 106. A suspension stays on the list until someone is told it.** (Opus 5.6 · high) It depends on no step, and
+  fixes 232.
+  - `telling` drops a suspension before its act returns, so an interruption between the two loses it. Bug 229 had the
+    same cause, one place earlier, and step 103 moved the drop later without closing the window. So the step first asks
+    when a fiber can know that its caller was given an answer. An `onExit` that sees the exit really given narrows the
+    window, and nobody has shown that it closes it.
+  - Where nothing closes it, the sentence of `docs/design.md` on an act given up promises less, and says so.
+- **Step 105. An eighth hunt, where the seventh found its bugs.** (Opus 5.6 · high) It depends on steps 104 and 106,
+  and follows the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md).
   - Its areas are two: `runtime.transaction` with its door, its end, its readings and `reindex`, and the rehearsal. The
     process apart from these held in the seventh hunt, and the storage and the pure core in the sixth.
   - The measure is no bug above Low, and no regression. Where the hunt finds another Medium in `runtime.transaction`,
@@ -95,6 +84,8 @@ may also hold less than the fix, as that of 226 did.
     that a body leaves behind.
   - A plain `send` that waits behind two transactions in a deadlock may be the one that the server fails. It is then
     `Unavailable`, as any call may be, so a search of the hunt's sends it again.
+  - In a rehearsal an act waits behind a transaction that never ends, and only an act that ends the process ends it. A
+    deploy asked for before the first use of its program has taken its turn is no such act. Step 103 chose so.
 
 ## Later
 

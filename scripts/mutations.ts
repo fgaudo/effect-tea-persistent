@@ -1001,8 +1001,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an act tells what fell in its own turn alone',
     file: rehearse,
-    from: 'outside(sql, telling((mine) => turn(mine, effect), ({ over }) => over))',
-    to: 'outside(sql, telling((mine) => turn(mine, effect), (by, mine) => by === mine))',
+    from: 'outside(sql, telling((mine) => turn(mine, effect), ({ over }) => over, says))',
+    to: 'outside(sql, telling((mine) => turn(mine, effect), (by, mine) => by === mine, says))',
     killedBy: [
       ['src/rehearse.turns.test.ts', 'an act that the test interrupts > is told by the next act where it suspended an entity, once'],
       ['src/rehearse.turns.test.ts', 'a suspension that a fiber left by a runner caused > is told by the next act once the run has ended, and by the run while it goes on'],
@@ -1012,8 +1012,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an act tells what fell in the turns of a run under way',
     file: rehearse,
-    from: 'outside(sql, telling((mine) => turn(mine, effect), ({ over }) => over))',
-    to: 'outside(sql, telling((mine) => turn(mine, effect), () => true))',
+    from: 'outside(sql, telling((mine) => turn(mine, effect), ({ over }) => over, says))',
+    to: 'outside(sql, telling((mine) => turn(mine, effect), () => true, says))',
     killedBy: [
       ['src/rehearse.turns.test.ts', 'a suspension that a send of a run caused > fails the run, and no act that another fiber takes before the run has ended'],
     ],
@@ -1067,8 +1067,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a resumption that leaves the entity suspended drops what another turn suspended',
     file: rehearse,
-    from: 'by !== teller || !isSame(entity, address)',
-    to: '!isSame(entity, address)',
+    from: 'by !== mine || !says(exit.value, entity)',
+    to: '!says(exit.value, entity)',
     killedBy: [
       ['src/rehearse.turns.test.ts', 'a suspension that a send of a run caused > fails the run, though a resumption leaves the entity suspended meanwhile'],
     ],
@@ -1125,18 +1125,29 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a run with a crash whose runner dies restarts the world',
     file: rehearse,
-    from: "options?.crash === true && event._tag === 'Complete'",
-    to: 'options?.crash === true',
+    from: "options?.crash === true && Exit.isSuccess(exit) && exit.value._tag === 'Complete'",
+    to: 'options?.crash === true && Exit.isSuccess(exit)',
     killedBy: [
       ['src/rehearse.acts.test.ts', 'a run > with a crash whose runner dies suspends its entity, and restarts nothing'],
+    ],
+  },
+  {
+    name: 'a resumption that the test gave up tells a suspension that no one heard',
+    file: rehearse,
+    from: 'outside(sql, telling((mine) => turn(mine, effect), ({ over }) => over, says))',
+    to: `outside(sql, telling((mine) => turn(mine, Effect.tap(effect, (answer) => Effect.sync(() => {
+      fallen = fallen.filter(({ by, entity }) => by !== mine || says?.(answer, entity) !== true)
+    }))), ({ over }) => over))`,
+    killedBy: [
+      ['src/rehearse.turns.test.ts', 'a suspension that a resumption given up could not tell is told by the end of the scenario'],
     ],
   },
   // What a rehearsal says of a program that the runtime would run round without end.
   {
     name: 'a timer that fires twice in one state passes a rehearsal',
     file: rehearse,
-    from: 'if (!met && last.armed < mostArmed) continue',
-    to: 'if (last.armed < mostArmed) continue',
+    from: 'if (!met && last.armed.size < mostArmed) continue',
+    to: 'if (last.armed.size < mostArmed) continue',
     killedBy: [
       ['src/rehearse.loops.test.ts', 'a timer that fires twice in one state > fails the test where the end of an operation armed it again at the same time, by fire and by advance'],
     ],
@@ -1227,16 +1238,25 @@ export const mutations: ReadonlyArray<Mutation> = [
     name: 'a rehearsal counts the timers that fire, and not those armed',
     file: rehearse,
     from: 'last.states.add(state)',
-    to: 'last.states.add(state), last.armed++',
+    to: 'last.states.add(state), last.armed.add(-last.states.size)',
     killedBy: [
       ['src/rehearse.loops.test.ts', 'an entity whose states never come back > passes where more than 1,000 timers fire at one time, of which fewer were armed since'],
     ],
   },
   {
+    name: 'a rehearsal counts a timer each time that it is told of',
+    file: rehearse,
+    from: 'last.armed.add(output.incarnation)',
+    to: 'last.armed.add(last.armed.size)',
+    killedBy: [
+      ['src/rehearse.loops.test.ts', 'a timer that stands armed while a thousand messages are rejected within transactions counts once'],
+    ],
+  },
+  {
     name: 'a rehearsal counts a timer armed for later',
     file: rehearse,
-    from: 'if (last !== undefined && millisOf(output.timer.at) <= last.due) last.armed++',
-    to: 'if (last !== undefined) last.armed++',
+    from: 'if (last !== undefined && millisOf(output.timer.at) <= last.due) last.armed.add(',
+    to: 'if (last !== undefined) last.armed.add(',
     killedBy: [
       ['src/rehearse.loops.test.ts', 'an entity whose states never come back > passes with 1,000 timers armed for a later time'],
     ],
@@ -2974,17 +2994,156 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a rehearsal takes no step after a transaction',
     file: rehearse,
-    from: 'return Effect.ensuring(opened, left)',
-    to: 'return opened',
+    from: 'Effect.andThen(left, back)',
+    to: 'back',
     killedBy: [
       ['src/rehearse.transaction.test.ts', 'a scenario commits a row with an entity, and runs the work it started'],
     ],
   },
   {
+    name: 'what a host does at the end of a transaction is done twice',
+    file: process,
+    from: `      if (Deferred.isDoneUnsafe(joined.ended)) return Effect.void
+`,
+    to: '',
+    killedBy: [
+      ['src/runtime.transaction.test.ts', 'what a host does at the end of a transaction is done once, before the callbacks of the body, however it ended'],
+    ],
+  },
+  {
+    name: 'a transaction of a rehearsal holds its turn until its callbacks have run',
+    file: rehearse,
+    from: 'Effect.andThen(left, back)',
+    to: 'left',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a call that a body leaves to run after the commit, by the client’s afterCommit, is an act of its own'],
+    ],
+  },
+  {
+    name: 'a transaction of a rehearsal gives its turn back before the steps after it',
+    file: rehearse,
+    from: 'Effect.andThen(left, back)',
+    to: 'Effect.andThen(back, left)',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a transaction gives its turn to the next act once the steps after it are taken'],
+    ],
+  },
+  {
+    name: 'a transaction of a rehearsal is cut between its turn and what gives it back',
+    file: rehearse,
+    from: 'restore(Scope.provide(lock.takeScoped(1), held))',
+    to: 'Effect.andThen(restore(lock.take(1)), Scope.addFinalizer(held, Effect.asVoid(lock.release(1))))',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a transaction given up as it is given the turn keeps it from no other act'],
+    ],
+  },
+  {
+    name: 'a transaction of a rehearsal that is over is cut',
+    file: rehearse,
+    from: 'over() ? Effect.never : Effect.interrupt',
+    to: 'Effect.interrupt',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a transaction that gave its turn back gives its value, though its callback restarts the world'],
+    ],
+  },
+  {
+    name: 'an act that ends the process of a rehearsal undoes no transaction',
+    file: rehearse,
+    from: 'Effect.andThen(Deferred.interrupt(open), ends)',
+    to: 'ends',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a restart undoes a transaction left open, and so does the end of the scenario'],
+      ['src/rehearse.transaction.test.ts', 'a scenario that fails beside a transaction left open ends, and tells what it failed with'],
+    ],
+  },
+  {
+    name: 'the transactions after a process of a rehearsal ended are undone too',
+    file: rehearse,
+    from: `      cut = Deferred.makeUnsafe()
+`,
+    to: '',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a restart undoes the transaction left open and the one that waits for it, and tells their callers'],
+    ],
+  },
+  {
+    name: 'a restart of a rehearsal waits for a transaction left open',
+    file: rehearse,
+    from: 'killing(act(restart()))',
+    to: 'act(restart())',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a restart undoes the transaction left open and the one that waits for it, and tells their callers'],
+    ],
+  },
+  {
+    name: 'a deploy of a rehearsal waits for a transaction left open',
+    file: rehearse,
+    from: 'return killing(deployed)',
+    to: 'return deployed',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a deploy undoes the transaction left open and the one that waits for it, and tells their callers'],
+    ],
+  },
+  {
+    name: 'a run with a crash waits for a transaction left open',
+    file: rehearse,
+    from: 'crashes ? killing(ends) : ends',
+    to: 'ends',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a run with a crash undoes the transaction left open and the one that waits for it, and tells their callers'],
+    ],
+  },
+  {
+    name: 'the end of a scenario waits for a transaction left open',
+    file: rehearse,
+    from: 'killing(telling((mine) => turn(mine, Effect.void), () => true))',
+    to: 'telling((mine) => turn(mine, Effect.void), () => true)',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a restart undoes a transaction left open, and so does the end of the scenario'],
+    ],
+  },
+  {
+    name: 'a deploy that a rehearsal refuses undoes the transactions',
+    file: rehearse,
+    from: `        checkProgram(program)
+        return killing`,
+    to: '        return killing',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a deploy that is refused undoes no transaction'],
+    ],
+  },
+  {
+    name: 'a fiber that a body leaves in a rehearsal ends with its transaction',
+    file: rehearse,
+    from: 'Effect.awaitAllChildren(Deferred.into(effect, ended))',
+    to: 'Deferred.into(effect, ended)',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a fiber that a body leaves goes on once the transaction has ended, as on the runtime'],
+    ],
+  },
+  {
+    name: 'a transaction of a rehearsal that ended is interrupted with what its body left',
+    file: rehearse,
+    from: 'Deferred.isDoneUnsafe(ended) ? Effect.void : Fiber.interrupt(fiber)',
+    to: 'Fiber.interrupt(fiber)',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a fiber that a body leaves goes on once the transaction has ended, as on the runtime'],
+    ],
+  },
+  {
+    name: 'a transaction of a rehearsal goes on once its process has ended',
+    file: rehearse,
+    from: 'Deferred.isDoneUnsafe(ended) ? Effect.void : Fiber.interrupt(fiber)',
+    to: 'Effect.void',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a scenario goes on after its own transaction, which a restart of another fiber undid'],
+    ],
+  },
+  {
     name: 'an act within a transaction is allowed',
     file: rehearse,
-    from: '    outside(sql, telling((mine) => turn(mine, effect), ({ over }) => over))',
-    to: '    telling((mine) => turn(mine, effect), ({ over }) => over)',
+    from: '    outside(sql, telling((mine) => turn(mine, effect), ({ over }) => over, says))',
+    to: '    telling((mine) => turn(mine, effect), ({ over }) => over, says)',
     killedBy: [
       ['src/rehearse.transaction.test.ts', 'an act that joins no transaction is refused within one, and changes nothing'],
     ],

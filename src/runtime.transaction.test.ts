@@ -24,11 +24,13 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { noWork, program, send, type TypesOf } from './program.ts'
+import * as Process from './process.ts'
 import { type Handle, launch, launchProbed, type Point, Replaced, type Runtime, Unavailable } from './runtime.ts'
 import { counted, counter } from './runtime.test_counter.ts'
 import { desk, World } from './runtime.test_desk.ts'
 import { first as note, note as versioned } from './runtime.test_note.ts'
 import { clientOf, dropped, onHostClock, onTestClock, quiet, quietBeside, unquiet, within } from './runtime.test_shared.ts'
+import { createTables } from './storage.ts'
 
 const keep = 'forever' as const
 
@@ -1478,4 +1480,27 @@ test('a reindex of a program with no entity passes the gate, as one with entitie
     expect(yield* notes.reindex).toEqual({ written: 0, failed: [] })
     yield* launch()
     expect(yield* Effect.flip(notes.reindex)).toBeInstanceOf(Unavailable)
+  })))
+
+// The runtime gives nothing for `then`, and a rehearsal gives its turn back there. So the test hosts a process itself.
+test('what a host does at the end of a transaction is done once, before the callbacks of the body, however it ended', () =>
+  onHostClock(Effect.gen(function*() {
+    yield* createTables([])
+    const sql = yield* SqlClient.SqlClient
+    const process = yield* Process.make({
+      sql,
+      now: DateTime.now,
+      retry: 1,
+      probe: () => Effect.void,
+      perform: () => {},
+      stepped: () => {},
+      passed: () => {},
+      stop: () => {},
+    })
+    for (const end of [Effect.void, Effect.fail('no')]) {
+      const log: Array<string> = []
+      const says = (what: string) => Effect.sync(() => void log.push(what))
+      const exit = yield* Effect.exit(Process.transaction(process, Effect.andThen(sql.afterCommit(says('body')), end), says('host')))
+      expect(log).toEqual(Exit.isSuccess(exit) ? ['host', 'body'] : ['host'])
+    }
   })))

@@ -20,29 +20,16 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
   replaces what the cause comes from.
 - A bug fixed leaves this file in the commit of its fix. A bug whose piece of the library goes leaves with it.
 - A bug found is added under its severity, with the next number. A bug that an audit finds waits in the audit's report,
-  and the step that analyses the report adds it here. The next number is 232.
+  and the step that analyses the report adds it here. The next number is 233.
 
 ## The list
 
-The seventh hunt, of 2026-12-25, found bugs 219 to 230 at `d946323`, and its analysis found 231. All show in
-`runtime.transaction`, save 229. The number of a bug stands above its test. The steps of the
-[roadmap](roadmap.md) that fix them say what the bugs share.
+The number of a bug stands above its test. The step of the [roadmap](roadmap.md) that fixes it says what its cause is.
 
 ### Low
 
-- **227. A rehearsal never ends beside a transaction that its test left open, and hides what the test failed with.** The
-  end of the scenario takes a turn, whose lock the transaction holds. A `restart` waits so too. Step 103 fixes it. The
-  tests are two of `src/rehearse.transaction.test.ts`: `a scenario that fails beside a transaction left open ends, and
-  tells what it failed with`, and `a restart undoes a transaction left open, and so does the end of the scenario`.
-- **228. A rehearsal never ends where a body leaves a call to the client's `afterCommit`.** The call is an act of its
-  own, and waits for the lock that the transaction holds until its callbacks have run. Step 103 fixes it. The test is `a
-  call that a body leaves to run after the commit, by the client’s afterCommit, is an act of its own`, of
-  `src/rehearse.transaction.test.ts`.
-- **229. A resumption that the test gives up leaves an entity suspended, and nobody is told.** `resuming` of
-  `src/rehearse.ts` holds the suspension told once the answer is made, though no one hears it. `785ea7c` left this way
-  in out. Step 103 fixes it. The test is `a suspension that a resumption given up could not tell is told by the end of
-  the scenario`, of `src/rehearse.turns.test.ts`.
-- **230. Messages rejected within transactions count as timers armed, and fail a program that ends.** A joined call
-  activates its entity each time, and tells of each stored timer as armed. The rule on loops counts what it is told of,
-  and not the timers. Step 103 fixes it. The test is `a timer that stands armed while a thousand messages are rejected
-  within transactions counts once`, of `src/rehearse.loops.test.ts`.
+- **232. A rehearsal tells nobody of a suspension where the act that caused it is given up as it returns.** `telling` of
+  `src/rehearse.ts` takes the suspension off its list, and then gives the answer or the failure that tells it. An
+  interruption between the two drops the answer. It is Low, since the window is of a few yields, and nothing hangs. It
+  is older than step 103, whose review found it. Step 106 fixes it. The test is `a suspension is told by someone,
+  wherever the act that caused it is given up`, of `src/rehearse.turns.test.ts`.

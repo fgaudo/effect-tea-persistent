@@ -533,8 +533,9 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
 - **A loop** fails the test, since the runtime would go round it without end. A timer may not fire twice in one state
   with no message accepted between, however much time passed: a program is pure, and its state alone says when a timer
   is due, so the timer fires on while its operations answer alike. An entity may not arm 1,000 timers due no later
-  than one that fired, since states that count never come back. The step of an operation's own end may not return the
-  same operation. A crash is no loop: a restart, a deploy and an `unknown` forget what fired, and `unknown` is no end.
+  than one that fired, each counted once, since states that count never come back. The step of an operation's own end
+  may not return the same operation. A crash is no loop: a restart, a deploy and an `unknown` forget what fired, and
+  `unknown` is no end.
 - **The rule on loops is a choice**, since a rehearsal cannot know how an operation will answer next, and an operation
   takes no time in it. It refuses three programs that may end: a queue that a timer empties at the time of each step,
   unless time moves between two takes; a retry whose due time stands; and a chain of 1,000 timers. It misses a loop
@@ -542,23 +543,29 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
 - **A request** with a request id keeps its reply for ever, so a retry gets it across restarts.
 - **A suspension** fails the act or the run that caused it with `EntitySuspended`, and so does a send to a suspended
   entity. An `answer` or a `run` whose end the suspension keeps fails alike, as does a `resume` whose message suspends
-  again. `StillSuspended` is an answer. An act that fails by itself too gives both causes. The next
-  act, or the scenario's end, tells a suspension that an act or a run given up could not tell.
+  again. `StillSuspended` is an answer, which tells the suspension to its caller. An act that fails by itself too gives
+  both causes. The next act, or the scenario's end, tells a suspension that an act or a run given up could not tell.
 - **The programs** a world runs are those its test names, by `create`, `handle` or `deploy`, since the runtime deploys
   nothing by itself. A run that sends to any other program has no reply, as one that sends to a suspended entity. The
   run then fails, its runner is told nothing, and its operation stays under way, where the runtime would send again.
 - **A world**, `rehearse.together`, runs several programs on one time and one database. `run(pending)` runs a runner
   with `Entities` from the world, and `{ crash: true }` drops its message and restarts the world. A run that is
-  interrupted or has no reply sends nothing more, from its finalizers either. A fiber left by a runner that ended sends
-  on, until a restart or the end. A rehearsal's or a member's `sendFrom(message, address)` delivers a message as an
-  operation of the entity at `address` would, whether or not it exists, and `world.createFrom(program, id, address, flags)`
-  creates an entity so. A run asks for every service of its program's
-  runners. The effect `world.handle(program, { keep })` gives a `Handle`, for a boundary.
+  interrupted or has no reply sends nothing more, from its finalizers either. A droppable run that a step drops goes on
+  to its end, while the runtime would interrupt it. A fiber left by a runner that ended sends on, until a restart or the
+  end. A rehearsal's or a member's `sendFrom(message, address)` delivers a message as an operation of the entity at
+  `address` would, whether or not it exists, and `world.createFrom(program, id, address, flags)` creates an entity so. A
+  run asks for every service of its program's runners. The effect `world.handle(program, { keep })` gives a `Handle`,
+  for a boundary.
 - **A transaction of a world**, `world.transaction`, is the runtime's, on the world's database, which `world.sql` gives.
   It is one act, with the steps after it, and the test may give it up. Any other act within it is a defect, save a call
   of a handle that joins it or that reads. One whose call suspended an entity fails once it has committed. The rehearsal
-  of one program has neither, since a boundary that writes rows and entities is rehearsed in a world.
-  [`examples/booking`](../examples/booking/scenarios.test.ts) rehearses a world.
+  of one program has neither, since a boundary that writes rows and entities is rehearsed in a world, as
+  [`examples/booking`](../examples/booking/scenarios.test.ts) does.
+  - What `effect` left to the client's `afterCommit` runs after the act, or its calls would wait for the act for ever.
+  - What ends the process undoes the transactions asked for before, as the death of a process does: a restart, a deploy
+    of a new version, a run with `crash`, and the end of the scenario. The end of the scenario would else wait for a
+    transaction that nobody ends, and hide what the test failed with. A transaction undone so ends interrupted, and one
+    that had just committed may end so too.
 
 ## Where it departs from effect-tea
 

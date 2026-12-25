@@ -3,6 +3,7 @@ import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
 import * as DateTime from 'effect/DateTime'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
@@ -12,7 +13,7 @@ import * as Schema from 'effect/Schema'
 import { SqlClient } from 'effect/sql'
 import { index } from './index.program.ts'
 import { noWork, program, reject, timer, type TypesOf } from './program.ts'
-import { EntitySuspended, rehearse, type World as World_ } from './rehearse.ts'
+import { EntitySuspended, rehearse, type Watch, watched, type World as World_ } from './rehearse.ts'
 import type { Handle, Runtime } from './runtime.ts'
 import { desk, World } from './runtime.test_desk.ts'
 import { first as note } from './runtime.test_note.ts'
@@ -64,6 +65,33 @@ test('a transaction whose call suspends an entity fails once it has committed, a
     // It was told, and no act after it tells it again.
     expect(yield* added('b')).toEqual({ _tag: 'Suspended' })
   })).pipe(Effect.orDie, Effect.provideService(World, world))))
+
+// The act that waits reads nothing of the database, whose one connection would order it after the steps by itself. Each
+// step yields, or the steps would be taken before any other fiber runs.
+test('a transaction gives its turn to the next act once the steps after it are taken', () => {
+  const started: Array<string> = []
+  const watch: Watch = { started: ({ id }) => void started.push(id), probe: () => Effect.sleep(1) }
+  return Effect.runPromise(watched(at, watch, Effect.fnUntraced(function*(world_) {
+    const desks = yield* world_.handle(desk, { keep })
+    const [open, goes] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()]
+    const placing = yield* Effect.forkChild(world_.transaction(Effect.gen(function*() {
+      for (const id of ['a', 'b']) {
+        yield* desks.create(id, { requestId: 'c' })
+        yield* desks.send(id, { _tag: 'MailRequested' }, { requestId: 'm' })
+      }
+      yield* Deferred.succeed(open, undefined)
+      yield* Deferred.await(goes)
+    })))
+    yield* Deferred.await(open)
+    const next = yield* Effect.forkChild(
+      Effect.map(world_.handle(desk, { keep }), () => [...started]),
+      { startImmediately: true },
+    )
+    yield* Deferred.succeed(goes, undefined)
+    expect(yield* Fiber.join(next)).toEqual(['a', 'b'])
+    yield* Fiber.join(placing)
+  })).pipe(Effect.orDie, Effect.provideService(World, world)))
+})
 
 /** It rings a second after each `Snooze`, in one state again and again. */
 const alarm = program({
@@ -267,12 +295,12 @@ const besideOpen = (then: (world: World_) => Effect.Effect<unknown, unknown>) =>
     }))
 
 // Bug 227.
-test.failing('a scenario that fails beside a transaction left open ends, and tells what it failed with', async () => {
+test('a scenario that fails beside a transaction left open ends, and tells what it failed with', async () => {
   expect(await ended(besideOpen(() => Effect.die('the assertion of the test')))).toContain('the assertion of the test')
 })
 
 // Bug 227.
-test.failing('a restart undoes a transaction left open, and so does the end of the scenario', async () => {
+test('a restart undoes a transaction left open, and so does the end of the scenario', async () => {
   expect(await ended(besideOpen(({ restart }) => restart))).toBe(String(Exit.void))
   // The fiber outlives the scenario, whose end interrupts the ones it forked alone.
   const left = rehearse.together(at, (world_) => Effect.andThen(Effect.forkDetach(world_.transaction(Effect.never)), Effect.sleep(20)))
@@ -280,7 +308,7 @@ test.failing('a restart undoes a transaction left open, and so does the end of t
 })
 
 // Bug 228.
-test.failing('a call that a body leaves to run after the commit, by the client’s afterCommit, is an act of its own', async () => {
+test('a call that a body leaves to run after the commit, by the client’s afterCommit, is an act of its own', async () => {
   const after = (joins: ReadonlyArray<string>) =>
     rehearse.together(at, (world_) =>
       Effect.gen(function*() {
@@ -296,3 +324,157 @@ test.failing('a call that a body leaves to run after the commit, by the client�
   expect(await ended(after(['a']))).toBe(String(Exit.void))
   expect(await ended(after(['a', 'b']))).toBe(String(Exit.void))
 })
+
+for (const how of ['a deploy', 'a run with a crash', 'a restart'] as const) {
+  test(`${how} undoes the transaction left open and the one that waits for it, and tells their callers`, () =>
+    Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
+      const { add, ids } = yield* orders(world_)
+      const one = yield* world_.create(desk, 'd')
+      yield* one.send({ _tag: 'MailRequested' })
+      const mail = yield* one.pending('mail')
+      const reached = Deferred.makeUnsafe<void>()
+      // The run ends once both transactions are asked for, since it begins by an act, which would wait for the first.
+      const gate = Deferred.makeUnsafe<void>()
+      const ends = how === 'a deploy'
+        ? world_.deploy({ ...desk })
+        : how === 'a restart'
+        ? world_.restart
+        : Effect.provideService(one.run(mail, { crash: true }), World, {
+          act: () => Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(gate)),
+        })
+      const ending = how === 'a run with a crash' ? yield* Effect.forkChild(ends) : null
+      if (ending !== null) yield* Deferred.await(reached)
+      const open = Deferred.makeUnsafe<void>()
+      const first = yield* Effect.forkChild(world_.transaction(
+        Effect.andThen(add('first'), Effect.andThen(Deferred.succeed(open, undefined), Effect.never)),
+      ))
+      yield* Deferred.await(open)
+      const second = yield* Effect.forkChild(world_.transaction(add('second')), { startImmediately: true })
+      yield* Deferred.succeed(gate, undefined)
+      yield* ending === null ? ends : Fiber.join(ending)
+      for (const fiber of [first, second]) {
+        const exit = yield* Fiber.await(fiber)
+        expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+      }
+      expect(yield* ids).toEqual([])
+      // The process that began since takes transactions, and its own is not undone.
+      yield* world_.transaction(Effect.andThen(Effect.sleep(1), add('third')))
+      expect(yield* ids).toEqual(['third'])
+    })).pipe(Effect.orDie, Effect.provideService(World, world))))
+}
+
+test('a scenario goes on after its own transaction, which a restart of another fiber undid', () =>
+  Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
+    const { add, ids } = yield* orders(world_)
+    const open = Deferred.makeUnsafe<void>()
+    const restarting = yield* Effect.forkChild(Effect.andThen(Deferred.await(open), world_.restart))
+    const exit = yield* Effect.exit(world_.transaction(
+      Effect.andThen(add('o'), Effect.andThen(Deferred.succeed(open, undefined), Effect.never)),
+    ))
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+    yield* Fiber.join(restarting)
+    expect(yield* ids).toEqual([])
+  })).pipe(Effect.orDie)))
+
+test('a deploy that is refused undoes no transaction', () =>
+  Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
+    const { add, ids } = yield* orders(world_)
+    yield* world_.handle(desk, { keep })
+    const [open, goes] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()]
+    const fiber = yield* Effect.forkChild(world_.transaction(
+      Effect.andThen(add('o'), Effect.andThen(Deferred.succeed(open, undefined), Deferred.await(goes))),
+    ))
+    yield* Deferred.await(open)
+    const refused = yield* Effect.exit(world_.deploy({ ...desk, indexes: { 'no word': index.number(() => 0) } } as typeof desk))
+    expect(Exit.isFailure(refused) && String(Cause.squash(refused.cause))).toContain('whose name is not a word')
+    yield* Deferred.succeed(goes, undefined)
+    expect(yield* Fiber.await(fiber)).toEqual(Exit.void)
+    expect(yield* ids).toEqual(['o'])
+  })).pipe(Effect.orDie, Effect.provideService(World, world))))
+
+test('a fiber that a body leaves goes on once the transaction has ended, as on the runtime', () =>
+  Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
+    const goes = Deferred.makeUnsafe<void>()
+    for (const end of [Effect.void, Effect.fail('no')]) {
+      let left: Fiber.Fiber<void> | undefined
+      yield* Effect.exit(world_.transaction(Effect.andThen(
+        Effect.map(Effect.forkChild(Deferred.await(goes)), (fiber) => void (left = fiber)),
+        end,
+      )))
+      yield* Effect.sleep(5)
+      expect(left?.pollUnsafe()).toBeUndefined()
+    }
+    yield* Deferred.succeed(goes, undefined)
+  })).pipe(Effect.orDie)))
+
+// A transaction with what it leaves to `afterCommit` is cut after each count of yields. The turn is then free, and once.
+for (const how of ['given up', 'cut by a restart'] as const) {
+  test(`a transaction ${how} at any of its yields is stored whole or not at all, and leaves one turn`, async () => {
+    const seen = new Set<string>()
+    const cutAfter = (yields: number) =>
+      rehearse.together(at, Effect.fnUntraced(function*(world_) {
+        const { add, ids } = yield* orders(world_)
+        const notes = yield* world_.handle(note, { keep })
+        const whole = world_.transaction(Effect.gen(function*() {
+          yield* add('o')
+          yield* world_.sql.afterCommit(Effect.asVoid(Effect.orDie(notes.create('after', { requestId: 'c' }))))
+          yield* notes.create('n', { requestId: 'c' })
+        }))
+        const fiber = yield* Effect.forkChild(Effect.provideService(whole, Scheduler.MaxOpsBeforeYield, 1), { startImmediately: true })
+        yield* Effect.replicateEffect(Effect.yieldNow, yields, { discard: true })
+        yield* how === 'given up' ? Fiber.interrupt(fiber) : world_.restart
+        const exit = yield* Fiber.await(fiber)
+        const stored = (yield* ids).length
+        for (const id of ['n', 'after']) expect((yield* notes.read(id)) === null ? 0 : 1).toBe(stored)
+        if (Exit.isSuccess(exit)) expect(stored).toBe(1)
+        seen.add(`${Exit.isSuccess(exit) ? 'told' : 'cut'} ${stored}`)
+        // An act that asks the database for nothing waits for the turn alone.
+        const open = yield* Effect.forkChild(world_.transaction(Effect.never), { startImmediately: true })
+        const beside = yield* Effect.forkChild(world_.handle(note, { keep }), { startImmediately: true })
+        yield* Effect.replicateEffect(Effect.yieldNow, 20, { discard: true })
+        expect(beside.pollUnsafe()).toBeUndefined()
+        yield* Fiber.interrupt(open)
+        yield* Fiber.join(beside)
+      })).pipe(Effect.orDie)
+    for (let yields = 0; yields < 2400; yields += 8) await Effect.runPromise(cutAfter(yields))
+    expect([...seen].sort()).toEqual(['cut 0', 'cut 1', 'told 1'])
+  }, 20_000)
+}
+
+// The turn passes from the first to the one that waits, which is given up after each count of yields. An interruption
+// takes some yields to reach the fiber that waits, so one asked for before the turn passes comes as the turn does.
+test('a transaction given up as it is given the turn keeps it from no other act', async () => {
+  const seen = new Set<boolean>()
+  const cutAfter = (yields: number) =>
+    rehearse.together(at, Effect.fnUntraced(function*(world_) {
+      const after = (count: number) => Effect.replicateEffect(Effect.yieldNow, count, { discard: true })
+      const goes = Deferred.makeUnsafe<void>()
+      let began = false
+      const first = yield* Effect.forkChild(world_.transaction(Deferred.await(goes)), { startImmediately: true })
+      const waits = world_.transaction(Effect.sync(() => void (began = true)))
+      const fiber = yield* Effect.forkChild(Effect.provideService(waits, Scheduler.MaxOpsBeforeYield, 1), { startImmediately: true })
+      yield* after(300)
+      yield* Effect.forkChild(Effect.andThen(after(60), Deferred.succeed(goes, undefined)), { startImmediately: true })
+      yield* after(yields)
+      yield* Fiber.interrupt(fiber)
+      yield* Fiber.await(first)
+      yield* world_.advance(0)
+      seen.add(began)
+    })).pipe(Effect.orDie)
+  for (let yields = 0; yields < 200; yields++) await Effect.runPromise(cutAfter(yields))
+  expect([...seen]).toEqual([false, true])
+}, 20_000)
+
+test('a transaction that gave its turn back gives its value, though its callback restarts the world', () =>
+  Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
+    const notes = yield* world_.handle(note, { keep })
+    const placed = Effect.gen(function*() {
+      // It waits, so that its caller waits for its end beside the act that ends the process.
+      yield* Effect.sleep(1)
+      yield* notes.create('n', { requestId: 'c' })
+      yield* world_.sql.afterCommit(world_.restart)
+      return 'placed'
+    })
+    expect(yield* world_.transaction(placed)).toBe('placed')
+    expect((yield* notes.read('n'))?.projection).toBe('a')
+  })).pipe(Effect.orDie)))

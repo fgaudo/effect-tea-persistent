@@ -10,6 +10,7 @@ import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
+import * as Scheduler from 'effect/Scheduler'
 import * as Schema from 'effect/Schema'
 import { defect, type Entities, noWork, operation, program as declare, reference, send, timer } from './program.ts'
 import { accepted, rehearse, type Watch, watched } from './rehearse.ts'
@@ -429,7 +430,7 @@ const counting = (broken: boolean) =>
   })
 
 // Bug 229. The box holds no operation, so the new version meets it at the resumption, whose answer no one hears.
-test.failing('a suspension that a resumption given up could not tell is told by the end of the scenario', async () => {
+test('a suspension that a resumption given up could not tell is told by the end of the scenario', async () => {
   const [reached, goes] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()]
   let holds = false
   const probe: Watch['probe'] = (point) => {
@@ -450,3 +451,28 @@ test.failing('a suspension that a resumption given up could not tell is told by 
     }))
   expect(String(await Effect.runPromiseExit(scenario))).toContain("Box 'b' is suspended")
 })
+
+// Bug 232. The act is given up after each count of yields, so that some interruptions come as it returns.
+test.failing('a suspension is told by someone, wherever the act that caused it is given up', async () => {
+  const broken = counting(true)
+  const lost: Array<number> = []
+  for (let yields = 0; yields < 400; yields++) {
+    let [answered, suspended] = [false, false]
+    const exit = await Effect.runPromiseExit(rehearse.together(start, (world) =>
+      Effect.gen(function*() {
+        const box = yield* world.create(counting(false), 'b')
+        yield* world.deploy(broken)
+        const boxes = yield* world.handle(broken, { keep: 'forever' })
+        const act = yield* Effect.forkChild(
+          Effect.provideService(box.resume, Scheduler.MaxOpsBeforeYield, 1),
+          { startImmediately: true },
+        )
+        yield* Effect.replicateEffect(Effect.yieldNow, yields, { discard: true })
+        yield* Fiber.interrupt(act)
+        answered = Exit.isSuccess(yield* Fiber.await(act))
+        suspended = (yield* boxes.suspended).length > 0
+      })))
+    if (suspended && !answered && Exit.isSuccess(exit)) lost.push(yields)
+  }
+  expect(lost).toEqual([])
+}, 20_000)

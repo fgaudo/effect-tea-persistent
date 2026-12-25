@@ -307,7 +307,7 @@ describe('a rehearsal', () => {
       () => Effect.sync(() => void ran.push('ran')),
     ))
     expect(Exit.isFailure(exit) && Cause.squash(exit.cause))
-      .toBe("the init of Inventory rejected the creation of 'rehearsal'")
+      .toBe(`the init of Inventory rejected the creation of 'rehearsal': "SalesClosed"`)
     expect(ran).toEqual([])
   })
 
@@ -1040,7 +1040,7 @@ describe('a world', () => {
         yield* world.create(closed, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
       }),
     ))
-    expect(reasonOf(exit)).toBe("the init of Inventory rejected the creation of 'concert-1'")
+    expect(reasonOf(exit)).toBe(`the init of Inventory rejected the creation of 'concert-1': "SalesClosed"`)
   })
 
   // A rejection at creation and a message to no entity store no entity, and the world keeps each for the work that

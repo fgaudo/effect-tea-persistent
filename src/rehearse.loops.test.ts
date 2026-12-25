@@ -484,7 +484,7 @@ const bell = declare({
 })
 
 // Bug 230.
-test.failing('a timer that stands armed while a thousand messages are rejected within transactions counts once', () =>
+test('a timer that stands armed while a thousand messages are rejected within transactions counts once', () =>
   Effect.runPromise(rehearse.together(start, (world) =>
     Effect.gen(function*() {
       const bells = yield* world.handle(bell, { keep: 'forever' })
