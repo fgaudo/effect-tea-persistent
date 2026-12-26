@@ -50,7 +50,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed for a user, and `bun run typecheck`, `bun test`,
 `bun run links` and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail.
 `docs/design.md` and the code of the runtime are at their budgets, which a step raises where no line there can go
-without a loss. The next number is 114.
+without a loss. The next number is 115.
 
 The two trials of 2026-12-25 began from a need. Two applications were invented by agents that did not know the library,
 and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
@@ -80,8 +80,21 @@ analysis of a bug, from 2026-12-24 to 2026-12-26: the fix wrote in the contract 
 hunt then read one of them to the letter. So no cut would have made one of the 47 bugs impossible. The cuts narrow what
 the next hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-No step is open since step 113, on 2026-12-26. The next one is the hunt named above once it is due, a need that an
-application shows, or a piece of Parked whose wait has ended.
+Steps 110 to 113 are done since 2026-12-26. After step 114 the next one is the hunt named above once it is due, a need
+that an application shows, or a piece of Parked whose wait has ended.
+
+- **Step 114. Analyse the report of the trials of 2026-12-26.** It waits for the owner, who names its model and effort.
+  The report is [`2026-12-26-trial.md`](reports/2026-12-26-trial.md), of the commit `6f864b6`, with the two applications
+  in patches beside it.
+  - Both builders would not choose the library today, since it is not published, and would choose it were it stable.
+    `runtime.transaction` holds up that yes. The data held twice, in the entities and in rows, weighs most against it.
+    For one of them, that no entity can be deleted weighs too.
+  - The report holds one possible bug, four findings that both builders met, fifteen that one of them met, and one of
+    the session's. The step decides each: a bug of [`bugs.md`](bugs.md), a question of
+    [`open-questions.md`](open-questions.md), a sentence of a page, a step of this file, or nothing, with the reason.
+  - It checks each sentence that it adds to a page against `src/` or with the compiler.
+  - It is done when each finding has its place, both verdicts are in the body of its commit, the report and its patches
+    are deleted, and `bun run typecheck`, `bun test` and `bun run links` pass.
 
 ## Later
 

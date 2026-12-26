@@ -21,7 +21,8 @@ what the step did not write goes where `AGENTS.md` says a finding goes.
    books, the bank of parcel lockers, the appointments of a clinic, the print shop,
    the parcel from its quote to its delivery, the tab of a restaurant's table, the waiting list of a restaurant, the
    records and the workshop of piano technicians, the plots, leases and burials of a cemeteries' board, the
-   adoptions of an animal shelter, and the loans of a museum's artworks are taken.
+   adoptions of an animal shelter, the loans of a museum's artworks, the planned interruptions of an electricity
+   distributor, and the crew booking and timesheets of an events agency are taken.
 2. Make sure `scratch/` does not exist, since the reader writes there.
 
 ## The reader's brief
