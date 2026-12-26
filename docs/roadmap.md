@@ -70,27 +70,46 @@ causes mended, for no patch that only closes a finding, and for no change likely
 - The step runs all the mutations, since a new guard may do the work of an older one, whose test then holds it no more.
 - The test of a bug may hold less than the fix.
 
-- **Step 110. Promise less.** (Opus 5.6 · xhigh, a hard design) It depends on no step, and changes no code. The owner
-  asked for it on 2026-12-26: a brake on what the library promises, since each promise is a rule that every way in, every
-  end and both databases must keep.
-  - The fact that reopens the decisions it touches: of the 47 bugs of the table above, 30 are in its first three classes,
-    and 12 of the 13 of the seventh hunt show in `runtime.transaction`. Two of the last four are regressions of fixes.
+- **Step 110. Weigh the promises by what users need.** (Opus 5.6 · xhigh, a hard design) It depends on no step, and
+  changes no code. The owner asked for it on 2026-12-26, and said the same day how far it goes. It weighs whether some
+  promises should go, by what users need, since each promise is a rule that every way in, every end and both databases
+  must keep. It removes no feature to make the library simpler.
+  - **A feature that may be useful to users stays.** The agent that does the step judges it. The use may be one that no
+    example shows and no application has yet. What the feature costs in code or in bugs is then no reason to drop it.
+    In doubt, the feature stays.
+  - A feature is what a user can do with the library. A promise is a sentence of the contract on what holds then, often
+    in a corner. The step cuts or narrows a promise that no user would miss. It says what a user meets in its place,
+    which is defined and never silent.
+  - The fact that reopens the decisions it touches: of the 47 bugs of the table above, 30 are in its first three
+    classes, and 12 of the 13 of the seventh hunt show in `runtime.transaction`. Two of the last four are regressions
+    of fixes. These counts say where to look first, and not what to cut.
   - It begins with `runtime.transaction`, then reads the rest of the contract, which is `docs/design.md` before How the
-    runtime keeps it, the README and the guide. For each promise it says which use of an application needs it, which of
-    the 47 bugs came from it, and what the code could drop without it. A promise with no such use goes.
-  - To weigh first: a call or a reading made while another one is under way in the same transaction is a defect, where it
-    waits for its turn today. A check of what it leaves out: the application's own SQL passes no door, so a row that
-    another fiber writes beside a call that is undone is still lost.
-  - To weigh too: transactions within one another, calls of a fiber that outlives the body, a call or a reading that the
-    body gives up and goes on from, and what a rehearsal copies of all these. Dropping the nesting alone would have
-    avoided none of the last four bugs.
-  - It proposes a rule for `AGENTS.md` that holds a new promise back, and the rule that it replaces or merges with.
+    runtime keeps it, the README and the guide. It writes down only the promises in doubt: those listed below, and any
+    whose use the agent cannot name at once. For each it says which use speaks for it, which of the 47 bugs came from
+    it, and what the code could drop without it.
+  - To weigh in `runtime.transaction`. The first two are features, so what is weighed is what the contract promises in
+    their corners:
+    - A call or a reading made while another one is under way waits for its turn. A body that makes its calls by
+      `Effect.all` with a `concurrency` rests on it. A defect in its place would not spare the rule that an undone call
+      fails the transaction, since the application's own SQL passes no door.
+    - A transaction within another one lets a body go on after a statement or a call that failed. Dropping it alone
+      would have avoided none of the last four bugs.
+    - A call or a reading that the body gives up fails the transaction, though the body goes on. A call of a fiber that
+      outlives the body is a defect.
+    - A rehearsal runs the same code, and adds that what ends its process undoes the transactions under way. Bugs 233,
+      234 and 236 came from that. The test of a boundary, as that of `examples/lease`, needs `world.transaction`, and
+      none of these corners.
+  - `AGENTS.md` already asks that a promise be the owner's choice, follow from a choice or a value, or serve a use that
+    makes sense for a user. The step changes that rule only where it let in a promise that is none of these.
   - What stays the owner's: `runtime.transaction` itself, which the owner chose on 2026-12-25 so that an application's
     rows and entities change together. To drop it, or that use, is a question of
     [`open-questions.md`](open-questions.md), and not a decision of the step.
-  - It is done when the promises to cut are written here, each with its reason, the sentences of the contract that change
-    and the bugs it would have made impossible, when a review by Fable 5.2 · high of that design is answered, and when
-    the steps that build it follow this one, each with its level.
+  - It is done when the promises in doubt are written here, each kept with its use, or cut with its reason, the
+    sentences of the contract that change and the bugs it would have made impossible. The use of a promise kept is
+    written beside its sentence of `docs/design.md`, where the sentence does not say it. A review by Fable 5.2 · high
+    of that design is answered, which looks too for a use that a cut takes away, and for a promise with no use that the
+    list misses. The steps that build the cuts follow this one, each with its level. To cut nothing is a result too. A
+    feature kept that no page of the guide teaches gets a step that teaches it.
 
 ## Later
 
