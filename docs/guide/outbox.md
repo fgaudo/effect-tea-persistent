@@ -37,10 +37,11 @@ A program that turns the outbox on later has no row of what happened before. A s
 row of the outbox does. The store keeps the `step` of what it holds of each entity, and passes over a row of either
 kind that is not past it.
 
-A step writes a row only where the projection it leaves differs from the one before, compared as canonical JSON. A
-step that changes nothing callers read writes none. Nor does a rejected message, a deploy, or `reindex`. **A fact
-that must reach another system is shown in the projection.** The booking's inventory shows what happens otherwise:
-confirming seats moves them from held to sold and leaves `available` where it was, so no row tells of the sale.
+A step writes a row only where the projection it leaves differs from the one before, compared as canonical JSON. A step
+that changes nothing callers read writes none. Nor does a rejected message, a deploy, or `reindex`. **A fact that must
+reach another system is shown in the projection.** So [an audit](#what-a-row-holds) shows a field that every step
+changes. The booking's inventory shows what happens otherwise: confirming seats moves them from held to sold and leaves
+`available` where it was, so no row tells of the sale.
 
 ## What a row holds
 
@@ -51,8 +52,13 @@ are written more than once, so two steps say which row is later, and never how m
 `projection` is the JSON of the projection the step left, the public contract of the entity. `version` is the version of
 the program that wrote both, and `written_at` the step's time in milliseconds. No column says who sent the message. A
 program whose readers must know who did what keeps the sender in its state, from `meta.from`, and shows it in its
-projection. `init` is given `meta.from` too, so the state can hold who asked for the entity. After an
-order is created and paid, its rows read:
+projection. `init` is given `meta.from` too, so the state can hold who asked for the entity.
+
+**An audit needs a row for every step, so its projection changes at every step.** The state holds who sent the last
+message, and a count that each step raises, and the projection shows both. The row holds the message and the time by
+itself.
+
+After an order is created and paid, its rows read:
 
 ```ts
 const rows = yield* outbox

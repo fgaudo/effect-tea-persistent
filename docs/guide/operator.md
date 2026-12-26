@@ -312,6 +312,20 @@ that operation's requests, which are few. A row says that an operation waits for
 after the operation ends, until the entity is resumed or `expire` runs. So a runner that bounds its wait and tries again
 adds a row at each try, and an operator who sweeps by hand also sweeps during a long suspension.
 
+**No call deletes an entity, ended or not.** Its state, its projection and the id of the request that created it stay.
+On SQLite a seat of the quick start takes about 200 bytes once it is confirmed, and an entity with more to say takes
+several times that.
+
+**A person's data leaves an entity by a message.** Its `update` gives a state without the data, and the projection
+follows. The library keeps no state from before. An operation under way that holds the data must stay in the state until
+it ends, since a step that drops it is a defect, unless it is droppable. So `update` records that the data must go, and
+the step that ends the operation gives the state without it. An entity that is suspended is resumed first.
+
+Two copies go later. A row of [the outbox](outbox.md) holds the data until its reader deletes it. A stored reply holds
+the reason of a rejection and the request id, until the first sweep after its `keep`. **The id of the entity, and the id
+of the request that created it, stay for ever.** So an application puts no name, email address or phone number in an id
+or in a request id.
+
 A sweep that fails logs a warning, and the next one runs at the next interval. A sweep frees rows in the database, and
 SQLite gives no room back to the volume, so the file stops growing and does not shrink.
 
@@ -402,3 +416,4 @@ program, and the server starts again. The rows stored before a new index hold no
     operation that ends within the drain is known.
 11. **An operator's script asks the server**, and launches no runtime of its own, since a launch would stop the
     server. Only `check` reads the database by itself.
+12. **No call deletes an entity.** A message takes a person's data out of it, and no id or request id holds any.

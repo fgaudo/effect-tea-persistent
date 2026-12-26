@@ -20,9 +20,18 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
   replaces what the cause comes from.
 - A bug fixed leaves this file in the commit of its fix. A bug whose piece of the library goes leaves with it.
 - A bug found is added under its severity, with the next number. A bug that an audit finds waits in the audit's report,
-  and the step that analyses the report adds it here. The next number is 237.
+  and the step that analyses the report adds it here. The next number is 238.
 
 ## The list
 
-No bug is open. The last four, 233 to 236, came from the eighth hunt, of 2026-12-26, and from the review of its
-analysis, and all are fixed.
+One of the trials of 2026-12-26 found bug 237, at `6f864b6`. The number of a bug stands above its test. The step of the
+[roadmap](roadmap.md) that fixes it says what its cause is.
+
+### Medium
+
+- **237. A level that the caller of `runtime.transaction` asks for by `SqlClient.BeginTransaction` is dropped, with no
+  error.** Effect documents that service as the way to begin a transaction at another level. `transaction` of
+  `src/storage/tables.ts` begins by a statement of its own, so the body runs at `READ COMMITTED`. A `SET TRANSACTION`
+  within the body, which asks for the same, is refused. It is Medium, since a rule over several rows that counts on
+  `SERIALIZABLE` may be broken by two callers at once, and nobody is told. Step 115 fixes it. The test is `a transaction
+  that its caller asks to begin otherwise dies, and runs nothing`, of `src/runtime.transaction.test.ts`.

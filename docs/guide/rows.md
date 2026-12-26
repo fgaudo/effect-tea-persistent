@@ -11,10 +11,13 @@ the specification behind each rule.
 - [The requirement](#the-requirement)
 - [One transaction for the row and the entities](#one-transaction-for-the-row-and-the-entities)
 - [A rejection within the transaction](#a-rejection-within-the-transaction)
+- [A row that repeats an entity](#a-row-that-repeats-an-entity)
+- [A rule over several rows](#a-rule-over-several-rows)
 - [Running the transaction again](#running-the-transaction-again)
 - [Two contracts, or neither](#two-contracts-or-neither)
 - [Calls made at once](#calls-made-at-once)
 - [What runs after the commit](#what-runs-after-the-commit)
+- [Rows that a runner writes](#rows-that-a-runner-writes)
 - [Rehearsing the boundary](#rehearsing-the-boundary)
 - [What the application had before](#what-the-application-had-before)
 - [A row that cannot be loaded](#a-row-that-cannot-be-loaded)
@@ -103,6 +106,31 @@ export class RoomNotLet extends Data.TaggedError('RoomNotLet')<{ readonly why: '
 The error reaches the caller of `transaction` as the body raised it, and the handler tells the office. The same holds for
 `NotFound` and for `Suspended`. The reply is undone with the rest, so the same request sent again asks the room again. It
 may find the room vacant.
+
+## A row that repeats an entity
+
+A row may repeat what an entity shows, as the status of a lease beside its contract. **A `read` within the transaction
+gives what the transaction wrote.** So the body sends the message, reads the projection, and writes the row from it.
+
+**A step that no caller made writes no row of the application.** A timer's step is one, and so is the step of an
+operation's answer. The lease ends by a timer, so no body runs that could change the row. An operation that this step
+starts may write it, as [a runner may](#rows-that-a-runner-writes), and so may a reader of [the outbox](outbox.md). Both
+write a little later, and until then the row says what the entity was.
+
+## A rule over several rows
+
+Suppose that a tenant may hold two rooms at most. The body counts the tenant's contracts, and signs where it finds fewer
+than two. **On PostgreSQL two transactions at once do not see each other's rows.** Each counts one contract, and both
+sign. A `runtime.transaction` runs at `READ COMMITTED`, so the database refuses neither.
+
+**So the two transactions take one lock before they count.** Two things serve:
+
+- a row of the application that both update first, as the row of the tenant;
+- an entity to which both send first, since a `send` holds its entity until the transaction ends.
+
+The second transaction then waits for the first, and counts the contract that the first one wrote. SQLite has one
+writer, so a test on SQLite passes without the lock, and so does a rehearsal. Only a test on a server of PostgreSQL
+shows that the lock is missing, since PGlite runs one transaction at a time too.
 
 ## Running the transaction again
 
@@ -210,6 +238,17 @@ the clearing of a list that is also read again after a minute. What must happen 
 the transaction stored, and its failure undoes nothing. The caller of `transaction` waits until it has ended. So it is
 short, since the caller's `Effect.timeout` counts its time too.
 
+## Rows that a runner writes
+
+A runner may read and write the application's rows too, as one that writes a bill for each contract that ended. It asks
+for the `SqlClient` as for any other service, and the deploy gives it. It writes in the client's own `withTransaction`,
+and sends to no entity there.
+
+**These rows commit before the runner's message is stored, and not with it.** A process that dies between the two runs
+the operation again, or gives `unknown` where it acts at most once. So a second run must change nothing, as where the
+key of the row comes from the operation, and the `INSERT` says `ON CONFLICT (id) DO NOTHING`. A runner that writes is
+never declared `droppable`.
+
 ## Rehearsing the boundary
 
 A world has a `transaction`, and a database, `sql`. The test makes the application's table there, and gives the boundary
@@ -226,6 +265,12 @@ yield* Effect.andThen(createContracts, scenario(world, office)).pipe(
   Effect.provideService(SqlClient.SqlClient, world.sql),
 )
 ```
+
+A runner that asks for the `SqlClient` is given this one too, where the scenario runs it.
+
+**A world runs on SQLite.** A statement that only PostgreSQL reads, as `SELECT … FOR UPDATE`, stands in
+`sql.onDialectOrElse`, beside one that SQLite reads. Or the function that needs it is tested on the runtime, on PGlite
+or on a server.
 
 The first scenario to write is the one that must leave nothing:
 
@@ -414,3 +459,5 @@ requests.
 7. **What the client's `afterCommit` runs may be missed**, and is no part of the transaction.
 8. **An entity is loaded by its creation**, under an id and a request id made of the row.
 9. **A timer already past fires at once**, so a loading leaves out the rows whose work was done.
+10. **A rule over several rows needs one lock that every such transaction takes first**, on a row or by a `send`.
+11. **A runner writes its rows so that a second run changes nothing**, since they commit before its message is stored.

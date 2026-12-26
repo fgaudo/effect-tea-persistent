@@ -349,7 +349,10 @@ operations: {
 This one is the order's, of [`examples/order`](../../examples/order/order.ts). The digest has 43 characters, whatever
 the length of the key. A failure the provider may recover from is retried inside the runner, with `Effect.retry` and a
 schedule that ends, under the same key. An expected failure, such as a declined card, becomes an internal message, and
-the state decides what follows. One declared `atMostOnce` is not run again, and delivers the message given beside it
+the state decides what follows. **The key is of one run.** An attempt that the state starts later is another run, with
+another key, and [a section below](#an-attempt-after-a-long-outage) says which key such an attempt gives the service.
+
+An operation declared `atMostOnce` is not run again, and delivers the message given beside it
 instead. The requirement says that a second email is worse than none, so the email is at most once, and the state
 records `Unsure` when a crash leaves it unknown. An operation that only reads or computes is declared `droppable`, and
 runs again too. What a state may do with it is the subject of [a section
@@ -485,6 +488,9 @@ const buyLabel = Effect.fn('BuyLabel')(
 // in the program:
 BuyLabel: operation.atLeastOnce(buyLabel),
 ```
+
+The parcel holds the attempt under the key `label` and the wait under the key `delay`. One key may hold the two in turn,
+since no state holds both. So a program that sends each invoice of a list needs one key with a parameter, and not two.
 
 The parcel's id reaches the operation from the flags, through the state. The runner does not use the library's key, so
 its delivery is `atLeastOnce`. A service that caps the length of a key needs an id that fits, which the boundary derives
@@ -746,6 +752,10 @@ step. The reply to each `send` is kept for that time from the step that answers.
 request, and is applied again. A protocol that sends no retry gives `{ millis: 0 }`, and no reply is stored.
 `keep: 'forever'` keeps the replies for ever. A program served over two protocols gives the longer time.
 
+A caller may be offline for days, as a phone on a building site. It sends what it holds once it is back, under the
+request ids it drew before. So the `keep` is the longest time it may be away. `meta.at` is then the time the message
+arrives, and a message that must say when something happened holds that time itself.
+
 **A call that failed for now fails with `Unavailable`**, the one error in the types of a handle. The connection
 dropped, or the server restarts, and the same call may succeed later. Or a newer process was launched on the
 database, as by a deploy, and serves the request sent again. The runtime does not try the call again, since only the
@@ -866,6 +876,9 @@ those rows come first, and last where the order is `descending`.
 
 **A query compares an index with a value of the index's type**, and one of another type does not compile. Numbers are
 ordered as numbers, strings by their bytes of UTF-8, and `false` before `true`, on SQLite as on PostgreSQL.
+
+**Nothing tells a caller that a list has changed.** `readAfter` follows one entity. So a page that shows a list asks for
+it again at an interval.
 
 An index added to a program with entities stored, or declared again with another type, finds them once an operator
 has run [`reindex`](schemas.md#how-a-stored-row-is-read).
@@ -1036,6 +1049,12 @@ The runtime reads time from Effect's `Clock`. A test of a timer days away provid
 `Effect.retry` waits on the same clock, so a test moves the time for a runner's retries too. The runtime's
 [sweep](operator.md) runs on that clock as well, every five minutes, so a move of 21 days sweeps each program 6,000
 times and takes about a second for each. A test that moves the time by days launches with `launch({ sweep: 'none' })`.
+
+**A move of the clock wakes only what already waits.** A runner that reaches its wait after the move sleeps from the new
+time, and a test that waits for it hangs. A server of PostgreSQL shows it, and so does a stand-in of a service that
+answers after a delay. SQLite and PGlite run in the test's process, and hide it otherwise. So such a test moves the
+clock by steps, until `runtime.settled` has ended. After each step it lets a moment of real time go by, as
+`TestClock.withLive(Effect.sleep('5 millis'))` does.
 
 The work a step starts runs on its own, and neither `create` nor `send` waits for it. A test waits for it with
 `runtime.settled`, which ends once no operation runs in the process, no step a commit given as failed left is owed,

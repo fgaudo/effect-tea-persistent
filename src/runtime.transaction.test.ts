@@ -1193,6 +1193,17 @@ test('a transaction that a body opens on another client begins as its caller say
     expect(yield* Effect.provideService(runtime.transaction(seen), SqlClient.BeginTransaction, 'BEGIN OTHERWISE')).toBe('BEGIN OTHERWISE')
   })))
 
+// Bug 237. The runtime begins the transaction by a statement of its own, and the caller's is lost with no error.
+test.failing('a transaction that its caller asks to begin otherwise dies, and runs nothing', () =>
+  onHostClock(Effect.gen(function*() {
+    const { add, ids } = yield* orders
+    const runtime = yield* launch()
+    const serializable = Effect.provideService(SqlClient.BeginTransaction, 'BEGIN ISOLATION LEVEL SERIALIZABLE')
+    expect(yield* defectOf(runtime.transaction(add('o')).pipe(serializable))).not.toBe('no defect')
+    expect(yield* defectOf(runtime.transaction(runtime.transaction(add('o')).pipe(serializable)))).not.toBe('no defect')
+    expect(yield* ids).toEqual([])
+  })))
+
 test('what a transaction stored while its process closed is started by the next process', () =>
   unquiet(Effect.gen(function*() {
     const acts: Array<string> = []

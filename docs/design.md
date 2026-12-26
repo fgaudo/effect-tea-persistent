@@ -263,9 +263,9 @@ The runtime writes JSON through the program's schemas in its own tables, each ro
 
 The runtime runs `expire` on each program at the `sweep` of `launch`, `{ millis }`, 300 000 by default, or `'none'`.
 Anything else is the launcher's defect. A sweep that fails logs a warning, and a sweep changes no answer. It deletes the
-replies past their `keep`, and the replies, answers and waits kept for work that ended, never a row of the outbox. Under
-`'none'` a caller's reply past its `keep` stays until an `expire`, and the waits on a suspended entity until then or its
-resumption. A batch is a transaction, to hold SQLite's one writer briefly. A test calls `expire` itself.
+replies past their `keep`, and the replies, answers and waits kept for work that ended, never a row of the outbox. No
+call deletes an entity, ended or not. Under `'none'` a caller's reply past its `keep` stays until an `expire`, and the
+waits on a suspended entity until then or its resumption. A batch is a transaction, to hold SQLite's one writer briefly.
 
 ## Schemas that change
 

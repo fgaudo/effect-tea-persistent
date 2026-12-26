@@ -50,7 +50,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed for a user, and `bun run typecheck`, `bun test`,
 `bun run links` and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail.
 `docs/design.md` and the code of the runtime are at their budgets, which a step raises where no line there can go
-without a loss. The next number is 115.
+without a loss. The next number is 119.
 
 The two trials of 2026-12-25 began from a need. Two applications were invented by agents that did not know the library,
 and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
@@ -59,6 +59,12 @@ passed their tests. The builders found one bug: nothing read the sender of `crea
 2026-12-25. The first reason of both was one: a step committed with no row of the application, and with no
 other entity. `runtime.transaction` answers it since 2026-12-25, and [a page of the
 guide](guide/rows.md) teaches it. The promises were read against the tests on 2026-12-25.
+
+Two more trials followed on 2026-12-26, at `6f864b6`: the planned interruptions of an electricity distributor, and the
+crew booking and timesheets of an events agency. Neither builder would choose the library today, since it is not
+published, and both would were it published and stable. `runtime.transaction` holds up that yes. What weighs most
+against it in both is that the data is held twice, in the entities and in rows that repeat them, which step 117 answers
+for lists and reports. Steps 115 to 118 come from these trials.
 
 The fixes of the last two hunts' bugs left four rules for a step that changes a fiber or a guard. The owner asked for
 causes mended, for no patch that only closes a finding, and for no change likely to bring new bugs.
@@ -80,21 +86,86 @@ analysis of a bug, from 2026-12-24 to 2026-12-26: the fix wrote in the contract 
 hunt then read one of them to the letter. So no cut would have made one of the 47 bugs impossible. The cuts narrow what
 the next hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 113 are done since 2026-12-26. After step 114 the next one is the hunt named above once it is due, a need
-that an application shows, or a piece of Parked whose wait has ended.
+Steps 110 to 114 are done since 2026-12-26. After step 117 the next one is the hunt named above, which steps 115 and 118
+make due as they change the process. Then comes a need that an application shows, or a piece of Parked whose wait has
+ended.
 
-- **Step 114. Analyse the report of the trials of 2026-12-26.** It waits for the owner, who names its model and effort.
-  The report is [`2026-12-26-trial.md`](reports/2026-12-26-trial.md), of the commit `6f864b6`, with the two applications
-  in patches beside it.
-  - Both builders would not choose the library today, since it is not published, and would choose it were it stable.
-    `runtime.transaction` holds up that yes. The data held twice, in the entities and in rows, weighs most against it.
-    For one of them, that no entity can be deleted weighs too.
-  - The report holds one possible bug, four findings that both builders met, fifteen that one of them met, and one of
-    the session's. The step decides each: a bug of [`bugs.md`](bugs.md), a question of
-    [`open-questions.md`](open-questions.md), a sentence of a page, a step of this file, or nothing, with the reason.
-  - It checks each sentence that it adds to a page against `src/` or with the compiler.
-  - It is done when each finding has its place, both verdicts are in the body of its commit, the report and its patches
-    are deleted, and `bun run typecheck`, `bun test` and `bun run links` pass.
+- **Step 115. Refuse a level given to `runtime.transaction` from outside.** (Opus 5.6 · high) It depends on no step, and
+  fixes 237.
+  - The cause is the first class of the table. The rule that a `runtime.transaction` runs at `READ COMMITTED` stands in
+    `gate` and `sealed`, for a `SET TRANSACTION` within, and `SqlClient.BeginTransaction` is another way in.
+  - The fix was tried, in `transaction` of `src/process.ts`. It dies where that service holds a statement, in a
+    transaction within too, and gives none to its body. The 126 other tests of `src/runtime.transaction.test.ts` and
+    `src/rehearse.transaction.test.ts` passed. The test `a transaction that a body opens on another client begins as its
+    caller says` then gives the statement within the body. The mutation `a body begins as the runtime does` changes with
+    the code it names.
+  - Decision: another level is refused, and not served. A step reads, after it takes its lock, what the last holder
+    committed, and a snapshot older than the lock does not show it. A rule over several rows takes a lock, as [the
+    guide](guide/rows.md#a-rule-over-several-rows) says.
+  - Decision: any statement is refused, on SQLite too, since the library cannot tell what a text asks for.
+  - `docs/design.md` says it under Levels, and the doc comment of `transaction` in `src/runtime.ts` does.
+- **Step 116. Export `isRejected`, and teach one function after every branch of `update`.** (Opus 5.6 · medium) It
+  depends on no step.
+  - Both builders ran such a function, one to write in the state who did the last step. No entry tells a rejection from
+    a state. A bare `reject` is a symbol, so both wrote a `typeof` and an `in` of a field.
+  - `isRejected` of `src/program.ts` joins `./program`, with its doc comment. It was tried: it leaves the state on one
+    side and the rejection on the other, with reasons and with none.
+  - The lease of `examples/lease` calls `tellingWanted` in each branch. It calls it once instead, after the branches,
+    which was tried too, and its 18 tests passed. The guide's section on a value that changes while it is told shows it,
+    and the outbox's page names it where it speaks of an audit.
+  - Decision: the outbox gets no column for the sender. An audit needs a row for every step, and a step that leaves the
+    projection writes none, whatever its columns. A field that every step changes gives the row and the sender.
+  - It is done when a test holds both sides of `isRejected`, the lease and the two pages show it, and the site builds.
+- **Step 118. Give a runner the id of its entity.** (Opus 5.6 · high) It depends on no step.
+  - A service that must know the entity needs the id, and so does an idempotency key that outlives a run, as one for an
+    attempt after an outage. No piece of a program is given it. So the four applications of the trials, and
+    `examples/parcel`, carry the id in the flags, in the state and in the operation. The boundary gives it twice, and
+    nothing checks that the two are equal.
+  - Decision: the runner alone is given it, since `read` and a query give it to a caller beside the projection. The id
+    never changes, so no rule on an operation under way rests on it.
+  - Decision: every runner takes a record as its second argument, with `id`, and with `idempotencyKey` where its
+    delivery has one. A second argument that is the key for one delivery and the id for another would be one role in two
+    forms.
+  - `ran` of `src/process.ts` holds the address already. Ten runners change: the nine of the examples and of the
+    fixtures that take an idempotency key, and the parcel's that buys a label. The guide's section on an attempt after a
+    long outage then makes its key of the id.
+  - A program in use that takes the id out of an operation changes the JSON of one under way, which is a defect at its
+    deploy. So the parcel's flags, state and operation lose the id by a migration of `state` and of `operation`, which
+    `examples/parcel/deploy.test.ts` tries with a label being bought.
+  - It is done when no example carries an id in its flags for its runners alone, and the design, the glossary and the
+    guide say what a runner is given.
+- **Step 117. Teach an application to read its entities by its own SQL.** (Opus 5.6 · high) It depends on steps 116 and
+  118, since its reader checks the pages that they change.
+  - Each step writes what callers read in `effecttea_projections`, in its own transaction, a timer's step too. The
+    design lets an application read the tables, and no page names this one. So both builders copied their entities into
+    rows, for lists, joins and reports. The copy is stale after a step that no caller made.
+  - It was tried on the application of the interruptions, on SQLite and PGlite. Two views over the table took the place
+    of two tables, and of the function that filled them. 33 of its 35 tests passed. The other two are one test, which
+    expected the copy to be stale, and found it current. A query within a `runtime.transaction` saw what it had written.
+  - Over 50,000 entities, a count by status joined with a table took 120 ms on SQLite and 45 ms on PostgreSQL 18. The
+    rows of one tenant in a thousand, whom a column of the application's table names, took 25 ms and 2.5 ms.
+  - A filter on a value of the projection alone reads every row of the program, about 100 ms on the server. Decision:
+    the application makes no index of its own on the table. An index whose expression dies on a row would fail the step
+    that writes the row, and the server's role may not own the table. A search that is asked often is an index of the
+    program and a `query`, or a table filled from the outbox, and the page says when each serves.
+  - Decision: the columns `name`, `id`, `step`, `version` and `projection` of that table join the contract. `indexes`
+    stays the library's own. The table is then part of what the release fixes.
+  - Decision: a deploy takes no effect that writes such rows in the step's transaction. It would run the application's
+    code under the entity's lock, where a failure would stop its timers and its completions.
+  - The page says what the trial met. A row holds the shape of an older version until `reindex`. PostgreSQL gives `step`
+    and `version` as a `bigint`. `json_each` of SQLite has a column `id` of its own. On PostgreSQL a view is made after
+    the tables, and holds back a later change of its columns.
+  - One row that holds U+0000 fails the whole list on PostgreSQL, as `jsonb` and `json` alike and whatever field is
+    read. So a text that a caller writes is refused by the schema of its message, and a test on PostgreSQL shows both.
+  - Its code is a query of `examples/lease`: the contracts whose lease still runs. The page on rows says today that such
+    a query compares `ends_at`, or reads a table filled from the outbox.
+  - It changes what the design, the glossary and the outbox's page say of a report, which stays for a past that the
+    entities no longer show and for a store outside the database. It answers three needs: a search by one of several
+    values that an entity holds, a list in one of several stages, which took three queries in the trials of 2026-12-25,
+    and `count`, `sum` and `countBy`, which then leave Parked.
+  - It is done when a test of the lease finds the contracts that run after a timer ended one, on both dialects, and the
+    design names the columns. A reader has then checked, by the skill `guide-reader`, the first page and those on rows,
+    on the outbox and for an operator, since step 114 added to each.
 
 ## Later
 
@@ -166,5 +237,6 @@ once what it waits for holds. Several machines is parked too, though it was neve
   project outside Bun that runs and typechecks it. The project runs a rehearsal on Node too, at a version that has
   `node:sqlite` without a flag, since `./testing` imports the optional peer `@effect/sql-sqlite-node`. The owner chose
   on 2026-12-13 to declare `effect` as a peer at `~4.2.1`, over a caret, for the same unstable modules, so the range is
-  read again then. It starts at 4.2.2 or later, which mends bug 200.
+  read again then. It starts at 4.2.2 or later, which mends bug 200. The step decides too whether a later release
+  promises to read what an earlier one stored, which a builder of the trials of 2026-12-26 asked for.
 - **The spans and the metrics.** They wait for the release.

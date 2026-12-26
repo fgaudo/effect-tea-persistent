@@ -63,6 +63,11 @@ No question waits for the owner now.
   screen that asks over HTTP takes one at a time. A boundary that pushes, over a socket or by server-sent events, would
   loop over `readAfter` for as long as its connection stands. No example has such a boundary. It would be decided by:
   - a boundary that pushes, and what it writes around `readAfter` to do so.
+- **A list that waits for a change.** `readAfter` follows one entity, and nothing tells a caller that some entity of a
+  program changed. The control room of the trials of 2026-12-26 asks the database for its list each second, and a query
+  of one page by an index costs little. It would be decided by:
+  - a list that many pages follow at once, whose readings at an interval cost more than the steps;
+  - whether such a reading waits on a count that the process keeps for a program, as it keeps one for an entity.
 - **A screen that creates its entity, or counts down to a deadline.** The guide's page on [a screen](guide/screen.md)
   says in prose what each does, since no screen of the examples does either. A reader of the page built both on
   2026-12-22, for the waiting list of a restaurant, and guessed what the prose now says. It would be decided by:
@@ -74,6 +79,20 @@ No question waits for the owner now.
   [a screen](guide/screen.md#a-page-left-open-through-a-deploy) says so. It would be decided by:
   - a program whose open pages must show a new `project` with no step and no reload, and whether `reindex` then ends
     the waits of the rows it changes, by a count of its own on the row.
+- **The deletion of an entity.** No call deletes one, ended or not, and [the operator's
+  page](guide/operator.md#the-calls-that-keep-the-database-small) says so. One builder of the trials of 2026-12-26 would
+  ask for this feature alone. A message takes a person's data out of an entity, as the page says, so an erasure needs no
+  deletion. What stays for ever is a row of each table that holds the entity, about 200 bytes in all for the smallest. A
+  step is no slower for it, and a `check` and a `reindex` read it each time. A deletion must answer four things:
+  - A late retry of the creation would create the entity anew, since its row is what remembers the request.
+  - An entity created again under the id counts its steps from 1. A screen and a reader of the outbox keep the `step` of
+    what they hold, and would pass over the readings and the rows of the new one.
+  - Another entity's operation that sends to it is told `NotFound`, which its program may take for a bug.
+  - Who asks for it: an operator's call, or a state that says it is over, which the sweep then deletes.
+
+  It would be decided by:
+  - a program that makes entities without end, as one for each text that it sends, and what those that ended cost it;
+  - a duty to erase that reaches the id of an entity itself.
 - **A record of every step.** The outbox writes a row only for a creation and a step that changes the projection, as
   `src/runtime.outbox.test.ts` checks. A message that is rejected writes no row, and neither does a message that
   changes the state and leaves the projection as it was. A rejection is not lost to the application, since its sender
@@ -251,13 +270,6 @@ No question waits for the owner now.
   send under the other run's key.
   - A test of a droppable runner that sends through an `Entities` kept in a variable would show what the runtime
     does, and whether the guide warns of it.
-- **The id of its entity, given to no piece of a program.** `init` is given the flags and its `meta`, `update` the
-  message and its `meta`, and a runner the operation. A service that must know the entity, or a key that outlives a run,
-  needs the id, so a program carries it in its flags and its state. The boundary of `examples/parcel` gives one id
-  twice, once as the id and once in the flags, and nothing checks that the two are equal. Both applications of the
-  trials of 2026-12-25 did the same, one for a key of a letter that outlives a run. It would be decided by:
-  - whether a runner is given the id beside the operation, as it is given the idempotency key;
-  - whether a program would then hold in its operation less than what its runner acts on.
 - **One projection for every reader.** A program has one projection, which the staff, the customers and the outbox all
   read, and an index reads nothing else. In the trials of 2026-12-25 the names of leaseholders, and of the staff who
   acted, stood in it, since the staff read them, and so in the rows of the outbox. Each boundary picked by hand the
@@ -265,11 +277,6 @@ No question waits for the owner now.
   read, and that a boundary leaves out what a caller is not shown. It would be decided by:
   - whether a reader of the outbox outside the application may see what the staff see;
   - whether an index may read the state, so that a value is searched and not published.
-- **A query with no `or`.** The criteria of a query must all hold. In the trials of 2026-12-25 a list of the jobs in one
-  of three stages took three queries, whose pages do not join. An index that gives whether a job is in the list serves
-  it with one. It would be decided by:
-  - a list whose values the caller chooses, which no index can name beforehand;
-  - whether a criterion takes several values, as `is: 'in'`, and what its order and its pages cost on each dialect.
 - **A defect in one work of an entity that has many.** A defect in an entity's own work suspends the entity whole. In
   the trials of 2026-12-25 a grave held its leases, its burials and its letters, so that a runner of a letter that dies
   stops the burials of that grave until an operator resumes it, and the board has none. No runner died in the trial. It

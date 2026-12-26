@@ -208,6 +208,8 @@ what the one before stored. This library writes it once, so that a program holds
   projection after, and an entity that needs a value of another one receives it in the message itself.
 - **Entities spread across machines.** The runtime runs where its database is, and nothing assigns the entities to
   machines yet.
+- **Entities that must be deleted.** No call deletes an entity, ended or not. A message takes a person's data out of it,
+  and [the operator's page](docs/guide/operator.md#the-calls-that-keep-the-database-small) says what stays.
 - **One entity under a high rate of messages.** An entity handles one message at a time, and each message is one
   transaction, so one entity goes no faster than the database commits.
 - **Production**, while the library is experimental.

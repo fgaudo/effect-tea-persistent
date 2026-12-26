@@ -94,7 +94,7 @@ stateDiagram-v2
   operation's completion or a timer's firing, is one **step**: one transaction that locks the entity, reads it, steps
   it, and stores the next state with its reply. A caller's message may be a part of the caller's own transaction. Then
   the runtime starts the work of each new key, and ends the work of each key that left the state. A stored timer fires
-  once its time comes, and nothing is replayed.
+  once its time comes, and nothing is replayed. No call deletes an entity.
 - **Suspended.** A **defect** in the entity's own work stopped the entity: on an operation's completion or a timer's
   firing, in an operation, or at its activation. Its state stays as it was before the message, and the message stays
   first in its mailbox. Its timers are disarmed, and its operations under way run to their end. A new message is
