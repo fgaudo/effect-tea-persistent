@@ -1165,10 +1165,6 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
               yield* host.quiet
               for (const one of act.acts) {
                 if (yield* host.drained) break
-                // A process that drains leaves a timer due to the next one, a tick later. A rehearsal fires it before the
-                // tick, since its test moves the time. So no act of a drain arms a timer that is due already.
-                if ('say' in one && one.say._tag === 'Alarm' && Number(one.say.at) <= now) continue
-                if ('sends' in one && one.sends.some(({ say }) => say._tag === 'Alarm' && Number(say.at) <= now)) continue
                 answers.push(yield* forkedAct(one))
                 yield* host.quiet
               }

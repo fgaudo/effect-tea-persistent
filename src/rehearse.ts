@@ -631,6 +631,9 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
    */
   const fireBy = (until: number, each: (entity: Address, timer: Machine.Due) => void = () => {}): Effect.Effect<void> =>
     Effect.gen(function*() {
+      // A process that closes takes no round, as a runtime stops its wakers first. A round there fires no timer, and may
+      // find the same one due without end.
+      if (process.phase === 'Closing') return void (now = Math.max(now, until))
       const looping = () => fallen.some(({ loops, by }) => loops && by === teller)
       while (true) {
         let again = false

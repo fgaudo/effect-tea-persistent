@@ -229,6 +229,45 @@ kept('a world where a process drains', [
   { act: 'Drain', acts: [{ act: 'Send', to: 2, say: errand('once', 0, []) }, release()] },
 ])
 
+// A process that drains leaves a timer due already to the next one, a tick later. The first request never took place, so
+// the drain is where it arms its timer.
+kept('a world where a process drains while a message rolled back is sent again', [
+  { act: 'Joined', sends: [{ to: 0, say: alarm(0) }], rolls: true },
+  { act: 'Send', to: 0, say: errand('once', 0, []) },
+  { act: 'Drain', acts: [{ act: 'Retry', pick: 0 }] },
+])
+
+// A version that moves a timer earlier has it due already at the entity's first step, which the deploy takes where the
+// entity holds an operation.
+kept('a world where a process drains while a step finds a timer that a new version moved earlier', [
+  { act: 'Deploy', program: 0, version: { ...first, shift: 5 } },
+  { act: 'Send', to: 0, say: alarm(1_000) },
+  { act: 'Advance', ticks: 3 },
+  { act: 'Deploy', program: 0, version: first },
+  { act: 'Send', to: 1, say: errand('once', 0, []) },
+  { act: 'Drain', acts: [{ act: 'Send', to: 0, say: { _tag: 'Hear' } }] },
+])
+
+kept('a world where a process drains for a new version that moves a timer earlier', [
+  { act: 'Deploy', program: 0, version: { ...first, shift: 5 } },
+  { act: 'Send', to: 0, say: alarm(1_000) },
+  { act: 'Send', to: 0, say: errand('once', 0, []) },
+  { act: 'Advance', ticks: 3 },
+  { act: 'Drain', acts: [], deploys: { program: 0, version: first } },
+])
+
+kept('a world where a process drains with a timer due of a program that reads nothing, for a version that reads it', [
+  { act: 'Send', to: 0, say: alarm(1_000) },
+  { act: 'Deploy', program: 0, version: { ...first, unread: true } },
+  { act: 'Drain', acts: [], deploys: { program: 0, version: first } },
+])
+
+// The operation that the drain stores has no run yet, so each step of its entity tells of the timer again.
+kept('a world where a process drains with a timer due beside an operation that waits for the next process', [
+  { act: 'Send', to: 2, say: errand('once', 0, []) },
+  { act: 'Drain', acts: [{ act: 'Send', to: 0, say: errand('often', 0, []) }, { act: 'Send', to: 0, say: alarm(0) }] },
+])
+
 kept('a world where an expiry leaves the replies that a run started again is given', [
   { act: 'Send', to: 0, say: errand('often', 2, ['Hear', 'Hear']) },
   release(),

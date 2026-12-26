@@ -3573,4 +3573,13 @@ export const mutations: ReadonlyArray<Mutation> = [
       ['src/runtime.transaction.test.ts', 'a transaction of a process that a newer launch replaced fails, with no call too, and stores no row'],
     ],
   },
+  {
+    name: 'a rehearsal whose process closes takes the rounds of its timers',
+    file: rehearse,
+    from: "if (process.phase === 'Closing') return void",
+    to: 'if (false) return void',
+    killedBy: [
+      ['src/runtime.worlds.test.ts', 'a world where a process drains with a timer due beside an operation that waits for the next process'],
+    ],
+  },
 ]

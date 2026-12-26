@@ -397,14 +397,14 @@ const onRehearsal = (
             begun.length = 0
             unanswered.length = 0
             answers.length = 0
-            // The tick of a drain passes once the process has restarted, since a process that drains fires no timer.
+            // The tick of a drain passes before the next process begins, as on the runtime, and fires no timer.
             const passed = how === 'Drained' ? acted('time', world.advance(tick)) : Effect.void
             if (crashedAt !== undefined) return crash(crashedAt)
             return Effect.andThen(
+              passed,
               deployed === null
                 ? acted('a restart', world.restart)
                 : acted('a deploy', world.deploy(programOf(deployed, next[deployed], stage.runners))),
-              passed,
             )
           }),
         advance: (ticks, _beside, _after, firing) =>
