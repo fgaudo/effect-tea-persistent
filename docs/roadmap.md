@@ -28,9 +28,9 @@ The eighth, of 2026-12-26, read `runtime.transaction` and the rehearsal once mor
 same. A transaction that promised less, with none within it and no fiber left behind, would have had each of the four.
 
 No ninth hunt follows. Of the runtime itself the hunt found one bug, in a call that nobody makes within a transaction.
-The other three have one cause, in some 40 lines of the rehearsal, and lose no data of a user. A search of those lines
-is a part of step 108, whose review tries what the step names. The next hunt follows the next change of what the runtime
-does, or comes before the release.
+The other three have one cause, in some 40 lines of the rehearsal, and lose no data of a user. The review
+of step 108, which fixed them, searched those lines. The next hunt follows the next change of what the runtime does, or
+comes before the release.
 
 | Class | Before | Eighth hunt | What let the eighth through |
 | ----- | ------ | ----------- | --------------------------- |
@@ -70,30 +70,12 @@ causes mended, for no patch that only closes a finding, and for no change likely
 - The step runs all the mutations, since a new guard may do the work of an older one, whose test then holds it no more.
 - The test of a bug may hold less than the fix.
 
-Steps 108 and 109 are designed, by the analysis of the eighth hunt. Each was built, tried and reviewed, and its code is a
-patch in [`spikes/eighth-hunt/`](../spikes/eighth-hunt). A step applies its patch by `git apply --index`, before any
-other edit, and turns the `test.failing` of its bugs into `test`. It writes what the patch lacks: the mutations, the
-sentences of the design and the budget. It then deletes the patch. With both patches on, the 222 tests of the
-rehearsal passed, and so did those of `check`, of `runtime.transaction` and of the readings, the ones that need a server
-on PostgreSQL 18. In their last form 412 drawn worlds and 2,592 orders showed no fault.
+Step 109 is designed, by the analysis of the eighth hunt. It was built, tried and reviewed, and its code is a patch in
+[`spikes/eighth-hunt/`](../spikes/eighth-hunt). The step applies the patch by `git apply --index`, before any other edit,
+and turns the `test.failing` of its bug into `test`. It writes what the patch lacks: the mutations, the sentences of the
+design and the budget. It then deletes the patch. With the patch of step 108 on too, the tests of `check`, of
+`runtime.transaction` and of the readings passed, the ones that need a server on PostgreSQL 18.
 
-- **Step 108. A rehearsal ends its process in one act.** (Opus 5.6 · high) It depends on no step, and fixes 233, 234 and
-  236.
-  - What the three share: an act that ends the process undid the transactions and told their callers, and then asked for
-    its turn. Until that turn the callers went on in a process that was about to end.
-  - In the patch the caller of a transaction undone is told once the process has ended. The stop of the process then cuts
-    a run, as on the runtime. A transaction asked for meanwhile begins once the act is over.
-  - Acts that end the process at once take their turns in the order they were asked for. A run with `crash` whose process
-    has ended is a turn as any other, and may be given up. The review of the patch found that its first forms had
-    neither, and tests hold both.
-  - Left: a crash asked for after a restart, and before that restart has had its turn, undoes a transaction asked for
-    between the two, though the restart is what ends the process. Its caller is told. No run can have opened it.
-  - The end of the scenario halts the process in its own turn, so `told` and `ended` of `src/rehearse.ts` are one.
-  - Decision: an act that ends the process is not given up once it is asked for, as by `Effect.timeout`. It would else
-    tell the callers of an end that never came. So it waits for the act before it, however long that one takes.
-  - Its review tries several acts that end the process at once, each fiber slowed in turn, beside transactions that never
-    end and runs that begin in the next process.
-  - `docs/design.md` says it under Testing, where it tells what ends the process.
 - **Step 109. A reading takes its turn where it opens its savepoint.** (Opus 5.6 · high) It depends on no step, and fixes
   235.
   - The rule of a reading within a `runtime.transaction` stood in `handleOf`, for each call of a handle. In the patch it

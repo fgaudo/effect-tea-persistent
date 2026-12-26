@@ -128,6 +128,13 @@ It opens no bug, fixes none, and plans no step. It leaves the three lists below 
   deploy asked for before the first use of its program has taken its turn is no such act.
 - A transaction that a test opens by `world.sql.withTransaction`, and leaves open, holds up a restart and the end of the
   scenario, as it would a launch on the same connection.
+- A run with `crash` that ends after a restart was asked for, and before that restart has had its turn, undoes a
+  transaction asked for between the two, though the restart is what ends the process. No run can have opened that
+  transaction, and its caller is told.
+- Of two acts of a rehearsal that end the process, asked for at once, the second waits for the first before it asks for
+  its turn. So an act that another fiber asks for after both may come between them.
+- A finalizer of a run that is cut may be the next act of a rehearsal, as where it opens a transaction. It is then told
+  what an act given up suspended, and the run drops it, as any caller that drops the failure it was given.
 - A call left to `afterCommit` that suspends an entity of a rehearsal is told by Effect's log alone, which hears the
   failure of the callback.
 - Two runs of one `pending` at once, in a rehearsal, may apply a message twice. The runtime calls no runner twice at once

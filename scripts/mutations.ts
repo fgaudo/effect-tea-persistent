@@ -973,8 +973,10 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the end of a rehearsal halts no process',
     file: rehearse,
-    from: '.pipe(Effect.ensuring(world.ended))',
-    to: '',
+    from: `    finished = true
+    return Process.halt(process)`,
+    to: `    finished = true
+    return Effect.void`,
     killedBy: [
       ['src/rehearse.acts.test.ts', 'a fiber that a runner left > is interrupted in its wait once the rehearsal has ended'],
       ['src/rehearse.acts.test.ts', 'a fiber that a runner left > is interrupted at its send once the rehearsal has ended'],
@@ -1040,8 +1042,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the end of a scenario tells nothing of a run under way',
     file: rehearse,
-    from: 'turn(mine, Effect.void), () => true)',
-    to: 'turn(mine, Effect.void), ({ over }) => over)',
+    from: 'lastTurn(mine, finish), () => true)',
+    to: 'lastTurn(mine, finish), ({ over }) => over)',
     killedBy: [
       ['src/rehearse.turns.test.ts', 'a suspension that a send of a run caused > is told by the end of the scenario where the run is still under way'],
     ],
@@ -1049,8 +1051,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the end of a scenario waits for no turn under way',
     file: rehearse,
-    from: 'telling((mine) => turn(mine, Effect.void), () => true)',
-    to: 'telling(() => Effect.void, () => true)',
+    from: 'lastTurn(mine, finish)',
+    to: 'finish',
     killedBy: [
       ['src/rehearse.turns.test.ts', 'an act that the test interrupts > is told by the end of the scenario, which waits for it'],
     ],
@@ -3153,8 +3155,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a transaction of a rehearsal that is over is cut',
     file: rehearse,
-    from: 'over() ? Effect.never : Effect.interrupt',
-    to: 'Effect.interrupt',
+    from: 'over() ? Effect.never : Effect.succeedNone',
+    to: 'Effect.succeedNone',
     killedBy: [
       ['src/rehearse.transaction.test.ts', 'a transaction that gave its turn back gives its value, though its callback restarts the world'],
     ],
@@ -3162,8 +3164,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an act that ends the process of a rehearsal undoes no transaction',
     file: rehearse,
-    from: 'Effect.andThen(Deferred.interrupt(open), ends)',
-    to: 'ends',
+    from: 'Effect.andThen(Deferred.succeed(asked, undefined), Effect.andThen(begins, turn(by, ends)))',
+    to: 'Effect.andThen(begins, turn(by, ends))',
     killedBy: [
       ['src/rehearse.transaction.test.ts', 'a restart undoes a transaction left open, and so does the end of the scenario'],
       ['src/rehearse.transaction.test.ts', 'a scenario that fails beside a transaction left open ends, and tells what it failed with'],
@@ -3172,7 +3174,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the transactions after a process of a rehearsal ended are undone too',
     file: rehearse,
-    from: `      cut = Deferred.makeUnsafe()
+    from: `      end = ending(Deferred.await(over))
 `,
     to: '',
     killedBy: [
@@ -3182,7 +3184,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a restart of a rehearsal waits for a transaction left open',
     file: rehearse,
-    from: 'killing(act(restart()))',
+    from: 'killing(restart())',
     to: 'act(restart())',
     killedBy: [
       ['src/rehearse.transaction.test.ts', 'a restart undoes the transaction left open and the one that waits for it, and tells their callers'],
@@ -3200,8 +3202,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a run with a crash waits for a transaction left open',
     file: rehearse,
-    from: 'crashes ? killing(ends) : ends',
-    to: 'ends',
+    from: 'crashes ? lastTurn(mine, ends, began) : turn(mine, ends)',
+    to: 'turn(mine, ends)',
     killedBy: [
       ['src/rehearse.transaction.test.ts', 'a run with a crash undoes the transaction left open and the one that waits for it, and tells their callers'],
     ],
@@ -3209,10 +3211,94 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the end of a scenario waits for a transaction left open',
     file: rehearse,
-    from: 'killing(telling((mine) => turn(mine, Effect.void), () => true))',
-    to: 'telling((mine) => turn(mine, Effect.void), () => true)',
+    from: 'lastTurn(mine, finish)',
+    to: 'turn(mine, finish)',
     killedBy: [
       ['src/rehearse.transaction.test.ts', 'a restart undoes a transaction left open, and so does the end of the scenario'],
+    ],
+  },
+  {
+    name: 'the caller of a transaction that the end of a process undoes is told before that end',
+    file: rehearse,
+    from: 'Effect.andThen(Fiber.interrupt(fiber), Deferred.await(dying.over))',
+    to: 'Fiber.interrupt(fiber)',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a restart cuts a run that is in a transaction, and leaves its operation under way'],
+      ['src/rehearse.transaction.test.ts', 'a deploy cuts a run that is in a transaction and handles its failure, and leaves its operation under way'],
+      ['src/rehearse.transaction.test.ts', 'a crash of another run cuts a run that is in a transaction, and leaves its operation under way'],
+      ['src/rehearse.transaction.test.ts', 'a run that a restart cuts in its transaction sends nothing from its finalizer'],
+    ],
+  },
+  {
+    name: 'a transaction of a rehearsal takes the turn of an end asked for before it',
+    file: rehearse,
+    from: 'Effect.andThen(dying.begins, effect)',
+    to: 'effect',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a restart and the end of the scenario come, though another fiber asks for a transaction meanwhile'],
+    ],
+  },
+  {
+    name: 'an act that ends the process of a rehearsal does not wait for the one before it',
+    file: rehearse,
+    from: 'Effect.andThen(begins, turn(by, ends))',
+    to: 'turn(by, ends)',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'two acts end the process at once, though another fiber asks for a transaction that never ends'],
+    ],
+  },
+  {
+    name: 'a run with a crash whose process has ended undoes the transactions of the next',
+    file: rehearse,
+    from: 'if (of !== undefined && of !== process) ',
+    to: 'if (false) ',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a run with a crash whose process a restart has ended undoes no transaction of the next process'],
+    ],
+  },
+  {
+    name: 'a run with a crash whose process has ended cannot be given up',
+    file: rehearse,
+    from: 'return restore(turn(by, ends))',
+    to: 'return turn(by, ends)',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a run with a crash whose process a restart has ended is given up as any act, while it waits for its turn'],
+    ],
+  },
+  {
+    name: 'an act that ends the process of a rehearsal is given up as it waits',
+    file: rehearse,
+    from: 'Effect.ensuring(ended, Deferred',
+    to: 'Effect.ensuring(restore(ended), Deferred',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'an act that ends the process is carried out though its caller gives it up'],
+    ],
+  },
+  {
+    name: 'an act that fails to end the process of a rehearsal holds every later one',
+    file: rehearse,
+    from: 'Effect.ensuring(ended, Deferred.succeed(over, undefined))',
+    to: 'Effect.tap(ended, () => Deferred.succeed(over, undefined))',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a restart that fails is told, and holds back no later act nor the end of the scenario'],
+    ],
+  },
+  {
+    name: 'an act of a rehearsal that is cut takes the suspensions of others with it',
+    file: rehearse,
+    from: 'if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return left\n',
+    to: '\n',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a run that a deploy given up cuts in its transaction leaves the suspensions of the deploy to the next act'],
+    ],
+  },
+  {
+    name: 'a process of a rehearsal begins once the scenario has ended',
+    file: rehearse,
+    from: 'if (finished) return',
+    to: 'if (false) return',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'no process begins once the scenario has ended, though a fiber asks for one as the end waits for its turn'],
     ],
   },
   {
@@ -3228,8 +3314,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a fiber that a body leaves in a rehearsal ends with its transaction',
     file: rehearse,
-    from: 'Effect.awaitAllChildren(Deferred.into(effect, ended))',
-    to: 'Deferred.into(effect, ended)',
+    from: 'Effect.awaitAllChildren(Deferred.into(Effect.andThen(dying.begins, effect), ended))',
+    to: 'Deferred.into(Effect.andThen(dying.begins, effect), ended)',
     killedBy: [
       ['src/rehearse.transaction.test.ts', 'a fiber that a body leaves goes on once the transaction has ended, as on the runtime'],
     ],
@@ -3244,12 +3330,22 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'a transaction of a rehearsal goes on once its process has ended',
+    name: 'a transaction of a rehearsal goes on once its caller gave it up',
     file: rehearse,
     from: 'Deferred.isDoneUnsafe(ended) ? Effect.void : Fiber.interrupt(fiber)',
     to: 'Effect.void',
     killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a transaction that its caller gave up is undone before a finalizer of the caller acts'],
+    ],
+  },
+  {
+    name: 'a transaction of a rehearsal goes on as the end of its process is asked for',
+    file: rehearse,
+    from: 'Effect.andThen(Fiber.interrupt(fiber), Deferred.await(dying.over))',
+    to: 'Deferred.await(dying.over)',
+    killedBy: [
       ['src/rehearse.transaction.test.ts', 'a scenario goes on after its own transaction, which a restart of another fiber undid'],
+      ['src/rehearse.transaction.test.ts', 'a restart undoes a transaction left open, and so does the end of the scenario'],
     ],
   },
   {
