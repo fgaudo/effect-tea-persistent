@@ -6,6 +6,7 @@
 import * as Effect from 'effect/Effect'
 import type * as Schema from 'effect/Schema'
 import { SqlClient } from 'effect/sql'
+import { inTurn } from '../door.ts'
 import * as Machine from '../machine.ts'
 import {
   decode,
@@ -82,9 +83,14 @@ export const heldOf = <T extends Types>(program: Program<T>, given: SqlClient.Sq
 
   /**
    * Runs `effect` in one transaction, whose statements read one snapshot. Inside a transaction the caller left open,
-   * they read at the caller's level.
+   * they read at the caller's level, in a savepoint. The rollback of that savepoint undoes what another fiber wrote
+   * meanwhile. So the savepoint is opened in its turn at the door of a `runtime.transaction`, and a reading that
+   * fails there fails the transaction. With no savepoint, PostgreSQL would refuse the rest of a client's transaction
+   * in which a reading is given up. `shown` makes the answer in the same turn, once the savepoint has ended, so that
+   * what it dies on undoes nothing.
    */
-  const snapshot = <A, E, R>(effect: Effect.Effect<A, E, R>) => transaction(sql, effect, 'snapshot')
+  const snapshot = <A, E, B>(effect: Effect.Effect<A, E>, shown: (read: A) => B): Effect.Effect<B> =>
+    inTurn(sql, Effect.map(Effect.orDie(transaction(sql, effect, 'snapshot')), shown))
 
   /**
    * The clause that locks the rows a statement reads its condition from, on PostgreSQL, and skips a row another

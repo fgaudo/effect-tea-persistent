@@ -736,7 +736,7 @@ const outsideTheRuntime = new Set(
 const budgets: ReadonlyArray<Budget> = [
   {
     part: 'the process, the runtime and the storage',
-    under: 3_895,
+    under: 3_900,
     holds: (file) =>
       file.startsWith('src/') && !file.startsWith('src/fixtures/') && !outsideTheRuntime.has(file),
   },

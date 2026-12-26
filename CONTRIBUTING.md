@@ -120,6 +120,7 @@ flowchart TB
   program --> testing
   machine --> process
   door --> process
+  door --> storage
   machine --> check
   check --> storage
   process --> storage

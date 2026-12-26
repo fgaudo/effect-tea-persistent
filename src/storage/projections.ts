@@ -5,6 +5,7 @@
 import * as Effect from 'effect/Effect'
 import type { Statement } from 'effect/sql'
 import { createHash } from 'node:crypto'
+import { inTurn } from '../door.ts'
 import * as Machine from '../machine.ts'
 import { declaredIndexes, defect, isHeld, type Json, readFrom, type Scalar, type Types } from '../program.ts'
 import type { Storage, Writer } from '../storage.ts'
@@ -343,30 +344,28 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
   const query = ({ after, limit, order, where = [] }: Query<T>) => {
     const clauses = criteria(where)
     const ranges = parts(after, order)
-    return Effect.gen(function*() {
+    // The parts are read from one snapshot, so that a step between two of them moves no row into the page twice.
+    return snapshot(Effect.gen(function*() {
       const page = (clause: Statement.Fragment, by: Statement.Fragment, left: number) =>
         rows('effecttea_projections', Rows.projection)(sql`
           SELECT id, projection, indexes, version, step FROM effecttea_projections
           WHERE ${sql.and([...clauses, clause])} ORDER BY ${by} LIMIT ${left}
         `)
-      // The parts are read from one snapshot, so that a step between two of them moves no row into the page twice.
-      const found = yield* snapshot(Effect.gen(function*() {
-        const found: Array<Effect.Success<ReturnType<typeof page>>[number]> = []
-        for (const { clause, by } of ranges) {
-          if (found.length >= limit) break
-          // The rows are no arguments of one call, whose number the stack bounds.
-          for (const row of yield* page(clause, by, limit - found.length)) found.push(row)
-        }
-        return found
-      }))
+      const found: Array<Effect.Success<ReturnType<typeof page>>[number]> = []
+      for (const { clause, by } of ranges) {
+        if (found.length >= limit) break
+        // The rows are no arguments of one call, whose number the stack bounds.
+        for (const row of yield* page(clause, by, limit - found.length)) found.push(row)
+      }
+      return found
+    }), (found) =>
       // A row the version before wrote is read through its migrations; `reindex` is what writes it again.
-      return found.map((held): Found<T> => ({
+      found.map((held): Found<T> => ({
         id: held.id,
         step: held.step,
         projection: read('projection', held.projection, held.version),
         indexes: storedIndexes(held.indexes),
-      }))
-    }).pipe(Effect.orDie)
+      })))
   }
 
   /**
@@ -381,7 +380,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
   }
 
   const projected = (id: string) =>
-    Effect.gen(function*() {
+    inTurn(sql, Effect.gen(function*() {
       const found = yield* rows('effecttea_projections', Rows.projection)(
         sql`SELECT id, projection, indexes, version, step FROM effecttea_projections
             WHERE name = ${name} AND id = ${id}`,
@@ -390,7 +389,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
       return held === undefined
         ? null
         : { step: held.step, projection: read('projection', held.projection, held.version) }
-    }).pipe(Effect.orDie)
+    }).pipe(Effect.orDie))
 
   // The page is read with its entities locked, so no step moves an entity between the state read and the row computed from
   // it: a step under way has committed, or waits. A row written again keeps its `step`, since no step of the entity

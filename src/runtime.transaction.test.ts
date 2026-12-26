@@ -1347,10 +1347,10 @@ test('a reading that is given up within a transaction undoes no row that another
     )).toEqual([])
   })), 20_000)
 
-// Bug 235. Each statement of the check takes 8 ms, and the row is written at a moment that moves over the whole check. A
+// Each statement of the check takes 8 ms, and the row is written at a moment that moves over the whole check. A
 // check that finds the row that no migration reads ends well, and nothing is given up.
 for (const how of ['finds an entity that no migration reads', 'is given up'] as const) {
-  test.failing(`a check that ${how} within a transaction undoes no row that another fiber of the body wrote, or fails it`, () =>
+  test(`a check that ${how} within a transaction undoes no row that another fiber of the body wrote, or fails it`, () =>
     onHostClock(Effect.gen(function*() {
       const slowly = Effect.provideService(Statement.CurrentTransformer, (statement) => Effect.as(Effect.sleep(8), statement))
       const checked = Effect.exit(slowly(check(note, { limit: 1 })))
@@ -1372,6 +1372,27 @@ test('a check that finds an entity that no migration reads tells of it within a 
     expect(active).toMatchObject({ checked: 1, failing: 1, failed: [{ id: 'n', on: 'Load' }] })
     expect(yield* ids).toEqual(['o'])
   })))
+
+// The client's transaction goes on after such a query, and has no door that would fail it. So the savepoint of the query
+// has ended before a row is read through the migrations. The row is written at a moment that moves over the whole query.
+test('a query that dies on a row that no migration reads undoes nothing in a transaction that the client opened', () =>
+  onHostClock(Effect.gen(function*() {
+    const { sql, add, ids } = yield* orders
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    yield* sql`UPDATE effecttea_projections SET version = 9 WHERE id = 'n'`
+    const slowly = Effect.provideService(Statement.CurrentTransformer, (statement) => Effect.as(Effect.sleep(8), statement))
+    const written = Array.from({ length: 30 }, (_, at) => `o${at + 10}`)
+    for (const [at, id] of written.entries()) {
+      const [exit] = yield* sql.withTransaction(Effect.all([
+        Effect.exit(slowly(notes.query({ limit: 9 }))),
+        Effect.andThen(Effect.sleep(at), add(id)),
+      ], { concurrency: 2 }))
+      expect(Exit.isFailure(exit)).toBe(true)
+    }
+    expect(yield* ids).toEqual(written)
+  })), 20_000)
 
 /** What becomes of `after`, which a body leaves to run once its transaction has committed, by the client's `afterCommit`. */
 const leftToTheCommit = (after: (counters: Handle<TypesOf<ReturnType<typeof counter>>>) => Effect.Effect<unknown, unknown>) =>

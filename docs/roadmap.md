@@ -28,9 +28,9 @@ The eighth, of 2026-12-26, read `runtime.transaction` and the rehearsal once mor
 same. A transaction that promised less, with none within it and no fiber left behind, would have had each of the four.
 
 No ninth hunt follows. Of the runtime itself the hunt found one bug, in a call that nobody makes within a transaction.
-The other three have one cause, in some 40 lines of the rehearsal, and lose no data of a user. The review
-of step 108, which fixed them, searched those lines. The next hunt follows the next change of what the runtime does, or
-comes before the release.
+The other three have one cause, in some 40 lines of the rehearsal, and lose no data of a user. The review of step 108,
+which fixed them, searched those lines. Step 109 fixed the one in `check`. The next hunt follows the next change of
+what the runtime does, or comes before the release.
 
 | Class | Before | Eighth hunt | What let the eighth through |
 | ----- | ------ | ----------- | --------------------------- |
@@ -50,7 +50,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` and the code
 of the runtime are at their budgets, which a step raises where no line there can go without a loss. The next number is
-110.
+111.
 
 The two trials of 2026-12-25 began from a need. Two applications were invented by agents that did not know the library,
 and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
@@ -70,26 +70,27 @@ causes mended, for no patch that only closes a finding, and for no change likely
 - The step runs all the mutations, since a new guard may do the work of an older one, whose test then holds it no more.
 - The test of a bug may hold less than the fix.
 
-Step 109 is designed, by the analysis of the eighth hunt. It was built, tried and reviewed, and its code is a patch in
-[`spikes/eighth-hunt/`](../spikes/eighth-hunt). The step applies the patch by `git apply --index`, before any other edit,
-and turns the `test.failing` of its bug into `test`. It writes what the patch lacks: the mutations, the sentences of the
-design and the budget. It then deletes the patch. With the patch of step 108 on too, the tests of `check`, of
-`runtime.transaction` and of the readings passed, the ones that need a server on PostgreSQL 18.
-
-- **Step 109. A reading takes its turn where it opens its savepoint.** (Opus 5.6 · high) It depends on no step, and fixes
-  235.
-  - The rule of a reading within a `runtime.transaction` stood in `handleOf`, for each call of a handle. In the patch it
-    stands in `snapshot` of `src/storage/held.ts`, which alone opens the savepoint of a reading, and in `projected`,
-    which opens none. So `check` keeps it too, and so does any reading of several statements that comes later. The page
-    of ids and the look at the tables, which `check` reads too, open no savepoint, and take no turn.
-  - `examine` catches what the program dies on within the savepoint, which then ends well and undoes nothing. So a
-    `check` that finds an entity that no migration reads goes on, and its transaction too. `query` decodes its rows
-    within the savepoint, so that a row that no migration reads fails the transaction, as in `read` and `inspect`.
-  - Dropped: the turn around `examine` alone, which the report proposed. A `check` that found such an entity still lost
-    25 rows in 50 tries.
-  - Dropped: no savepoint for a reading within an open transaction. On PostgreSQL a reading given up within the client's
-    own `withTransaction` would then fail that transaction, which goes on today.
-  - `docs/design.md` names `check` among the readings that take their turn, and the doc comment of `check` says so.
+- **Step 110. Promise less.** (Opus 5.6 · xhigh, a hard design) It depends on no step, and changes no code. The owner
+  asked for it on 2026-12-26: a brake on what the library promises, since each promise is a rule that every way in, every
+  end and both databases must keep.
+  - The fact that reopens the decisions it touches: of the 47 bugs of the table above, 30 are in its first three classes,
+    and 12 of the 13 of the seventh hunt show in `runtime.transaction`. Two of the last four are regressions of fixes.
+  - It begins with `runtime.transaction`, then reads the rest of the contract, which is `docs/design.md` before How the
+    runtime keeps it, the README and the guide. For each promise it says which use of an application needs it, which of
+    the 47 bugs came from it, and what the code could drop without it. A promise with no such use goes.
+  - To weigh first: a call or a reading made while another one is under way in the same transaction is a defect, where it
+    waits for its turn today. A check of what it leaves out: the application's own SQL passes no door, so a row that
+    another fiber writes beside a call that is undone is still lost.
+  - To weigh too: transactions within one another, calls of a fiber that outlives the body, a call or a reading that the
+    body gives up and goes on from, and what a rehearsal copies of all these. Dropping the nesting alone would have
+    avoided none of the last four bugs.
+  - It proposes a rule for `AGENTS.md` that holds a new promise back, and the rule that it replaces or merges with.
+  - What stays the owner's: `runtime.transaction` itself, which the owner chose on 2026-12-25 so that an application's
+    rows and entities change together. To drop it, or that use, is a question of
+    [`open-questions.md`](open-questions.md), and not a decision of the step.
+  - It is done when the promises to cut are written here, each with its reason, the sentences of the contract that change
+    and the bugs it would have made impossible, when a review by Fable 5.2 · high of that design is answered, and when
+    the steps that build it follow this one, each with its level.
 
 ## Later
 

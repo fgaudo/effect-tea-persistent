@@ -476,12 +476,12 @@ library is also for an application whose records and entities change together.
   database fails is a failure of `effect`, by its own `SqlError`. An `effect` that handles it goes on and commits on
   SQLite. PostgreSQL refuses the rest of that transaction, which then dies of the error and stores nothing. So a statement
   that may fail runs in a `transaction` within, or is written not to fail, as by `ON CONFLICT DO NOTHING`.
-- **Its calls go one at a time**, from whatever fiber, and so do its readings: a `read`, a `query`, an `inspect` and
-  `suspended`. So a reading sees no call in part. A `transaction` within holds the turn until it ends. So an `effect`
-  within that waits for a call or a reading of a fiber outside it ends only as its caller gives it up. The end of
-  `effect` waits for the call under way, and gives it up where `effect` failed. A call made after the end is a defect.
-  `meta.at` and the `keep` of a reply count from the step and not from the commit, and a rollback forgets a reply, a
-  `Rejected` too.
+- **Its calls go one at a time**, from whatever fiber, and so do its readings: a `read`, a `query`, an `inspect`,
+  `suspended`, and each entity that `check` reads. So a reading sees no call in part. A `transaction` within holds the
+  turn until it ends. So an `effect` within that waits for a call or a reading of a fiber outside it ends only as its
+  caller gives it up. The end of `effect` waits for the call under way, and gives it up where `effect` failed. A call
+  made after the end is a defect. `meta.at` and the `keep` of a reply count from the step and not from the commit, and a
+  rollback forgets a reply, a `Rejected` too.
 - **A call that is undone fails the transaction**, though `effect` handled the failure. A call is undone where the
   database fails it, where its caller gives it up, or where it dies as it reads the entity, as on a row that no migration
   reads. It is a savepoint, so a row that another fiber of `effect` wrote meanwhile is undone with it, and
@@ -489,7 +489,8 @@ library is also for an application whose records and entities change together.
   without a call makes the call in a `transaction` within, which may fail alone. That too undoes what another fiber wrote
   meanwhile, so an `effect` that does so writes from one fiber. All this holds of a reading, as of one that
   `Effect.timeout` gives up, since the library cannot tell an `effect` of one fiber from one whose other fiber lost a row.
-  A `read` is no savepoint, but PostgreSQL refuses the rest of a transaction whose statement was given up.
+  A `read` is no savepoint, but PostgreSQL refuses the rest of a transaction whose statement was given up. A `check`
+  that finds an entity that no migration reads gives it as `Load`, and undoes nothing.
 - **The work starts after the transaction.** A call within it activates the entity and stores its work, and starts no
   operation, since a rollback may follow. It gives `unknown` to none. Once the transaction has ended, the runtime steps
   each entity joined, which starts the operations. `settled` waits for these steps. The caller of `transaction` does
@@ -630,14 +631,15 @@ the same rows on both, so a test on SQLite says what PostgreSQL will answer. The
 SQLite needs no server, and gives a rehearsal its own database in milliseconds. The storage runs without the
 `transformQueryNames` and the `transformResultNames` of its client, which would rename its own tables.
 
-- **Levels.** On PostgreSQL every transaction of the runtime states its level. A write, the migrations included, begins
-  at `READ COMMITTED`, so each statement after a lock reads what its last holder committed. A page of a query,
+- **Levels.** On PostgreSQL every transaction of the runtime states its level. A write, the migrations included,
+  begins at `READ COMMITTED`, so each statement after a lock reads what its last holder committed. A page of a query,
   `inspect`, `suspended` and each entity of `check` begin at `REPEATABLE READ`, so each reads one snapshot. Within a
   caller's open transaction they run at its level. A caller that needs one snapshot reads within the client's own
   `withTransaction`, begun at `REPEATABLE READ`, since a `runtime.transaction` at another level than `READ COMMITTED`
-  dies as it ends. A `query`, an `inspect` or `suspended` is a savepoint there, as any of the client's. One that dies or
-  is given up undoes what another fiber wrote meanwhile, and the transaction goes on. On SQLite a write takes the one
-  writer as it begins, and a reading never takes it, so it waits for no write.
+  dies as it ends. A `query`, an `inspect`, `suspended` or an entity of `check` is a savepoint there, as any of the
+  client's. One that is given up undoes what another fiber wrote meanwhile, and the transaction goes on. So does an
+  `inspect` that dies on a row that no migration reads, where a `query` that does undoes nothing. On SQLite a write
+  takes the one writer as it begins, and a reading never takes it, so it waits for no write.
 - **A call that writes or waits is a defect within a transaction of the runtime's client**, a runner's `send`,
   `createTables`, `settled` and `readAfter` included. What it stores would commit with the caller's transaction, or not
   at all, after the process acted on it, and its wait would hold the connection that a step needs. A `create` and a

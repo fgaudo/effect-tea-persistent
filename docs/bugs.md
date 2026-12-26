@@ -24,14 +24,5 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 ## The list
 
-The eighth hunt, of 2026-12-26, found bugs 233 to 235 at `a02462a`, and the review of its analysis found 236. The number
-of a bug stands above its test. Step 109 of the [roadmap](roadmap.md), which fixes the one left, says what its cause is.
-
-### Low
-
-- **235. A `check` within a transaction undoes a row that another fiber of the body wrote, and the transaction
-  commits.** `check` reads each entity in a savepoint, by `examine` of `src/storage/entities.ts`. It rolls the savepoint
-  back where it is given up, and where it finds an entity that no migration reads, though it then ends well. Nothing tells
-  the door of it. It is bug 221 by another way in, as old as `runtime.transaction`. That one was Medium. This one is Low,
-  since a `check` comes before a deploy, and has no known use within a transaction. Step 109 fixes it. The tests are two
-  of `src/runtime.transaction.test.ts`, whose names begin with `a check that` and end with `or fails it`.
+No bug is open. The last four, 233 to 236, came from the eighth hunt, of 2026-12-26, and from the review of its
+analysis, and all are fixed.

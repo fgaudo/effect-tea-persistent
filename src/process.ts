@@ -23,7 +23,7 @@ import * as Option from 'effect/Option'
 import * as Semaphore from 'effect/Semaphore'
 import { SqlClient, SqlError } from 'effect/sql'
 import * as TxRef from 'effect/TxRef'
-import { behind, doorOf, inTurn, passing } from './door.ts'
+import { behind, doorOf, passing } from './door.ts'
 import * as Machine from './machine.ts'
 import {
   type Address,
@@ -1630,8 +1630,6 @@ export const deployed = <T extends Types>(
 /** The handle of the deployment `d`. A caller's reply is kept for `keep` milliseconds, or for ever if undefined. */
 export const handleOf = <T extends Types>(p: Process, d: Deployment<T>, keep: number | undefined): Handle<T> => {
   const caller = (request: Readonly<{ requestId: string }>): Request => ({ _tag: 'Caller', id: request.requestId })
-  /** A reading, which within a transaction takes its turn among the calls. It stands within the checks, as a call does. */
-  const reading = <A>(read: Effect.Effect<A>) => inTurn(p.sql, read)
   return {
     create: (id, request) => {
       const flags = (request as { flags?: unknown }).flags ?? null
@@ -1639,7 +1637,7 @@ export const handleOf = <T extends Types>(p: Process, d: Deployment<T>, keep: nu
     },
     send: (id, message, request) =>
       answering(checked(id, request.requestId, send(p, d, id, message, caller(request), callerOf(request), keep))),
-    read: (id) => answering(checked(id, null, reading(d.storage.projected(id)))),
+    read: (id) => answering(checked(id, null, d.storage.projected(id))),
     readAfter: (id, step) =>
       answering(checked(
         id,
@@ -1649,15 +1647,15 @@ export const handleOf = <T extends Types>(p: Process, d: Deployment<T>, keep: nu
           return defect(`the reading is after ${String(step)}, which is no non-negative integer`)
         }),
       )),
-    query: (query) => answering(asked(query, (query) => reading(d.storage.query(query)))),
+    query: (query) => answering(asked(query, d.storage.query)),
     reindex: answering(reindexing(p, d)),
     expire: answering(expiring(p, d)),
-    suspended: answering(reading(d.storage.suspended)),
+    suspended: answering(d.storage.suspended),
     inspect: (id) =>
       answering(checked(
         id,
         null,
-        Effect.map(reading(d.storage.inspect(id)), (found) =>
+        Effect.map(d.storage.inspect(id), (found) =>
           found === null ? null : inspected(id, found.stored, found.suspension)),
       )),
     resume: (id) => answering(checked(id, null, resume(p, d, id))),

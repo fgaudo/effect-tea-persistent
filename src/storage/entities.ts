@@ -5,6 +5,7 @@
  */
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
+import { identity } from 'effect/Function'
 import * as Schema from 'effect/Schema'
 import * as Machine from '../machine.ts'
 import { type Address, decode, type Key, reasonOn, type Request, type Types } from '../program.ts'
@@ -157,16 +158,13 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
 
   // The rows are read from one snapshot, so that a step between two readings is not read in half.
   const inspect = (id: string): Effect.Effect<Inspection<T> | null> =>
-    snapshot(Effect.all([entity(id), waitingOf(id)])).pipe(
-      Effect.flatMap(([found, waiting]): Effect.Effect<Inspection<T> | null> => {
-        if (found === null) return Effect.succeed(null)
-        const { stored, held } = found
-        if (stored.suspension === null || held === null) return Effect.succeed({ stored, suspension: null })
-        const suspension = listedAs(id, stored.suspension.on, held.cause, held.at)
-        return Effect.succeed({ stored, suspension: { ...suspension, waiting: waiting.get(id) ?? [] } })
-      }),
-      Effect.orDie,
-    )
+    snapshot(Effect.all([entity(id), waitingOf(id)]), ([found, waiting]) => {
+      if (found === null) return null
+      const { stored, held } = found
+      if (stored.suspension === null || held === null) return { stored, suspension: null }
+      const suspension = listedAs(id, stored.suspension.on, held.cause, held.at)
+      return { stored, suspension: { ...suspension, waiting: waiting.get(id) ?? [] } }
+    })
 
   // What the program reads of a row and dies on is told apart from what the runtime throws, a row that is no JSON
   // included, which still fails the call.
@@ -177,13 +175,13 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
       } catch (thrown) {
         throw new Unread(Machine.render(thrown))
       }
-    })).pipe(
+    }).pipe(
       Effect.map((found): Examined<T> | null => found === null ? null : { _tag: 'Read', stored: found.stored }),
+      // Caught within the savepoint, which then ends well and undoes nothing.
       Effect.catchDefect((defect) =>
         defect instanceof Unread ? Effect.succeed({ _tag: 'Unread', cause: defect.reason } as const) : Effect.die(defect)
       ),
-      Effect.orDie,
-    )
+    ), identity)
 
   /** The reason a stored rejection carries, read through the migrations of the version that stored it. */
   const reasonIn = (held: Readonly<{ reason: string | null; version: number }>) =>
@@ -495,17 +493,20 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
       },
     )
 
-  const suspensions = snapshot(Effect.gen(function*() {
-    const waiting = yield* waitingOf(null)
-    const held = yield* rows('effecttea_entities', Rows.suspended)(sql`
-      SELECT id, suspended_on, suspended_cause, suspended_at
-      FROM effecttea_entities WHERE name = ${name} AND suspended_on IS NOT NULL ORDER BY suspended_at, id
-    `)
-    return held.map((row): Suspended => ({
-      ...listedAs(row.id, suspendedOn(row.suspended_on), row.suspended_cause, row.suspended_at),
-      waiting: waiting.get(row.id) ?? [],
-    }))
-  })).pipe(Effect.orDie)
+  const suspensions = snapshot(
+    Effect.all([
+      waitingOf(null),
+      rows('effecttea_entities', Rows.suspended)(sql`
+        SELECT id, suspended_on, suspended_cause, suspended_at
+        FROM effecttea_entities WHERE name = ${name} AND suspended_on IS NOT NULL ORDER BY suspended_at, id
+      `),
+    ]),
+    ([waiting, held]) =>
+      held.map((row): Suspended => ({
+        ...listedAs(row.id, suspendedOn(row.suspended_on), row.suspended_cause, row.suspended_at),
+        waiting: waiting.get(row.id) ?? [],
+      })),
+  )
 
   return {
     reads: { load, reply, answer, interrupted, due, suspended: suspensions, inspect, examine, entities },
