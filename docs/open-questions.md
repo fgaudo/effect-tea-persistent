@@ -21,6 +21,10 @@ No question waits for the owner now.
   refuses, and the comment of `passing` cites it.
   - A release of Effect that answers the issue would decide it. The two codes leave `passing` only if they may also be
     retried on a session already open, where a pooler may send them.
+  - A statement of an application's own meets the same codes. Within a `runtime.transaction`, one whose session the server
+    ends (`57P01`) fails by an `SqlError` whose `isRetryable` is false. So a boundary written as [the
+    guide](guide/rows.md#running-the-transaction-again) says does not run that transaction again, where a call of a handle
+    in the same place gives `Unavailable`. The eighth hunt saw it 7 times in 2,100 transactions with sessions killed.
 - **A commit that PGlite's driver gives as done, and that stored nothing.** PostgreSQL rolls back the commit of a
   transaction whose statement failed. `@effect/sql-pg` 4.2.2 gives that commit as failed, and `@effect/sql-pglite`
   4.2.2 as done. No step rests on it, and the end of a `runtime.transaction` fails on both, since it reads the launch.
@@ -286,10 +290,6 @@ No question waits for the owner now.
   `examples/rental/bike.ts` and `examples/parcel/parcel-migrations.ts`. A state is always an object, and an operation
   or a projection may be another JSON. It would be decided by:
   - whether the migration of `state` alone is given an object, or each kind the JSON its schema encodes to.
-- **An act of a rehearsal interrupted in the instant it tells.** A test that interrupts an act as the act is about to
-  fail with a suspension is told by neither the act nor the next one. In 15,000 drawn orders 2 lost one. A mending that
-  puts back what the exit of the act does not hold lost none, and no gate held it in a test. It would be decided by:
-  - a test that a gate decides, or a user whose test loses a suspension so.
 - **A rehearsal's crash and an operation that sends another message after it.** A run of an operation after a crash
   that sends another message under a name it used is given the first message's reply, and the receiver holds the
   first message alone. An operation that reports what it sent in its completion then says what the receiver does not

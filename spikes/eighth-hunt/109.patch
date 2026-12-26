@@ -1,0 +1,179 @@
+diff --git a/src/door.ts b/src/door.ts
+index de5ca6d..b5558ad 100644
+--- a/src/door.ts
++++ b/src/door.ts
+@@ -40,12 +40,12 @@ export const doorOf = <J>(sql: SqlClient.SqlClient): Effect.Effect<Door<J> | nul
+  * a call does. Its savepoint undid what another fiber of the body wrote meanwhile. A `read` is one statement and no
+  * savepoint, but PostgreSQL refuses the rest of a transaction whose statement was given up. So one rule holds for all.
+  */
+-export const inTurn = <A>(sql: SqlClient.SqlClient, reading: Effect.Effect<A>): Effect.Effect<A> =>
++export const inTurn = <A, E, R>(sql: SqlClient.SqlClient, reading: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+   Effect.flatMap(Effect.serviceOption(sql.transactionService), (open) => {
+     const door = Option.isSome(open) ? doors.get(open.value) : undefined
+     return door === undefined
+       ? reading
+-      : passing(door, Effect.onError(reading, (cause) => Effect.sync(() => void (door.undone ??= cause))))
++      : passing(door, Effect.onError(reading, (cause) => Effect.sync(() => void (door.undone ??= cause as Cause.Cause<never>))))
+   })
+ 
+ /** Runs `call` once its turn comes. It is refused once the door is shut, and given up once the body has failed. */
+diff --git a/src/process.ts b/src/process.ts
+index 43579a7..b68129a 100644
+--- a/src/process.ts
++++ b/src/process.ts
+@@ -23,7 +23,7 @@ import * as Option from 'effect/Option'
+ import * as Semaphore from 'effect/Semaphore'
+ import { SqlClient, SqlError } from 'effect/sql'
+ import * as TxRef from 'effect/TxRef'
+-import { behind, doorOf, inTurn, passing } from './door.ts'
++import { behind, doorOf, passing } from './door.ts'
+ import * as Machine from './machine.ts'
+ import {
+   type Address,
+@@ -1630,8 +1630,6 @@ export const deployed = <T extends Types>(
+ /** The handle of the deployment `d`. A caller's reply is kept for `keep` milliseconds, or for ever if undefined. */
+ export const handleOf = <T extends Types>(p: Process, d: Deployment<T>, keep: number | undefined): Handle<T> => {
+   const caller = (request: Readonly<{ requestId: string }>): Request => ({ _tag: 'Caller', id: request.requestId })
+-  /** A reading, which within a transaction takes its turn among the calls. It stands within the checks, as a call does. */
+-  const reading = <A>(read: Effect.Effect<A>) => inTurn(p.sql, read)
+   return {
+     create: (id, request) => {
+       const flags = (request as { flags?: unknown }).flags ?? null
+@@ -1639,7 +1637,7 @@ export const handleOf = <T extends Types>(p: Process, d: Deployment<T>, keep: nu
+     },
+     send: (id, message, request) =>
+       answering(checked(id, request.requestId, send(p, d, id, message, caller(request), callerOf(request), keep))),
+-    read: (id) => answering(checked(id, null, reading(d.storage.projected(id)))),
++    read: (id) => answering(checked(id, null, d.storage.projected(id))),
+     readAfter: (id, step) =>
+       answering(checked(
+         id,
+@@ -1649,15 +1647,15 @@ export const handleOf = <T extends Types>(p: Process, d: Deployment<T>, keep: nu
+           return defect(`the reading is after ${String(step)}, which is no non-negative integer`)
+         }),
+       )),
+-    query: (query) => answering(asked(query, (query) => reading(d.storage.query(query)))),
++    query: (query) => answering(asked(query, d.storage.query)),
+     reindex: answering(reindexing(p, d)),
+     expire: answering(expiring(p, d)),
+-    suspended: answering(reading(d.storage.suspended)),
++    suspended: answering(d.storage.suspended),
+     inspect: (id) =>
+       answering(checked(
+         id,
+         null,
+-        Effect.map(reading(d.storage.inspect(id)), (found) =>
++        Effect.map(d.storage.inspect(id), (found) =>
+           found === null ? null : inspected(id, found.stored, found.suspension)),
+       )),
+     resume: (id) => answering(checked(id, null, resume(p, d, id))),
+diff --git a/src/storage/entities.ts b/src/storage/entities.ts
+index c557b90..70c8f1c 100644
+--- a/src/storage/entities.ts
++++ b/src/storage/entities.ts
+@@ -177,13 +177,13 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
+       } catch (thrown) {
+         throw new Unread(Machine.render(thrown))
+       }
+-    })).pipe(
++    }).pipe(
+       Effect.map((found): Examined<T> | null => found === null ? null : { _tag: 'Read', stored: found.stored }),
++      // Caught within the snapshot, which then ends well and undoes nothing.
+       Effect.catchDefect((defect) =>
+         defect instanceof Unread ? Effect.succeed({ _tag: 'Unread', cause: defect.reason } as const) : Effect.die(defect)
+       ),
+-      Effect.orDie,
+-    )
++    )).pipe(Effect.orDie)
+ 
+   /** The reason a stored rejection carries, read through the migrations of the version that stored it. */
+   const reasonIn = (held: Readonly<{ reason: string | null; version: number }>) =>
+diff --git a/src/storage/held.ts b/src/storage/held.ts
+index 7d9da1c..18edf19 100644
+--- a/src/storage/held.ts
++++ b/src/storage/held.ts
+@@ -6,6 +6,7 @@
+ import * as Effect from 'effect/Effect'
+ import type * as Schema from 'effect/Schema'
+ import { SqlClient } from 'effect/sql'
++import { inTurn } from '../door.ts'
+ import * as Machine from '../machine.ts'
+ import {
+   decode,
+@@ -82,9 +83,10 @@ export const heldOf = <T extends Types>(program: Program<T>, given: SqlClient.Sq
+ 
+   /**
+    * Runs `effect` in one transaction, whose statements read one snapshot. Inside a transaction the caller left open,
+-   * they read at the caller's level.
++   * they read at the caller's level, in a savepoint. Its rollback undoes what another fiber wrote meanwhile, so it takes
++   * its turn at the door of a `runtime.transaction`, which one rolled back fails.
+    */
+-  const snapshot = <A, E, R>(effect: Effect.Effect<A, E, R>) => transaction(sql, effect, 'snapshot')
++  const snapshot = <A, E, R>(effect: Effect.Effect<A, E, R>) => inTurn(sql, transaction(sql, effect, 'snapshot'))
+ 
+   /**
+    * The clause that locks the rows a statement reads its condition from, on PostgreSQL, and skips a row another
+diff --git a/src/storage/projections.ts b/src/storage/projections.ts
+index 4888fd8..1415f29 100644
+--- a/src/storage/projections.ts
++++ b/src/storage/projections.ts
+@@ -5,6 +5,7 @@
+ import * as Effect from 'effect/Effect'
+ import type { Statement } from 'effect/sql'
+ import { createHash } from 'node:crypto'
++import { inTurn } from '../door.ts'
+ import * as Machine from '../machine.ts'
+ import { declaredIndexes, defect, isHeld, type Json, readFrom, type Scalar, type Types } from '../program.ts'
+ import type { Storage, Writer } from '../storage.ts'
+@@ -349,16 +350,12 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
+           SELECT id, projection, indexes, version, step FROM effecttea_projections
+           WHERE ${sql.and([...clauses, clause])} ORDER BY ${by} LIMIT ${left}
+         `)
+-      // The parts are read from one snapshot, so that a step between two of them moves no row into the page twice.
+-      const found = yield* snapshot(Effect.gen(function*() {
+-        const found: Array<Effect.Success<ReturnType<typeof page>>[number]> = []
+-        for (const { clause, by } of ranges) {
+-          if (found.length >= limit) break
+-          // The rows are no arguments of one call, whose number the stack bounds.
+-          for (const row of yield* page(clause, by, limit - found.length)) found.push(row)
+-        }
+-        return found
+-      }))
++      const found: Array<Effect.Success<ReturnType<typeof page>>[number]> = []
++      for (const { clause, by } of ranges) {
++        if (found.length >= limit) break
++        // The rows are no arguments of one call, whose number the stack bounds.
++        for (const row of yield* page(clause, by, limit - found.length)) found.push(row)
++      }
+       // A row the version before wrote is read through its migrations; `reindex` is what writes it again.
+       return found.map((held): Found<T> => ({
+         id: held.id,
+@@ -366,7 +363,9 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
+         projection: read('projection', held.projection, held.version),
+         indexes: storedIndexes(held.indexes),
+       }))
+-    }).pipe(Effect.orDie)
++      // The parts are read from one snapshot, so that a step between two of them moves no row into the page twice. The rows
++      // are decoded in it too, so that one that no migration reads fails a transaction of the caller's, as in any reading.
++    }).pipe(snapshot, Effect.orDie)
+   }
+ 
+   /**
+@@ -381,7 +380,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
+   }
+ 
+   const projected = (id: string) =>
+-    Effect.gen(function*() {
++    inTurn(sql, Effect.gen(function*() {
+       const found = yield* rows('effecttea_projections', Rows.projection)(
+         sql`SELECT id, projection, indexes, version, step FROM effecttea_projections
+             WHERE name = ${name} AND id = ${id}`,
+@@ -390,7 +389,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
+       return held === undefined
+         ? null
+         : { step: held.step, projection: read('projection', held.projection, held.version) }
+-    }).pipe(Effect.orDie)
++    }).pipe(Effect.orDie))
+ 
+   // The page is read with its entities locked, so no step moves an entity between the state read and the row computed from
+   // it: a step under way has committed, or waits. A row written again keeps its `step`, since no step of the entity

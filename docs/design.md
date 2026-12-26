@@ -442,9 +442,10 @@ and `false` before `true`. Rows with no value come first, and a descending order
 
 A question added is an index, a deploy and a `reindex`. Any other question, as a count or a search, is a **report**,
 built from the outbox in a store made for it. **`reindex`** writes each row from its stored state. It reads and writes a
-page of entities in one transaction that first locks them, as a step does, so no step lands between the two. An entity
-that a step or a `runtime.transaction` holds is written last, once it is let go. An entity whose row cannot be computed
-keeps its row, and `reindex` names it with its cause.
+page of entities in one transaction that first locks them, as a step does, so no step lands between the two. The entities
+that a step or a `runtime.transaction` holds are left for the end, where `reindex` waits for one after the other. So a
+caller rests on a row only once `reindex` has ended. An entity whose row cannot be computed keeps its row, and `reindex`
+names it with its cause.
 
 ## Publishing what happened
 

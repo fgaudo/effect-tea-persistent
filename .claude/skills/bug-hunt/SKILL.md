@@ -94,7 +94,8 @@ It opens no bug, fixes none, and plans no step. It leaves the three lists below 
   and `drain` bounds it. So a drain may last its whole time with no operation under way. A drain that told the two apart
   would need a fact of its own, where bugs 192, 203 and 218 came from the waits of a closing.
 - An at-most-once operation is given `unknown`, though it never ran, where the first step of its entity in a process
-  stored it and the commit of that step was given as failed. The process cannot tell it from one that ran.
+  stored it and the commit of that step was given as failed. The process cannot tell it from one that ran. So it is too
+  where a `runtime.transaction` that committed stored it, and the commit of the step after that was given as failed.
 - An `answer` given up may still be delivered.
 - A call given up before its commit stores nothing. So a caller, or a runner, that allows less than a step takes is
   never served.
@@ -114,6 +115,23 @@ It opens no bug, fixes none, and plans no step. It leaves the three lists below 
 - In the drawn worlds the host of a rehearsal moves the tick of a `Drain` after the restart, since a process that
   drains fires no timer there, and that of the runtime before it. So a time taken during the drain, as by the `meta` of
   an `init`, differs between the two.
+- A `reindex` waits for the entities held one after the other. So one let go keeps its old row while `reindex` waits for
+  another. A wait for all at once is possible, in memory, and gains nothing, since a caller rests on the rows only once
+  `reindex` has ended.
+- A plain `send` that waits behind two transactions in a deadlock may be the one that the server fails, and is then
+  `Unavailable`.
+- Thousands of sends to one entity in one transaction take on PostgreSQL a time that grows faster than their number, 1.2 s
+  for 1,000 and 9.4 s for 4,000. In part at least it is the server's cost of a savepoint for each call, which the design
+  needs. With no library, a savepoint that reads and writes one row and inserts another took 0.2 s for 1,000, 0.7 for 2,000 and 3.0 for
+  4,000.
+- In a rehearsal an act waits behind a transaction that never ends, and only an act that ends the process ends it. A
+  deploy asked for before the first use of its program has taken its turn is no such act.
+- A transaction that a test opens by `world.sql.withTransaction`, and leaves open, holds up a restart and the end of the
+  scenario, as it would a launch on the same connection.
+- A call left to `afterCommit` that suspends an entity of a rehearsal is told by Effect's log alone, which hears the
+  failure of the callback.
+- Two runs of one `pending` at once, in a rehearsal, may apply a message twice. The runtime calls no runner twice at once
+  in one process.
 - Two corners are left alone: a state nested at the very edge of the stack, and `-Number.MAX_VALUE` in an index on
   SQLite 3.46.1, which reads it as `-Infinity`.
 
@@ -132,7 +150,7 @@ where the reason does not cover the difference.
 
 ## Attacked, and held
 
-The fifth, the sixth and the seventh hunts attacked these.
+The fifth to the eighth hunts attacked these.
 
 - `check` against the deploy and the `resume` after it, on 36,000 entities of random versions.
 - 11,000 orders of runs beside the acts of a rehearsal.
@@ -152,5 +170,11 @@ The fifth, the sixth and the seventh hunts attacked these.
   of four and of one, deadlocks, sessions killed, closings and newer launches.
 - Drawn worlds with creations and readings within transactions, 8,184 on a rehearsal and the runtime, and 29,807 orders
   of their fibers. Random programs of five states whose sends were made alone and then within transactions, 5,000.
+- Random transactions against a model with `afterCommit`, calls given up, `reindex` and a screen that follows each entity:
+  some 340 runs of 60 tasks on pools of 1 to 8, with sessions killed, planned stops and newer launches.
+- Cuts of a transaction at each of its yields, 6,000 on the runtime and 5,100 in a rehearsal.
+- Drawn worlds with transactions within that are kept, undone or two deep, 14,540 on a rehearsal and the runtime, and
+  40,230 orders of them.
+- Scenarios of five acts of a rehearsal at once, 60,000 in drawn orders, half with acts given up.
 
 Never run: PostgreSQL 17, which only the CI has, and SQLite 3.46.1 beside the whole library.

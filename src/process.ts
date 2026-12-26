@@ -201,8 +201,8 @@ export interface Handle<T extends Types> {
   readonly query: (query: Query<T>) => Effect.Effect<ReadonlyArray<Found<T>>, Unavailable>
   /**
    * Writes the read model of every entity of the program again from its stored state, a page of entities in each
-   * transaction. A step of an entity of the page waits for the transaction. An entity that a step or a
-   * `Runtime.transaction` holds is written last, once it is let go.
+   * transaction. A step of an entity of the page waits for the transaction. The entities that a step or a
+   * `Runtime.transaction` holds are left for the end, where the call waits for one after the other.
    */
   readonly reindex: Effect.Effect<Reindexed, Unavailable>
   /**

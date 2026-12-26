@@ -21,17 +21,25 @@ The hunts of 2026-12-22 to 2026-12-24 found 24, 16, 12, 14, 10 and 5 bugs, and a
 Three are Medium, so it did not meet its measure, which was no bug above Low, and no regression. No bug of it is a
 regression. One change of behaviour is older: since `9ccaf2c` a drain waits for a step that waits for a transaction
 left open, which the analysis kept as chosen. All the bugs but 229 show in `runtime.transaction`, which no hunt had
-read before. The eighth, of 2026-12-26, read `runtime.transaction` and the rehearsal once more, and step 107 analyses
-its report.
+read before.
 
-| Class | Before | Seventh hunt | What let the seventh through |
-| ----- | ------ | ------------ | ---------------------------- |
-| A rule stands in one way in, and another way in lacks it | 189, 190, 195, 201, 204, 209, 212 | 221, 223, 224, 229 | Whatever runs within a transaction had its rules in the calls that join it alone |
-| An end is written by each way to end | 194, 199, 207, 213 | 222, 228 | The end of a transaction was in five places, and the callbacks of the body came before the last |
-| A wait is right only beside a quiet process | 192, 203, 206, 208, 218 | 219, 220, 226, 227 | A transaction may stay open for long, and each wait met before was short |
-| One value has two readings | 193, 197, 198, 216 | 230 | A timer armed anew and one found armed are one output |
+The eighth, of 2026-12-26, read `runtime.transaction` and the rehearsal once more, and its analysis opened 4 bugs, 233 to
+236. All are Low. But 233 and 236 are regressions, both of `e6d2d92`, so the hunt did not meet its measure, which was the
+same. A transaction that promised less, with none within it and no fiber left behind, would have had each of the four.
+
+No ninth hunt follows. Of the runtime itself the hunt found one bug, in a call that nobody makes within a transaction.
+The other three have one cause, in some 40 lines of the rehearsal, and lose no data of a user. A search of those lines
+is a part of step 108, whose review tries what the step names. The next hunt follows the next change of what the runtime
+does, or comes before the release.
+
+| Class | Before | Eighth hunt | What let the eighth through |
+| ----- | ------ | ----------- | --------------------------- |
+| A rule stands in one way in, and another way in lacks it | 189, 190, 195, 201, 204, 209, 212, 221, 223, 224, 229 | 235 | The turn of a reading stood in the calls of a handle, and not where a reading opens its savepoint |
+| An end is written by each way to end | 194, 199, 207, 213, 222, 228 | 233, 236 | The end of a transaction and the end of its process were two acts, with fibers that ran between |
+| A wait is right only beside a quiet process | 192, 203, 206, 208, 218, 219, 220, 226, 227 | 234 | The act that ends the process waited for a turn that a new transaction could take first |
+| One value has two readings | 193, 197, 198, 216, 230 | | |
 | A failure crosses a border and loses what it says | 196, 200, 211, 214, 217 | | |
-| A write lacks a guard that the gate gives | 191 | 225, 231 | The end of a transaction is a second gate, and lacked two guards of the first |
+| A write lacks a guard that the gate gives | 191, 225, 231 | | |
 | One act reads at two moments | 210, 215 | | |
 | None | 202, 205 | | |
 
@@ -42,7 +50,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` and the code
 of the runtime are at their budgets, which a step raises where no line there can go without a loss. The next number is
-108.
+110.
 
 The two trials of 2026-12-25 began from a need. Two applications were invented by agents that did not know the library,
 and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
@@ -52,27 +60,54 @@ passed their tests. The builders found one bug: nothing read the sender of `crea
 other entity. `runtime.transaction` answers it since 2026-12-25, and [a page of the
 guide](guide/rows.md) teaches it. The promises were read against the tests on 2026-12-25.
 
-The steps that fixed the seventh hunt's bugs left three rules for a step that changes a fiber or a guard. Its review cuts
-what the step changes at each yield, and asks for the cut some yields before the moment it aims at, since an
-interruption takes as many to arrive. The step runs all the mutations, since a new guard may do the work of an older one,
-whose test then holds it no more. The test of a bug may also hold less than the fix. The owner asked for causes mended,
-for no patch that only closes a finding, and for no change likely to bring new bugs.
+The fixes of the last two hunts' bugs left four rules for a step that changes a fiber or a guard. The owner asked for
+causes mended, for no patch that only closes a finding, and for no change likely to bring new bugs.
 
-- **Step 107. Analyse the report of the eighth hunt.** It waits for the owner, who names its model and effort. The
-  report is [`2026-12-26-hunt.md`](reports/2026-12-26-hunt.md), of the commit `a02462a`, with the tests of its findings
-  in three patches beside it. It holds three findings, and the reviewers' suspicions and notes.
-  - The step follows the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md), under its section What the step that
-    analyses the report does. It says whether the hunt met its measure, which was no bug above Low, and no regression.
-  - Where it grades a finding in `runtime.transaction` Medium, it first asks what the transaction may promise less: the
-    transactions within, and the fibers that a body leaves behind.
-  - Only two areas were read, since the process apart from them held in the seventh hunt, and the storage and the pure
-    core in the sixth.
-  - Two facts were told to the reviewers as no bug, and the skill's lists do not hold them. A plain `send` that waits
-    behind two transactions in a deadlock may be the one that the server fails, and is then `Unavailable`. In a
-    rehearsal an act waits behind a transaction that never ends, and only an act that ends the process ends it. A deploy
-    asked for before the first use of its program has taken its turn is no such act. Step 103 chose so.
-  - The step is done when each finding, suspicion and note of the report is decided, and has its bug, its question, its
-    choice or its step, and when the report and its patches are deleted.
+- Its review cuts what the step changes at each yield, and asks for the cut some yields before the moment it aims at,
+  since an interruption takes as many to arrive.
+- It slows one of the two fibers, by `Scheduler.MaxOpsBeforeYield` at 1, and then the other. Two fibers of one speed keep
+  one order. A search with the wrong one slowed passed on the code that has bug 233.
+- The step runs all the mutations, since a new guard may do the work of an older one, whose test then holds it no more.
+- The test of a bug may hold less than the fix.
+
+Steps 108 and 109 are designed, by the analysis of the eighth hunt. Each was built, tried and reviewed, and its code is a
+patch in [`spikes/eighth-hunt/`](../spikes/eighth-hunt). A step applies its patch by `git apply --index`, before any
+other edit, and turns the `test.failing` of its bugs into `test`. It writes what the patch lacks: the mutations, the
+sentences of the design and the budget. It then deletes the patch. With both patches on, the 222 tests of the
+rehearsal passed, and so did those of `check`, of `runtime.transaction` and of the readings, the ones that need a server
+on PostgreSQL 18. In their last form 412 drawn worlds and 2,592 orders showed no fault.
+
+- **Step 108. A rehearsal ends its process in one act.** (Opus 5.6 · high) It depends on no step, and fixes 233, 234 and
+  236.
+  - What the three share: an act that ends the process undid the transactions and told their callers, and then asked for
+    its turn. Until that turn the callers went on in a process that was about to end.
+  - In the patch the caller of a transaction undone is told once the process has ended. The stop of the process then cuts
+    a run, as on the runtime. A transaction asked for meanwhile begins once the act is over.
+  - Acts that end the process at once take their turns in the order they were asked for. A run with `crash` whose process
+    has ended is a turn as any other, and may be given up. The review of the patch found that its first forms had
+    neither, and tests hold both.
+  - Left: a crash asked for after a restart, and before that restart has had its turn, undoes a transaction asked for
+    between the two, though the restart is what ends the process. Its caller is told. No run can have opened it.
+  - The end of the scenario halts the process in its own turn, so `told` and `ended` of `src/rehearse.ts` are one.
+  - Decision: an act that ends the process is not given up once it is asked for, as by `Effect.timeout`. It would else
+    tell the callers of an end that never came. So it waits for the act before it, however long that one takes.
+  - Its review tries several acts that end the process at once, each fiber slowed in turn, beside transactions that never
+    end and runs that begin in the next process.
+  - `docs/design.md` says it under Testing, where it tells what ends the process.
+- **Step 109. A reading takes its turn where it opens its savepoint.** (Opus 5.6 · high) It depends on no step, and fixes
+  235.
+  - The rule of a reading within a `runtime.transaction` stood in `handleOf`, for each call of a handle. In the patch it
+    stands in `snapshot` of `src/storage/held.ts`, which alone opens the savepoint of a reading, and in `projected`,
+    which opens none. So `check` keeps it too, and so does any reading of several statements that comes later. The page
+    of ids and the look at the tables, which `check` reads too, open no savepoint, and take no turn.
+  - `examine` catches what the program dies on within the savepoint, which then ends well and undoes nothing. So a
+    `check` that finds an entity that no migration reads goes on, and its transaction too. `query` decodes its rows
+    within the savepoint, so that a row that no migration reads fails the transaction, as in `read` and `inspect`.
+  - Dropped: the turn around `examine` alone, which the report proposed. A `check` that found such an entity still lost
+    25 rows in 50 tries.
+  - Dropped: no savepoint for a reading within an open transaction. On PostgreSQL a reading given up within the client's
+    own `withTransaction` would then fail that transaction, which goes on today.
+  - `docs/design.md` names `check` among the readings that take their turn, and the doc comment of `check` says so.
 
 ## Later
 

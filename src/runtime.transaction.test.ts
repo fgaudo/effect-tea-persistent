@@ -23,6 +23,7 @@ import { TestClock } from 'effect/testing'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { check } from './check.ts'
 import { noWork, program, send, type TypesOf } from './program.ts'
 import * as Process from './process.ts'
 import { type Handle, launch, launchProbed, type Point, Replaced, type Runtime, Unavailable } from './runtime.ts'
@@ -1089,6 +1090,32 @@ test('on SQLite a closing beside a transaction left open ends, though an operati
     expect([(yield* notes.inspect('free'))?.state.touched, (yield* counters.read('c'))?.projection]).toEqual([0, 0])
   }), ['sqlite']))
 
+for (const handles of [false, true]) {
+  test(`the closing of the runtime cuts a run that is in a transaction${handles ? ' and handles its failure' : ''}, and leaves its operation under way`, () =>
+    onHostClock(Effect.gen(function*() {
+      const within = yield* Deferred.make<void>()
+      const launched = Effect.fnUntraced(function*(act: (runtime: Runtime) => Effect.Effect<void>) {
+        const scope = yield* Scope.make()
+        const runtime = yield* Effect.provideService(launch({ sweep: 'none' }), Scope.Scope, scope)
+        const desks = yield* Effect.provideService(runtime.deploy(desk, { keep }), World, { act: () => act(runtime) })
+        return { desks, close: Scope.close(scope, Exit.void) }
+      })
+      const older = yield* launched((runtime) => {
+        const whole = Effect.orDie(runtime.transaction(Effect.andThen(Deferred.succeed(within, undefined), Effect.never)))
+        return handles ? Effect.catchCause(whole, () => Effect.void) : whole
+      })
+      yield* older.desks.create('d', { requestId: 'c' })
+      yield* older.desks.send('d', { _tag: 'ChargeRequested' }, { requestId: 's' })
+      yield* Deferred.await(within)
+      yield* older.close
+      const newer = yield* launched(() => Effect.never)
+      const found = yield* newer.desks.inspect('d')
+      expect(found?.suspension).toBeNull()
+      expect(found?.work).toMatchObject([{ key: { name: 'charge' }, incarnation: 1 }])
+      yield* newer.close
+    })))
+}
+
 // Each reads the database, and waits for the connection to do so. The closing ends them as it ends a wait for a step.
 test('on SQLite settled and a reading that wait for the connection of a transaction left open end as the runtime closes', () =>
   onHostClock(Effect.gen(function*() {
@@ -1288,7 +1315,7 @@ test('a call joins the transaction of its own runtime, within one of a runtime o
   }))))
 
 /** The rows that a transaction which succeeded lost, in 30 tries, where another fiber of its body reads by `reading`. */
-const lostBeside = (reading: (notes: Handle<TypesOf<typeof note>>) => Effect.Effect<unknown>, before: (at: number) => Effect.Effect<unknown>) =>
+const lostBeside = (reading: (notes: Handle<TypesOf<typeof note>>) => Effect.Effect<unknown, never, SqlClient.SqlClient>, before: (at: number) => Effect.Effect<unknown>) =>
   Effect.gen(function*() {
     const { sql, add, ids } = yield* orders
     const runtime = yield* launch()
@@ -1319,6 +1346,32 @@ test('a reading that is given up within a transaction undoes no row that another
       () => Effect.sleep(10),
     )).toEqual([])
   })), 20_000)
+
+// Bug 235. Each statement of the check takes 8 ms, and the row is written at a moment that moves over the whole check. A
+// check that finds the row that no migration reads ends well, and nothing is given up.
+for (const how of ['finds an entity that no migration reads', 'is given up'] as const) {
+  test.failing(`a check that ${how} within a transaction undoes no row that another fiber of the body wrote, or fails it`, () =>
+    onHostClock(Effect.gen(function*() {
+      const slowly = Effect.provideService(Statement.CurrentTransformer, (statement) => Effect.as(Effect.sleep(8), statement))
+      const checked = Effect.exit(slowly(check(note, { limit: 1 })))
+      expect(yield* lostBeside(
+        () => (how === 'is given up' ? Effect.timeoutOption(checked, 40) : checked),
+        (at) => Effect.sleep(at),
+      )).toEqual([])
+    })), 20_000)
+}
+
+test('a check that finds an entity that no migration reads tells of it within a transaction, which commits', () =>
+  onHostClock(Effect.gen(function*() {
+    const { sql, add, ids } = yield* orders
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    yield* sql`UPDATE effecttea_entities SET version = 9 WHERE id = 'n'`
+    const { active } = yield* runtime.transaction(Effect.andThen(add('o'), check(note, { limit: 1 })))
+    expect(active).toMatchObject({ checked: 1, failing: 1, failed: [{ id: 'n', on: 'Load' }] })
+    expect(yield* ids).toEqual(['o'])
+  })))
 
 /** What becomes of `after`, which a body leaves to run once its transaction has committed, by the client's `afterCommit`. */
 const leftToTheCommit = (after: (counters: Handle<TypesOf<ReturnType<typeof counter>>>) => Effect.Effect<unknown, unknown>) =>
@@ -1448,9 +1501,12 @@ test('a reading that dies on a row that no migration reads fails its transaction
     const notes = yield* runtime.deploy(note, { keep })
     yield* notes.create('n', { requestId: 'c' })
     yield* sql`UPDATE effecttea_entities SET version = 9 WHERE id = 'n'`
-    const handled = Effect.exit(notes.inspect('n'))
-    expect(yield* defectOf(runtime.transaction(Effect.andThen(handled, add('o'))))).not.toBe('no defect')
-    expect(yield* ids).toEqual([])
+    yield* sql`UPDATE effecttea_projections SET version = 9 WHERE id = 'n'`
+    const readings: ReadonlyArray<Effect.Effect<unknown, Unavailable>> = [notes.inspect('n'), notes.read('n'), notes.query({ limit: 1 })]
+    for (const reading of readings) {
+      expect(yield* defectOf(runtime.transaction(Effect.andThen(Effect.exit(reading), add('o'))))).not.toBe('no defect')
+      expect(yield* ids).toEqual([])
+    }
     // One that may fail alone is made in a transaction within.
     yield* runtime.transaction(Effect.andThen(Effect.exit(runtime.transaction(notes.inspect('n'))), add('o')))
     expect(yield* ids).toEqual(['o'])

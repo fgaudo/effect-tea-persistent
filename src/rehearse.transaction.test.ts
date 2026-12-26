@@ -12,7 +12,7 @@ import * as Scheduler from 'effect/Scheduler'
 import * as Schema from 'effect/Schema'
 import { SqlClient } from 'effect/sql'
 import { index } from './index.program.ts'
-import { noWork, program, reject, timer, type TypesOf } from './program.ts'
+import { noWork, operation, program, reject, send, timer, type TypesOf } from './program.ts'
 import { EntitySuspended, rehearse, type Watch, watched, type World as World_ } from './rehearse.ts'
 import type { Handle, Runtime } from './runtime.ts'
 import { desk, World } from './runtime.test_desk.ts'
@@ -361,6 +361,154 @@ for (const how of ['a deploy', 'a run with a crash', 'a restart'] as const) {
       yield* world_.transaction(Effect.andThen(Effect.sleep(1), add('third')))
       expect(yield* ids).toEqual(['third'])
     })).pipe(Effect.orDie, Effect.provideService(World, world))))
+}
+
+/** A service of a runner that opens a transaction of its host and leaves it open, and that says when it is in it. */
+const leavesOpen = (host: Pick<Runtime, 'transaction'>, handles: boolean) => {
+  const within = Deferred.makeUnsafe<void>()
+  const whole = Effect.orDie(host.transaction(Effect.andThen(Deferred.succeed(within, undefined), Effect.never)))
+  return { within, act: () => (handles ? Effect.catchCause(whole, () => Effect.void) : whole) }
+}
+
+// Bug 233. The run was told of its transaction while the process went on, and so it ended as if by itself.
+for (const handles of [false, true]) {
+  for (const ends of ['a restart', 'a deploy', 'a crash of another run'] as const) {
+    test.failing(`${ends} cuts a run that is in a transaction${handles ? ' and handles its failure' : ''}, and leaves its operation under way`, () =>
+      Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
+        const [one, other] = [yield* world_.create(desk, 'd'), yield* world_.create(desk, 'e')]
+        for (const each of [one, other]) yield* each.send({ _tag: 'ChargeRequested' })
+        const before = yield* one.pending('charge')
+        const crashes = Deferred.makeUnsafe<void>()
+        const crashing = yield* Effect.forkChild(
+          Effect.provideService(other.run('charge', { crash: true }), World, { act: () => Deferred.await(crashes) }),
+        )
+        // The other run begins by a turn, which it takes before the transaction does.
+        yield* Effect.sleep(1)
+        const service = leavesOpen(world_, handles)
+        const running = yield* Effect.forkChild(Effect.provideService(one.run('charge'), World, service))
+        yield* Deferred.await(service.within)
+        // With no yield here the restart takes its turn before the run hears of its transaction.
+        yield* Effect.yieldNow
+        if (ends === 'a restart') yield* world_.restart
+        else if (ends === 'a deploy') yield* world_.deploy({ ...desk })
+        else yield* Effect.andThen(Deferred.succeed(crashes, undefined), Fiber.join(crashing))
+        const exit = yield* Fiber.await(running)
+        expect(yield* one.suspension).toBeNull()
+        expect(yield* one.underWay('charge')).toEqual(before)
+        expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+      })).pipe(Effect.orDie)))
+  }
+}
+
+// Bug 233.
+test.failing('a run that a restart cuts in its transaction sends nothing from its finalizer', () => {
+  let service = { act: (): Effect.Effect<void> => Effect.void }
+  const sender = program({
+    state: Schema.Struct({ done: Schema.Boolean }),
+    flags: Schema.Null,
+    inbound: Schema.Never,
+    internal: Schema.TaggedStruct('Done', {}),
+    operation: Schema.TaggedStruct('Go', {}),
+    projection: Schema.Boolean,
+  })({
+    name: 'Sender',
+    keys: ['go'],
+    init: () => ({ done: false }),
+    update: () => () => ({ done: true }),
+    work: ({ done }) => (done ? noWork : { go: { _tag: 'Go' as const } }),
+    operations: {
+      Go: operation.atLeastOnce(() =>
+        Effect.suspend(() => service.act()).pipe(
+          Effect.ensuring(send(note, 'n', { _tag: 'Set', value: 'sent' }, 'last')),
+          Effect.as({ _tag: 'Done' as const }),
+        )),
+    },
+    project: ({ done }) => done,
+  })
+  return Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
+    const open = leavesOpen(world_, false)
+    service = open
+    const receiver = yield* world_.create(note, 'n')
+    const running = yield* Effect.forkChild(Effect.flatMap(world_.create(sender, 's'), (one) => one.run('go')))
+    yield* Deferred.await(open.within)
+    yield* Effect.yieldNow
+    yield* world_.restart
+    yield* Fiber.await(running)
+    expect(yield* receiver.projection).toBe('a')
+  })).pipe(Effect.orDie))
+})
+
+const slowly = Effect.provideService(Scheduler.MaxOpsBeforeYield, 1)
+
+// Bug 236. The run with a crash is slow to go on once its runner has ended, and a restart ends its process meanwhile.
+test.failing('a run with a crash whose process a restart has ended undoes no transaction of the next process', () =>
+  Effect.runPromise(Effect.forEach(Array.from({ length: 40 }, (_, yields) => yields), (yields) =>
+    rehearse.together(at, Effect.fnUntraced(function*(world_) {
+      const [one, other] = [yield* world_.create(desk, 'd'), yield* world_.create(desk, 'e')]
+      for (const each of [one, other]) yield* each.send({ _tag: 'ChargeRequested' })
+      const ran = Deferred.makeUnsafe<void>()
+      const crash = Effect.provideService(other.run('charge', { crash: true }), World, { act: () => Effect.asVoid(Deferred.succeed(ran, undefined)) })
+      const crashing = yield* Effect.forkChild(slowly(crash), { startImmediately: true })
+      yield* Deferred.await(ran)
+      const charge = yield* one.pending('charge')
+      yield* Effect.replicateEffect(Effect.yieldNow, yields, { discard: true })
+      yield* world_.restart
+      const act = () => Effect.orDie(world_.transaction(Effect.replicateEffect(Effect.yieldNow, 40, { discard: true })))
+      expect(yield* Effect.provideService(one.run(charge), World, { act })).toBe('Delivered')
+      yield* Fiber.await(crashing)
+    })).pipe(Effect.orDie), { concurrency: 20, discard: true })), 20_000)
+
+test('a run with a crash whose process a restart has ended is given up as any act, while it waits for its turn', async () => {
+  const beside = (yields: number) =>
+    ended(rehearse.together(at, Effect.fnUntraced(function*(world_) {
+      const one = yield* world_.create(desk, 'd')
+      yield* one.send({ _tag: 'ChargeRequested' })
+      const ran = Deferred.makeUnsafe<void>()
+      const crash = Effect.provideService(one.run('charge', { crash: true }), World, { act: () => Effect.asVoid(Deferred.succeed(ran, undefined)) })
+      const crashing = yield* Effect.forkChild(slowly(crash), { startImmediately: true })
+      yield* Deferred.await(ran)
+      yield* Effect.replicateEffect(Effect.yieldNow, yields, { discard: true })
+      yield* world_.restart
+      const open = yield* Effect.forkChild(Effect.exit(world_.transaction(Effect.never)), { startImmediately: true })
+      yield* Effect.replicateEffect(Effect.yieldNow, 60, { discard: true })
+      yield* Fiber.interrupt(crashing)
+      yield* Fiber.interrupt(open)
+    })).pipe(Effect.orDie))
+  expect(new Set(await Promise.all(Array.from({ length: 40 }, (_, yields) => beside(yields))))).toEqual(new Set([String(Exit.void)]))
+}, 20_000)
+
+// Bug 234.
+test.failing('two acts end the process at once, though another fiber asks for a transaction that never ends', async () => {
+  const beside = (yields: number) =>
+    ended(rehearse.together(at, Effect.fnUntraced(function*(world_) {
+      const first = yield* Effect.forkChild(slowly(world_.restart), { startImmediately: true })
+      yield* Effect.replicateEffect(Effect.yieldNow, yields, { discard: true })
+      yield* world_.restart
+      yield* Effect.forkDetach(Effect.exit(world_.transaction(Effect.never)), { startImmediately: true })
+      yield* Fiber.join(first)
+    })))
+  expect(new Set(await Promise.all(Array.from({ length: 40 }, (_, yields) => beside(yields))))).toEqual(new Set([String(Exit.void)]))
+}, 20_000)
+
+// Bug 234. The act that ends the process yields after each of its operations, so that the other fiber comes between two.
+for (const who of ['the caller of a transaction that it undoes asks for another', 'another fiber asks for a transaction meanwhile'] as const) {
+  test.failing(`a restart and the end of the scenario come, though ${who}`, async () => {
+    const again = who.startsWith('the caller')
+    const beside = (restarts: boolean, yields: number) => {
+      const after = Effect.replicateEffect(Effect.yieldNow, yields, { discard: true })
+      const scenario = rehearse.together(at, Effect.fnUntraced(function*(world_) {
+        yield* world_.handle(note, { keep })
+        const open = Effect.exit(world_.transaction(Effect.never))
+        const asks = again ? Effect.replicateEffect(open, 5, { discard: true }) : Effect.andThen(after, open)
+        yield* Effect.forkDetach(Effect.provideService(Effect.asVoid(asks), Scheduler.MaxOpsBeforeYield, 2048), { startImmediately: true })
+        if (again) yield* after
+        if (restarts) yield* slowly(world_.restart)
+      }))
+      return ended(restarts ? scenario : slowly(scenario))
+    }
+    const all = Array.from({ length: 20 }, (_, yields) => [beside(true, yields), beside(false, yields)]).flat()
+    expect(new Set(await Promise.all(all))).toEqual(new Set([String(Exit.void)]))
+  }, 20_000)
 }
 
 test('a scenario goes on after its own transaction, which a restart of another fiber undid', () =>
