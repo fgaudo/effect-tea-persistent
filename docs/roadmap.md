@@ -86,22 +86,10 @@ analysis of a bug, from 2026-12-24 to 2026-12-26: the fix wrote in the contract 
 hunt then read one of them to the letter. So no cut would have made one of the 47 bugs impossible. The cuts narrow what
 the next hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 115 are done since 2026-12-26. After step 117 the next one is the hunt named above, which steps 115 and 118
-make due as they change the process. Then comes a need that an application shows, or a piece of Parked whose wait has
-ended.
+Steps 110 to 116 are done, the last on 2026-12-27. After step 117 the next one is the hunt named above, which steps 115
+and 118 make due as they change the process. Then comes a need that an application shows, or a piece of Parked whose
+wait has ended.
 
-- **Step 116. Export `isRejected`, and teach one function after every branch of `update`.** (Opus 5.6 · medium) It
-  depends on no step.
-  - Both builders ran such a function, one to write in the state who did the last step. No entry tells a rejection from
-    a state. A bare `reject` is a symbol, so both wrote a `typeof` and an `in` of a field.
-  - `isRejected` of `src/program.ts` joins `./program`, with its doc comment. It was tried: it leaves the state on one
-    side and the rejection on the other, with reasons and with none.
-  - The lease of `examples/lease` calls `tellingWanted` in each branch. It calls it once instead, after the branches,
-    which was tried too, and its 18 tests passed. The guide's section on a value that changes while it is told shows it,
-    and the outbox's page names it where it speaks of an audit.
-  - Decision: the outbox gets no column for the sender. An audit needs a row for every step, and a step that leaves the
-    projection writes none, whatever its columns. A field that every step changes gives the row and the sender.
-  - It is done when a test holds both sides of `isRejected`, the lease and the two pages show it, and the site builds.
 - **Step 118. Give a runner the id of its entity.** (Opus 5.6 · high) It depends on no step.
   - A service that must know the entity needs the id, and so does an idempotency key that outlives a run, as one for an
     attempt after an outage. No piece of a program is given it. So the four applications of the trials, and
@@ -120,8 +108,8 @@ ended.
     `examples/parcel/deploy.test.ts` tries with a label being bought.
   - It is done when no example carries an id in its flags for its runners alone, and the design, the glossary and the
     guide say what a runner is given.
-- **Step 117. Teach an application to read its entities by its own SQL.** (Opus 5.6 · high) It depends on steps 116 and
-  118, since its reader checks the pages that they change.
+- **Step 117. Teach an application to read its entities by its own SQL.** (Opus 5.6 · high) It depends on step 118,
+  since its reader checks the pages that step 118 changes, and those that step 116 changed.
   - Each step writes what callers read in `effecttea_projections`, in its own transaction, a timer's step too. The
     design lets an application read the tables, and no page names this one. So both builders copied their entities into
     rows, for lists, joins and reports. The copy is stale after a step that no caller made.

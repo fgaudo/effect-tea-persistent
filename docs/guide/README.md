@@ -656,25 +656,42 @@ const tellingWanted = (state: State): State =>
     : { ...state, lock: { _tag: 'Telling', code: wanted(state) } }
 ```
 
-Each step that may change the wanted code ends with `tellingWanted`. So does the step that is given the room's answer,
-and it starts the next telling where the code has changed meanwhile:
+**One function runs after every branch of `update`.** The branches stand in a function of their own, `handled`, and
+none of them starts a telling. `update` calls `handled`, and then `tellingWanted` on the state that `handled` gave.
+`isRejected` tells a rejection, which `update` returns as it is, from a state. `Update`, of
+`@fgaudo/effect-tea-persistent/program`, is the type of an `update`. Its last parameter is the type of the program's
+reasons to reject, `never` for a program with none:
 
 ```ts
-// in update:
-return state._tag === 'Active' && from._tag === 'Caller' && from.sender._tag === 'Tenant' &&
-    from.sender.id === state.terms.tenant
-  ? tellingWanted({ ...state, terms: { ...state.terms, code: message.code } })
-  : reject
-// …
-return state.lock._tag === 'Telling'
-  ? tellingWanted({ ...state, lock: { _tag: 'Told', code: state.lock.code } })
-  : defect('the lock was told while nothing was telling it')
+const handled: Update<State, Inbound | Internal, Sender, never> = (message, { from }) => (state) => {
+  switch (message._tag) {
+    case 'CodeChanged':
+      return state._tag === 'Active' && from._tag === 'Caller' && from.sender._tag === 'Tenant' &&
+          from.sender.id === state.terms.tenant
+        ? { ...state, terms: { ...state.terms, code: message.code } }
+        : reject
+    // …
+    case 'LockTold':
+      return state.lock._tag === 'Telling'
+        ? { ...state, lock: { _tag: 'Told', code: state.lock.code } }
+        : defect('the lock was told while nothing was telling it')
+  }
+}
+
+// in the program:
+update: (message, meta) => (state) => {
+  const next = handled(message, meta)(state)
+  return isRejected(next) ? next : tellingWanted(next)
+},
 
 // in work:
 ...(state.lock._tag === 'Telling'
   ? { lock: Operation.make({ room: state.terms.room, code: state.lock.code }) }
   : noWork),
 ```
+
+So a branch added later cannot forget to tell the lock. When the room's answer arrives, `update` starts the next telling
+if the code has changed meanwhile.
 
 A code changed twice during one telling is told once more, with the last value. The code between the two is never told,
 since the room needs only the last. At the end of the lease the wanted code is null, which the room is told in the same

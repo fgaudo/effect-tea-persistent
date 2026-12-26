@@ -55,8 +55,11 @@ program whose readers must know who did what keeps the sender in its state, from
 projection. `init` is given `meta.from` too, so the state can hold who asked for the entity.
 
 **An audit needs a row for every step, so its projection changes at every step.** The state holds who sent the last
-message, and a count that each step raises, and the projection shows both. The row holds the message and the time by
-itself.
+message, and a count that each step raises, and the projection shows both. `init` writes the first sender and
+the first count. One function, given `meta.from`, writes the new ones after every branch of `update`, as `isRejected`
+allows in the guide's
+[value that changes while it is told](README.md#a-value-that-changes-while-it-is-told). The row holds the message and
+the time by itself.
 
 After an order is created and paid, its rows read:
 

@@ -23,6 +23,7 @@ import {
   index,
   InvariantDefect,
   isProgram,
+  isRejected,
   type Json,
   noWork,
   operation,
@@ -476,6 +477,21 @@ test("a program's init may reject with the program's reasons, and with no other"
   const misreasoned = program(schemas)({ ...pieces, name: 'Hall', init: () => rejectWith('Closed') })
   expect([misreasoned]).toHaveLength(1)
   expect(hall.init({ seats: 3 }, { at: DateTime.makeUnsafe(0), from: { _tag: 'Caller', sender: null } })).toEqual(rejectWith('TooFew'))
+})
+
+test('isRejected tells a rejection, with a reason or with none, from a state, and leaves each its type', () => {
+  type State = Readonly<{ reason: string }>
+  const ended = (result: State | Rejected<'Closed'>): State | Rejected<'Closed'> => {
+    if (isRejected(result)) {
+      const rejection: Rejected<'Closed'> = result
+      return rejection
+    }
+    const state: State = result
+    return { reason: `${state.reason}, ended` }
+  }
+  expect(ended(reject)).toBe(reject)
+  expect(ended(rejectWith('Closed'))).toEqual(rejectWith('Closed'))
+  expect(ended({ reason: 'a state' })).toEqual({ reason: 'a state, ended' })
 })
 
 // A case of `Match.valueTags` has no return type around it, so a reason typed as its argument alone would widen to

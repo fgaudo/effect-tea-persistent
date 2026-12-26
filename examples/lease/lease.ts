@@ -5,7 +5,17 @@
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
-import { defect, noWork, operation, program, reject, send, timer } from '@fgaudo/effect-tea-persistent/program'
+import {
+  defect,
+  isRejected,
+  noWork,
+  operation,
+  program,
+  reject,
+  send,
+  timer,
+  type Update,
+} from '@fgaudo/effect-tea-persistent/program'
 import { room } from './room.ts'
 
 const Terms = Schema.Struct({
@@ -28,6 +38,9 @@ const State = Schema.Union([
   Schema.TaggedStruct('Ended', { terms: Terms, lock: Lock }),
 ])
 type State = typeof State.Type
+
+const Inbound = Schema.TaggedStruct('CodeChanged', { code: Schema.String })
+type Inbound = typeof Inbound.Type
 
 const Internal = Schema.Union([
   Schema.TaggedStruct('EndReached', {}),
@@ -53,6 +66,25 @@ const tellingWanted = (state: State): State =>
     ? state
     : { ...state, lock: { _tag: 'Telling', code: wanted(state) } }
 
+// What each message does by itself. `update` then starts the telling that the new state wants.
+const handled: Update<State, Inbound | Internal, Sender, never> = (message, { from }) => (state) => {
+  switch (message._tag) {
+    case 'CodeChanged':
+      return state._tag === 'Active' && from._tag === 'Caller' && from.sender._tag === 'Tenant' &&
+          from.sender.id === state.terms.tenant
+        ? { ...state, terms: { ...state.terms, code: message.code } }
+        : reject
+    case 'EndReached':
+      return state._tag === 'Active'
+        ? { ...state, _tag: 'Ended' }
+        : defect('a lease ended twice')
+    case 'LockTold':
+      return state.lock._tag === 'Telling'
+        ? { ...state, lock: { _tag: 'Told', code: state.lock.code } }
+        : defect('the lock was told while nothing was telling it')
+  }
+}
+
 const tellLock = Effect.fn('TellLock')(function*({ room: id, code }: Operation) {
   const reply = yield* send(room, id, { _tag: 'CodeSet', code }, 'code')
   return reply._tag === 'Accepted'
@@ -63,7 +95,7 @@ const tellLock = Effect.fn('TellLock')(function*({ room: id, code }: Operation) 
 export const lease = program({
   state: State,
   flags: Terms,
-  inbound: Schema.TaggedStruct('CodeChanged', { code: Schema.String }),
+  inbound: Inbound,
   internal: Internal,
   operation: Operation,
   sender: Sender,
@@ -82,22 +114,9 @@ export const lease = program({
     from._tag === 'Caller' && from.sender._tag === 'Office'
       ? { _tag: 'Active', terms, lock: { _tag: 'Told', code: terms.code } }
       : reject,
-  update: (message, { from }) => (state) => {
-    switch (message._tag) {
-      case 'CodeChanged':
-        return state._tag === 'Active' && from._tag === 'Caller' && from.sender._tag === 'Tenant' &&
-            from.sender.id === state.terms.tenant
-          ? tellingWanted({ ...state, terms: { ...state.terms, code: message.code } })
-          : reject
-      case 'EndReached':
-        return state._tag === 'Active'
-          ? tellingWanted({ ...state, _tag: 'Ended' })
-          : defect('a lease ended twice')
-      case 'LockTold':
-        return state.lock._tag === 'Telling'
-          ? tellingWanted({ ...state, lock: { _tag: 'Told', code: state.lock.code } })
-          : defect('the lock was told while nothing was telling it')
-    }
+  update: (message, meta) => (state) => {
+    const next = handled(message, meta)(state)
+    return isRejected(next) ? next : tellingWanted(next)
   },
   work: (state) => ({
     ...(state._tag === 'Active' ? { end: timer(state.terms.endsAt, { _tag: 'EndReached' }) } : noWork),

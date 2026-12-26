@@ -22,6 +22,7 @@ export {
   type Indexes,
   type Key,
   InvariantDefect,
+  isRejected,
   type Json,
   type DeclaredKeys,
   key,

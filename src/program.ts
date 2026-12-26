@@ -36,6 +36,11 @@ export const rejectWith = <const Reason>(reason: Reason): RejectedWith<Reason> =
 /** A rejection, with a reason of the program's `rejection` schema or with none: what `update` gives for a message. */
 export type Rejected<Reason = never> = typeof reject | RejectedWith<Reason>
 
+/**
+ * Whether what `update` or `init` returned is a rejection, with a reason or with none. Anything else is a state. So an
+ * `update` may run one function on every state that its branches give, and return a rejection as it is.
+ * `isRejected` does not read the reply of `send`, whose rejection is the case with the `_tag` `Rejected`.
+ */
 export const isRejected = (result: unknown): result is Rejected<unknown> =>
   result === reject || (typeof result === 'object' && result !== null && RejectedWithTypeId in result)
 
