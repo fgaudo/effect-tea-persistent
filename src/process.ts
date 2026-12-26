@@ -901,12 +901,16 @@ export const transaction = <A, E, R>(
   Effect.gen(function*() {
     const outer = yield* doorIn(p)
     if (p.phase === 'Closed') return defect('the runtime has closed, and opens no transaction')
-    // A transaction that the body begins on another client begins as its caller says, and not as this one.
-    const begins = yield* SqlClient.BeginTransaction
+    // The storage begins the transaction by its own statement, so the caller's would be lost in silence.
+    const asked = yield* SqlClient.BeginTransaction
+    if (asked !== undefined) {
+      return defect(`a transaction of the runtime begins by a statement of its own, and not by '${asked}'`)
+    }
     const joined: Joined = outer?.joined ?? { by: p, entities: new Map(), gave: [], ended: Deferred.makeUnsafe() }
     let failed = false
     const own = Effect.onError(
-      Effect.provideService(effect, SqlClient.BeginTransaction, begins),
+      // A transaction that the body begins on another client begins as that client does, and not as this one.
+      Effect.provideService(effect, SqlClient.BeginTransaction, undefined),
       () => Effect.sync(() => void (failed = true)),
     )
     const body = behind(p.sql, joined, own)

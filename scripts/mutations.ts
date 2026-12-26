@@ -3002,10 +3002,19 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a body begins as the runtime does',
     file: process,
-    from: 'Effect.provideService(effect, SqlClient.BeginTransaction, begins)',
+    from: 'Effect.provideService(effect, SqlClient.BeginTransaction, undefined)',
     to: 'effect',
     killedBy: [
       ['src/runtime.transaction.test.ts', 'a transaction that a body opens on another client begins as its caller says'],
+    ],
+  },
+  {
+    name: 'a transaction drops the statement that its caller asks to begin by',
+    file: process,
+    from: 'if (asked !== undefined) {',
+    to: 'if (false) {',
+    killedBy: [
+      ['src/runtime.transaction.test.ts', 'a transaction that its caller asks to begin otherwise dies, and runs nothing'],
     ],
   },
   {

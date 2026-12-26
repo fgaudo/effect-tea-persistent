@@ -86,24 +86,10 @@ analysis of a bug, from 2026-12-24 to 2026-12-26: the fix wrote in the contract 
 hunt then read one of them to the letter. So no cut would have made one of the 47 bugs impossible. The cuts narrow what
 the next hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 114 are done since 2026-12-26. After step 117 the next one is the hunt named above, which steps 115 and 118
+Steps 110 to 115 are done since 2026-12-26. After step 117 the next one is the hunt named above, which steps 115 and 118
 make due as they change the process. Then comes a need that an application shows, or a piece of Parked whose wait has
 ended.
 
-- **Step 115. Refuse a level given to `runtime.transaction` from outside.** (Opus 5.6 · high) It depends on no step, and
-  fixes 237.
-  - The cause is the first class of the table. The rule that a `runtime.transaction` runs at `READ COMMITTED` stands in
-    `gate` and `sealed`, for a `SET TRANSACTION` within, and `SqlClient.BeginTransaction` is another way in.
-  - The fix was tried, in `transaction` of `src/process.ts`. It dies where that service holds a statement, in a
-    transaction within too, and gives none to its body. The 126 other tests of `src/runtime.transaction.test.ts` and
-    `src/rehearse.transaction.test.ts` passed. The test `a transaction that a body opens on another client begins as its
-    caller says` then gives the statement within the body. The mutation `a body begins as the runtime does` changes with
-    the code it names.
-  - Decision: another level is refused, and not served. A step reads, after it takes its lock, what the last holder
-    committed, and a snapshot older than the lock does not show it. A rule over several rows takes a lock, as [the
-    guide](guide/rows.md#a-rule-over-several-rows) says.
-  - Decision: any statement is refused, on SQLite too, since the library cannot tell what a text asks for.
-  - `docs/design.md` says it under Levels, and the doc comment of `transaction` in `src/runtime.ts` does.
 - **Step 116. Export `isRejected`, and teach one function after every branch of `update`.** (Opus 5.6 · medium) It
   depends on no step.
   - Both builders ran such a function, one to write in the state who did the last step. No entry tells a rejection from
@@ -157,6 +143,8 @@ ended.
     the tables, and holds back a later change of its columns.
   - One row that holds U+0000 fails the whole list on PostgreSQL, as `jsonb` and `json` alike and whatever field is
     read. So a text that a caller writes is refused by the schema of its message, and a test on PostgreSQL shows both.
+  - The page on rows says too, under A rule over several rows, that a `runtime.transaction` asked to begin at another
+    level by `SqlClient.BeginTransaction` dies, which holds since step 115.
   - Its code is a query of `examples/lease`: the contracts whose lease still runs. The page on rows says today that such
     a query compares `ends_at`, or reads a table filled from the outbox.
   - It changes what the design, the glossary and the outbox's page say of a report, which stays for a past that the

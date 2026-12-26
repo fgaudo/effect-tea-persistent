@@ -1190,17 +1190,19 @@ test('a transaction that a body opens on another client begins as its caller say
     const runtime = yield* launch()
     const seen = Effect.map(SqlClient.BeginTransaction, (begins) => begins ?? 'none')
     expect(yield* runtime.transaction(seen)).toBe('none')
-    expect(yield* Effect.provideService(runtime.transaction(seen), SqlClient.BeginTransaction, 'BEGIN OTHERWISE')).toBe('BEGIN OTHERWISE')
+    const otherwise = Effect.provideService(seen, SqlClient.BeginTransaction, 'BEGIN OTHERWISE')
+    expect(yield* runtime.transaction(otherwise)).toBe('BEGIN OTHERWISE')
   })))
 
-// Bug 237. The runtime begins the transaction by a statement of its own, and the caller's is lost with no error.
-test.failing('a transaction that its caller asks to begin otherwise dies, and runs nothing', () =>
+test('a transaction that its caller asks to begin otherwise dies, and runs nothing', () =>
   onHostClock(Effect.gen(function*() {
     const { add, ids } = yield* orders
     const runtime = yield* launch()
-    const serializable = Effect.provideService(SqlClient.BeginTransaction, 'BEGIN ISOLATION LEVEL SERIALIZABLE')
-    expect(yield* defectOf(runtime.transaction(add('o')).pipe(serializable))).not.toBe('no defect')
-    expect(yield* defectOf(runtime.transaction(runtime.transaction(add('o')).pipe(serializable)))).not.toBe('no defect')
+    const begins = 'BEGIN ISOLATION LEVEL SERIALIZABLE'
+    const asked = Effect.provideService(runtime.transaction(add('o')), SqlClient.BeginTransaction, begins)
+    const refused = `a transaction of the runtime begins by a statement of its own, and not by '${begins}'`
+    expect(yield* defectOf(asked)).toBe(refused)
+    expect(yield* defectOf(runtime.transaction(asked))).toBe(refused)
     expect(yield* ids).toEqual([])
   })))
 

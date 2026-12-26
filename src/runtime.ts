@@ -97,6 +97,10 @@ export interface Runtime {
    * `effect` is short, and its caller bounds it. The calls go one at a time. A call of a fiber that outlives the
    * transaction is that fiber's defect, and so is any other call that writes or waits within the transaction. So is a
    * `transaction` within one that the client's own `withTransaction`, or another runtime on the client, opened.
+   *
+   * It dies before `effect` runs, on either database, where its caller provides `SqlClient.BeginTransaction`. On
+   * PostgreSQL it runs at `READ COMMITTED`, and dies where `effect` sets another level. A rule over several rows takes a
+   * lock instead.
    */
   readonly transaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | Unavailable, R>
   /**

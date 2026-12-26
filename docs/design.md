@@ -630,11 +630,15 @@ SQLite needs no server, and gives a rehearsal its own database in milliseconds. 
   at `READ COMMITTED`, so each statement after a lock reads what its last holder committed. A page of a query,
   `inspect`, `suspended` and each entity of `check` begin at `REPEATABLE READ`, so each reads one snapshot. Within a
   caller's open transaction they run at its level. A caller that needs one snapshot reads within the client's own
-  `withTransaction`, begun at `REPEATABLE READ`, since a `runtime.transaction` at another level than `READ COMMITTED`
-  dies as it ends. Within a transaction that the client opened, a `query`, an `inspect`, `suspended` or an entity of
-  `check` is a savepoint, and one that dies or is given up may undo what another fiber wrote meanwhile, though the
-  transaction goes on. A `read` is no savepoint. On SQLite a write takes the one writer as it begins, and a reading
-  never takes it, so it waits for no write.
+  `withTransaction`, begun at `REPEATABLE READ`. Within a transaction that the client opened, a `query`, an `inspect`,
+  `suspended` or an entity of `check` is a savepoint, and one that dies or is given up may undo what another fiber wrote
+  meanwhile, though the transaction goes on. A `read` is no savepoint. On SQLite a write takes the one writer as it
+  begins, and a reading never takes it, so it waits for no write.
+- **A `runtime.transaction` runs at `READ COMMITTED` alone.** At a higher level a step would miss what the last holder of
+  its lock committed. So a transaction whose `effect` sets another level dies, at its next `create` or `send` or as it
+  ends. One whose caller provides `SqlClient.BeginTransaction` dies before `effect` runs, whatever the statement and on
+  SQLite too, since the library cannot tell what a statement asks for. A rule over several rows takes a lock, as [the
+  guide](guide/rows.md#a-rule-over-several-rows) says.
 - **A call that writes or waits is a defect within a transaction of the runtime's client**, a runner's `send`,
   `createTables`, `settled` and `readAfter` included. What it stores would commit with the caller's transaction, or not
   at all, after the process acted on it, and its wait would hold the connection that a step needs. A `create` and a
