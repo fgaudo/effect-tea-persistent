@@ -19,7 +19,7 @@ A hunt reads the code for what the tests miss. A finding is a test that fails, a
    classes of bugs that the roadmap lists. Give the reviewers one server of PostgreSQL, by `POSTGRES_URL`, and tell
    each to bound its connections and to touch no database but its own.
 
-**The last hunt, the seventh, read `d946323`**, on 2026-12-25. A hunt names here the commit it read, in the commit of
+**The last hunt, the eighth, read `a02462a`**, on 2026-12-26. A hunt names here the commit it read, in the commit of
 its report.
 
 ## The brief of a reviewer

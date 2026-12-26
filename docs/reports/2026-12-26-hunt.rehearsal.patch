@@ -1,0 +1,86 @@
+diff --git a/src/hunt.rehearsal.test.ts b/src/hunt.rehearsal.test.ts
+new file mode 100644
+index 0000000..14118cd
+--- /dev/null
++++ b/src/hunt.rehearsal.test.ts
+@@ -0,0 +1,80 @@
++/** What the eighth hunt found in the rehearsal. Each test fails while its bug holds, save those marked as a control. */
++import { SqliteClient } from '@effect/sql-sqlite-bun'
++import { expect, test } from 'bun:test'
++import * as Cause from 'effect/Cause'
++import * as DateTime from 'effect/DateTime'
++import * as Deferred from 'effect/Deferred'
++import * as Effect from 'effect/Effect'
++import * as Exit from 'effect/Exit'
++import * as Fiber from 'effect/Fiber'
++import * as Scope from 'effect/Scope'
++import { SqlClient } from 'effect/sql'
++import { rehearse } from './rehearse.ts'
++import { launch, type Runtime } from './runtime.ts'
++import { desk, World } from './runtime.test_desk.ts'
++
++const at = DateTime.makeUnsafe(0)
++const keep = 'forever' as const
++
++/** A service of a runner that writes the application's rows by `open`, the transaction of its host, and says when it is in it. */
++const writing = (open: Runtime['transaction'], handles: boolean) => {
++  const [within, goes] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()]
++  const whole = Effect.orDie(open(Effect.andThen(Deferred.succeed(within, undefined), Deferred.await(goes))))
++  return { within, act: () => (handles ? Effect.catchCause(whole, () => Effect.void) : whole) }
++}
++
++for (const handles of [false, true]) {
++  const how = handles ? ', and whose runner handles every failure,' : ''
++
++  // rehearsal-1. The restart interrupts the transaction while the process still runs, and only then ends the process.
++  for (const ends of ['a restart', 'a deploy', 'a crash of another run'] as const) {
++    test(`${ends} during a run that is in a transaction${how} leaves its operation under way`, () =>
++      Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world) {
++        const one = yield* world.create(desk, 'd')
++        yield* one.send({ _tag: 'ChargeRequested' })
++        const before = yield* one.pending('charge')
++        const other = yield* world.create(desk, 'e')
++        yield* other.send({ _tag: 'ChargeRequested' })
++        const crashes = Deferred.makeUnsafe<void>()
++        const crashing = yield* Effect.forkChild(
++          Effect.provideService(other.run('charge', { crash: true }), World, { act: () => Deferred.await(crashes) }),
++        )
++        // The other run begins by a turn, which it takes before the transaction does.
++        yield* Effect.sleep(1)
++        const service = writing(world.transaction, handles)
++        const running = yield* Effect.forkChild(Effect.provideService(one.run('charge'), World, service))
++        yield* Deferred.await(service.within)
++        // Without a yield here the restart takes the turn before the run does. With one or more, the run is always first.
++        yield* Effect.yieldNow
++        if (ends === 'a restart') yield* world.restart
++        else if (ends === 'a deploy') yield* world.deploy({ ...desk })
++        else yield* Effect.andThen(Deferred.succeed(crashes, undefined), Fiber.join(crashing))
++        const exit = yield* Fiber.await(running)
++        expect(yield* one.suspension).toBeNull()
++        expect(yield* one.underWay('charge')).toEqual(before)
++        expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
++      })).pipe(Effect.orDie)))
++  }
++
++  // The control of rehearsal-1.
++  test(`the closing of the runtime during a run that is in a transaction${how} leaves its operation under way`, () =>
++    Effect.runPromise(Effect.gen(function*() {
++      const launched = Effect.fnUntraced(function*(act: (runtime: Runtime) => Readonly<{ act: () => Effect.Effect<void> }>) {
++        const scope = yield* Scope.make()
++        const runtime = yield* Effect.provideService(launch({ sweep: 'none' }), Scope.Scope, scope)
++        const desks = yield* Effect.provideService(runtime.deploy(desk, { keep }), World, act(runtime))
++        return { scope, desks }
++      })
++      let service: ReturnType<typeof writing> | undefined
++      const older = yield* launched((runtime) => (service = writing(runtime.transaction, handles)))
++      yield* older.desks.create('d', { requestId: 'c' })
++      yield* older.desks.send('d', { _tag: 'ChargeRequested' }, { requestId: 's' })
++      yield* Deferred.await(service!.within)
++      yield* Scope.close(older.scope, Exit.void)
++      const newer = yield* launched(() => ({ act: () => Effect.never }))
++      const found = yield* newer.desks.inspect('d')
++      expect(found?.suspension).toBeNull()
++      expect(found?.work).toMatchObject([{ key: { name: 'charge' }, incarnation: 1 }])
++      yield* Scope.close(newer.scope, Exit.void)
++    }).pipe(Effect.provide(SqliteClient.layer({ filename: ':memory:' })), Effect.scoped, Effect.orDie)))
++}

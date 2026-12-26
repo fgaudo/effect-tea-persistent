@@ -21,7 +21,8 @@ The hunts of 2026-12-22 to 2026-12-24 found 24, 16, 12, 14, 10 and 5 bugs, and a
 Three are Medium, so it did not meet its measure, which was no bug above Low, and no regression. No bug of it is a
 regression. One change of behaviour is older: since `9ccaf2c` a drain waits for a step that waits for a transaction
 left open, which the analysis kept as chosen. All the bugs but 229 show in `runtime.transaction`, which no hunt had
-read before. Step 105 hunts there once more.
+read before. The eighth, of 2026-12-26, read `runtime.transaction` and the rehearsal once more, and step 107 analyses
+its report.
 
 | Class | Before | Seventh hunt | What let the seventh through |
 | ----- | ------ | ------------ | ---------------------------- |
@@ -41,7 +42,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
 and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` and the code
 of the runtime are at their budgets, which a step raises where no line there can go without a loss. The next number is
-107.
+108.
 
 The two trials of 2026-12-25 began from a need. Two applications were invented by agents that did not know the library,
 and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
@@ -57,17 +58,21 @@ interruption takes as many to arrive. The step runs all the mutations, since a n
 whose test then holds it no more. The test of a bug may also hold less than the fix. The owner asked for causes mended,
 for no patch that only closes a finding, and for no change likely to bring new bugs.
 
-- **Step 105. An eighth hunt, where the seventh found its bugs.** (Opus 5.6 · high) It depends on no step, and
-  follows the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md).
-  - Its areas are two: `runtime.transaction` with its door, its end, its readings and `reindex`, and the rehearsal. The
-    process apart from these held in the seventh hunt, and the storage and the pure core in the sixth.
-  - The measure is no bug above Low, and no regression. Where the hunt finds another Medium in `runtime.transaction`,
-    the step that analyses it first asks what the transaction may promise less: the transactions within, and the fibers
-    that a body leaves behind.
-  - A plain `send` that waits behind two transactions in a deadlock may be the one that the server fails. It is then
-    `Unavailable`, as any call may be, so a search of the hunt's sends it again.
-  - In a rehearsal an act waits behind a transaction that never ends, and only an act that ends the process ends it. A
-    deploy asked for before the first use of its program has taken its turn is no such act. Step 103 chose so.
+- **Step 107. Analyse the report of the eighth hunt.** It waits for the owner, who names its model and effort. The
+  report is [`2026-12-26-hunt.md`](reports/2026-12-26-hunt.md), of the commit `a02462a`, with the tests of its findings
+  in three patches beside it. It holds three findings, and the reviewers' suspicions and notes.
+  - The step follows the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md), under its section What the step that
+    analyses the report does. It says whether the hunt met its measure, which was no bug above Low, and no regression.
+  - Where it grades a finding in `runtime.transaction` Medium, it first asks what the transaction may promise less: the
+    transactions within, and the fibers that a body leaves behind.
+  - Only two areas were read, since the process apart from them held in the seventh hunt, and the storage and the pure
+    core in the sixth.
+  - Two facts were told to the reviewers as no bug, and the skill's lists do not hold them. A plain `send` that waits
+    behind two transactions in a deadlock may be the one that the server fails, and is then `Unavailable`. In a
+    rehearsal an act waits behind a transaction that never ends, and only an act that ends the process ends it. A deploy
+    asked for before the first use of its program has taken its turn is no such act. Step 103 chose so.
+  - The step is done when each finding, suspicion and note of the report is decided, and has its bug, its question, its
+    choice or its step, and when the report and its patches are deleted.
 
 ## Later
 
