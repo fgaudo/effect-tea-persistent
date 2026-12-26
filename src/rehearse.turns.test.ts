@@ -283,8 +283,13 @@ const leaving = () => {
   return { go, ends, program: asker(Effect.as(Effect.andThen(left, Deferred.await(ends)), 'left')) }
 }
 
-/** Ends once every fiber that can go on has. */
-const calm = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 10)))
+/**
+ * Ends once every fiber that can go on has. It counts turns of the event loop, and one is enough for each fiber here. A
+ * time of the host would pass before them on a machine that stalls.
+ */
+const calm = Effect.promise(async () => {
+  for (let turn = 0; turn < 100; turn++) await new Promise<void>((resolve) => setImmediate(resolve))
+})
 
 describe('a suspension that a fiber left by a runner caused', () => {
   test('is told by the next act once the run has ended, and by the run while it goes on', () =>
