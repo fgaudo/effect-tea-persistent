@@ -119,15 +119,6 @@ No question waits for the owner now.
   its message twice. It would be decided by:
   - a rule of the guide that a boundary adds the skew it allows to its `keep`;
   - or a measure of the skew between the hosts of a boundary and of a runtime that the library supports.
-- **A runtime under a clock moved by less than a millisecond.** The runtime reads its time from `DateTime.now`, and
-  the live clock gives `Date.now()`, which is whole. `TestClock.adjust` adds its duration unrounded, and the JSDoc of
-  `Clock` promises no integer. So a runtime under a `TestClock` moved by `Duration.micros(1500n)` hands the machine a
-  time between two milliseconds. A timer armed from it is a defect of `checkWork` in `src/machine.ts`, where a
-  rehearsal moves by whole milliseconds alone. It would be decided by:
-  - a test of the runtime under `TestClock.adjust(Duration.micros(1500n))` that arms a timer from the time of a
-    message;
-  - a guard that floors the time where `owned` of `src/process.ts` reads it, or refuses a clock that is not whole. Step
-    104 of the [roadmap](roadmap.md) floors it where the runtime reads its clock.
 - **An older release of the library launched on tables a newer release migrated.** The newest launch holds the
   database, whatever release of the library it runs. A release rolled back launches after the newer one, and steps
   on tables the newer one migrated, since `tablesMade` of `src/storage/tables.ts` makes `check` die there and a launch

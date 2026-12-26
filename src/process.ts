@@ -486,6 +486,9 @@ const runsOf = (p: Process, entity: Address) => [...(p.operations.get(addressTex
 /** Whether the process holds `run`, and not a run started again under its name. */
 export const holds = (p: Process, entity: Address, run: Held) => runOf(p, entity, run.key, run.incarnation) === run
 
+/** The time from which a step owed at once is taken, whatever the clock says. */
+const atOnce = -Infinity
+
 /** Owes the entity `id` a step from `from`, behind every other, so that one that goes on failing holds back none. */
 const owe = ({ owed }: Open<Deployment<any>>, id: string, from: number, rings = owed.get(id)?.rings ?? false): void => {
   owed.delete(id)
@@ -677,7 +680,7 @@ const owned = <T extends Types, A>(
       return done
     })
     // The caller of a commit given as failed may never step the entity again, so a round owes it a step.
-    const lost = Effect.suspend(() => reached ? change(p, (open) => owe(open(d), id, 0)) : Effect.void)
+    const lost = Effect.suspend(() => reached ? change(p, (open) => owe(open(d), id, atOnce)) : Effect.void)
     // What the process does for what the transaction stored is one synchronous act, so that no other fiber changes
     // the process between a check and the change it guards. It starts and stops no fiber: its host does.
     const acted = ({ outputs, ended, stored, woken, published }: Stepped<T, A>) => Effect.suspend(() => {
@@ -922,7 +925,7 @@ export const transaction = <A, E, R>(
       }))
     }
     const owed = change(p, (open) => {
-      for (const { d, id } of joined.entities.values()) owe(open(d), id, 0)
+      for (const { d, id } of joined.entities.values()) owe(open(d), id, atOnce)
     })
     const left = (committed: boolean) => Effect.suspend(() => {
       if (Deferred.isDoneUnsafe(joined.ended)) return Effect.void
@@ -1365,7 +1368,7 @@ export const owing = <T extends Types>(p: Process, d: Deployment<T>, most = Infi
       const found = yield* orRetried(d.storage.interrupted, 'a reading of the operations to restart')
       if (found === null) return false
       yield* change(p, (open) => {
-        for (const id of found) owe(open(d), id, 0)
+        for (const id of found) owe(open(d), id, atOnce)
         open(d).restarts = new Set(found)
       })
     }

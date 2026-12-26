@@ -117,8 +117,9 @@ does not compile: a retry would read that reason as none.
 delivers one only while its key is in `work(state)`, in the incarnation that sent it. So one where its key is absent
 cannot arrive, and `update` answers it with a defect. Rejecting one is a defect too, since it cannot be late.
 
-`meta.at` is the time of the step, read once, before `update`, so `update` stays pure. A timer's message is the fact
-that its time has passed, and `update` never compares `meta.at` with the deadline, which another clock may disagree on.
+`meta.at` is the time of the step, read once, before `update`, so `update` stays pure. The runtime and a rehearsal give a
+whole millisecond, as a timer's time is one. A timer's message is the fact that its time has passed, and `update` never
+compares `meta.at` with the deadline, which another clock may disagree on.
 
 **A creation** is a request of its own, `create(id, { flags, requestId, sender })`, answered `Created` once and
 `AlreadyExists` after. A retry of the creating request is answered `Created`, whatever its flags, so flags are stored
@@ -855,7 +856,7 @@ given no reply. No runner is called once the process has dropped its run, or has
 
 **A round** takes a share of the steps owed, reads a page of the entities with a timer due, and fires one timer of each.
 So the restarts of a deploy hold back no timer, an entity whose timers catch up holds back no other, and the next round
-reads past the page.
+reads past the page. A step owed at once is taken whatever the time is, before 1970 too.
 
 **The waker waits for no entity**, since a transaction may hold one for long. It owes the entity whose timer is due a
 step, and then tries the owner and the lock. Where either is taken it goes on, and the entity counts for nothing in the

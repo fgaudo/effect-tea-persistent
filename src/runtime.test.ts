@@ -1668,6 +1668,24 @@ test('a step is at the time its transaction holds the lock of its entity, after 
       yield* die
     }).pipe(Effect.provide([clientOf(dialect), TestClock.layer()]), quietly))))
 
+// `TestClock.adjust` adds its duration unrounded, so the clock may stand between two milliseconds. A step then armed a
+// timer from a time that no state and no timer may hold, and its message was never applied.
+test('a step under a clock that stands between two milliseconds is at the whole millisecond before', () =>
+  onHostClock(Effect.provide(
+    Effect.gen(function*() {
+      const { handle, die } = yield* processWith(toy(first, () => Effect.never))
+      for (const [id, clock, at] of [['before 1970', -1.5, -2], ['after', 1.5, 1]] as const) {
+        yield* TestClock.setTime(clock)
+        yield* handle.create(id, { requestId: 'creation' })
+        yield* handle.send(id, { _tag: 'Start', key: 't', nonce: 't' }, { requestId: 't' })
+        // The timer under `t` is due 10 milliseconds after the step that armed it.
+        expect((yield* handle.read(id))?.projection.due).toBe(at + 10)
+      }
+      yield* die
+    }),
+    TestClock.layer(),
+  )))
+
 /** An alarm that rings at the time a caller sets, in milliseconds. */
 const alarm = program({
   state: Schema.Struct({ at: Schema.NullOr(Schema.Int), rang: Schema.Boolean }),
@@ -1684,6 +1702,51 @@ const alarm = program({
     state.at === null || state.rang ? noWork : { bell: timer(DateTime.makeUnsafe(state.at), { _tag: 'Rang' }) },
   project: (state) => state.rang,
 })
+
+// A waker that slept from the floored time would sleep past the timer, and `settled` would wait for it for ever.
+test('a timer armed under a clock that stands between two milliseconds fires at its own time', () =>
+  onHostClock(Effect.provide(
+    Effect.gen(function*() {
+      const { runtime, handle, die } = yield* processWith(alarm)
+      yield* TestClock.adjust(Duration.micros(1_500n))
+      yield* handle.create('e', { requestId: 'c' })
+      yield* handle.send('e', { _tag: 'Set', at: 11 }, { requestId: 's' })
+      yield* quiet
+      yield* TestClock.adjust(Duration.micros(9_400n))
+      yield* quiet
+      expect((yield* handle.read('e'))?.projection).toBe(false)
+      yield* TestClock.adjust(Duration.micros(100n))
+      yield* quiet
+      expect((yield* handle.read('e'))?.projection).toBe(true)
+      yield* runtime.settled
+      yield* die
+    }),
+    TestClock.layer(),
+  )))
+
+// A sleep from 1.566 milliseconds to 2 ends at 1.9999999999999998. The waker found no timer due there, and slept for 0
+// again and again. The test holds back the statements past a thousand, so that it fails and does not hang the process.
+test('a timer fires where the sleep of the waker ends less than a nanosecond before it', () =>
+  onHostClock(Effect.provide(
+    Effect.gen(function*() {
+      let statements = 0
+      const held: Statement.Transformer = (statement) =>
+        Effect.suspend(() => ++statements > 1_000 ? Effect.never : Effect.succeed(statement))
+      const { runtime, handle, die } = yield* Effect.provideService(processWith(alarm), Statement.CurrentTransformer, held)
+      yield* TestClock.adjust(1)
+      yield* TestClock.adjust(Duration.micros(566n))
+      yield* handle.create('e', { requestId: 'c' })
+      yield* handle.send('e', { _tag: 'Set', at: 2 }, { requestId: 's' })
+      yield* quiet
+      yield* TestClock.adjust(1)
+      yield* quiet
+      expect(statements).toBeLessThan(1_000)
+      expect((yield* handle.read('e'))?.projection).toBe(true)
+      yield* runtime.settled
+      yield* die
+    }),
+    TestClock.layer(),
+  )))
 
 // The waker sleeps until the earliest time stored, and a step that arms a timer before that time pokes it.
 test('a timer armed before the time the waker sleeps until rings at its own time', () =>

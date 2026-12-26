@@ -2705,6 +2705,36 @@ describe('a rehearsal is a host of the process the runtime runs', () => {
       })
     ))
 
+  // A step owed at once was owed from 0, which is a time later than the rehearsal's by its retry of a millisecond.
+  test('a restart one millisecond before 1970 steps the entities that hold an operation', () =>
+    Effect.runPromise(rehearse.together(DateTime.makeUnsafe(-1), Effect.fnUntraced(function*(world) {
+      type Ended = Readonly<{ _tag: 'Sent' | 'Unsure' }>
+      const mail = declare({
+        state: Schema.Struct({ is: Schema.Literals(['Sending', 'Sent', 'Unsure']) }),
+        flags: Schema.Null,
+        inbound: Schema.Never,
+        internal: Schema.TaggedUnion({ Sent: {}, Unsure: {} }),
+        operation: Schema.TaggedStruct('Mail', {}),
+        projection: Schema.String,
+      })({
+        name: 'Mail',
+        keys: ['mail'],
+        init: () => ({ is: 'Sending' }),
+        update: ({ _tag }) => () => ({ is: _tag }),
+        work: ({ is }) => (is === 'Sending' ? { mail: { _tag: 'Mail' } as const } : noWork),
+        operations: {
+          Mail: operation.atMostOnce(
+            (): Effect.Effect<Ended> => Effect.succeed({ _tag: 'Sent' }),
+            (): Ended => ({ _tag: 'Unsure' }),
+          ),
+        },
+        project: ({ is }) => is,
+      })
+      const one = yield* world.create(mail, 'one')
+      yield* world.restart
+      expect(yield* one.projection).toBe('Unsure')
+    }))))
+
   // The yields between the steps of a fiber are the scheduler's choice.
   test('two requests at once of one run reach a program, wherever a fiber yields', () =>
     Effect.runPromise(

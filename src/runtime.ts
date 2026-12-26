@@ -123,13 +123,14 @@ const waking = <T extends Types>(p: Process.Process, d: Process.Deployment<T>): 
     const done = yield* Process.round(p, d)
     if (done !== null && (done.more || done.fired > 0)) return
     // A reading that failed in the database, and a timer that is due and did not fire, are read again after `retry`,
-    // and so is a step owed. The time is read again after the round, which waits on the network on a server.
-    const now = DateTime.toEpochMillis(yield* p.now)
+    // and so is a step owed. The time is read again after the round, which waits on the network on a server. It is the
+    // clock's own and not the process's, which is floored: a sleep counted from a floored time ends after the timer.
+    const now = DateTime.toEpochMillis(yield* DateTime.now)
     const soon = done === null || d.restarts === null || done.ready > 0 || d.owed.size > 0
     const timed = done === null || done.next === null ? null : Math.max(0, done.next - now)
     const wait = soon ? Math.min(timed ?? p.retry, p.retry) : timed
     if (done !== null) d.next = done.next
-    const slept = wait === null ? Effect.never : Effect.sleep(`${Math.min(wait, longest)} millis`)
+    const slept = wait === null ? Effect.never : Effect.sleep(Math.min(wait, longest))
     yield* Effect.race(Process.moved(taken), slept)
   }))
 
@@ -170,7 +171,10 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
     const p = yield* Process.make({
       sql,
       retry,
-      now: DateTime.now,
+      // The clock may give a part of a millisecond, as one that a test moves, and a time that is stored is whole. A sleep
+      // counts whole nanoseconds, so it may end less than one before a timer. The waker would then sleep for 0 without
+      // end, so a clock within a nanosecond of a millisecond has reached it.
+      now: Effect.map(DateTime.now, (at) => DateTime.makeUnsafe(Math.floor(DateTime.toEpochMillis(at) + 1e-6))),
       probe: options.probe ?? (() => Effect.void),
       perform: (job) => void Queue.offerUnsafe(jobs, job),
       stepped: () => {},

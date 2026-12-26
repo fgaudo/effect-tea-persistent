@@ -1779,11 +1779,56 @@ export const mutations: ReadonlyArray<Mutation> = [
       ['src/runtime.test.ts', 'a reading of what is due that fails in the database is read again at the retry'],
     ],
   },
+  {
+    name: 'the runtime takes the time between two milliseconds that its clock gives',
+    file: runtime,
+    from: 'Effect.map(DateTime.now, (at) => DateTime.makeUnsafe(Math.floor(DateTime.toEpochMillis(at) + 1e-6)))',
+    to: 'DateTime.now',
+    killedBy: [
+      ['src/runtime.test.ts', 'a step under a clock that stands between two milliseconds is at the whole millisecond before'],
+    ],
+  },
+  {
+    name: 'a step owed at once is owed from 1970',
+    file: process,
+    from: 'const atOnce = -Infinity',
+    to: 'const atOnce = 0',
+    killedBy: [
+      ['src/rehearse.test.ts', 'a rehearsal is a host of the process the runtime runs > a restart one millisecond before 1970 steps the entities that hold an operation'],
+    ],
+  },
+  {
+    name: 'the time of the runtime is rounded towards 1970',
+    file: runtime,
+    from: 'Math.floor(DateTime.toEpochMillis(at) + 1e-6)',
+    to: 'Math.trunc(DateTime.toEpochMillis(at) + 1e-6)',
+    killedBy: [
+      ['src/runtime.test.ts', 'a step under a clock that stands between two milliseconds is at the whole millisecond before'],
+    ],
+  },
+  {
+    name: 'a clock less than a nanosecond before a timer has not reached it',
+    file: runtime,
+    from: 'DateTime.toEpochMillis(at) + 1e-6',
+    to: 'DateTime.toEpochMillis(at)',
+    killedBy: [
+      ['src/runtime.test.ts', 'a timer fires where the sleep of the waker ends less than a nanosecond before it'],
+    ],
+  },
+  {
+    name: 'the waker sleeps from the floored time of the process',
+    file: runtime,
+    from: 'const now = DateTime.toEpochMillis(yield* DateTime.now)',
+    to: 'const now = DateTime.toEpochMillis(yield* p.now)',
+    killedBy: [
+      ['src/runtime.test.ts', 'a timer armed under a clock that stands between two milliseconds fires at its own time'],
+    ],
+  },
   // The step owed to an entity whose commit was given as failed.
   {
     name: 'a commit given as failed owes its entity no step',
     file: process,
-    from: 'reached ? change(p, (open) => owe(open(d), id, 0)) : Effect.void',
+    from: 'reached ? change(p, (open) => owe(open(d), id, atOnce)) : Effect.void',
     to: 'Effect.void',
     killedBy: [
       ['src/runtime.test.ts', 'a droppable operation dropped by a step whose commit was given as failed stops with no other step'],
@@ -1794,8 +1839,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a transaction that fails before its commit is owed a step',
     file: process,
-    from: 'reached ? change(p, (open) => owe(open(d), id, 0)) : Effect.void',
-    to: 'change(p, (open) => owe(open(d), id, 0))',
+    from: 'reached ? change(p, (open) => owe(open(d), id, atOnce)) : Effect.void',
+    to: 'change(p, (open) => owe(open(d), id, atOnce))',
     killedBy: [
       ['src/runtime.test.ts', 'a resumption that fails in the database leaves the death it stepped to the next transaction'],
     ],
@@ -2593,8 +2638,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the waker sleeps until a timer however far',
     file: runtime,
-    from: '`${Math.min(wait, longest)} millis`',
-    to: '`${wait} millis`',
+    from: 'Effect.sleep(Math.min(wait, longest))',
+    to: 'Effect.sleep(wait)',
     killedBy: [
       ['src/runtime.fibers.test.ts', 'the waker reads the clock again within an hour, however far the next timer is'],
     ],
@@ -2639,7 +2684,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     name: 'a step owed that failed in the database is taken at each round',
     file: process,
     from: 'd.owed.has(id) && owe(open(d), id, from)',
-    to: 'owe(open(d), id, 0)',
+    to: 'owe(open(d), id, atOnce)',
     killedBy: [
       ['src/runtime.test.ts', 'a timer due before the retry fires at its time while a step owed fails in the database'],
     ],
