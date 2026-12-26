@@ -906,3 +906,72 @@ describe('a rehearsal tells who asked', () => {
         expect(failure(refused)).toBe("the init of Deed rejected the creation of 'm'")
       })))
 })
+
+describe('the member of an entity that exists', () => {
+  /** An entity that asks once, and keeps the answer the test or its runner gives. */
+  const asks = asker(() => Effect.succeed('answered'))
+
+  test('runs, answers and reads what a handle, a transaction or a runner created', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const handle = yield* world.handle(asks, { keep: 'forever' })
+        yield* handle.create('by-handle', { requestId: 'r-1' })
+        yield* world.transaction(handle.create('joined', { requestId: 'r-2' }))
+        const byHandle = yield* world.member(asks, 'by-handle')
+        expect(yield* byHandle.run('ask')).toBe('Delivered')
+        expect((yield* handle.read('by-handle'))?.projection).toBe('answered')
+        const joined = yield* world.member(asks, 'joined')
+        expect(yield* joined.answer('ask', { _tag: 'Told', what: 'by the test' })).toBe('Delivered')
+        expect(yield* joined.projection).toBe('by the test')
+
+        const making = { ...asker(() => Effect.as(create(box, 'made', 'make'), 'made')), name: 'Maker' }
+        yield* world.deploy(box)
+        yield* (yield* world.create(making, 'm')).run('ask')
+        expect(yield* (yield* world.member(box, 'made')).send(put)).toEqual(accepted)
+      })))
+
+  test('fails where none is stored, where the world runs another version, and within a transaction', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const none = yield* Effect.exit(world.member(box, 'b'))
+        expect(failure(none)).toBe("Box 'b' is not stored")
+        const empty = yield* Effect.exit(world.member(box, ''))
+        expect(failure(empty)).toMatchObject({ reason: 'the id is empty, and an id is not' })
+        yield* world.create(box, 'b')
+        const within = yield* Effect.exit(world.transaction(world.member(box, 'b')))
+        expect(failure(within)).toMatchObject({ reason: 'the call runs within a transaction of the client of the runtime' })
+        yield* world.deploy(boxed(true))
+        const older = yield* Effect.exit(world.member(box, 'b'))
+        expect(failure(older)).toBe("the world runs another program under the name 'Box'")
+      })))
+
+  // The same member acts on the entity once a migration that reads its state is deployed.
+  test('is given of an entity whose state no migration reads', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        yield* world.create(belled(), 'b')
+        const unread = belled('Bell', [{ state: () => defect('the migration breaks') }])
+        yield* world.deploy(unread)
+        const one = yield* world.member(unread, 'b')
+        expect(Exit.isFailure(yield* Effect.exit(one.state))).toBe(true)
+        yield* world.deploy(belled('Bell', [{}]))
+        yield* one.fire('bell')
+        expect(yield* one.projection).toBe(5)
+      })))
+
+  test('is given of an entity whose projection the program no longer reads', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        yield* world.create(jar, 'j', { flags: 1 })
+        const named = declare({
+          state: Schema.Struct({ holds: Schema.Int }),
+          flags: Schema.Int,
+          inbound: Schema.TaggedStruct('Touch', {}),
+          projection: Schema.String,
+        })({ name: 'Jar', init: (holds) => ({ holds }), update: () => (state) => state, project: ({ holds }) => `${holds}` })
+        yield* world.deploy(named)
+        const one = yield* world.member(named, 'j')
+        expect(Exit.isFailure(yield* Effect.exit(one.projection))).toBe(true)
+        expect(yield* one.state).toEqual({ holds: 1 })
+      })))
+})

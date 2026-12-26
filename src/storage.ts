@@ -104,9 +104,9 @@ export interface Storage<T extends Types> {
    */
   readonly inspect: (id: string) => Effect.Effect<Inspection<T> | null>
   /**
-   * For `check`: what is stored for the entity `id`, read as `inspect` reads it, from one snapshot, or the cause of
-   * what the program read of a row and died on, or null when there is none. What the runtime throws, a row that is
-   * no JSON included, fails the call.
+   * For `check`, and for `member` of a world: what is stored for the entity `id`, read as `inspect` reads it, from one
+   * snapshot, or the cause of what the program read of a row and died on, or null when there is none. What the runtime
+   * throws, a row that is no JSON included, fails the call.
    */
   readonly examine: (id: string) => Effect.Effect<Examined<T> | null>
   /** A page of the program's entities past the id `after`, by id, each with whether it is suspended. */

@@ -263,6 +263,13 @@ export interface World {
     ...flags: Flagged<T>
   ) => Effect.Effect<Member<T>>
   /**
+   * The member of an entity of `program` that exists, whoever created it: a handle, as a boundary does, or a runner. The
+   * test then runs its operations, or answers them. The world runs the program under its name from then on. It fails the
+   * test when no such entity is stored, which a handle's `read` answers by null, and when the world runs another program
+   * under that name.
+   */
+  readonly member: <T extends Types>(program: Program<T>, id: string) => Effect.Effect<Member<T>>
+  /**
    * The handle of `program`, as the runtime's `deploy` gives it, for a boundary the test runs against the world. The
    * reply to each `send` of the handle is kept for `keep`, on the world's time, as the `keep` of a deploy says. It
    * fails the test when the world runs another program under that name. Each call is an act of the test, at the
@@ -399,9 +406,8 @@ const startsAt = (at: DateTime.Utc): Effect.Effect<void> =>
 const outcome = (pending: Pending, outputs: ReadonlyArray<Machine.Output<Types>>) =>
   outputs.some((output) => output._tag === 'Delivered' && isRun(output, pending)) ? 'Delivered' as const : 'Dropped' as const
 
-/** What `makeWorld` gives: the world, a member by its address, and the end of its process. */
+/** What `makeWorld` gives: the world, and the end of its process. */
 type Made = World & {
-  readonly memberOf: <T extends Types>(address: Address) => Member<T>
   /**
    * The end of the scenario. It waits for the turns asked for before, halts the process, so that a fiber that outlives the
    * scenario sends nothing more, and tells whatever fell and no one told.
@@ -972,7 +978,6 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
     return Process.halt(process)
   })
   const world: Made = {
-    memberOf,
     transaction,
     sql,
     ended: outside(sql, telling((mine) => lastTurn(mine, finish), () => true)),
@@ -992,6 +997,15 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
       ),
     createFrom: (program, id, entity, ...[flags]) =>
       creating(program, id, flags, () => forgedBy(entity), { _tag: 'Entity', entity }),
+    member: <T extends Types>(program: Program<T>, id: string) =>
+      act(Effect.gen(function*() {
+        const d = yield* ownDeployment(program)
+        const fault = idFault(id)
+        if (fault !== undefined) return yield* invariant(fault)
+        // `examine` finds an entity too whose state or projection the program does not read, which a deploy may mend.
+        if ((yield* d.storage.examine(id)) === null) return yield* Effect.die(`${program.name} '${id}' is not stored`)
+        return memberOf<T>({ name: program.name, id })
+      })),
     restart: killing(restart()),
     advance: (duration) => act(advance(duration)),
     deploy: (program) =>

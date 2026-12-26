@@ -547,7 +547,7 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
   both causes. An act or a run that ends by an interruption alone, as one given up or cut, tells none, since its caller
   may drop its exit. The next act, or the scenario's end, then tells it. A suspension is told once, so a caller that
   drops the answer or the failure it was given hides the suspension.
-- **The programs** a world runs are those its test names, by `create`, `handle` or `deploy`, since the runtime deploys
+- **The programs** a world runs are those its test names, as by `create` or `handle`, since the runtime deploys
   nothing by itself. A run that sends to any other program has no reply, as one that sends to a suspended entity. The
   run then fails, its runner is told nothing, and its operation stays under way, where the runtime would send again.
 - **A world**, `rehearse.together`, runs several programs on one time and one database. `run(pending)` runs a runner
@@ -557,7 +557,9 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
   its end, while the runtime would interrupt it. A rehearsal's or a member's `sendFrom(message, address)` delivers a
   message as an operation of the entity at `address` would, whether or not it exists, and
   `world.createFrom(program, id, address, flags)` creates an entity so. A run asks for every service of its program's
-  runners. The effect `world.handle(program, { keep })` gives a `Handle`, for a boundary.
+  runners. The effect `world.handle(program, { keep })` gives a `Handle`, for a boundary. `world.member(program, id)`
+  gives the member of an entity that a boundary or a runner created. It fails the test where none is stored, since a
+  handle's `read` already tells whether one is.
 - **A transaction of a world**, `world.transaction`, is the runtime's, on the world's database, which `world.sql` gives.
   It is one act, with the steps after it, and the test may give it up. Any other act within it is a defect, save a call
   of a handle that joins it or that reads. One whose call suspended an entity fails once it has committed. The rehearsal

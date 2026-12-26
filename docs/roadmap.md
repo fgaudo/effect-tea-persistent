@@ -80,17 +80,8 @@ analysis of a bug, from 2026-12-24 to 2026-12-26: the fix wrote in the contract 
 hunt then read one of them to the letter. So no cut would have made one of the 47 bugs impossible. The cuts narrow what
 the next hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-- **Step 113. Give a test the member of an entity that exists.** (Opus 5.6 · high) It depends on no step. A world gives
-  the `Member` of an entity that its `create` or `createFrom` made. An entity that a handle or a runner created has none,
-  so a test cannot run its operations or answer them. A boundary creates its entities by a handle.
-  - The fact that opens it: on 2026-12-26 the reader of step 112 signed a loan by its boundary in a world, and could not
-    run the loan's insurance there. It was the largest gap that the reader found. A question of `open-questions.md`
-    waited for such a scenario, and left it with this step.
-  - To weigh first: a call of the world that takes the program and the id, as `world.member(program, id)`, and what it
-    answers where no such entity is stored. `Rehearsal`, of one program, needs none.
-  - It is done when the test of a boundary in `examples/lease` runs an operation of what the boundary created, when the
-    design and the guide's first page say it in place of the sentence that sends such a test to the runtime, and when
-    `bun run typecheck`, `bun test`, `bun run links` and the build of the site pass.
+No step is open since step 113, on 2026-12-26. The next one is the hunt named above once it is due, a need that an
+application shows, or a piece of Parked whose wait has ended.
 
 ## Later
 

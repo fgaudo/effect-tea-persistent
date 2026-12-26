@@ -1,6 +1,6 @@
 /**
- * The office's boundary, in a world: a contract, its room and its lease change together or not at all. Then the contracts
- * the company had before its entities, loaded on the runtime.
+ * The office's boundary, in a world: a contract, its room and its lease change together or not at all, and the lease then
+ * runs. Then the contracts the company had before its entities, loaded on the runtime.
  */
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { expect, test } from 'bun:test'
@@ -56,6 +56,19 @@ test('a contract whose room is let already leaves no row and no lease', () =>
     expect(yield* Effect.flip(sign(office)(bob))).toMatchObject({ _tag: 'RoomNotLet', why: 'Rejected' })
     expect(yield* contracts).toEqual(['c-1'])
     expect(yield* office.leases.read('c-2')).toBeNull()
+  })))
+
+test('the lease that a signing created tells the lock each code, and gives the room back at its end', () =>
+  inWorld(Effect.fnUntraced(function*(world, office) {
+    yield* sign(office)(ann)
+    const lease1 = yield* world.member(lease, 'c-1')
+    const room7 = yield* world.member(room, 'r-7')
+    yield* lease1.send({ _tag: 'CodeChanged', code: '5678' }, { sender: { _tag: 'Tenant', id: 'ann' } })
+    expect(yield* lease1.run('lock')).toBe('Delivered')
+    expect(yield* room7.state).toEqual({ _tag: 'Let', lease: 'c-1', code: '5678' })
+    yield* lease1.fire('end')
+    yield* lease1.run('lock')
+    expect(yield* room7.state).toEqual({ _tag: 'Vacant' })
   })))
 
 test('two contracts are signed together, or neither is', () =>

@@ -741,7 +741,7 @@ const budgets: ReadonlyArray<Budget> = [
       file.startsWith('src/') && !file.startsWith('src/fixtures/') && !outsideTheRuntime.has(file),
   },
   { part: 'AGENTS.md', under: 195, holds: (file) => file === 'AGENTS.md' },
-  { part: 'docs/design.md', under: 923, holds: (file) => file === 'docs/design.md' },
+  { part: 'docs/design.md', under: 925, holds: (file) => file === 'docs/design.md' },
   { part: 'docs/roadmap.md', under: 260, holds: (file) => file === 'docs/roadmap.md' },
 ]
 

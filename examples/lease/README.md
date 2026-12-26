@@ -11,7 +11,8 @@ another entity is being told it**: the state holds the code the lock is being to
 - [`lease.ts`](lease.ts): the lease, until its end.
 - [`office.ts`](office.ts): the office's boundary, which signs contracts, adds rooms and loads the contracts of before.
 - [`scenarios.test.ts`](scenarios.test.ts): the lease and the room rehearsed, alone and together.
-- [`office.test.ts`](office.test.ts): the boundary rehearsed in a world, and the loading on the runtime.
+- [`office.test.ts`](office.test.ts): the boundary and the lease it created, rehearsed in a world, and the loading on the
+  runtime.
 
 The guide's page on [rows and entities together](../../docs/guide/rows.md) is written on the boundary, and its
 [first page](../../docs/guide/README.md#a-value-that-changes-while-it-is-told) shows the lease.

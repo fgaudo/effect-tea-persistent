@@ -268,6 +268,19 @@ expect(yield* contracts).toEqual(['c-1'])
 The row was written and the room taken when the process died, and neither is stored. The contract is then signed as if
 nothing had been tried.
 
+The last is what follows the signing. The boundary created the lease by a handle, and a handle runs no operation.
+**`world.member` gives the test the member of an entity that exists**, here of the lease and of the room. The tenant then
+changes the code, and the test runs the operation that tells the room:
+
+```ts
+yield* sign(office)(ann)
+const lease1 = yield* world.member(lease, 'c-1')
+const room7 = yield* world.member(room, 'r-7')
+yield* lease1.send({ _tag: 'CodeChanged', code: '5678' }, { sender: { _tag: 'Tenant', id: 'ann' } })
+expect(yield* lease1.run('lock')).toBe('Delivered')
+expect(yield* room7.state).toEqual({ _tag: 'Let', lease: 'c-1', code: '5678' })
+```
+
 ## What the application had before
 
 The company's contracts are older than its entities. A function reads them a page at a time, and creates the lease and

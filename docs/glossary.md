@@ -177,4 +177,5 @@ so.
   the previous state's after each step: a new key starts its work, a missing one ends it.
 - **World, member.** In a rehearsal: entities on one process together, with one time and one database for all of
   them, made by `rehearse.together`. A member is one entity of a world, whose `run` runs an operation's runner, and
-  what the runner sends reaches the receiver's step.
+  what the runner sends reaches the receiver's step. The creation of the entity gives its member, and `world.member`
+  gives that of an entity that exists.

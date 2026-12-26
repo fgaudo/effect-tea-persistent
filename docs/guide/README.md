@@ -924,12 +924,15 @@ Sent under a new request id, the same end is a new request, and the ride, dockin
 retries sends the same request id, and a boundary derives an entity's id from it. The test `a rent sent twice creates
 one ride, which unlocks the bike` of [`runtime.test.ts`](../../examples/rental/runtime.test.ts) checks the boundary's id
 on the runtime. A test that answers for the bike cannot tell whether the bike agrees, so `rehearse.together` runs the
-ride and the bike in one world, where `run('unlock')` runs the ride's runner against the bike's real `update`. The test
-runs the operations of the entities that `world.create` and `world.createFrom` gave it. An entity that a boundary
-created by a handle has no such calls, so what follows a boundary is tested on the runtime. A service a test never runs,
-as the mailer, is provided with `Layer.mock(Mailer, {})`, whose members die if they are called. A world is given its
-time, and makes each entity from its program, its id, and the flags and the sender of its creation.
+ride and the bike in one world, where `run('unlock')` runs the ride's runner against the bike's real `update`. A service
+a test never runs, as the mailer, is provided with `Layer.mock(Mailer, {})`, whose members die if they are called. A
+world is given its time, and makes each entity from its program, its id, and the flags and the sender of its creation.
 `world.createFrom(program, id, entity, flags)` makes one as an operation of `entity` would.
+
+**`world.member(program, id)` gives an entity that the test did not create itself**, such as an entity that a boundary
+created by a handle, or that a runner created by `create`. The test then runs its operations, answers them and fires its
+timers, as it does for an entity that `world.create` gave. It fails the test when no such entity is stored. [The page on
+rows and entities](rows.md#rehearsing-the-boundary) does so with the lease that its boundary created.
 
 **A crash between an operation and its answer is a run with `{ crash: true }`.** The runner does its work, and the
 process then dies before the entity is told. An operation declared `atMostOnce` has then delivered its message for the
