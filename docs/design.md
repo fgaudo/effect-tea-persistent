@@ -472,16 +472,16 @@ library is also for an application whose records and entities change together.
   from a fiber that outlives it, whose call would be stored in part. They are a defect within a transaction of another
   runtime on the client too, which would start none of the work that they store.
 - **It fails as `effect` fails, or with `Unavailable`**, after which it may have committed. It fails with `Unavailable`
-  too, and stores nothing, where a newer launch took the database before its end. A statement of `effect` that the
-  database fails is a failure of `effect`, by its own `SqlError`. An `effect` that handles it goes on and commits on
-  SQLite. PostgreSQL refuses the rest of that transaction, which then dies of the error and stores nothing. So a statement
-  that may fail runs in a `transaction` within, or is written not to fail, as by `ON CONFLICT DO NOTHING`.
-- **Its calls go one at a time**, from whatever fiber, and so do its readings: a `read`, a `query`, an `inspect`,
-  `suspended`, and each entity that `check` reads. So a reading sees no call in part. A `transaction` within holds the
-  turn until it ends. So an `effect` within that waits for a call or a reading of a fiber outside it ends only as its
-  caller gives it up. The end of `effect` waits for the call under way, and gives it up where `effect` failed. A call
-  made after the end is a defect. `meta.at` and the `keep` of a reply count from the step and not from the commit, and a
-  rollback forgets a reply, a `Rejected` too.
+  too, and stores nothing, where a newer launch took the database before its end. A statement that the database fails is
+  a failure of `effect`, by its own `SqlError`. An `effect` that handles it goes on and commits on SQLite. PostgreSQL
+  refuses the rest, so the transaction dies of the error. So a statement that may fail is written not to, as by
+  `ON CONFLICT DO NOTHING`, or runs in a `transaction` within. A function with its own `transaction` may run in one.
+- **Its calls go one at a time**, from whatever fiber, as where `Effect.all` makes several at once, and so do its
+  readings: a `read`, a `query`, an `inspect`, `suspended`, and each entity that `check` reads. So a reading sees no
+  call in part. A `transaction` within holds the turn until it ends. So an `effect` within that waits for a call or a
+  reading of a fiber outside it ends only as its caller gives it up. The end of `effect` waits for the call under way,
+  and gives it up where `effect` failed. A call made after the end is a defect. `meta.at` and the `keep` of a reply
+  count from the step and not from the commit, and a rollback forgets a reply, a `Rejected` too.
 - **A call that is undone fails the transaction**, though `effect` handled the failure. A call is undone where the
   database fails it, where its caller gives it up, or where it dies as it reads the entity, as on a row that no migration
   reads. It is a savepoint, so a row that another fiber of `effect` wrote meanwhile is undone with it, and
@@ -494,8 +494,8 @@ library is also for an application whose records and entities change together.
 - **The work starts after the transaction.** A call within it activates the entity and stores its work, and starts no
   operation, since a rollback may follow. It gives `unknown` to none. Once the transaction has ended, the runtime steps
   each entity joined, which starts the operations. `settled` waits for these steps. The caller of `transaction` does
-  not, since another transaction may hold the entity by then. What `effect` leaves to the client's `afterCommit` runs
-  outside the transaction, after its end is known to the runtime. So a call made there is one of its own, as any other.
+  not, since another transaction may hold the entity by then. What `effect` leaves to the client's `afterCommit`, as
+  clearing a cache, runs outside the transaction, after its end. So a call made there is one of its own, as any other.
 - **Any other call that writes or waits is a defect within it**, as [Databases](#databases) says. A `read` gives what
   the transaction wrote. It locks nothing, so a step elsewhere may change what it gave before the commit. A decision
   over several entities rests on the answers of its calls.
@@ -568,13 +568,13 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
   of one program has neither, since a boundary that writes rows and entities is rehearsed in a world, as
   [`examples/booking`](../examples/booking/scenarios.test.ts) does.
   - What `effect` left to the client's `afterCommit` runs after the act, or its calls would wait for the act for ever.
-  - What ends the process undoes the transactions asked for before, as the death of a process does: a restart, a deploy
-    of a new version, a run with `crash`, and the end of the scenario. The end of the scenario would else wait for a
-    transaction that nobody ends, and hide what the test failed with. A transaction undone so ends interrupted, and one
-    that had just committed may end so too. Its caller is told once the process has ended, so a run that waits for it is
-    cut with its process, as in the runtime: it records no end, and sends nothing. A transaction asked for meanwhile
-    waits for that end. The process ends though the caller of the act gives it up, or the callers of the transactions
-    would be told of an end that never came. No process begins once the scenario has ended.
+  - What ends the process undoes the transactions asked for before, so a test shows what a crash between two writes
+    leaves: a restart, a deploy of a new version, a run with `crash`, and the end of the scenario. The last would else
+    wait for a transaction that nobody ends, and hide what the test failed with. A transaction undone so ends
+    interrupted, and one that had just committed may end so too. Its caller is told once the process has ended, so a run
+    that waits for it is cut with its process, as in the runtime: it records no end, and sends nothing. A transaction
+    asked for meanwhile waits for that end. The process ends though the caller of the act gives it up, or the callers of
+    the transactions would be told of an end that never came. No process begins once the scenario has ended.
 
 ## Where it departs from effect-tea
 
