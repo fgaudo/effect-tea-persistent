@@ -220,10 +220,6 @@ No question waits for the owner now.
   operation. The activation makes the message and `update` does not handle it, as [`design.md`](design.md) says, so an
   entity that `check` passes may suspend at its deploy. It would be decided by:
   - whether `check` steps that message too, or its comment and the guide's page for an operator say that it does not.
-- **An entity that a run creates, in a rehearsal.** `world.create` gives the `Member` of an entity it creates, and dies on
-  one stored already. So no call gives the `Member` of an entity that a runner or a handle created, and its operations
-  cannot be run or answered. It would be decided by:
-  - a scenario whose operation creates an entity that works, and the name of the call that finds it.
 - **The length of a request id behind a prefix.** `RequestId` takes what a handle takes, and its comment advises the
   caller's identity before the id. The two together may pass 256 bytes, which is then the caller's defect and no bad
   request. [`examples/parcel`](../examples/parcel) bounds the caller's part by itself. It would be decided by:

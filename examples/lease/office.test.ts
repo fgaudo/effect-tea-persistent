@@ -5,6 +5,7 @@
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
@@ -13,7 +14,7 @@ import { TestClock } from 'effect/testing'
 import { launch, type Runtime, Unavailable } from '@fgaudo/effect-tea-persistent'
 import { rehearse, type World } from '@fgaudo/effect-tea-persistent/testing'
 import { lease } from './lease.ts'
-import { type Contract, createContracts, load, type Office, sign } from './office.ts'
+import { addRooms, type Contract, createContracts, load, type Office, sign, signBoth } from './office.ts'
 import { room } from './room.ts'
 
 const at = DateTime.makeUnsafe('2026-12-01T10:00:00Z')
@@ -57,12 +58,59 @@ test('a contract whose room is let already leaves no row and no lease', () =>
     expect(yield* office.leases.read('c-2')).toBeNull()
   })))
 
-/** The transaction of a world, whose first commit is made and then fails with `error`, and the count of its runs. */
-const losingFirst = <F extends Unavailable | SqlError.SqlError>(world: World, error: F) => {
+test('two contracts are signed together, or neither is', () =>
+  inWorld(Effect.fnUntraced(function*(_, office) {
+    yield* addRooms(office, Effect.void)(['r-8', 'r-9'])
+    // The first room is vacant, and the second is let: the tenant takes neither.
+    yield* sign(office)(ann)
+    const carl: Contract = { ...ann, id: 'c-3', tenant: 'carl', room: 'r-8' }
+    const failed = yield* Effect.flip(signBoth(office)(carl, { ...carl, id: 'c-4', room: 'r-7' }))
+    expect(failed).toMatchObject({ _tag: 'RoomNotLet', why: 'Rejected' })
+    expect(yield* contracts).toEqual(['c-1'])
+    expect((yield* office.rooms.read('r-8'))?.projection).toEqual({ status: 'Vacant', lease: null })
+    yield* signBoth(office)(carl, { ...carl, id: 'c-4', room: 'r-9' })
+    expect(yield* contracts).toEqual(['c-1', 'c-3', 'c-4'])
+    expect((yield* office.rooms.read('r-9'))?.projection).toEqual({ status: 'Let', lease: 'c-4' })
+  })))
+
+test('a crash between the room and the lease leaves nothing of the contract, which is then signed', () =>
+  inWorld(Effect.fnUntraced(function*(world, office) {
+    // The signing stops where it would create the lease: its row is written by then, and its room is taken.
+    const reached = yield* Deferred.make<void>()
+    const create = () => Effect.andThen(Deferred.succeed(reached, undefined), Effect.never)
+    const signing = yield* Effect.forkChild(sign({ ...office, leases: { ...office.leases, create } })(ann))
+    yield* Deferred.await(reached)
+    yield* world.restart
+    expect((yield* Fiber.await(signing))._tag).toBe('Failure')
+    expect(yield* contracts).toEqual([])
+    expect((yield* office.rooms.read('r-7'))?.projection).toEqual({ status: 'Vacant', lease: null })
+    yield* sign(office)(ann)
+    expect(yield* contracts).toEqual(['c-1'])
+  })))
+
+test('the rooms of a floor are added together, and the list of rooms is cleared once they are stored', () =>
+  inWorld(Effect.fnUntraced(function*(_, office) {
+    const seen: Array<string | undefined> = []
+    // A `readAfter` dies within a transaction, so this one runs after the commit.
+    const listChanged = office.rooms.readAfter('r-8', 0).pipe(
+      Effect.map((read) => void seen.push(read?.projection.status)),
+      Effect.orDie,
+    )
+    yield* addRooms(office, listChanged)(['r-8', 'r-9'])
+    expect(seen).toEqual(['Vacant'])
+    // Another request made `r-11`, so no room of the second floor is stored, and the list stands.
+    yield* office.rooms.create('r-11', { flags: { letting: null }, requestId: 'by-hand', sender: 'Office' })
+    expect(yield* Effect.flip(addRooms(office, listChanged)(['r-10', 'r-11']))).toMatchObject({ why: 'AlreadyExists' })
+    expect(yield* office.rooms.read('r-10')).toBeNull()
+    expect(seen).toEqual(['Vacant'])
+  })))
+
+/** The transaction of a world, whose commit of the run `lostAt` is made and then fails with `error`, and its runs. */
+const losing = <F extends Unavailable | SqlError.SqlError>(world: World, error: F, lostAt = 1) => {
   const count = { runs: 0 }
-  // The first transaction commits, and its answer is lost.
+  // The transaction commits, and its answer is lost.
   const transaction: Runtime['transaction'] = (effect) =>
-    Effect.tap(world.transaction(effect), () => ++count.runs === 1 ? Effect.fail(error as Unavailable) : Effect.void)
+    Effect.tap(world.transaction(effect), () => ++count.runs === lostAt ? Effect.fail(error as Unavailable) : Effect.void)
   return { count, transaction }
 }
 
@@ -72,7 +120,7 @@ const deadlock = new SqlError.SqlError({ reason: new SqlError.DeadlockError({ ca
 for (const error of [lost, deadlock]) {
   test(`a signing that failed for now with ${error._tag} is run again, and signs once`, () =>
     inWorld(Effect.fnUntraced(function*(world, office) {
-      const { count, transaction } = losingFirst(world, error)
+      const { count, transaction } = losing(world, error)
       yield* sign({ ...office, transaction })(ann)
       expect(count.runs).toBe(2)
       expect(yield* contracts).toEqual(['c-1'])
@@ -130,17 +178,37 @@ test('a contract sent again after its end does not let its room again', () =>
     expect((yield* office.rooms.read('r-7'))?.projection).toEqual({ status: 'Vacant', lease: null })
   })).pipe(Effect.provide(services), Effect.orDie)))
 
-test('a page of the loading whose commit was lost is run again, and one that finds a newer contract stops', () =>
+const newer = { contract: 'newer', why: 'AlreadyExists' }
+
+test('a page of the loading whose commit was lost is run again, with the problem that it wrote', () =>
   inWorld(Effect.fnUntraced(function*(world, office) {
-    for (const id of ['r-1', 'r-2', 'r-3']) yield* add(`of-${id}`, id, 30)
-    const { count, transaction } = losingFirst(world, lost)
-    expect(yield* load({ ...office, transaction }, 2)).toBe(3)
-    // Two pages, and the first of them twice.
-    expect(count.runs).toBe(3)
-    // The old application signed another contract for a room that is loaded: its lease would hold no room.
+    // The office has added `r-7` already, so the first contract of the page finds its room there.
+    yield* add('newer', 'r-7', 30)
+    for (const id of ['r-8', 'r-9']) yield* add(`of-${id}`, id, 30)
+    // The first page ends with its second transaction, since the one within that failed is not counted.
+    const { count, transaction } = losing(world, lost, 2)
+    expect(yield* load({ ...office, transaction }, 2)).toEqual({ read: 3, problems: [newer] })
+    // Two pages, of two transactions each, and the first of them twice.
+    expect(count.runs).toBe(6)
+    expect((yield* office.rooms.read('r-9'))?.projection).toEqual({ status: 'Let', lease: 'of-r-9' })
+  })))
+
+test('a contract that cannot be loaded is a problem, and the rest of its page is loaded', () =>
+  inWorld(Effect.fnUntraced(function*(_, office) {
+    const sql = yield* SqlClient.SqlClient
+    yield* add('of-r-1', 'r-1', 30)
+    expect(yield* load(office, 2)).toEqual({ read: 1, problems: [] })
+    // The old application was not stopped, and signed another contract for a room that is loaded.
     yield* add('newer', 'r-1', 60)
-    expect((yield* Effect.exit(load(office, 2)))._tag).toBe('Failure')
+    yield* add('of-r-2', 'r-2', 30)
+    expect(yield* load(office, 2)).toEqual({ read: 2, problems: [newer] })
+    // Its lease was created before its room was refused, and is undone. The other contract of the page is loaded.
     expect(yield* office.leases.read('newer')).toBeNull()
+    expect((yield* office.rooms.read('r-1'))?.projection).toEqual({ status: 'Let', lease: 'of-r-1' })
+    expect((yield* office.rooms.read('r-2'))?.projection).toEqual({ status: 'Let', lease: 'of-r-2' })
+    // A person withdraws the contract, and the next loading finds no problem.
+    yield* sql`DELETE FROM contracts WHERE id = 'newer'`
+    expect(yield* load(office, 2)).toEqual({ read: 2, problems: [] })
   })))
 
 test('the contracts of before are loaded, and one whose end has passed ends at once', () =>
@@ -150,9 +218,9 @@ test('the contracts of before are loaded, and one whose end has passed ends at o
     yield* add('now', 'r-1', 30)
     yield* add('past', 'r-2', -1)
     yield* add('next', 'r-3', 60)
-    expect(yield* load(office, 2)).toBe(3)
+    expect(yield* load(office, 2)).toEqual({ read: 3, problems: [] })
     // Run again, as after a crash, it makes nothing twice.
-    expect(yield* load(office, 2)).toBe(3)
+    expect(yield* load(office, 2)).toEqual({ read: 3, problems: [] })
     yield* runtime.settled
     // The room was given back under the old contract, so the old contract has no lease.
     expect(yield* office.leases.read('old')).toBeNull()

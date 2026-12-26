@@ -346,13 +346,14 @@ operations: {
 },
 ```
 
-This one is the order's, of [`examples/order`](../../examples/order/order.ts). A failure the provider may recover
-from is retried inside the runner, with `Effect.retry` and a schedule that ends, under the same key. An expected
-failure, such as a declined card, becomes an internal message, and the state decides what follows. One declared
-`atMostOnce` is not run again, and delivers the message given beside it instead. The requirement says that a second
-email is worse than none, so the email is at most once, and the state records `Unsure` when a crash leaves it unknown.
-An operation that only reads or computes is declared `droppable`, and runs again too. What a state may do with it is
-the subject of [a section below](#an-operation-that-acts-on-nothing-may-be-dropped).
+This one is the order's, of [`examples/order`](../../examples/order/order.ts). The digest has 43 characters, whatever
+the length of the key. A failure the provider may recover from is retried inside the runner, with `Effect.retry` and a
+schedule that ends, under the same key. An expected failure, such as a declined card, becomes an internal message, and
+the state decides what follows. One declared `atMostOnce` is not run again, and delivers the message given beside it
+instead. The requirement says that a second email is worse than none, so the email is at most once, and the state
+records `Unsure` when a crash leaves it unknown. An operation that only reads or computes is declared `droppable`, and
+runs again too. What a state may do with it is the subject of [a section
+below](#an-operation-that-acts-on-nothing-may-be-dropped).
 
 ## An operation leaves the state only by its completion
 
@@ -486,7 +487,8 @@ BuyLabel: operation.atLeastOnce(buyLabel),
 ```
 
 The parcel's id reaches the operation from the flags, through the state. The runner does not use the library's key, so
-its delivery is `atLeastOnce`.
+its delivery is `atLeastOnce`. A service that caps the length of a key needs an id that fits, which the boundary derives
+from the caller's request id.
 
 **An attempt after an answer that was lost carries the key of the attempt before.** An attempt after a refusal is
 another act, and needs another key. A card that was declined is charged again under the key the library gives the new
@@ -918,15 +920,61 @@ expect(yield* rehearsal.send({ _tag: 'EndRequested' }, end)).toEqual(accepted)
 expect(yield* rehearsal.send({ _tag: 'EndRequested' }, end)).toEqual(accepted)
 ```
 
-Sent under a new request id, the same end is a new request, and the ride, docking already, rejects it. So a caller
-that retries sends the same request id, and a boundary derives an entity's id from it. The test `a rent sent twice
-creates one ride, which unlocks the bike` of [`runtime.test.ts`](../../examples/rental/runtime.test.ts) checks the
-boundary's id on the runtime. A test that answers for the bike cannot tell whether the bike agrees, so
-`rehearse.together` runs the ride and the bike in one world, where `run('unlock')` runs the ride's runner against the
-bike's real `update`. A service a test never runs, as the mailer, is provided with `Layer.mock(Mailer, {})`, whose
-members die if they are called. A world is given its time, and makes each entity from its program, its id, and the flags
-and the sender of its creation. `world.createFrom(program, id, entity, flags)` makes one as an operation of `entity`
-would.
+Sent under a new request id, the same end is a new request, and the ride, docking already, rejects it. So a caller that
+retries sends the same request id, and a boundary derives an entity's id from it. The test `a rent sent twice creates
+one ride, which unlocks the bike` of [`runtime.test.ts`](../../examples/rental/runtime.test.ts) checks the boundary's id
+on the runtime. A test that answers for the bike cannot tell whether the bike agrees, so `rehearse.together` runs the
+ride and the bike in one world, where `run('unlock')` runs the ride's runner against the bike's real `update`. The test
+runs the operations of the entities that `world.create` and `world.createFrom` gave it. An entity that a boundary
+created by a handle has no such calls, so what follows a boundary is tested on the runtime. A service a test never runs,
+as the mailer, is provided with `Layer.mock(Mailer, {})`, whose members die if they are called. A world is given its
+time, and makes each entity from its program, its id, and the flags and the sender of its creation.
+`world.createFrom(program, id, entity, flags)` makes one as an operation of `entity` would.
+
+**A crash between an operation and its answer is a run with `{ crash: true }`.** The runner does its work, and the
+process then dies before the entity is told. An operation declared `atMostOnce` has then delivered its message for the
+unknown outcome. Any other is still under way, so the test runs it again, as the next process would. The booking of
+[`examples/booking`](../../examples/booking/scenarios.test.ts) holds seats of an inventory that takes one hold for each
+booking. The second run is given the reply stored for the first, and holds no seat twice:
+
+```ts
+yield* ada1.run('hold', { crash: true })
+expect((yield* ada1.state)._tag).toBe('Holding')
+expect(yield* ada1.run('hold')).toBe('Delivered')
+expect((yield* ada1.state)._tag).toBe('Held')
+expect((yield* seats.projection).available).toBe(2)
+```
+
+`restart` stands for a crash before the runner began.
+
+**A message that another entity sends is given by `sendFrom`**, with the address of the sender. So the bike is rehearsed
+alone, and no ride needs to exist:
+
+```ts
+yield* rehearsal.sendFrom({ _tag: 'UnlockRequested', centsPerMinute: 20 }, rideOne)
+expect(yield* rehearsal.sendFrom({ _tag: 'UnlockRequested', centsPerMinute: 20 }, rideTwo))
+  .toEqual({ _tag: 'Rejected', reason: 'InUse' })
+```
+
+Here `rideOne` is `{ name: 'Ride', id: 'ride-1' }`. The bike's `update` finds it in `meta.from`, as an `Entity`. A
+`send` gives a `Caller` there.
+
+**A defect fails the test with `EntitySuspended`**, of `./testing`, where the runtime would suspend the entity. The
+error holds the `entity`, and the `reason` that the program gave to `defect`. It is a defect of the effect, so a test
+that expects one reads it off the exit:
+
+```ts
+const reasonOf = (exit: Exit.Exit<unknown>) => {
+  const failed = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
+  return failed instanceof EntitySuspended ? failed.reason : failed
+}
+// …
+expect(reasonOf(exit)).toBe('the inventory did not accept the confirmation of its own hold')
+```
+
+Here `exit` is what `Effect.runPromiseExit` gave of the whole rehearsal. A message whose own step is a defect suspends
+nothing where a caller sent it, and `send` then fails with that defect. An entity that is suspended stays so until
+`resume`, an effect of the rehearsal that acts as an operator's `resume`.
 
 **A world runs the programs the test names, and no other**, as the runtime runs those deployed. So a test names by
 `world.deploy(bike)` a program none of whose entities it creates, as where the ride's bike does not exist:
@@ -997,6 +1045,20 @@ expect(again).toEqual(first)
 yield* runtime.settled
 expect(yield* rides.query({ limit: 10 })).toHaveLength(1)
 expect(first._tag === 'Rented' ? (yield* rides.read(first.ride))?.projection : null).toMatchObject({ status: 'Riding' })
+```
+
+A test on the runtime may check the idempotency key that a service was given. The key is JSON, as
+`["Order","o-1","charge",2]`. It holds the program's name, the entity's id, the key of the work, and the incarnation.
+The incarnation counts the pieces of work that the entity has held, timers too. An order first holds its deadline, so
+its charge is the second. A key with a parameter stands as a pair, as `["reserve","pen"]`. A runner declared with
+`operation.digest` is given the digest of that JSON, which `digestOf` of `./testing` gives. The test of
+[`examples/order`](../../examples/order/runtime.test.ts) records the keys in `charged`, by a payment provider of its
+own:
+
+```ts
+// The program, the order, the key of the work, and how many pieces of work the order had held with this one.
+const readable = JSON.stringify(['Order', 'o-1', 'charge', 2]) as IdempotencyKey
+expect(charged).toEqual([digestOf(readable)])
 ```
 
 ## The rules, in one list

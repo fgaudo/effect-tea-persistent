@@ -12,6 +12,8 @@ import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 import { SqlClient } from 'effect/sql'
 import { launch } from '@fgaudo/effect-tea-persistent'
+import type { IdempotencyKey } from '@fgaudo/effect-tea-persistent/program'
+import { digestOf } from '@fgaudo/effect-tea-persistent/testing'
 import { Mailer, order, Payments, Warehouse } from './order.ts'
 import { statusReport } from './report.ts'
 
@@ -86,6 +88,26 @@ test('a query finds the orders nobody paid, and leaves out the one that was', ()
     const owing = yield* orders.query({ limit: all, where: [{ index: 'owedInCents', is: '<>', value: null }] })
     expect(owing.map(({ id }) => id)).toEqual(['o-1', 'o-3'])
     expect(owing.reduce((total, { projection }) => total + projection.totalInCents, 0)).toBe(2_000)
+  }))))
+
+test("the payment provider is given the digest of the charge's key", () =>
+  database(Effect.scoped(Effect.gen(function*() {
+    const charged: Array<IdempotencyKey> = []
+    const payments = Layer.succeed(
+      Payments,
+      Payments.of({
+        charge: ({ idempotencyKey }) => Effect.sync(() => (charged.push(idempotencyKey), 'ch_1')),
+        refund: () => Effect.void,
+      }),
+    )
+    const runtime = yield* launch()
+    const orders = yield* Effect.provide(runtime.deploy(order, { keep: 'forever' }), Layer.merge(world, payments))
+    yield* orders.create('o-1', { flags: { totalInCents: 1_000 }, requestId: 'c-1', sender: ada })
+    yield* orders.send('o-1', { _tag: 'PayRequested', payment: 'card-1' }, { requestId: 'p-1', sender: ada })
+    yield* runtime.settled
+    // The program, the order, the key of the work, and how many pieces of work the order had held with this one.
+    const readable = JSON.stringify(['Order', 'o-1', 'charge', 2]) as IdempotencyKey
+    expect(charged).toEqual([digestOf(readable)])
   }))))
 
 test('what an order wrote to the outbox is what another system learns of it, step by step', () =>

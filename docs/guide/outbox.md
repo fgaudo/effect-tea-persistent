@@ -97,9 +97,28 @@ record: (limit: number) =>
 ```
 
 `Shown` is the reader's own schema of the part of the projection it reads, here `{ status }`. A reader that wants the
-projection whole parses it and decodes it with the program's schema, `order.schemas.projection`. A row is as its
-`version` wrote it, and no migration reads it. So a reader takes the rows of the version before by that version's
-schema, or empties the outbox before the deploy that changes the projection.
+projection whole parses it and decodes it with the program's schema, `order.schemas.projection`.
+
+**A row is as its `version` wrote it, and the runtime migrates no row of the outbox.** So a deploy that changes the
+projection leaves rows of two shapes. `versionOf(program)`, of `@fgaudo/effect-tea-persistent/program`, gives the
+version that a program writes, and so tells a reader the rows of its own version. The report of
+[`examples/parcel`](../../examples/parcel/deliveries.ts) reads a parcel's weight, which the first version wrote in
+kilograms. It gives an older row to the function by which the program's own [migration](schemas.md) reads a projection:
+
+```ts
+/** A view as this version writes it. The rows of the first version hold kilograms, and the runtime migrates no row. */
+const viewOf = (version: number, projection: string): Json => {
+  const view = JSON.parse(projection) as Json
+  return version === versionOf(parcel) ? view : fromFirstVersion.projection(view)
+}
+```
+
+Its `SELECT` reads the column `version` beside the others. With a third version of the parcel, a row of the first passes
+through two migrations, and a row of the second through one. A reader may also empty the outbox before the deploy that
+changes the projection, and then finds rows of one version alone.
+
+On PostgreSQL `@effect/sql-pg` gives the integers of a row, as `step` and `version`, as a `bigint`. A reader there turns
+them to numbers with `Number` before it decodes or compares them, since a `bigint` never equals a number by `===`.
 
 Nothing tells a reader that a row was written, so a reader reads at an interval it chooses. The server of
 [`examples/parcel`](../../examples/parcel/server.ts) reads every five seconds, and reads again at once after a full
@@ -129,3 +148,5 @@ cause's projection, which a row holds whole.
 3. **The rows of one entity are in the order of their `step`**, and no order holds across entities.
 4. **The library never deletes a row.** The reader deletes by key the rows it handled, in the transaction that
    writes its store.
+5. **The library migrates no row.** A reader knows the rows of its own version by `versionOf`, and reads the older ones
+   as their version wrote them.

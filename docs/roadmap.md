@@ -50,7 +50,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed for a user, and `bun run typecheck`, `bun test`,
 `bun run links` and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail.
 `docs/design.md` and the code of the runtime are at their budgets, which a step raises where no line there can go
-without a loss. The next number is 113.
+without a loss. The next number is 114.
 
 The two trials of 2026-12-25 began from a need. Two applications were invented by agents that did not know the library,
 and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
@@ -80,29 +80,17 @@ analysis of a bug, from 2026-12-24 to 2026-12-26: the fix wrote in the contract 
 hunt then read one of them to the letter. So no cut would have made one of the 47 bugs impossible. The cuts narrow what
 the next hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-- **Step 112. Teach the features that no page names.** (Opus 5.6 · medium) It depends on no step. Step 110 kept them for
-  a use that no user can read of today.
-  - The page on [rows and entities](guide/rows.md), with its code in `examples/lease`:
-    - Two contracts signed together, or neither. What `sign` writes becomes a function of its own, which `sign` and the
-      signing of two each run in one `transaction`, bounded and run again whole. `sign` called twice within a
-      `transaction` holds too, as step 110 saw on SQLite. But its own retry would keep the locks of the outer one while
-      it waits, so the page does not teach it.
-    - A page of the loading in which one contract cannot be loaded. Its creations run in a `transaction` within, which
-      fails alone. The body then writes the contract in a table of problems, and the rest of the page commits. Step 110
-      ran such a page on SQLite, in a world and on the runtime, and the step runs it on a server too.
-    - Calls that a body makes at once, by `Effect.all`. Beside them, the rule that a body with a `transaction` within
-      writes from one fiber: what another fiber wrote meanwhile goes with the one that fails, and the outer transaction
-      commits without it. A call that the body gives up fails the whole, unless it is made in a `transaction` within.
-    - What the client's `afterCommit` runs, and that a call made there is no part of the transaction.
-    - The scenario of a crash between the room and the lease: a signing whose lease is never created, and
-      `world.restart` beside it. Step 110 ran it on SQLite: no row is stored, the room is vacant, and the contract is
-      then signed.
-  - The [first page](guide/README.md), under Rehearsing, then running: `run` with `{ crash: true }`, `sendFrom` and
-    `EntitySuspended`, by the examples that use them, and `digestOf`, by which a test on the runtime knows the key that
-    a service was given. The page on [the outbox](guide/outbox.md): `versionOf`, by which a reader knows the rows of its
-    own version.
-  - It is done when each has a test in an example, the pages show that code, a reader who has not seen the code has
-    checked the pages, as the skill `guide-reader` says, and the site builds.
+- **Step 113. Give a test the member of an entity that exists.** (Opus 5.6 · high) It depends on no step. A world gives
+  the `Member` of an entity that its `create` or `createFrom` made. An entity that a handle or a runner created has none,
+  so a test cannot run its operations or answer them. A boundary creates its entities by a handle.
+  - The fact that opens it: on 2026-12-26 the reader of step 112 signed a loan by its boundary in a world, and could not
+    run the loan's insurance there. It was the largest gap that the reader found. A question of `open-questions.md`
+    waited for such a scenario, and left it with this step.
+  - To weigh first: a call of the world that takes the program and the id, as `world.member(program, id)`, and what it
+    answers where no such entity is stored. `Rehearsal`, of one program, needs none.
+  - It is done when the test of a boundary in `examples/lease` runs an operation of what the boundary created, when the
+    design and the guide's first page say it in place of the sentence that sends such a test to the runtime, and when
+    `bun run typecheck`, `bun test`, `bun run links` and the build of the site pass.
 
 ## Later
 

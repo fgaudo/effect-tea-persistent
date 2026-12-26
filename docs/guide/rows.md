@@ -12,8 +12,12 @@ the specification behind each rule.
 - [One transaction for the row and the entities](#one-transaction-for-the-row-and-the-entities)
 - [A rejection within the transaction](#a-rejection-within-the-transaction)
 - [Running the transaction again](#running-the-transaction-again)
+- [Two contracts, or neither](#two-contracts-or-neither)
+- [Calls made at once](#calls-made-at-once)
+- [What runs after the commit](#what-runs-after-the-commit)
 - [Rehearsing the boundary](#rehearsing-the-boundary)
 - [What the application had before](#what-the-application-had-before)
+- [A row that cannot be loaded](#a-row-that-cannot-be-loaded)
 - [Timers already past](#timers-already-past)
 - [What loading costs](#what-loading-costs)
 - [The rules, in one list](#the-rules-in-one-list)
@@ -38,8 +42,8 @@ To sign a contract, the office writes a row, takes the room and creates the leas
 leave a contract with no room, or a room let to nobody. So the boundary does the three in `runtime.transaction`:
 
 ```ts
-export const sign = ({ transaction, rooms, leases }: Office) => (contract: Contract) =>
-  transaction(Effect.gen(function*() {
+const writeContract = ({ rooms, leases }: Office) =>
+  Effect.fnUntraced(function*(contract: Contract) {
     const sql = yield* SqlClient.SqlClient
     const written = yield* sql`INSERT INTO contracts (id, tenant, room, code, ends_at)
       VALUES (${contract.id}, ${contract.tenant}, ${contract.room}, ${contract.code}, ${DateTime.toEpochMillis(contract.endsAt)})
@@ -57,8 +61,14 @@ export const sign = ({ transaction, rooms, leases }: Office) => (contract: Contr
     )
     // An answer is no failure: the row would commit without its room. So the body fails, and the row is undone.
     if (taken._tag !== 'Accepted') return yield* new RoomNotLet({ why: taken._tag })
-    yield* created(leases.create(contract.id, leaseOf(contract)))
-  })).pipe(Effect.timeout('5 seconds'), Effect.retry(again))
+    // Only a signing creates a lease under a contract's id, and its row says so. So another answer is a bug of the office.
+    yield* created(leases.create(contract.id, leaseOf(contract))).pipe(Effect.catchTag('NotCreated', Effect.die))
+  })
+
+// …
+
+export const sign = (office: Office) => (contract: Contract) =>
+  office.transaction(writeContract(office)(contract)).pipe(Effect.timeout('5 seconds'), Effect.retry(again))
 ```
 
 **All that a transaction writes is stored, or none of it is.** The `SqlClient` is the one the runtime was launched on. A
@@ -111,6 +121,11 @@ let with no lease of its own. So `sign` compares the room of the row, and fails 
 nothing else: under an id used before, the first contract's other terms stand. A transaction that writes no row of its
 own has its request ids alone, and is sent again within the `keep`.
 
+**So the row of a contract stays, though its lease has ended.** Were it deleted, the same contract sent again would
+write it again. Within the `keep` the room gives its stored reply, and the row would stand with no room. After it the
+room would be let again, and nobody would give it back. A query that needs the contracts still running compares
+`ends_at`, or reads a table filled from [the outbox](outbox.md).
+
 A statement of the body fails with its own `SqlError`, whose `isRetryable` says whether it failed for now. The boundary
 retries both a few times:
 
@@ -129,6 +144,71 @@ the office may try again, as `503` over HTTP, and never that the contract was no
 
 **A statement that may fail is written not to.** PostgreSQL refuses all that follows a failed statement in a transaction,
 though the body handled the failure. SQLite goes on, and so does a rehearsal, which runs on SQLite.
+
+## Two contracts, or neither
+
+A tenant who needs two rooms signs two contracts, and wants no single one. What a signing writes is `writeContract`, a
+function with no transaction of its own. So one transaction runs it twice:
+
+```ts
+export const signBoth = (office: Office) => (first: Contract, second: Contract) =>
+  office.transaction(Effect.andThen(writeContract(office)(first), writeContract(office)(second))).pipe(
+    Effect.timeout('5 seconds'),
+    Effect.retry(again),
+  )
+```
+
+Where the second room is let already, the body fails, and the first contract is undone with its room and its lease. The
+limit of time and the retry stand around the whole, as in `sign`.
+
+**What several boundaries write is a function apart, and each boundary opens the one transaction.** A `sign` called
+within another transaction would work. But its own retry would wait there, while the outer transaction keeps its rooms
+locked.
+
+Two tenants may sign for the same two rooms at once, in opposite orders. On PostgreSQL each transaction then waits for
+the other. After a second the server fails one of them, which fails with `Unavailable` and is run again.
+
+## Calls made at once
+
+The company opens a new floor, and adds its rooms all together or not at all:
+
+```ts
+export const addRooms = ({ transaction, rooms }: Office, listChanged: Effect.Effect<void>) => (ids: ReadonlyArray<string>) =>
+  transaction(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql.afterCommit(listChanged)
+    yield* Effect.all(
+      ids.map((id) => created(rooms.create(id, { flags: { letting: null }, requestId: `add-${id}`, sender: 'Office' }))),
+      { concurrency: 'unbounded', discard: true },
+    )
+  })).pipe(Effect.timeout('5 seconds'), Effect.retry(again))
+```
+
+**A body may make its calls at once, and they go one at a time.** So the `concurrency` makes nothing faster here. But a
+function written with one, for use outside a transaction, may be called within one as it is.
+
+**A call that the body gives up fails the whole transaction**, as one that `Effect.timeout` cuts or that loses an
+`Effect.race`. The failure comes though the body went on. The same holds of a `read`. Where the body can do without a
+call, it makes the call in a `transaction` within, which may fail alone, as [the loading](#a-row-that-cannot-be-loaded)
+does.
+
+**A body with a `transaction` within writes from one fiber.** When the `transaction` within fails, all the rows written
+since it began are undone, and those that another fiber of the body wrote are among them. The outer transaction then
+commits without these rows, and nobody is told. So such a body uses no `concurrency`.
+
+## What runs after the commit
+
+The office's pages keep the list of rooms in memory. The list must be cleared when rooms are added, and not before they
+are stored. So `addRooms` leaves `listChanged` to `sql.afterCommit`, of the same `SqlClient`. **What is left to
+`afterCommit` runs once the transaction has committed, and never where it was undone.** A body that is run again leaves
+it anew each time.
+
+A crash just after the commit loses it, and so does a commit whose answer is lost. So it is for what may be missed, as
+the clearing of a list that is also read again after a minute. What must happen is an operation of an entity.
+
+**A call made there is no part of the transaction.** A `send` in `listChanged` would be a call of its own. It finds what
+the transaction stored, and its failure undoes nothing. The caller of `transaction` waits until it has ended. So it is
+short, since the caller's `Effect.timeout` counts its time too.
 
 ## Rehearsing the boundary
 
@@ -156,35 +236,58 @@ expect(yield* contracts).toEqual(['c-1'])
 expect(yield* office.leases.read('c-2')).toBeNull()
 ```
 
-The second is the commit whose answer is lost. The test gives the boundary a `transaction` that commits, and then fails:
+The second is the commit whose answer is lost. The test gives the boundary a `transaction` that commits, and then fails.
+`count.runs` counts its runs, and the run `lostAt`, here the first, is the one that fails:
 
 ```ts
 const transaction: Runtime['transaction'] = (effect) =>
-  Effect.tap(world.transaction(effect), () => ++count.runs === 1 ? Effect.fail(error as Unavailable) : Effect.void)
+  Effect.tap(world.transaction(effect), () => ++count.runs === lostAt ? Effect.fail(error as Unavailable) : Effect.void)
 // …
 yield* sign({ ...office, transaction })(ann)
 expect(count.runs).toBe(2)
 expect(yield* contracts).toEqual(['c-1'])
 ```
 
-## What the application had before
-
-The company's contracts are older than its entities. A function reads them a page at a time, and creates the room and the
-lease of each:
+The third is a crash between the room and the lease. The test gives the boundary a `create` that never ends, and
+restarts the world once the signing has reached it. **`world.restart` stands for a crash, and undoes the transaction
+left open**:
 
 ```ts
-yield* transaction(Effect.forEach(page, (contract) =>
-  Effect.gen(function*() {
-    const letting = { lease: contract.id, code: contract.code }
-    // By creations alone: the request that created an entity is known for as long as the entity is.
-    yield* created(rooms.create(contract.room, { flags: { letting }, requestId: contract.id, sender: 'Office' }))
-    yield* created(leases.create(contract.id, leaseOf(contract)))
-  }), { discard: true })).pipe(Effect.retry(again))
+const reached = yield* Deferred.make<void>()
+const create = () => Effect.andThen(Deferred.succeed(reached, undefined), Effect.never)
+const signing = yield* Effect.forkChild(sign({ ...office, leases: { ...office.leases, create } })(ann))
+yield* Deferred.await(reached)
+yield* world.restart
+expect((yield* Fiber.await(signing))._tag).toBe('Failure')
+expect(yield* contracts).toEqual([])
+expect((yield* office.rooms.read('r-7'))?.projection).toEqual({ status: 'Vacant', lease: null })
+yield* sign(office)(ann)
+expect(yield* contracts).toEqual(['c-1'])
+```
+
+The row was written and the room taken when the process died, and neither is stored. The contract is then signed as if
+nothing had been tried.
+
+## What the application had before
+
+The company's contracts are older than its entities. A function reads them a page at a time, and creates the lease and
+the room of each:
+
+```ts
+const loadContract = ({ rooms, leases }: Office) => (contract: Contract) =>
+  Effect.andThen(
+    created(leases.create(contract.id, leaseOf(contract))),
+    created(rooms.create(contract.room, {
+      flags: { letting: { lease: contract.id, code: contract.code } },
+      requestId: contract.id,
+      sender: 'Office',
+    })),
+  )
 ```
 
 It runs in the release that brings the entities, and in no later one. The old application is stopped first, and the
-database copied. The programs are then deployed, and the loading ends before the server takes a request. A room let since
-then would stop another loading.
+database copied. The programs are then deployed, and the loading ends before the server takes a request. A loading run
+later would find the rooms that the office has let since, and give their contracts as problems, though they are signed.
 
 **An entity is loaded by its creation, and by no message.** A loading that a crash cut halfway is run again from its
 start. An entity remembers the request that created it for as long as it is stored, so the second
@@ -195,20 +298,47 @@ the room, null for a room that starts vacant.
 **The id and the request id come from the row**, and are never drawn. The lease takes the id of its contract, and the
 contract's id is the request id of both creations.
 
-**Any answer but `Created` stops the loading.** `AlreadyExists` says that another request made the entity. Here it may
-be a contract that the old application signed after its room was loaded, whose lease would hold no room. `Rejected`
-says that `init` refused the row. The lease's `init` refuses every sender but the office, and here the office loads:
+`meta.at` is the time of the loading, and not the time of the row. So a time that the entity needs from before, as the
+contract's end, is a flag too.
+
+## A row that cannot be loaded
+
+A creation may be answered otherwise than `Created`. `AlreadyExists` says that another request made the entity. Here it
+may be a contract that the old application signed after its room was loaded, whose lease would hold no room. `Rejected`
+says that `init` refused the row. The lease's `init` refuses every sender but the office, and here the office loads.
+`created` makes each of these answers a failure, by an error of the boundary's own, `NotCreated`:
 
 ```ts
 const created = <E>(creation: Effect.Effect<{ readonly _tag: string }, E>) =>
-  Effect.flatMap(creation, ({ _tag }) => _tag === 'Created' ? Effect.void : Effect.die(`a creation was answered ${_tag}`))
+  Effect.flatMap(creation, ({ _tag }) => _tag === 'Created' ? Effect.void : Effect.fail(new NotCreated({ why: _tag })))
 ```
 
-So the old application is stopped before the copy is made. Where it was not, the rows it wrote since are carried over
-into the copy, and the loading runs again on it.
+One such contract must not stop the loading of hundreds. **So each contract of the page is loaded in a `transaction`
+within the page's, which fails alone.** The body handles the failure, and writes the contract in a table of problems:
 
-`meta.at` is the time of the loading, and not the time of the row. So a time that the entity needs from before, as the
-contract's end, is a flag too.
+```ts
+yield* office.transaction(Effect.forEach(page, (contract) =>
+  // The transaction within fails alone, and undoes the lease whose room was not created.
+  office.transaction(loadContract(office)(contract)).pipe(
+    Effect.catchTag('NotCreated', ({ why }) =>
+      // A page run again may find the problem that it wrote.
+      sql`INSERT INTO problems (contract, why) VALUES (${contract.id}, ${why})
+        ON CONFLICT (contract) DO UPDATE SET why = excluded.why`),
+  ), { discard: true })).pipe(Effect.retry(again))
+```
+
+The lease of that contract is undone. Its problem commits with the rest of the page. The body handles `NotCreated`
+alone, so a database that fails for now still fails the page, which is run again whole. No request waits for the
+loading, so no limit of time stands around a page.
+
+**A loading that leaves rows out must say so.** `load` gives how many contracts it read, with the list of those that it
+did not load. The release stops where the list is not empty, and a person decides on each contract before the server
+takes a request. The loading empties the table as it begins, so the table holds the problems of the last loading alone.
+
+A flag that the program's schema refuses is a defect, and no answer. `Effect.catchTag` does not catch it, so it stops
+the loading here. Where the old rows may hold such values, the function that loads one row decodes it first, by a schema
+with the rules of the program's flags. The body then catches the schema's error beside `NotCreated`, and writes it as a
+problem in the same way. The query of the page must not refuse such a row before, or the whole page fails.
 
 ## Timers already past
 
@@ -235,6 +365,9 @@ sql`SELECT id, tenant, room, code, ends_at AS "endsAt" FROM contracts
   ) ORDER BY room LIMIT ${limit}`,
 ```
 
+This query gives one contract for each room, and tells nobody of the others. It is right only where two contracts of one
+room never ran at once. Old rows may break such a rule, so a query of its own checks them before the loading.
+
 Where the application did a part of the work, a flag says which, and `init` gives the state that holds the rest. Where the
 passing of the time asks for no work, `init` may compare the flag's time with `meta.at`, and give at once the state that
 follows. It runs once, at the creation, and holds no timer yet that could disagree.
@@ -242,8 +375,8 @@ follows. It runs once, at the creation, and holds no timer yet that could disagr
 ## What loading costs
 
 Each transaction waits for the disk once. On SQLite in a file, a room and a lease took 9 ms where each contract had a
-transaction of its own, and 0.6 ms in pages of 100. So 10,000 contracts took 6 s, and not a minute and a half. Every call
-of the process waits for a page on SQLite, so a page of 100 is enough.
+transaction of its own, and 0.7 ms in pages of 100. So 10,000 contracts took 7 s, and not a minute and a half. Every
+call of the process waits for a page on SQLite, so a page of 100 is enough.
 
 The query runs once for each page, so it needs an index. Without the one below it read the whole table for each contract,
 and the same 10,000 took three minutes:
@@ -263,5 +396,8 @@ requests.
 3. **A transaction that failed with `Unavailable`, or was given up, may have committed.** It is run again whole, under the
    same request ids, and a row it wrote says that it ran before.
 4. **A transaction is short, and calls no service.** Its caller bounds it.
-5. **An entity is loaded by its creation**, under an id and a request id made of the row.
-6. **A timer already past fires at once**, so a loading leaves out the rows whose work was done.
+5. **What several boundaries write is a function apart**, and each boundary opens the one transaction around it.
+6. **What may fail alone runs in a `transaction` within**, and the body then writes from one fiber.
+7. **What the client's `afterCommit` runs may be missed**, and is no part of the transaction.
+8. **An entity is loaded by its creation**, under an id and a request id made of the row.
+9. **A timer already past fires at once**, so a loading leaves out the rows whose work was done.

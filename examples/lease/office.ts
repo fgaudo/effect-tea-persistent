@@ -35,6 +35,8 @@ export const createContracts = Effect.gen(function*() {
   )`
   // For the query of the loading, which else reads the whole table for each row.
   yield* sql`CREATE INDEX IF NOT EXISTS contracts_by_room ON contracts (room, ends_at, id)`
+  // The contracts that the last loading could not load, for a person to look at.
+  yield* sql`CREATE TABLE IF NOT EXISTS problems (contract TEXT PRIMARY KEY, why TEXT NOT NULL)`
 })
 
 /** The room was not let, and so nothing of the contract is stored. */
@@ -51,9 +53,12 @@ const again = {
   times: 3,
 }
 
+/** An entity was not created, by the answer `why`. */
+export class NotCreated extends Data.TaggedError('NotCreated')<{ readonly why: string }> {}
+
 /** A creation that must make the entity, or be the retry that made it. Any other answer undoes the transaction. */
 const created = <E>(creation: Effect.Effect<{ readonly _tag: string }, E>) =>
-  Effect.flatMap(creation, ({ _tag }) => _tag === 'Created' ? Effect.void : Effect.die(`a creation was answered ${_tag}`))
+  Effect.flatMap(creation, ({ _tag }) => _tag === 'Created' ? Effect.void : Effect.fail(new NotCreated({ why: _tag })))
 
 const leaseOf = ({ id, tenant, room, code, endsAt }: Contract) => ({
   flags: { tenant, room, code, endsAt },
@@ -61,12 +66,9 @@ const leaseOf = ({ id, tenant, room, code, endsAt }: Contract) => ({
   sender: { _tag: 'Office' } as const,
 })
 
-/**
- * Signs a contract: its row, its room and its lease. The office's page draws the contract's id once, so a signing sent
- * again signs nothing twice.
- */
-export const sign = ({ transaction, rooms, leases }: Office) => (contract: Contract) =>
-  transaction(Effect.gen(function*() {
+/** What a signing writes: the contract's row, its room and its lease. It runs in a transaction of its caller. */
+const writeContract = ({ rooms, leases }: Office) =>
+  Effect.fnUntraced(function*(contract: Contract) {
     const sql = yield* SqlClient.SqlClient
     const written = yield* sql`INSERT INTO contracts (id, tenant, room, code, ends_at)
       VALUES (${contract.id}, ${contract.tenant}, ${contract.room}, ${contract.code}, ${DateTime.toEpochMillis(contract.endsAt)})
@@ -84,7 +86,33 @@ export const sign = ({ transaction, rooms, leases }: Office) => (contract: Contr
     )
     // An answer is no failure: the row would commit without its room. So the body fails, and the row is undone.
     if (taken._tag !== 'Accepted') return yield* new RoomNotLet({ why: taken._tag })
-    yield* created(leases.create(contract.id, leaseOf(contract)))
+    // Only a signing creates a lease under a contract's id, and its row says so. So another answer is a bug of the office.
+    yield* created(leases.create(contract.id, leaseOf(contract))).pipe(Effect.catchTag('NotCreated', Effect.die))
+  })
+
+/** Signs a contract. The office's page draws the contract's id once, so a signing sent again signs nothing twice. */
+export const sign = (office: Office) => (contract: Contract) =>
+  office.transaction(writeContract(office)(contract)).pipe(Effect.timeout('5 seconds'), Effect.retry(again))
+
+/** Signs two contracts, or neither: a tenant who needs two rooms takes no single one. */
+export const signBoth = (office: Office) => (first: Contract, second: Contract) =>
+  office.transaction(Effect.andThen(writeContract(office)(first), writeContract(office)(second))).pipe(
+    Effect.timeout('5 seconds'),
+    Effect.retry(again),
+  )
+
+/**
+ * Adds the rooms of a new floor, all of them or none. `listChanged` clears the list of rooms that the office's pages
+ * keep in memory, once the rooms are stored.
+ */
+export const addRooms = ({ transaction, rooms }: Office, listChanged: Effect.Effect<void>) => (ids: ReadonlyArray<string>) =>
+  transaction(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql.afterCommit(listChanged)
+    yield* Effect.all(
+      ids.map((id) => created(rooms.create(id, { flags: { letting: null }, requestId: `add-${id}`, sender: 'Office' }))),
+      { concurrency: 'unbounded', discard: true },
+    )
   })).pipe(Effect.timeout('5 seconds'), Effect.retry(again))
 
 // The last contract of each room. The room was given back under the ones before, which are rows and no more.
@@ -102,26 +130,45 @@ const lastContracts = Effect.fnUntraced(function*(after: string, limit: number) 
   })({ after, limit })
 })
 
+// The room and the lease of one contract signed before. By creations alone: the request that created an entity is known
+// for as long as the entity is.
+const loadContract = ({ rooms, leases }: Office) => (contract: Contract) =>
+  Effect.andThen(
+    created(leases.create(contract.id, leaseOf(contract))),
+    created(rooms.create(contract.room, {
+      flags: { letting: { lease: contract.id, code: contract.code } },
+      requestId: contract.id,
+      sender: 'Office',
+    })),
+  )
+
 /**
- * Makes the rooms and the leases of the contracts signed before there were entities, and gives how many. It runs in the
- * release that brings the entities alone, with the old application stopped, and before the server takes a request. Cut
- * halfway, it is run again from its start.
+ * Makes the rooms and the leases of the contracts signed before there were entities. It gives how many contracts it
+ * read, and the problems: those that could not be loaded, which it writes in a table too. It runs in the release that
+ * brings the entities alone, with the old application stopped, and before the server takes a request. Cut halfway, it
+ * is run again from its start.
  */
-export const load = ({ transaction, rooms, leases }: Office, pageSize: number) =>
+export const load = (office: Office, pageSize: number) =>
   Effect.gen(function*() {
-    let loaded = 0
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`DELETE FROM problems`
+    let read = 0
     for (let after = '';;) {
       const page = yield* lastContracts(after, pageSize)
       const last = page.at(-1)
-      if (last === undefined) return loaded
-      yield* transaction(Effect.forEach(page, (contract) =>
-        Effect.gen(function*() {
-          const letting = { lease: contract.id, code: contract.code }
-          // By creations alone: the request that created an entity is known for as long as the entity is.
-          yield* created(rooms.create(contract.room, { flags: { letting }, requestId: contract.id, sender: 'Office' }))
-          yield* created(leases.create(contract.id, leaseOf(contract)))
-        }), { discard: true })).pipe(Effect.retry(again))
-      loaded += page.length
+      if (last === undefined) {
+        const problems = yield* sql<{ contract: string; why: string }>`SELECT contract, why FROM problems ORDER BY contract`
+        return { read, problems }
+      }
+      yield* office.transaction(Effect.forEach(page, (contract) =>
+        // The transaction within fails alone, and undoes the lease whose room was not created.
+        office.transaction(loadContract(office)(contract)).pipe(
+          Effect.catchTag('NotCreated', ({ why }) =>
+            // A page run again may find the problem that it wrote.
+            sql`INSERT INTO problems (contract, why) VALUES (${contract.id}, ${why})
+              ON CONFLICT (contract) DO UPDATE SET why = excluded.why`),
+        ), { discard: true })).pipe(Effect.retry(again))
+      read += page.length
       after = last.room
     }
   })
