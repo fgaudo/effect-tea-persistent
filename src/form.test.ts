@@ -335,10 +335,14 @@ export const testsImported = (texts: ReadonlyMap<string, string>): ReadonlyArray
       .map((specifier) => `${file}: ${specifier}`)
   )
 
-/** Every file of `src/` and of its folders, as a path under `src/` written with `/`. */
+/**
+ * Every file of `src/` and of its folders, as a path under `src/` written with `/`. They are sorted, since a disk
+ * lists them in any order.
+ */
 const filesOfSrc = readdirSync(import.meta.dir, { recursive: true, encoding: 'utf8' })
   .map((file) => file.replaceAll(sep, '/'))
   .filter((file) => file.endsWith('.ts'))
+  .sort()
 const modules = filesOfSrc.filter((file) => !ofTheTests(file))
 const each = (check: (text: string) => ReadonlyArray<string>) =>
   modules.flatMap((file) => check(readFileSync(join(import.meta.dir, file), 'utf8')).map((line) => `${file}:${line}`))

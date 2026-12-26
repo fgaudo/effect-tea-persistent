@@ -19,7 +19,10 @@ const repo = (path: string) => relative(root, path).replaceAll('\\', '/')
 const guide = ['README.md', 'screen.md', 'items.md', 'rows.md', 'outbox.md', 'schemas.md', 'operator.md'].map((page) =>
   `docs/guide/${page}`
 )
-const examples = readdirSync(join(root, 'examples')).filter((name) => existsSync(join(root, 'examples', name, 'README.md')))
+// Sorted, since TypeDoc lists the pages in the order given, and a disk lists the folders in any order.
+const examples = readdirSync(join(root, 'examples'))
+  .filter((name) => existsSync(join(root, 'examples', name, 'README.md')))
+  .sort()
 // The pages of the site, by their path in the repository, with the group each is listed under.
 const pages = new Map<string, string>([
   ...guide.map((page) => [page, 'Guide'] as const),
