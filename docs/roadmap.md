@@ -57,14 +57,7 @@ interruption takes as many to arrive. The step runs all the mutations, since a n
 whose test then holds it no more. The test of a bug may also hold less than the fix. The owner asked for causes mended,
 for no patch that only closes a finding, and for no change likely to bring new bugs.
 
-- **Step 106. A suspension stays on the list until someone is told it.** (Opus 5.6 · high) It depends on no step, and
-  fixes 232.
-  - `telling` drops a suspension before its act returns, so an interruption between the two loses it. Bug 229 had the
-    same cause, one place earlier, and step 103 moved the drop later without closing the window. So the step first asks
-    when a fiber can know that its caller was given an answer. An `onExit` that sees the exit really given narrows the
-    window, and nobody has shown that it closes it.
-  - Where nothing closes it, the sentence of `docs/design.md` on an act given up promises less, and says so.
-- **Step 105. An eighth hunt, where the seventh found its bugs.** (Opus 5.6 · high) It depends on step 106, and
+- **Step 105. An eighth hunt, where the seventh found its bugs.** (Opus 5.6 · high) It depends on no step, and
   follows the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md).
   - Its areas are two: `runtime.transaction` with its door, its end, its readings and `reindex`, and the rehearsal. The
     process apart from these held in the seventh hunt, and the storage and the pure core in the sixth.

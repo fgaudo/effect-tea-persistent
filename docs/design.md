@@ -545,7 +545,10 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
 - **A suspension** fails the act or the run that caused it with `EntitySuspended`, and so does a send to a suspended
   entity. An `answer` or a `run` whose end the suspension keeps fails alike, as does a `resume` whose message suspends
   again. `StillSuspended` is an answer, which tells the suspension to its caller. An act that fails by itself too gives
-  both causes. The next act, or the scenario's end, tells a suspension that an act or a run given up could not tell.
+  both causes. The next act, or the scenario's end, tells a suspension that an act or a run given up could not tell. A
+  suspension is told once, so a caller that drops the answer or the failure it was given hides the suspension. An act or a
+  run interrupted just as it fails has told too: its exit holds the suspension beside the interruption, and
+  `Effect.timeout` drops that exit.
 - **The programs** a world runs are those its test names, by `create`, `handle` or `deploy`, since the runtime deploys
   nothing by itself. A run that sends to any other program has no reply, as one that sends to a suspended entity. The
   run then fails, its runner is told nothing, and its operation stays under way, where the runtime would send again.

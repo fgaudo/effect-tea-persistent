@@ -1002,7 +1002,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     name: 'an act tells what fell in its own turn alone',
     file: rehearse,
     from: 'outside(sql, telling((mine) => turn(mine, effect), ({ over }) => over, says))',
-    to: 'outside(sql, telling((mine) => turn(mine, effect), (by, mine) => by === mine, says))',
+    to: 'outside(sql, telling((mine) => turn(mine, effect), () => false, says))',
     killedBy: [
       ['src/rehearse.turns.test.ts', 'an act that the test interrupts > is told by the next act where it suspended an entity, once'],
       ['src/rehearse.turns.test.ts', 'a suspension that a fiber left by a runner caused > is told by the next act once the run has ended, and by the run while it goes on'],
@@ -1021,8 +1021,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a run tells what the test interrupted',
     file: rehearse,
-    from: '= (by, mine) => by === mine,',
-    to: '= ({ over }) => over,',
+    from: 'also: (by: Teller) => boolean = () => false,',
+    to: 'also: (by: Teller) => boolean = ({ over }) => over,',
     killedBy: [
       ['src/rehearse.turns.test.ts', 'an act that the test interrupts > is not told by a run under way, whose sends touched no such entity'],
     ],
@@ -1030,8 +1030,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a run or an act that the test interrupts is never over',
     file: rehearse,
-    from: 'const over = Effect.sync(() => void (mine.over = true))',
-    to: 'const over = Effect.void',
+    from: '          mine.over = true\n          return exit\n',
+    to: '          return exit\n',
     killedBy: [
       ['src/rehearse.turns.test.ts', 'an act that the test interrupts > is told by the next act where it suspended an entity, once'],
       ['src/rehearse.turns.test.ts', 'a suspension that a send of a run caused > is told by the next act once the test interrupts the run, or by the end of the scenario'],
@@ -1067,8 +1067,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a resumption that leaves the entity suspended drops what another turn suspended',
     file: rehearse,
-    from: 'by !== mine || !says(exit.value, entity)',
-    to: '!says(exit.value, entity)',
+    from: 'by === mine && Exit.isSuccess(exit) && says(exit.value, entity)',
+    to: 'Exit.isSuccess(exit) && says(exit.value, entity)',
     killedBy: [
       ['src/rehearse.turns.test.ts', 'a suspension that a send of a run caused > fails the run, though a resumption leaves the entity suspended meanwhile'],
     ],
@@ -1140,6 +1140,74 @@ export const mutations: ReadonlyArray<Mutation> = [
     }))), ({ over }) => over))`,
     killedBy: [
       ['src/rehearse.turns.test.ts', 'a suspension that a resumption given up could not tell is told by the end of the scenario'],
+    ],
+  },
+  {
+    name: 'an act yields between a suspension that leaves the list and the answer that tells it',
+    file: rehearse,
+    from: 'Effect.catchCause(restore(given), () => left)',
+    to: 'Effect.matchCauseEffect(restore(given), { onFailure: () => left, onSuccess: Effect.succeed })',
+    killedBy: [
+      ['src/rehearse.turns.test.ts', 'a suspension is told once, wherever the resumption that caused it is given up'],
+    ],
+  },
+  {
+    name: 'an act that the test gave up takes the suspension that its answer told no one',
+    file: rehearse,
+    from: 'Effect.catchCause(restore(given), () => left)',
+    to: 'Effect.catchCause(given, () => left)',
+    killedBy: [
+      ['src/rehearse.turns.test.ts', 'a suspension is told once, wherever the resumption that caused it is given up'],
+    ],
+  },
+  {
+    name: 'an act that the test gave up takes the suspension that its failure told no one',
+    file: rehearse,
+    from: 'restore(Effect.sync(() => answers() ? undefined : take(told)))',
+    to: 'Effect.sync(() => answers() ? undefined : take(told))',
+    killedBy: [
+      ['src/rehearse.turns.test.ts', 'an act that the test interrupts > is told by the next act where it suspended an entity, once'],
+    ],
+  },
+  {
+    name: 'an interruption divides the end of an act from what it tells',
+    file: rehearse,
+    from: '    Effect.uninterruptibleMask((restore) => {\n      const mine: Teller = { over: false }\n',
+    to: `    Effect.suspend(() => {
+      const restore = <B, F, S>(effect: Effect.Effect<B, F, S>) => effect
+      const mine: Teller = { over: false }
+`,
+    killedBy: [
+      ['src/rehearse.turns.test.ts', 'a suspension is told once, wherever the send that caused it is given up'],
+      ['src/rehearse.turns.test.ts', 'a suspension is told once, wherever the run that caused it is given up'],
+    ],
+  },
+  {
+    name: 'an act that fails drops the suspension that its answer would have told',
+    file: rehearse,
+    from: 'answers() ? undefined : take(told)',
+    to: 'answers() ? undefined : (take(said), take(told))',
+    killedBy: [
+      ['src/rehearse.turns.test.ts', 'a suspension that a resumption answers is told, where the act fails by the suspension of an act given up'],
+    ],
+  },
+  {
+    name: 'an act fails though another act told first what it was to fail by',
+    file: rehearse,
+    from: 'answers() ? undefined : take(told)',
+    to: 'take(told)',
+    killedBy: [
+      ['src/rehearse.turns.test.ts', 'a reading gives its answer where another act tells first what it was to fail by'],
+      ['src/rehearse.turns.test.ts', 'a resumption gives its answer where another act tells first what it was to fail by'],
+    ],
+  },
+  {
+    name: 'an answer takes a suspension that it does not tell',
+    file: rehearse,
+    from: '              take(said)\n',
+    to: '              take(told)\n',
+    killedBy: [
+      ['src/rehearse.turns.test.ts', 'a suspension that a fiber left by a runner causes as an act ends is told once'],
     ],
   },
   // What a rehearsal says of a program that the runtime would run round without end.

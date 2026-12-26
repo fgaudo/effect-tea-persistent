@@ -12,8 +12,8 @@ import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Scheduler from 'effect/Scheduler'
 import * as Schema from 'effect/Schema'
-import { defect, type Entities, noWork, operation, program as declare, reference, send, timer } from './program.ts'
-import { accepted, rehearse, type Watch, watched } from './rehearse.ts'
+import { defect, type Entities, noWork, operation, type Program, program as declare, reference, send, timer } from './program.ts'
+import { accepted, type Member, rehearse, type Watch, watched, type World } from './rehearse.ts'
 import { start, together } from './rehearse.test_shared.ts'
 import { scheduled } from './runtime.test_scheduler.ts'
 import { batch } from './storage.ts'
@@ -80,6 +80,8 @@ const asker = (runner: Effect.Effect<string, never, Entities>) =>
     operations: { Ask: operation(() => Effect.map(runner, (what) => ({ _tag: 'Told', what }) as const)) },
     project: ({ told }) => told,
   })
+
+type Asking = ReturnType<typeof asker> extends Program<infer T> ? T : never
 
 /** Rings once at 5, and keeps the time it rang at. */
 const alarm = declare({
@@ -452,27 +454,131 @@ test('a suspension that a resumption given up could not tell is told by the end 
   expect(String(await Effect.runPromiseExit(scenario))).toContain("Box 'b' is suspended")
 })
 
-// Bug 232. The act is given up after each count of yields, so that some interruptions come as it returns.
-test.failing('a suspension is told by someone, wherever the act that caused it is given up', async () => {
-  const broken = counting(true)
-  const lost: Array<number> = []
-  for (let yields = 0; yields < 400; yields++) {
-    let [answered, suspended] = [false, false]
-    const exit = await Effect.runPromiseExit(rehearse.together(start, (world) =>
-      Effect.gen(function*() {
-        const box = yield* world.create(counting(false), 'b')
-        yield* world.deploy(broken)
-        const boxes = yield* world.handle(broken, { keep: 'forever' })
-        const act = yield* Effect.forkChild(
-          Effect.provideService(box.resume, Scheduler.MaxOpsBeforeYield, 1),
-          { startImmediately: true },
-        )
-        yield* Effect.replicateEffect(Effect.yieldNow, yields, { discard: true })
-        yield* Fiber.interrupt(act)
-        answered = Exit.isSuccess(yield* Fiber.await(act))
-        suspended = (yield* boxes.suspended).length > 0
-      })))
-    if (suspended && !answered && Exit.isSuccess(exit)) lost.push(yields)
+/** Runs `acts` in a world whose box a new version has broken, beside an asker whose run puts into it. */
+const inBroken = (
+  acts: (world: World, broken: ReturnType<typeof counting>, asking: Member<Asking>) => Effect.Effect<void, unknown>,
+) =>
+  rehearse.together(start, (world) =>
+    Effect.gen(function*() {
+      const next = counting(true)
+      yield* world.create(counting(false), 'b')
+      const asking = yield* world.create(asker(putting), 'a')
+      yield* world.deploy(next)
+      yield* acts(world, next, asking)
+    }))
+
+// Bug 232. The act yields before each operation, and is given up after each count of yields, so some interruptions come as
+// it returns. The exit of the act tells the suspension, or the act after it does, and never both.
+for (const [kind, most] of [['resumption', 400], ['send', 400], ['run', 800]] as const) {
+  test(`a suspension is told once, wherever the ${kind} that caused it is given up`, async () => {
+    const wrong: Array<string> = []
+    const tellers = new Set<string>()
+    for (let yields = 0; yields < most; yields++) {
+      await Effect.runPromise(inBroken((world, next, asking) =>
+        Effect.gen(function*() {
+          const boxes = yield* world.handle(next, { keep: 'forever' })
+          const act: Effect.Effect<unknown, unknown> = kind === 'resumption'
+            ? boxes.resume('b')
+            : kind === 'send'
+            ? boxes.send('b', put, { requestId: 'put' })
+            : asking.run('ask')
+          // The service is given to the fork, since the end of a `provideService` within the fiber is a yield of its own.
+          const fiber = yield* Effect.provideService(
+            Effect.forkChild(act, { startImmediately: true }),
+            Scheduler.MaxOpsBeforeYield,
+            1,
+          )
+          yield* Effect.replicateEffect(Effect.yieldNow, yields, { discard: true })
+          yield* Fiber.interrupt(fiber)
+          const own = yield* said(Fiber.join(fiber))
+          const after = yield* said(boxes.suspended)
+          const suspended = (yield* boxes.suspended).length > 0
+          const told = [
+            ...(String(own).includes(broken) || (kind === 'resumption' && typeof own === 'object') ? ['its exit'] : []),
+            ...(String(after).includes(broken) ? ['the next act'] : []),
+          ]
+          for (const one of told) tellers.add(one)
+          if (told.length !== (suspended ? 1 : 0)) wrong.push(`${yields}: ${told.join(' and ') || 'no one'}`)
+        })))
+    }
+    expect(wrong).toEqual([])
+    expect(tellers).toEqual(new Set(['its exit', 'the next act']))
+  }, 60_000)
+}
+
+test('a suspension that a resumption answers is told, where the act fails by the suspension of an act given up', () => {
+  const held = holding('b')
+  return Effect.runPromise(watched(start, { probe: held.probe }, (world) =>
+    Effect.gen(function*() {
+      const working = counting(false)
+      const box = yield* world.create(working, 'b')
+      const other = yield* world.create(working, 'c')
+      yield* world.deploy(counting(true))
+      yield* givingUp(held, box.sendFrom(put, { name: 'Elsewhere', id: 'e' }))
+      const failed = yield* said(other.resume)
+      expect(failed).toContain(broken)
+      expect(failed).toContain("Box 'c' is suspended")
+    })))
+})
+
+/** The ends of `scenario` after each count of yields up to 400, each once. */
+const endsOf = async (scenario: (yields: Effect.Effect<void>) => Effect.Effect<string, unknown>) => {
+  const ends = new Set<string>()
+  for (let count = 0; count < 400; count++) {
+    ends.add(await Effect.runPromise(scenario(Effect.replicateEffect(Effect.yieldNow, count, { discard: true }))))
   }
-  expect(lost).toEqual([])
-}, 20_000)
+  return ends
+}
+
+/** What `act` said, on a fiber that yields before each operation. */
+const slowly = (act: Effect.Effect<unknown, unknown>) =>
+  Effect.provideService(Effect.forkChild(said(act), { startImmediately: true }), Scheduler.MaxOpsBeforeYield, 1)
+
+// An act given up has suspended `b`. The slow act ends as the other one comes, so either may tell of `b`.
+for (const kind of ['reading', 'resumption'] as const) {
+  test(`a ${kind} gives its answer where another act tells first what it was to fail by`, async () => {
+    const ends = await endsOf((yields) => {
+      const held = holding('b')
+      let end = ''
+      return Effect.map(watched(start, { probe: held.probe }, (world) =>
+        Effect.gen(function*() {
+          const working = counting(false)
+          const box = yield* world.create(working, 'b')
+          const other = yield* world.create(working, 'c')
+          yield* world.deploy(counting(true))
+          yield* givingUp(held, box.sendFrom(put, { name: 'Elsewhere', id: 'e' }))
+          const slow = yield* slowly(kind === 'reading' ? other.suspension : other.resume)
+          yield* yields
+          const quick = String(yield* said(box.suspension)).includes(broken)
+          const own = yield* Fiber.join(slow)
+          const answered = kind === 'reading' ? own === null : typeof own === 'object'
+          end = [quick ? 'the other tells' : '', String(own).includes(broken) ? 'the act tells' : '', answered ? 'the act answers' : '']
+            .filter((one) => one !== '').join(', ')
+        })), () => end)
+    })
+    expect(ends).toEqual(new Set(['the other tells, the act answers', 'the act tells']))
+  }, 60_000)
+}
+
+test('a suspension that a fiber left by a runner causes as an act ends is told once', async () => {
+  const ends = await endsOf((yields) => {
+    let end = ''
+    return Effect.map(rehearse.together(start, (world) =>
+      Effect.gen(function*() {
+        const { go, ends, program } = leaving()
+        yield* world.create(boxed(false), 'b')
+        const asking = yield* world.create(program, 'a')
+        yield* world.deploy(boxed(true))
+        yield* Deferred.succeed(ends, undefined)
+        yield* asking.run('ask')
+        const slow = yield* slowly(asking.projection)
+        yield* yields
+        yield* Deferred.succeed(go, undefined)
+        const own = String(yield* Fiber.join(slow)).includes(broken)
+        yield* calm
+        const next = String(yield* said(asking.projection)).includes(broken)
+        end = own && next ? 'both' : own ? 'the act' : next ? 'the next act' : 'no one'
+      })), () => end)
+  })
+  expect(ends).toEqual(new Set(['the act', 'the next act']))
+}, 60_000)

@@ -241,7 +241,7 @@ export interface Member<T extends Types> extends Acts<T> {
 /**
  * Entities on one process together, with one time for all of them. An act happens whole, as each send of a run does. So
  * an act under way that the test interrupts, as by `Effect.timeout`, goes on to its end, and the next act tells what the
- * interrupted act suspended. A `transaction` alone is undone.
+ * interrupted act suspended, unless the exit of that act already does. A `transaction` alone is undone.
  */
 export interface World {
   /**
@@ -483,30 +483,60 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
     })))
 
   /**
-   * What `turns` gives, which fails with each fall that is its own to tell, by default those of its own turns. Its own
-   * failure comes after them, save one that says again that such an entity is suspended. An answer that `says` of a fall
-   * of its own turns tells it, and so only where someone is there to be given the answer.
+   * What `turns` gives, which fails with each fall that is its own to tell: those of its own turns, and those that `also`
+   * takes from others. Its own failure comes after them, save one that says again that such an entity is suspended. It
+   * gives an answer that `says` each of these falls, since that answer tells them.
+   *
+   * A fall leaves the list once the exit that tells it is the caller's. An answer is given by the operation that takes the
+   * falls, so no interruption comes between the two. A failure is given one operation later, and an interruption there
+   * joins it. A caller that gave up before leaves the falls to the next act.
    */
   const telling = <A, E, R>(
     turns: (mine: Teller) => Effect.Effect<A, E, R>,
-    tells: (by: Teller, mine: Teller) => boolean = (by, mine) => by === mine,
+    also: (by: Teller) => boolean = () => false,
     says: (answer: A, entity: Address) => boolean = () => false,
   ): Effect.Effect<A, E, R> =>
-    Effect.suspend(() => {
+    Effect.uninterruptibleMask((restore) => {
       const mine: Teller = { over: false }
-      const over = Effect.sync(() => void (mine.over = true))
-      return Effect.ensuring(Effect.flatMap(Effect.exit(turns(mine)), (exit) => {
-        mine.over = true
-        if (Exit.isSuccess(exit)) fallen = fallen.filter(({ by, entity }) => by !== mine || !says(exit.value, entity))
-        const told = fallen.filter(({ by }) => tells(by, mine))
-        if (told.length === 0) return exit
-        fallen = fallen.filter((one) => !told.includes(one))
-        const own = Exit.isFailure(exit) ? exit.cause : Cause.empty
-        const thrown = Cause.squash(own)
-        const again = thrown instanceof EntitySuspended && told.some(({ entity }) => isSame(entity, thrown.entity))
-        const causes = told.map(({ cause }): Cause.Cause<E> => cause)
-        return Effect.failCause([...causes, again ? Cause.empty : own].reduce((all, one) => Cause.combine(all, one)))
-      }), over)
+      return Effect.flatMap(Effect.exit(restore(turns(mine))), (exit) => {
+        const told = ({ by }: Fall) => by === mine || also(by)
+        const said = ({ by, entity }: Fall) => by === mine && Exit.isSuccess(exit) && says(exit.value, entity)
+        const answers = () => Exit.isSuccess(exit) && fallen.filter(told).every(said)
+        const take = (which: (fall: Fall) => boolean) => {
+          mine.over = true
+          const taken = fallen.filter(which)
+          fallen = fallen.filter((one) => !taken.includes(one))
+          return taken
+        }
+        const left = Effect.suspend(() => {
+          mine.over = true
+          return exit
+        })
+        const tell: Effect.Effect<A, E, R> = Effect.suspend(() => {
+          if (Exit.isSuccess(exit) && answers()) {
+            // An entity that fell by another since `answers` stays on the list, as this answer does not tell it.
+            const given = Effect.sync(() => {
+              take(said)
+              return exit.value
+            })
+            // Nothing else may follow `given`: a value passes a handler of failures with no operation of its own.
+            return Effect.catchCause(restore(given), () => left)
+          }
+          return Effect.matchCauseEffect(restore(Effect.sync(() => answers() ? undefined : take(told))), {
+            onFailure: () => left,
+            onSuccess: (falls) => {
+              // Another act told first what this one was to fail by, so this one chooses again.
+              if (falls === undefined) return tell
+              const own = Exit.isFailure(exit) ? exit.cause : Cause.empty
+              const thrown = Cause.squash(own)
+              const again = thrown instanceof EntitySuspended && falls.some(({ entity }) => isSame(entity, thrown.entity))
+              const causes = falls.map(({ cause }): Cause.Cause<E> => cause)
+              return Effect.failCause([...causes, again ? Cause.empty : own].reduce((all, one) => Cause.combine(all, one)))
+            },
+          })
+        })
+        return tell
+      })
     })
 
   /** One act of the test. It tells too what fell by whoever is over: a run that the test cut, or a fiber that one left. */

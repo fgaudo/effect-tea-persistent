@@ -24,12 +24,4 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 ## The list
 
-The number of a bug stands above its test. The step of the [roadmap](roadmap.md) that fixes it says what its cause is.
-
-### Low
-
-- **232. A rehearsal tells nobody of a suspension where the act that caused it is given up as it returns.** `telling` of
-  `src/rehearse.ts` takes the suspension off its list, and then gives the answer or the failure that tells it. An
-  interruption between the two drops the answer. It is Low, since the window is of a few yields, and nothing hangs. It
-  is older than step 103, whose review found it. Step 106 fixes it. The test is `a suspension is told by someone,
-  wherever the act that caused it is given up`, of `src/rehearse.turns.test.ts`.
+No bug is open.
