@@ -87,6 +87,8 @@ The library checks nothing of the rules below. A rule that no type and no defect
   whole, under the same request ids, and writes its own rows so that a second run changes nothing. One that failed by an
   `SqlError` of its own statement is run again alike, where that error `isRetryable`. An answer given within it is
   believed only once it has committed.
+- **A body with a `transaction` within writes its rows from one fiber.** The `transaction` within may fail alone, and
+  then undoes what another fiber wrote meanwhile. The outer transaction commits without that row, and nobody is told.
 
 ## Messages
 
@@ -442,10 +444,9 @@ and `false` before `true`. Rows with no value come first, and a descending order
 
 A question added is an index, a deploy and a `reindex`. Any other question, as a count or a search, is a **report**,
 built from the outbox in a store made for it. **`reindex`** writes each row from its stored state. It reads and writes a
-page of entities in one transaction that first locks them, as a step does, so no step lands between the two. The entities
-that a step or a `runtime.transaction` holds are left for the end, where `reindex` waits for one after the other. So a
-caller rests on a row only once `reindex` has ended. An entity whose row cannot be computed keeps its row, and `reindex`
-names it with its cause.
+page of entities in one transaction that first locks them, as a step does, so no step lands between the two. `reindex`
+holds back no entity while it waits for one that a step or a `runtime.transaction` holds. A caller rests on a row only
+once `reindex` has ended. An entity whose row cannot be computed keeps its row, and `reindex` names it with its cause.
 
 ## Publishing what happened
 
@@ -477,20 +478,18 @@ library is also for an application whose records and entities change together.
   refuses the rest, so the transaction dies of the error. So a statement that may fail is written not to, as by
   `ON CONFLICT DO NOTHING`, or runs in a `transaction` within. A function with its own `transaction` may run in one.
 - **Its calls go one at a time**, from whatever fiber, as where `Effect.all` makes several at once, and so do its
-  readings: a `read`, a `query`, an `inspect`, `suspended`, and each entity that `check` reads. So a reading sees no
-  call in part. A `transaction` within holds the turn until it ends. So an `effect` within that waits for a call or a
-  reading of a fiber outside it ends only as its caller gives it up. The end of `effect` waits for the call under way,
-  and gives it up where `effect` failed. A call made after the end is a defect. `meta.at` and the `keep` of a reply
-  count from the step and not from the commit, and a rollback forgets a reply, a `Rejected` too.
+  readings: a `read`, a `query`, an `inspect` and `suspended`. So a reading sees no call in part. A `transaction` within
+  holds the turn until it ends. The end of `effect` waits for the call under way, and gives it up where `effect` failed.
+  A call made after the end is a defect. `meta.at` and the `keep` of a reply count from the step and not from the
+  commit, and a rollback forgets a reply, a `Rejected` too.
 - **A call that is undone fails the transaction**, though `effect` handled the failure. A call is undone where the
-  database fails it, where its caller gives it up, or where it dies as it reads the entity, as on a row that no migration
-  reads. It is a savepoint, so a row that another fiber of `effect` wrote meanwhile is undone with it, and
+  database fails it, where its caller gives it up, or where it dies as it reads the entity, as on a row that no
+  migration reads. It is a savepoint, so a row that another fiber of `effect` wrote meanwhile is undone with it, and
   nothing would say so. A defect of the program on the message or the flags undoes no call. An `effect` that can go on
-  without a call makes the call in a `transaction` within, which may fail alone. That too undoes what another fiber wrote
-  meanwhile, so an `effect` that does so writes from one fiber. All this holds of a reading, as of one that
-  `Effect.timeout` gives up, since the library cannot tell an `effect` of one fiber from one whose other fiber lost a row.
-  A `read` is no savepoint, but PostgreSQL refuses the rest of a transaction whose statement was given up. A `check`
-  that finds an entity that no migration reads gives it as `Load`, and undoes nothing.
+  without a call makes the call in a `transaction` within, which may fail alone. That too undoes what another fiber
+  wrote meanwhile, so an `effect` that does so writes from one fiber. All this holds of a reading, as of one that
+  `Effect.timeout` gives up, since the library cannot tell an `effect` of one fiber from one whose other fiber lost a
+  row.
 - **The work starts after the transaction.** A call within it activates the entity and stores its work, and starts no
   operation, since a rollback may follow. It gives `unknown` to none. Once the transaction has ended, the runtime steps
   each entity joined, which starts the operations. `settled` waits for these steps. The caller of `transaction` does
@@ -503,9 +502,7 @@ library is also for an application whose records and entities change together.
 **What it costs.** An entity stays locked until the transaction ends. Its other steps wait, and so do a `reindex`, a
 deploy that restarts it, and a deploy or a `createTables` that makes an index, behind which each step that changes a
 state waits. A drain waits for these steps, within its `millis`. After them an at-most-once operation whose end is not
-stored is `unknown`, as after a crash. The end of the transaction is a savepoint, which costs two statements and waits
-for each savepoint that a fiber has open. So a transaction whose `effect` left one open for ever ends only as its caller
-gives it up.
+stored is `unknown`, as after a crash. The end of the transaction is a savepoint, which costs two statements.
 
 - On SQLite every call of the process waits for the transaction. The launch of another process dies once its client has
   waited long enough for the one writer, 5 s by default.
@@ -549,19 +546,18 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
   again. `StillSuspended` is an answer, which tells the suspension to its caller. An act that fails by itself too gives
   both causes. An act or a run that ends by an interruption alone, as one given up or cut, tells none, since its caller
   may drop its exit. The next act, or the scenario's end, then tells it. A suspension is told once, so a caller that
-  drops the answer or the failure it was given hides the suspension. An act or a run interrupted just as it fails has
-  told too: its exit holds the suspension beside the interruption, and `Effect.timeout` drops that exit.
+  drops the answer or the failure it was given hides the suspension.
 - **The programs** a world runs are those its test names, by `create`, `handle` or `deploy`, since the runtime deploys
   nothing by itself. A run that sends to any other program has no reply, as one that sends to a suspended entity. The
   run then fails, its runner is told nothing, and its operation stays under way, where the runtime would send again.
 - **A world**, `rehearse.together`, runs several programs on one time and one database. `run(pending)` runs a runner
   with `Entities` from the world, and `{ crash: true }` drops its message and restarts the world. A run that is
-  interrupted or has no reply sends nothing more, from its finalizers either. A droppable run that a step drops goes on
-  to its end, while the runtime would interrupt it. A fiber left by a runner that ended sends on, until a restart or the
-  end. A rehearsal's or a member's `sendFrom(message, address)` delivers a message as an operation of the entity at
-  `address` would, whether or not it exists, and `world.createFrom(program, id, address, flags)` creates an entity so. A
-  run asks for every service of its program's runners. The effect `world.handle(program, { keep })` gives a `Handle`,
-  for a boundary.
+  interrupted or has no reply sends nothing more, from its finalizers either. A run that the end of its process cuts
+  records no end. A run that its test interrupts may have recorded its end. A droppable run that a step drops goes on to
+  its end, while the runtime would interrupt it. A rehearsal's or a member's `sendFrom(message, address)` delivers a
+  message as an operation of the entity at `address` would, whether or not it exists, and
+  `world.createFrom(program, id, address, flags)` creates an entity so. A run asks for every service of its program's
+  runners. The effect `world.handle(program, { keep })` gives a `Handle`, for a boundary.
 - **A transaction of a world**, `world.transaction`, is the runtime's, on the world's database, which `world.sql` gives.
   It is one act, with the steps after it, and the test may give it up. Any other act within it is a defect, save a call
   of a handle that joins it or that reads. One whose call suspended an entity fails once it has committed. The rehearsal
@@ -571,10 +567,7 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
   - What ends the process undoes the transactions asked for before, so a test shows what a crash between two writes
     leaves: a restart, a deploy of a new version, a run with `crash`, and the end of the scenario. The last would else
     wait for a transaction that nobody ends, and hide what the test failed with. A transaction undone so ends
-    interrupted, and one that had just committed may end so too. Its caller is told once the process has ended, so a run
-    that waits for it is cut with its process, as in the runtime: it records no end, and sends nothing. A transaction
-    asked for meanwhile waits for that end. The process ends though the caller of the act gives it up, or the callers of
-    the transactions would be told of an end that never came. No process begins once the scenario has ended.
+    interrupted, and one that had just committed may end so too.
 
 ## Where it departs from effect-tea
 
@@ -631,15 +624,15 @@ the same rows on both, so a test on SQLite says what PostgreSQL will answer. The
 SQLite needs no server, and gives a rehearsal its own database in milliseconds. The storage runs without the
 `transformQueryNames` and the `transformResultNames` of its client, which would rename its own tables.
 
-- **Levels.** On PostgreSQL every transaction of the runtime states its level. A write, the migrations included,
-  begins at `READ COMMITTED`, so each statement after a lock reads what its last holder committed. A page of a query,
+- **Levels.** On PostgreSQL every transaction of the runtime states its level. A write, the migrations included, begins
+  at `READ COMMITTED`, so each statement after a lock reads what its last holder committed. A page of a query,
   `inspect`, `suspended` and each entity of `check` begin at `REPEATABLE READ`, so each reads one snapshot. Within a
   caller's open transaction they run at its level. A caller that needs one snapshot reads within the client's own
   `withTransaction`, begun at `REPEATABLE READ`, since a `runtime.transaction` at another level than `READ COMMITTED`
-  dies as it ends. A `query`, an `inspect`, `suspended` or an entity of `check` is a savepoint there, as any of the
-  client's. One that is given up undoes what another fiber wrote meanwhile, and the transaction goes on. So does an
-  `inspect` that dies on a row that no migration reads, where a `query` that does undoes nothing. On SQLite a write
-  takes the one writer as it begins, and a reading never takes it, so it waits for no write.
+  dies as it ends. Within a transaction that the client opened, a `query`, an `inspect`, `suspended` or an entity of
+  `check` is a savepoint, and one that dies or is given up may undo what another fiber wrote meanwhile, though the
+  transaction goes on. A `read` is no savepoint. On SQLite a write takes the one writer as it begins, and a reading
+  never takes it, so it waits for no write.
 - **A call that writes or waits is a defect within a transaction of the runtime's client**, a runner's `send`,
   `createTables`, `settled` and `readAfter` included. What it stores would commit with the caller's transaction, or not
   at all, after the process acted on it, and its wait would hold the connection that a step needs. A `create` and a

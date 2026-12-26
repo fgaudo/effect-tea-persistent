@@ -209,14 +209,14 @@ export type Outside<T extends Types> = Exclude<T['services'], Entities>
 /** An entity of a world: what a rehearsal does to one entity, and the runs of its operations. */
 export interface Member<T extends Types> extends Acts<T> {
   /**
-   * Runs the operation's runner, and completes the operation with its message, as `answer` does. What the runner
-   * sends reaches the entities of the world, each in a step of its own. A runner that dies suspends its entity, as
-   * in the runtime. A receiver has no reply while it is suspended, or while the world does not run its program. The
-   * run then fails beside its runner, which is told nothing, and the operation stays under way. A restart or a deploy
-   * during the run interrupts it, and leaves its operation under way too, and so does a test that interrupts it. A
-   * run cut so sends nothing more, from its finalizers either. A droppable operation that a step drops meanwhile goes
-   * on to its end, and its message is dropped, while the runtime would interrupt it. It fails the test when the work under
-   * `pending` is not an operation running in that incarnation.
+   * Runs the operation's runner, and completes the operation with its message, as `answer` does. What the runner sends
+   * reaches the entities of the world, each in a step of its own. A runner that dies suspends its entity, as in the
+   * runtime. A receiver has no reply while it is suspended, or while the world does not run its program. The run then
+   * fails beside its runner, which is told nothing, and the operation stays under way. A restart or a deploy during the
+   * run interrupts it, and leaves its operation under way too. So does a test that interrupts it, unless the run had
+   * recorded its end. A run cut so sends nothing more, from its finalizers either. A droppable operation that a step
+   * drops meanwhile goes on to its end, and its message is dropped, while the runtime would interrupt it. It fails the
+   * test when the work under `pending` is not an operation running in that incarnation.
    */
   readonly run: {
     (pending: Pending): Effect.Effect<'Delivered' | 'Dropped', never, Outside<T>>

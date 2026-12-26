@@ -74,10 +74,11 @@ or fails its third review, or when no open step can be done without the owner.
 
 - **One specification, kept true.** `docs/design.md` says what holds. A commit that changes a behaviour changes its
   sentence in the same commit. Why a rule holds is a sentence beside the rule. There are no notes beside it.
-- **A promise is chosen, never read off the code.** A sentence of the contract, which is `docs/design.md` before How
-  the runtime keeps it, the README and the guide, promises what the owner chose, what follows from a choice or a
-  value, or what serves a use that makes sense for a user, with its reason beside it. A feature that makes sense is
-  taught where no page names it, never removed for that. A corner no user builds on gets no sentence and no bug.
+- **A promise is chosen, never read off the code.** A sentence of the contract, which is `docs/design.md` before How the
+  runtime keeps it, the README and the guide, promises what the owner chose, what follows from a choice or a value, or
+  what serves a use that makes sense for a user, with its reason beside it. A feature that makes sense is taught where
+  no page names it, never removed for that. A corner no user builds on gets no sentence and no bug, and a fix that meets
+  one says it in a comment of the code, beside the test that holds it.
 - **A rule the code keeps has a test that fails without it.** A fact about a dependency that a rule rests on has a
   spike. Each check of `src/machine.ts`, and each region, lock and fork of `src/process.ts` and `src/runtime.ts` that a
   rule rests on, has a mutation in `scripts/mutations.ts` with the tests that fail under it. A commit that changes one

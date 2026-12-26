@@ -50,12 +50,10 @@ export type Checked = Readonly<{
  * is checked as a resume would activate it.
  *
  * Nothing is activated, held or written, so it runs on the database another version holds. On SQLite the client may be
- * opened `readonly`. Neither client waits for the other version's steps, nor makes them wait. Each entity is read
- * from a snapshot of its own, as `inspect` reads it, and at the caller's level within a transaction the caller left
- * open. Within a `runtime.transaction` each entity is read in its turn among the calls, and a check given up as it
- * reads one fails the transaction, as any reading does there. The entities are read by pages of their ids. So the
- * check is a reading of a moment: an entity created while it runs may be missed, and an operation under way that ends
- * before the deploy fails nothing then.
+ * opened `readonly`. Neither client waits for the other version's steps, nor makes them wait. Each entity is read from
+ * a snapshot of its own, as `inspect` reads it, and at the caller's level within a transaction the caller left open.
+ * The entities are read by pages of their ids. So the check is a reading of a moment: an entity created while it runs
+ * may be missed, and an operation under way that ends before the deploy fails nothing then.
  *
  * `limit`, a non-negative integer under 2^53, is how many failures each kind gives at most. A program that cannot run as
  * written, a limit that is no non-negative integer under 2^53, and tables a migration of another release made are the caller's

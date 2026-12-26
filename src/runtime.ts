@@ -86,11 +86,12 @@ export interface Runtime {
    * begins once the transaction has ended.
    *
    * It gives what `effect` gives, and fails as `effect` fails, with the `SqlError` of a statement of `effect` that the
-   * database failed. It fails with `Unavailable` where the database failed a call within it, its beginning or its commit
-   * for a reason that passes. It may then have committed, so its caller runs it again whole, under the same request
-   * ids. It fails so too where a newer launch holds the database, and stores nothing. It fails too where a call or a
-   * reading within it was undone, as one given up or one the database failed, though `effect` handled the failure. One
-   * that `effect` may go on without is made in a `transaction` within, which is undone alone.
+   * database failed. It fails with `Unavailable` where the database failed a call within it, its beginning or its
+   * commit for a reason that passes. It may then have committed, so its caller runs it again whole, under the same
+   * request ids. It fails so too where a newer launch holds the database, and stores nothing. It fails too where a call
+   * or a reading within it was undone, as one given up or one the database failed, though `effect` handled the failure.
+   * One that `effect` may go on without is made in a `transaction` within, which is undone alone. That `transaction`
+   * undoes in silence what another fiber wrote meanwhile, so such an `effect` writes from one fiber.
    *
    * Each entity called stays locked until the transaction ends, and on SQLite every call of the process waits for it. So
    * `effect` is short, and its caller bounds it. The calls go one at a time. A call of a fiber that outlives the

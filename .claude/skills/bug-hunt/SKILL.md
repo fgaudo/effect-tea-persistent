@@ -56,10 +56,10 @@ to try last.
 GRADE each bug High, Medium or Low by its likeness to the bugs that earlier hunts graded, which you read first by
 `git show f7ee1ec:docs/bugs.md`, `git show 5489c6d:docs/bugs.md` and docs/bugs.md. Name the bug that yours is graded like.
 
-YOUR REPORT: the commit you read; each bug with its test, the rule it breaks, its cause in the code, how a user meets
-it, and its grade; each suspicion with what would show it; and what you attacked in vain, with how many cases you
-tried. Leave in the worktree your tests and the edits of the code that they need, and put back every other edit. Say
-which test needs which edit. Commit nothing.
+YOUR REPORT: the commit you read; each bug with its test, the rule it breaks, its cause in the code, the application in
+which a user meets it, and its grade; each suspicion with what would show it; and what you attacked in vain, with how
+many cases you tried. Leave in the worktree your tests and the edits of the code that they need, and put back every
+other edit. Say which test needs which edit. Commit nothing.
 ```
 
 ## What the session does with the reports
@@ -79,7 +79,8 @@ It opens no bug, fixes none, and plans no step. It leaves the three lists below 
 
 ## What the step that analyses the report does
 
-- Decide each finding: a bug, a choice, a question, or none. The reviewer's grade is a proposal.
+- Decide each finding: a bug, a choice, a question, or none. The reviewer's grade is a proposal. A finding that no
+  application that makes sense meets is no bug.
 - Write each bug in [`docs/bugs.md`](../../../docs/bugs.md) as that file says, with its number above its `test.failing`.
 - Plan the fixes in the roadmap by cause, and not by bug, and mend the table of the classes there.
 - A suspicion that nothing shows goes in [`docs/open-questions.md`](../../../docs/open-questions.md), with what would
@@ -89,7 +90,21 @@ It opens no bug, fixes none, and plans no step. It leaves the three lists below 
 
 ## Chosen so, and no bug
 
-- A send that a runner's fiber left, and that has no reply, fails no act of a rehearsal, since its run has ended.
+- A fiber left by a runner that ended sends on in a rehearsal, until a restart or the end. A send of it that has no
+  reply fails no act, since its run has ended.
+- An `effect` of a `transaction` within that waits for a call or a reading of a fiber outside it ends only as its caller
+  gives it up.
+- The end of a `runtime.transaction` waits for a savepoint that a fiber left open, until its caller gives the
+  transaction up.
+- A `check` within a `runtime.transaction` is served as any reading there, and no document says so, since a check comes
+  before a deploy.
+- Within a transaction that the client opened, a `query` that dies on a row that no migration reads undoes nothing,
+  where an `inspect` that does undoes what another fiber wrote meanwhile. The design says that either may.
+- What ends the process of a rehearsal tells the callers of the transactions it undid once the process has ended. A
+  transaction asked for meanwhile waits for that end, the process ends though the caller gives the act up while it waits
+  for its turn, and no process begins once the scenario has ended. None of it is promised. A run that the end of its
+  process cuts, and that records an end or sends, is a bug still.
+- An act or a run of a rehearsal interrupted just as it fails has told its suspension, and `Effect.timeout` drops it.
 - The drain of a stopped process waits for the steps under way, one that waits for a transaction left open among them,
   and `drain` bounds it. So a drain may last its whole time with no operation under way. A drain that told the two apart
   would need a fact of its own, where bugs 192, 203 and 218 came from the waits of a closing.

@@ -47,10 +47,10 @@ Several of these bugs are regressions of fixes that joined two things which look
 a step joins only what asks one question.
 
 A step that fixes bugs is done when their tests are each a `test` in the file of the tests of what they fix, their
-entries have left `bugs.md`, `docs/design.md` says what changed, and `bun run typecheck`, `bun test`, `bun run links`
-and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail. `docs/design.md` and the code
-of the runtime are at their budgets, which a step raises where no line there can go without a loss. The next number is
-113.
+entries have left `bugs.md`, `docs/design.md` says what changed for a user, and `bun run typecheck`, `bun test`,
+`bun run links` and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail.
+`docs/design.md` and the code of the runtime are at their budgets, which a step raises where no line there can go
+without a loss. The next number is 113.
 
 The two trials of 2026-12-25 began from a need. Two applications were invented by agents that did not know the library,
 and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
@@ -75,69 +75,10 @@ useful to users stays, whatever it costs. None goes. The 47 bugs of the table sh
 in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on the runtime, 8 in how a process stops,
 6 in the storage, 5 in the rule on loops, 5 in the checks of `./testing`, and one in `Effect.tx`.
 
-What goes is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug,
-from 2026-12-24 to 2026-12-26: the fix wrote in the contract the corner that it met, and the eighth hunt then read one
-of them to the letter. So no cut would have made one of the 47 bugs impossible. The cuts narrow what the next hunt reads
-as promised.
-
-- **Step 111. Take out of the contract the corners that no user builds on.** (Opus 5.6 · medium) It depends on no step.
-  It changes documents, comments and the budget of the design, and nothing that runs. The code of these corners works,
-  and its tests hold it, so both stay. A change of it would save few lines and risk a new bug.
-  - In `docs/design.md`, under Rows and entities in one transaction, four sentences go:
-    - An `effect` within that waits for a call or a reading of a fiber outside it ends only as its caller gives it up.
-      The rule that covers it stays: a transaction is bounded by its caller.
-    - The end of a transaction waits for a savepoint that a fiber left open for ever. The same rule covers it. That the
-      end costs two statements stays.
-    - A `check` within a `runtime.transaction`, in the list of the readings and at the end of the rule on a call that is
-      undone. A check comes before a deploy, so it has no use there. It is served as any reading, and nobody is told so.
-      Bug 235 came from it. A `check` within the client's own transaction, at the caller's level, stays, since it gives
-      one snapshot.
-    - A `read` is no savepoint, but PostgreSQL refuses the rest. It is a reason and no promise, and `src/door.ts` gives
-      it.
-  - Under Reading, that `reindex` leaves the entities held for the end, and waits for one after the other, is an order
-    that no one needs. It becomes: `reindex` holds back no entity while it waits for one that a step or a
-    `runtime.transaction` holds. That a caller rests on a row only once `reindex` has ended stays.
-  - Under Databases, which reading undoes what within a transaction that the client opened becomes one sentence, on
-    those that are a savepoint there, a `query`, an `inspect`, `suspended` and an entity of `check`: one that dies or is
-    given up may undo what another fiber wrote meanwhile, and the transaction goes on. A `read` is none of them.
-  - Under Testing:
-    - Of what ends the process, all goes from "Its caller is told once the process has ended" on. That the transactions
-      asked for before are undone, and end interrupted, stays. The rule on a run stays as it is, and gains: a run that
-      the end of its process cuts records no end. A run that its test interrupts may have recorded its end. Bugs 233,
-      234 and 236 showed in these corners, and 233 would be a bug still, by that rule.
-    - An act interrupted just as it fails has told its suspension, and `Effect.timeout` drops it. The sentence before
-      stays: a caller that drops the failure it was given hides the suspension.
-    - A fiber left by a runner that ended sends on. The contract says nothing of such a fiber on the runtime either.
-  - Under What is left to you, a rule is added, since nothing checks it and a row is lost in silence without it: a body
-    that makes a `transaction` within, which may fail alone, writes its rows from one fiber. The doc comment of
-    `Runtime.transaction` says it too. The section on rows and entities says it already.
-  - The doc comments say the same as the contract: those of `check`, in `src/check.ts`, and of `reindex`, in
-    `src/process.ts`, change with it. That of `World` stays, since it says the rule and no corner. So do the comments
-    inside the code, which say what the code keeps.
-  - The skill `bug-hunt` names these corners under Chosen so, and no bug. Its brief asks for the application in which a
-    user meets the bug, and the analysis opens none where no application that makes sense meets it.
-  - In `AGENTS.md`, the rule that a promise is chosen ends so: a corner no user builds on gets no sentence and no bug,
-    and a fix that meets one says it in a comment of the code, beside the test that holds it. In this file, a step that
-    fixes bugs is done when `docs/design.md` says what changed for a user.
-  - Weighed, and kept, so that no one cuts them with the rest:
-    - Calls and readings made at once, which `Effect.all` makes in a body. A `transaction` within another, for a call or
-      a statement that may fail alone, and for a function that has a `transaction` of its own.
-    - An undone call fails the transaction, and a call after its end is a defect. Without them a row is lost, or a call
-      is stored in part, and nobody is told.
-    - The client's `afterCommit`, where an application clears a cache or wakes a reader. Without the rule a call made
-      there never ended, as bugs 222 and 228 showed.
-    - A restart of a world undoes a transaction left open, which is how a test shows a crash between two writes.
-    - A closing within a transaction of the client waits for nothing, and logs it. A drain is then skipped, and an
-      operation given `unknown`, which nobody would expect.
-    - A call within an `Effect.tx` commits by itself. It cannot be refused, and without the rule a timer was lost, as
-      bug 204 showed.
-    - The rule on loops of a rehearsal, with its three programs refused though they may end. Such a loop ran a payment
-      441 times in 400 ms, as bug 189 showed.
-    - A process that closes goes on serving calls, and one that a newer launch replaced goes on reading. Both are what a
-      deploy beside open pages meets.
-  - It is done when these sentences are gone, the budget of the design is what is left of it, and `bun run typecheck`,
-    `bun test` and `bun run links` pass, with the build of the site. In `src/process.ts` and `src/runtime.ts` a doc
-    comment alone changes, so the commit runs no mutation and says so, as `c0904d3` did.
+What went is sentences on corners that no user builds on, by step 111, on 2026-12-26. Each came with the fix or the
+analysis of a bug, from 2026-12-24 to 2026-12-26: the fix wrote in the contract the corner that it met, and the eighth
+hunt then read one of them to the letter. So no cut would have made one of the 47 bugs impossible. The cuts narrow what
+the next hunt reads as promised, and the skill `bug-hunt` names the corners.
 
 - **Step 112. Teach the features that no page names.** (Opus 5.6 · medium) It depends on no step. Step 110 kept them for
   a use that no user can read of today.
