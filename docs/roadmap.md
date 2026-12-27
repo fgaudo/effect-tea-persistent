@@ -95,7 +95,7 @@ No step publishes, since the owner does. A step that one of these plans stands b
 one then names it among those it depends on.
 
 - **Step 133. Analyse the report of the reading of the promises, [`2026-12-27-promises.md`](reports/2026-12-27-promises.md).**
-  It waits for the owner to name its model and effort, and depends on no step. It decides each finding, as the skill
+  (Opus 5.6 · xhigh, as the owner chose on 2026-12-27) It depends on no step. It decides each finding, as the skill
   `promise-reading` says under What the step that analyses the report does, and plans the steps that it needs. The
   section What stands out names the findings that several readers met. It is done when no finding is left with no
   decision, and the report is deleted.
