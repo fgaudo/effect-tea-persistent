@@ -132,8 +132,9 @@ is new work, which starts again, and one that the new `work` leaves out ends. Bo
 compared. So a stored timer's message or a droppable operation that the new schema cannot decode needs its migration as
 any other does. **An operation under way that does not decode makes the deploy die**, since the deploy reads each entity
 that holds one, and the process then has no handle of the program. The launcher lets the defect end the process. The
-deploy reads no suspended entity. Each call that loads a suspended entity with such an operation dies instead, as its
-`resume` or a `send` to it. `check` gives both before the deploy, [as a failure on
+deploy reads no suspended entity, and none that holds timers alone. Each call that loads such an entity dies instead, as
+its `resume` or a `send` to it. Nor does its timer fire: the runtime logs once that the step died, and tries the timer
+again only once a new process deploys the program. `check` gives all of these before the deploy, [as a failure on
 `Load`](operator.md#checking-a-fix-before-its-deploy).
 
 A migration of `operation` or of `internal` is given the JSON of every case, so it reads the `_tag` and changes the

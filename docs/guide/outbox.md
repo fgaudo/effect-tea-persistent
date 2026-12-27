@@ -60,7 +60,8 @@ program whose readers must know who did what keeps the sender in its state, from
 projection. `init` is given `meta.from` too, so the state can hold who asked for the entity.
 
 **These columns stay as they are in [every release of the library](../design.md#a-new-release-of-the-library).** A
-release may add a column, so a reader names those that it reads.
+release may add a column, so a reader names those that it reads. It may add a `kind` too, of a row that only a call new
+in that release writes.
 
 **An audit needs a row for every step, so its projection changes at every step.** The state holds who sent the last
 message, and a count that each step raises, and the projection shows both. `init` writes the first sender and

@@ -52,9 +52,9 @@ under a key has an **incarnation**, a number that never goes back. The answer of
 run, and the runtime drops an answer whose run is no longer the current one.
 
 Callers read a **projection**, data made from the state, such as `{ status: 'Paid' }`. A caller that follows an entity
-waits for the reading past the one it holds, and makes no call while the projection stands. A query across entities
-reads the projections too, and the application's own SQL may join them with its rows. The **outbox** publishes the
-projection for other systems: a program deployed with it gets a row in one table at each creation and each time its
+waits for the reading past the one it holds, and needs no other call while the projection stands. A query across
+entities reads the projections too, and the application's own SQL may join them with its rows. The **outbox** publishes
+the projection for other systems: a program deployed with it gets a row in one table at each creation and each time its
 projection changes, which another system reads with its own SQL.
 
 ```mermaid

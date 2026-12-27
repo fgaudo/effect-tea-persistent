@@ -232,7 +232,8 @@ export interface Member<T extends Types> extends Acts<T> {
 /**
  * Entities on one process together, with one time for all of them. An act happens whole, as each send of a run does. So
  * an act under way that the test interrupts, as by `Effect.timeout`, goes on to its end, and the next act tells what the
- * interrupted act suspended, unless the exit of that act already does. A `transaction` alone is undone.
+ * interrupted act suspended, unless the exit of that act already does. A `transaction` alone is undone, and a `run` is
+ * cut, as `Member.run` says.
  */
 export interface World {
   /**
@@ -254,10 +255,9 @@ export interface World {
     ...flags: Flagged<T>
   ) => Effect.Effect<Member<T>>
   /**
-   * The member of an entity of `program` that exists, whoever created it: a handle, as a boundary does, or a runner. The
-   * test then runs its operations, or answers them. The world runs the program under its name from then on. It fails the
-   * test when no such entity is stored, which a handle's `read` answers by null, and when the world runs another program
-   * under that name.
+   * The member of an entity of `program` that exists, whoever created it: a handle, as a boundary does, or a runner.
+   * The test then runs its operations, or answers them. It fails the test when no such entity is stored, which a
+   * handle's `read` answers by null, and when the world runs another program under that name.
    */
   readonly member: <T extends Types>(program: Program<T>, id: string) => Effect.Effect<Member<T>>
   /**

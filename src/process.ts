@@ -163,14 +163,14 @@ export class Unavailable extends Data.TaggedError('Unavailable')<Readonly<{ caus
  * Each call fails with `Unavailable` where the database failed it for a reason that passes. Where a newer launch or a
  * migration of the tables took the database, a call that writes fails with `Unavailable` and stops the process, and
  * `readAfter` fails so from then on. The older process still serves the calls that only read what is stored, until one
- * meets what the migration changed, or a row that the newer program wrote and the older one cannot read. That call fails
- * and stops the process alike. A caller may give a call up, as by `Effect.timeout`, while another step or a transaction
- * holds the entity or the connection. A `create`, a `send` or a `resume` given up has committed, or stores nothing.
+ * meets what the migration changed, or a row that the newer program wrote and the older one cannot read. That call
+ * fails and stops the process alike, or may die within a transaction of the client's own. A caller may give a call up,
+ * as by `Effect.timeout`, while another step or a transaction holds the entity or the connection, but on SQLite not
+ * while another client writes. A `create`, a `send` or a `resume` given up has committed, or stores nothing.
  *
- * A request is its request id alone, among the requests to one entity. The boundary makes a request id unique among
- * the callers of an entity, as a UUID is, or as an id a caller chose is once the boundary puts the caller's identity
- * before it. The sender is given with the call and reaches `init` or `update` as `meta.from`, and nothing stores a
- * caller's.
+ * A request is its request id alone, among the requests to one entity. The boundary makes a request id unique among an
+ * entity's callers, as a UUID is, or as an id a caller chose is once the boundary puts the caller's identity before it.
+ * The sender given with the call reaches `init` or `update` as `meta.from`, and nothing stores a caller's.
  */
 export interface Handle<T extends Types> {
   /**

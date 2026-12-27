@@ -134,7 +134,7 @@ is answered `NotFound`. A creation and a message are answered apart. `init` is g
 `update` is given a message's: the time of the step, and who asked, a caller or another entity. A program takes who
 asked from `meta.from`, and not from a flag, which may name someone else. `init` may reject the creation with the
 program's reasons, for a rule the schema of the flags cannot hold. Two such rules are who may create the entity, and
-one that reads the time. A rejected creation, or a defect at creation, stores nothing, and a retry runs `init` again.
+one that reads the time. A caller's creation that is rejected or dies stores nothing, and a retry runs `init` again.
 
 ## Work
 
@@ -155,7 +155,7 @@ ends with an internal message, and expected failures become messages.
   since the service may have acted.
 - **A runner alone is given the id of its entity**, as `run(operation, { id })`, for a service that must know the entity
   and for a key that outlives a run. The id never changes, so an operation under way needs no copy of it. No other
-  function of a program is given it, since `read` and a query give it to a caller beside the projection.
+  function of a program is given it, since a query gives it beside the projection, and a `read` is asked by it.
 - **The runner says what a crash does.** An idempotent one is given an **idempotency key**, the entity's program and id,
   the key and its incarnation, and [the id of the database](#databases), so a restart gets the same key and a later
   attempt another. `inspect` gives the key of a run under way, by which a service is asked of it. One that may act twice runs
@@ -274,9 +274,9 @@ The runtime writes JSON through the program's schemas in its own tables, each ro
 The runtime sweeps each program at the interval that the `sweep` of `launch` gives, `{ millis }`, 300 000 by default, or
 `'none'`. Anything else is the launcher's defect. An operator sweeps by the `sweep` of a handle. A sweep deletes the
 replies past their `keep`, and the replies, answers and waits kept for work that ended, never a row of the outbox. It
-changes no answer. A sweep of the runtime's that fails logs a warning. No call deletes an entity, ended or not. Under
-`'none'` a caller's reply past its `keep` stays until an operator sweeps, and the waits on a suspended entity until then
-or its resumption. A batch is a transaction, to hold SQLite's one writer briefly.
+changes no answer. A sweep of the runtime's that the database fails logs a warning. No call deletes an entity, ended or
+not. Under `'none'` a caller's reply past its `keep` stays until an operator sweeps, and the waits on a suspended entity
+until then or its resumption. A batch is a transaction, to hold SQLite's one writer briefly.
 
 ## Schemas that change
 
@@ -311,7 +311,7 @@ stores nothing of a browser, so no migration stands between the two, and one sch
 | `name`                                | stays under the old name, which every row of it holds. It waits for a deploy of that name, as its senders do                                                                                                                                | sees no name                                                                                                     |
 | `schemas.state`                       | is read by the migrations of `state`, then by the schema. A row they refuse fails each call that meets it, and `check` gives it as `Load`                                                                                                   | reads no state                                                                                                   |
 | `schemas.inbound`, `flags`, `sender`  | stores none of them. A retry under a used request id is given the stored reply, whatever it carries                                                                                                                                         | sends what the boundary decodes by the new schema, which reads what the old one writes, or refuses it. A refusal stops a screen written as the guide says |
-| `schemas.internal`                    | has its timers' messages read by the migrations of `internal`, and its mailbox where it is suspended. A timer whose message then differs from the one `work` gives is armed anew                                                            | reads none                                                                                                       |
+| `schemas.internal`                    | has its timers' messages read by the migrations of `internal`, and its mailbox where it is suspended. A timer whose message then differs from the one `work` gives is armed anew. A message that the schema refuses fails each call that loads the entity, the timer's fire, and a deploy that must restart the entity. `check` gives it as `Load` | reads none                                                                                                       |
 | `schemas.operation`                   | has its operations under way read by the migrations of `operation`. One that is then not the one `work` derives is a defect, unless it is droppable. One that the schema refuses makes the deploy die, or each call that loads the entity where it is suspended, and `check` gives it as `Load`                                                                                                                 | reads none                                                                                                       |
 | `schemas.rejection`                   | has the reasons of its stored replies read by the migrations of `rejection`                                                                                                                                                                 | decodes a reason by its own schema, so the new schema writes what the old one reads                              |
 | `schemas.projection`                  | has its row of the read model read by the migrations of `projection`, until a step or `reindex` writes it                                                                                                                                   | decodes a reading by its own schema. One it refuses stops a screen written as [the guide](guide/screen.md) says, which asks for a reload |
@@ -340,12 +340,12 @@ from a snapshot of the entity, and steps its activation with the machine in memo
 `resume` would, without its message. The check launches, holds and writes nothing, so it runs beside the old version.
 On SQLite its client may be opened `readonly`. Neither client waits for the old version, nor makes it wait.
 
-It counts the entities checked and failed, suspended or not, and gives the first `limit` failures of each kind by id,
-with their cause: `Load`, where a migration or a schema dies on a row, or `Activation`, where the activation suspends.
-What the runtime throws fails the call. The check leaves out the read model. It reads by pages of ids, so it may miss an
-entity created meanwhile. It dies where `effecttea_migrations` does not record exactly this release's migrations, as it
-begins or once it has read, and refuses a program as a deploy does. `limit` is a non-negative integer under 2^53, and 0
-gives the counts alone.
+It gives the suspended entities apart from the others. Of each of the two it counts those checked and those that fail,
+and gives the first `limit` failures by id, with their cause: `Load`, where a migration or a schema dies on a row, or
+`Activation`, where the activation suspends. What the runtime throws fails the call. The check leaves out the read
+model. It reads by pages of ids, so it may miss an entity created meanwhile. It dies where `effecttea_migrations` does
+not record exactly this release's migrations, as it begins or once it has read, and refuses a program as a deploy does.
+`limit` is a non-negative integer under 2^53, and 0 gives the counts alone.
 
 ## Execution
 
@@ -430,9 +430,9 @@ reading gives under one step and writes no row of the outbox.
 
 **`readAfter(id, step)` waits** until the entity's step is past `step`, and gives the reading that stands then. It is a
 call of its own, since `read` gives null for an entity not stored and a reading that waits never does. A `step` of 0
-waits for the creation. So a caller that follows an entity asks for the reading after the one before, makes no call
-while the projection stands, and misses no change. A cut-off caller asks again after the same step. A reading gives the
-projection that stands, and the outbox holds each one. [A screen](guide/screen.md) follows an entity so, over HTTP.
+waits for the creation. So a caller that follows an entity asks for the reading after the one before, needs no other
+call while the projection stands, and misses no change. A cut-off caller asks again after the same step. A reading gives
+the projection that stands, and the outbox holds each one. [A screen](guide/screen.md) follows an entity so, over HTTP.
 
 The wait has no time limit. The caller's interruption ends it, and the closing of the runtime's scope ends every wait. A
 `step` that is no non-negative integer is the caller's defect. A step of the runtime ends the wait as it commits, one
@@ -507,13 +507,13 @@ library is also for an application whose records and entities change together.
   A call made after the end is a defect. `meta.at` and the `keep` of a reply count from the step and not from the
   commit, and a rollback forgets a reply, a `Rejected` too.
 - **A call that is undone fails the transaction**, though `effect` handled the failure. A call is undone where the
-  database fails it, where its caller gives it up, or where it dies as it reads the entity, as on a row that no
-  migration reads. It is a savepoint, so a row that another fiber of `effect` wrote meanwhile is undone with it, and
-  nothing would say so. A defect of the program on the message or the flags undoes no call. An `effect` that can go on
-  without a call makes the call in a `transaction` within, which may fail alone. That too undoes what another fiber
-  wrote meanwhile, so an `effect` that does so writes from one fiber. A reading that dies or is given up, as by
-  `Effect.timeout`, fails the transaction too. It undid nothing, but PostgreSQL refuses the rest of a transaction whose
-  statement was given up, which a test on SQLite would not show.
+  database fails it, where its caller gives it up while it runs, or where it dies as it reads the entity, as on a row
+  that no migration reads. It is a savepoint, so a row that another fiber of `effect` wrote meanwhile is undone with it,
+  and nothing would say so. A defect of the program on the message or the flags undoes no call. An `effect` that can go
+  on without a call makes it in a `transaction` within, which may fail alone. That too undoes what another fiber wrote
+  meanwhile, so such an `effect` writes from one fiber. A reading refused for what its caller gave fails nothing. A
+  reading that dies as it reads, or is given up while it runs, fails the transaction too. It undid nothing, but
+  PostgreSQL refuses the rest of a transaction whose statement was given up, which a test on SQLite would not show.
 - **The work starts after the transaction.** A call within it activates the entity and stores its work, and starts no
   operation, since a rollback may follow. It gives `unknown` to none. Once the transaction has ended, the runtime steps
   each entity joined, which starts the operations. `settled` waits for these steps. The caller of `transaction` does
@@ -588,10 +588,10 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
   gives the member of an entity that a boundary or a runner created. It fails the test where none is stored, since a
   handle's `read` already tells whether one is.
 - **A transaction of a world**, `world.transaction`, is the runtime's, on the world's database, which `world.sql` gives.
-  It is one act, with the steps after it, and the test may give it up. Any other act within it is a defect, save a call
-  of a handle that joins it or that reads. One of the test whose call suspended an entity fails once it has committed.
-  The rehearsal of one program has neither, since a boundary that writes rows and entities is rehearsed in a world, as
-  [`examples/booking`](../examples/booking/scenarios.test.ts) does.
+  It is one act, with the steps after it, and the one act that is undone where the test gives it up. Any other act
+  within it is a defect, save a call of a handle that joins it or that reads. One of the test whose call suspended an
+  entity fails once it has committed. The rehearsal of one program has neither, since a boundary that writes rows and
+  entities is rehearsed in a world, as [`examples/booking`](../examples/booking/scenarios.test.ts) does.
   - What `effect` left to the client's `afterCommit` runs after the act, or its calls would wait for the act for ever.
   - What ends the process undoes the transactions asked for before, so a test shows what a crash between two writes
     leaves: a restart, a deploy of a new version, and the end of the scenario. The last would else wait for a
@@ -750,10 +750,11 @@ release may be passed over.
   afterwards is mended by a later release. Only a copy of the database, taken before, goes back. It loses every step
   since, and undoes nothing of what they did in the world.
 - **A migration of the tables stops the processes of an older release**, as a newer launch does, so that none writes
-  beside it. It waits for their transactions. A `runtime.transaction` that ends meanwhile fails with `Unavailable`, and
-  stores nothing. Such a process learns of it at its next write, or at a reading of what has changed, and either fails
-  with `Unavailable`. A reading within a transaction that the client's own `withTransaction` opened may die instead,
-  since the process asks nothing there. Until then the process still reads, and its operations run on.
+  beside it. It waits for their transactions, and on SQLite dies once its client has waited long enough for the one
+  writer. A `runtime.transaction` that ends meanwhile fails with `Unavailable`, and stores nothing. Such a process
+  learns of it at its next write, or at a reading of what has changed, and either fails with `Unavailable`. A reading
+  within a transaction that the client's own `withTransaction` opened may die instead, since the process asks nothing
+  there. Until then the process still reads, and its operations run on.
 
 Three things stay as they are in every release:
 

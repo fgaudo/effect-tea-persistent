@@ -172,8 +172,9 @@ operation does, as the pair `[sku, timer(at, message)]`, and its message carries
 
 ## An answer names its line
 
-A runner sees its operation and the id of its entity, and never the state or the key its work is under. So an operation
-carries the article:
+A runner sees its operation and the id of its entity, and never the state. Nor is it told the key its work is under,
+though an idempotency key holds it as text, for a service and not for the runner to read. So an operation carries the
+article:
 
 ```ts
 // A runner sees its operation and never the state, so an operation carries the article its answer names.

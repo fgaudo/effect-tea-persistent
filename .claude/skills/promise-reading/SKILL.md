@@ -95,10 +95,11 @@ HOW:
    tests of its module. Give the file, the test's name and the assertion.
 3. A promise of what does not compile needs a `@ts-expect-error` in a test file, and one of what is inferred a check
    of the type. A test marked `test.failing` holds a bug, not a promise.
-4. A sentence with no such test is a gap, of one of three kinds. NO TEST. PART: a test checks a part of it, and you
-   name the part that none checks, often one case of several the sentence names. SERVER ALONE: only a test that runs
-   where POSTGRES_URL names a server checks it. Mark a gap NEGATIVE where the sentence says what the library never
-   does: a test holds it for the cases it tries, and you name those a user would try and no test does.
+4. A sentence with no such test is a gap, of one of two kinds. NO TEST. PART: a test checks a part of it, and you
+   name the part that none checks, often one case of several the sentence names. A test that runs only where
+   POSTGRES_URL names a server counts, since the CI runs it on every push. Where a case of its sentence needs no
+   server, that case is a PART. Mark a gap NEGATIVE where the sentence says what the library never does: a test holds
+   it for the cases it tries, and you name those a user would try and no test does.
 5. Mark each row by its use, from the pages alone. TAUGHT: a page shows a form a user writes that relies on it, and
    you name the form. WARNS: it keeps a user from a likely mistake. CORNER: it says what happens at an input or a
    moment that no page shows a user reaching. In doubt, CORNER.

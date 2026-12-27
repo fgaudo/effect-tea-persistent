@@ -39,8 +39,8 @@ export interface LaunchOptions {
   readonly retry?: Readonly<{ millis: number }>
   /**
    * How often the runtime sweeps each program deployed: every `millis`, a positive integer, 300 000 by default.
-   * `'none'` leaves the sweep to an operator, by `Handle.sweep`. A sweep that fails logs a warning with its cause, and
-   * the next one runs at the next interval.
+   * `'none'` leaves the sweep to an operator, by `Handle.sweep`. A sweep that the database fails logs a warning with
+   * its cause, and the next one runs at the next interval.
    */
   readonly sweep?: Readonly<{ millis: number }> | 'none'
   /**
@@ -89,10 +89,10 @@ export interface Runtime {
    * database failed. It fails with `Unavailable` where the database failed a call within it, its beginning or its
    * commit for a reason that passes. It may then have committed, so its caller runs it again whole, under the same
    * request ids. It fails so too where a newer launch or a migration of the tables holds the database, or is taking it as
-   * the transaction ends, and stores nothing. It fails too where a call
-   * or a reading within it was given up, or the database failed it, though `effect` handled the failure.
-   * One that `effect` may go on without is made in a `transaction` within, which is undone alone. That `transaction`
-   * undoes in silence what another fiber wrote meanwhile, so such an `effect` writes from one fiber.
+   * the transaction ends, and stores nothing. It fails too where a call or a reading within it was given up as it ran,
+   * failed in the database, or died on a stored row, though `effect` handled the failure. One that `effect` may go on
+   * without is made in a `transaction` within, which is undone alone. That `transaction` undoes in silence what another
+   * fiber wrote meanwhile, so such an `effect` writes from one fiber.
    *
    * Each entity called stays locked until the transaction ends, and on SQLite every call of the process waits for it. So
    * `effect` is short, and its caller bounds it. The calls go one at a time. A call of a fiber that outlives the

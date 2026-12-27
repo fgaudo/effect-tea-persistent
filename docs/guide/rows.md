@@ -168,9 +168,10 @@ application has.
 `===`. So the application turns them to numbers with `Number`. PGlite gives numbers, so a test on it does not show this.
 
 **A row holds the JSON of the version that wrote it.** `read` migrates it, and SQL does not. A deploy that changes the
-projection leaves the old rows until a step or [`reindex`](schemas.md#how-a-stored-row-is-read) writes them. So a new
-query that names a changed field serves once `reindex` has ended, or reads both shapes until then. Where it must be
-right from the first request, the server runs `reindex` before it takes one.
+projection leaves each old row until a step that changes the state writes it, or
+[`reindex`](schemas.md#how-a-stored-row-is-read) does. So a new query that names a changed field serves once `reindex`
+has ended, or reads both shapes until then. Where it must be right from the first request, the server runs `reindex`
+before it takes one.
 
 **One text that PostgreSQL cannot hold fails the whole query there**, whatever field the query reads. Such a text holds
 the character U+0000, or one half of a pair of surrogates. A `string` of JavaScript may hold either, and so may the JSON
@@ -307,10 +308,10 @@ export const addRooms = ({ transaction, rooms }: Office, listChanged: Effect.Eff
 **A body may make its calls at once, and they go one at a time.** So the `concurrency` makes nothing faster here. But a
 function written with one, for use outside a transaction, may be called within one as it is.
 
-**A call that the body gives up fails the whole transaction**, as one that `Effect.timeout` cuts or that loses an
-`Effect.race`. The failure comes though the body went on. The same holds of a `read`. Where the body can do without a
-call, it makes the call in a `transaction` within, which may fail alone, as [the loading](#a-row-that-cannot-be-loaded)
-does.
+**A call that the body gives up while it runs fails the whole transaction**, as one that `Effect.timeout` cuts or that
+loses an `Effect.race`. The failure comes though the body went on. The same holds of a `read`. Where the body can do
+without a call, it makes the call in a `transaction` within, which may fail alone, as [the
+loading](#a-row-that-cannot-be-loaded) does.
 
 **A body with a `transaction` within writes from one fiber.** When the `transaction` within fails, all the rows written
 since it began are undone, and those that another fiber of the body wrote are among them. The outer transaction then

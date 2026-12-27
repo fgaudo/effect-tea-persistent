@@ -115,7 +115,7 @@ so.
   open to the application's own SQL, for a count, a join or a search. A question about a past is a *report*.
 - **Reading, a reading that waits.** What `read` gives of an entity, of the type `Reading`: its projection, and the
   `step` of the last step that changed it. `readAfter(id, step)` waits until the entity's step is past `step`, the
-  step of a reading before, so a caller follows an entity with no call while its projection stands.
+  step of a reading before, so a caller follows an entity with no other call while its projection stands.
 - **Reference, `reference`.** A program's name with its types, and none of its code, which `send` and `create`
   name a receiver by. `reference<typeof p>(name)` makes one, and the compiler checks the name against `p`'s.
 - **Release.** A published version of the library, as 0.1.0. A program has versions, and the library has releases. Of two

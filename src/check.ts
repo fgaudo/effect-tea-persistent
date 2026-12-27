@@ -57,10 +57,10 @@ export type Checked = Readonly<{
  * The entities are read by pages of their ids. So the check is a reading of a moment: an entity created while it runs
  * may be missed, and an operation under way that ends before the deploy fails nothing then.
  *
- * `limit`, a non-negative integer under 2^53, is how many failures each kind gives at most. A program that cannot run as
- * written, a limit that is no non-negative integer under 2^53, and tables a migration of another release made, before
- * the check or while it runs, are the caller's defect, as is what the runtime throws, a corrupted row included. The
- * program's functions run on live data, and must be pure, as they must anyway.
+ * `limit`, a non-negative integer under 2^53, is how many failures `active` and `suspended` each give at most. A
+ * program that cannot run as written, a limit that is no non-negative integer under 2^53, and tables a migration of
+ * another release made, before the check or while it runs, are the caller's defect, as is what the runtime throws, a
+ * corrupted row included. The program's functions run on live data, and must be pure, as they must anyway.
  */
 export const check = <T extends Types>(
   program: Program<T>,
@@ -87,7 +87,7 @@ export const check = <T extends Types>(
     return yield* read
   })
 
-/** What `check` gives of the entities stored, of which it keeps `limit` failures of each kind. */
+/** What `check` gives of the entities stored, suspended or not, of which it keeps `limit` failures. */
 const readEach = <T extends Types>(
   program: Program<T>,
   limit: number,

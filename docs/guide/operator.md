@@ -334,8 +334,8 @@ the reason of a rejection and the request id, until the first sweep after its `k
 of the request that created it, stay for ever.** So an application puts no name, email address or phone number in an id
 or in a request id.
 
-A sweep that fails logs a warning, and the next one runs at the next interval. A sweep frees rows in the database, and
-SQLite gives no room back to the volume, so the file stops growing and does not shrink.
+A sweep that the database fails logs a warning, and the next one runs at the next interval. A sweep frees rows in the
+database, and SQLite gives no room back to the volume, so the file stops growing and does not shrink.
 
 ## After a move of SQLite
 
@@ -403,8 +403,8 @@ memory with one session.
 
 Under such a role, a launch before the owner has made the tables dies, and names `createTables`. **So does the deploy of a program with an index
 the owner has not made**, with a defect that names the index and the program. The owner runs `createTables` with the
-program, and the server starts again. The rows stored before a new index hold no value for it until
-[`reindex`](schemas.md#how-a-stored-row-is-read) runs, which the server's role may do.
+program, and the server starts again. A row stored before a new index holds no value for it until a step that changes
+the state writes the row, or [`reindex`](schemas.md#how-a-stored-row-is-read) does, which the server's role may run.
 
 ## A new release of the library
 
@@ -428,12 +428,13 @@ A release that migrates the tables is deployed so:
 5. **Run `createTables` with every program**, and grant the server's role the rows of every table again.
 6. **Start the new server.**
 
-A server of the older release that still runs is stopped by the migration, as by a newer launch. Its next write fails with
-`Unavailable`, or its next reading of what has changed, and it logs that a migration of the tables took the database. On
-PostgreSQL the migration waits for its transactions under way. One that the server fails with a deadlock has changed
-nothing, and is run again. On SQLite a migration beside a
-busy server may wait for the one writer in vain, and dies after 5 s with `database is locked`. So the server is stopped
-first.
+A server of the older release that still runs is stopped by the migration, as by a newer launch. Its next write fails
+with `Unavailable`, or its next reading of what has changed, and it logs that a newer launch or a migration of the
+tables took the database. A reading within a transaction of the client's own [may die
+instead](../design.md#a-new-release-of-the-library). On PostgreSQL the migration waits for the server's transactions
+under way. A migration that a deadlock ends has changed nothing, and is run again. On SQLite a migration beside a busy
+server may wait for the one writer in vain, and dies after the `busyTimeout` of its client, 5 s by default, with
+`database is locked`. So the server is stopped first.
 
 A server that may migrate the tables by itself, as one alone on its file of SQLite, calls `createTables` with its programs
 before `launch`. It then cannot go back to the older release.

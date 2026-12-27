@@ -43,7 +43,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed for a user, and `bun run typecheck`, `bun test`,
 `bun run links` and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail.
 `docs/design.md` and the code of the runtime are at their budgets, which a step raises where no line there can go
-without a loss. The next number is 134.
+without a loss. The next number is 136.
 
 Four trials began from a need, two on 2026-12-25 and two on 2026-12-26, at `6f864b6`. Agents that did not know the
 library built an application each from the documents alone. The first two would not adopt it, since a step committed with
@@ -70,8 +70,8 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 127 and 130 to 132 are done, the last on 2026-12-27. What comes next is the first release, by steps 133, 128
-and 129, in this order.
+Steps 110 to 127 and 130 to 133 are done, the last on 2026-12-27. What comes next is the first release, by steps 134, 135,
+128 and 129, in this order.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
 the one of 2026-12-14, which was to release nothing until Effect marks that module stable. These facts are new:
@@ -94,14 +94,74 @@ and step 129 names it in what it asks the owner.
 No step publishes, since the owner does. A step that one of these plans stands before the next one here, and that next
 one then names it among those it depends on.
 
-- **Step 133. Analyse the report of the reading of the promises, [`2026-12-27-promises.md`](reports/2026-12-27-promises.md).**
-  (Opus 5.6 · xhigh, as the owner chose on 2026-12-27) It depends on no step. It decides each finding, as the skill
-  `promise-reading` says under What the step that analyses the report does, and plans the steps that it needs. The
-  section What stands out names the findings that several readers met. It is done when no finding is left with no
-  decision, and the report is deleted.
-- **Step 128. Hunt for bugs before the release, by the skill `bug-hunt`.** (Opus 5.6 · high) It depends on step 133.
-  - The areas are what changed in `src/` since the ninth hunt, at `b78f47b`: steps 121 to 124, 130 to 132, and what
-    step 133 leads to. Step 126 changed no module of `src/`, its tests aside.
+**Steps 134 and 135 add the tests that step 133 chose**, once the reading of the promises of 2026-12-27 was analysed. A
+label, as A1, is that of a finding of the report. `git show d85b933:docs/reports/2026-12-27-promises.md` gives the
+report, with the sentence, the tests that were read and what a probe showed. Every sentence was true when it was tried,
+or is by the code. Each case joins the test of its subject, and is seen to fail in a copy whose code makes the sentence
+false. A case that fails on the code as it stands is a bug. A finding that is in neither step has its decision in the
+commit of step 133.
+
+- **Step 134. Test the promises of a program, of the machine, of a rehearsal and of the calls.** (Opus 5.6 · medium) It
+  depends on no step.
+  - `src/program.test.ts`: the types refuse a `work` and a `project` that take the id as a second parameter (A1, C5), an
+    `Update<…, never>` that gives `rejectWith`, an `update` whose reason the program's schema lacks (C6), and an index
+    that gives a list (row 60 of D). `isRejected` is false of the reply `Rejected` of `send`, with a reason and with
+    none (F1). The name of a program and that of a key are each refused with U+0000, with a lone surrogate and past 256
+    bytes (B25).
+  - The tests of a rehearsal: the three forms of `run` that F3 names ask for the services of the runners. `pending`
+    gives a null `idempotencyKey` for an operation at least once, at most once and droppable (G6). A restart forgets
+    what fired where no `unknown` follows (B16). The seven acts of B17 are each a defect within a transaction. A
+    transaction that the end of the scenario undoes ends interrupted (B18). One key holds an operation and then the
+    timer it waits behind, each under a new incarnation (C4). A runner that writes a row by the world's `SqlClient`, and
+    that a crash runs again, leaves one row (D9, D10). A name that an operation sends under suspends the sender where it
+    holds a lone surrogate or passes 256 bytes (B25).
+  - `src/machine.test.ts`: an index that dies on an internal message suspends the entity (doubt 5 of B). The title that
+    H5 names says nothing more of a key.
+  - `src/form.test.ts`: the README names the versions of `engines` (C1). `entitiesDeleted` becomes the list of every
+    statement of `src/` that deletes, by its table, so that a new one fails (E3, E4).
+  - `src/check.test.ts`: `check` refuses an index `not a word` for the reason that a deploy gives (A4).
+  - `src/runtime.test.ts`: of a program deployed without the outbox, no table holds a text that a message took out of
+    the state, nor one that was in an operation that ended, in the message of a timer that fired, or in the cause of a
+    suspension since resumed (C3, E6). `suspended` lists an entity right after a `resume` with no fix, with no wait
+    between (E2). A `retry` of 1.5 and one of -1 are refused (G23). A `reindex` whose second page fails has written the
+    first (G4). A `sweep` leaves an entity that ended, and its projection (the doubt of C on E4). A projection whose
+    fields alone change their order writes no row of the outbox, which closes the question on that order of
+    [`open-questions.md`](open-questions.md#storage-and-reading).
+  - `examples/parcel`: a patience that ends with no change gives the page the parcel it shows (E18).
+  - It is done when each case is a test that was seen to fail, and `bun run typecheck`, `bun test` and `bun run links`
+    pass.
+- **Step 135. Test the promises of a transaction, of a new version and of a new release.** (Opus 5.6 · medium) It
+  depends on step 134.
+  - `src/runtime.transaction.test.ts`: a `create` is a defect within a transaction of another runtime (B4). A `query`,
+    an `inspect` and `suspended` wait for the call under way, as a `read` does (B7). On PGlite, a body that sets another
+    level dies of it at its next `send`, and at the end where it calls nothing (B21). The body of a transaction whose
+    caller provides `BeginTransaction` never runs (D2). A drain waits for the step that a transaction holds back (B13).
+  - `src/runtime.postgres.test.ts`: a `runtime.transaction` runs at `READ COMMITTED` where the database begins at
+    another level (D1).
+  - `src/runtime.interruption.test.ts`: a `resume` cut at each yield has resumed the entity, or stored nothing (B24).
+  - `src/runtime.versions.test.ts`: a step writes the value of an index that is new (A2). Of three versions the second
+    takes a field out, which needs no migration, and the third gives its name to another field, which reads the old
+    value where no migration drops it (A3, E14 to E16). A timer's message that the new schema refuses fails `check` on
+    `Load`, and each call that loads the entity, and the deploy only where the entity holds an operation too. The timer
+    does not fire, and one error is logged (E17).
+  - `src/runtime.release.test.ts`: a transaction of a row alone fails with `Unavailable` where a migration came before
+    its end (B5). A migration whose second statement fails changes nothing (B26). An operation under way runs on after a
+    migration, until the process writes (B28). A deploy of the older process dies (G13). On SQLite a `createTables`
+    beside a client that writes dies after its `busyTimeout` (E12). The log is compared with its words, and not with the
+    message of `Replaced` (doubt 1 of E).
+  - On a server, since one connection cannot show them: a `createTables` that makes an index waits for an open
+    transaction (B12). A timer that comes due while a page of `reindex` holds its entity fires after the `retry` (B23).
+    Of two transactions that send to one entity and then count by a `query`, the second counts what the first wrote
+    (D4). A `check` ends beside an open transaction, and a `send` ends beside a `check` (G1). The two tests that ended
+    at 5 s under load, as the report says under What the session saw besides, are given 20 s.
+  - It is done when each case is a test that was seen to fail, `scripts/mutations.ts` names the new test of each
+    mutation that it settles with no server, and `bun run typecheck`, `bun test` and `bun run links` pass, and so do
+    `bun run mutations` and `bun run test:postgres` with a server in `POSTGRES_URL`, without which they pass over the
+    cases on a server.
+- **Step 128. Hunt for bugs before the release, by the skill `bug-hunt`.** (Opus 5.6 · high) It depends on step 135.
+  - The areas are what changed in `src/` since the ninth hunt, at `b78f47b`: steps 121 to 124, 130 to 132, and what a
+    case of steps 134 and 135 has mended. Step 126 changed no module of `src/`, its tests aside, and step 133 its
+    comments alone.
   - The measure is the one of the hunts before: no bug above Low, and no regression.
   - It is done when its report is committed, and the step that analyses the report is first here.
 - **Step 129. Make version 0.1.0 ready for the owner to publish.** (Opus 5.6 · high) It depends on step 128, and on no

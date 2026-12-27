@@ -796,6 +796,8 @@ id, within the `keep`. The ride's `rent` lets the error through to its handler, 
 A boundary that bounds its caller's wait gives the call up, as by `Effect.timeout`. The call ends then, though another
 step or a `runtime.transaction` holds the entity, and it may have been applied. So the boundary answers it as
 `Unavailable`. The time it allows is longer than a step takes, since a `send` given up before its commit stores nothing.
+On SQLite alone a call given up may end later. While another client writes the same file, a `send` waits with its whole
+process, for up to the `busyTimeout` of the runtime's client, 5 s by default.
 
 The ride's id is derived from the request id:
 

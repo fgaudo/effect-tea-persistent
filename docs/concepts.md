@@ -79,8 +79,9 @@ operator call it, and two others read a table by SQL:
   ([the operator's calls](guide/operator.md)). An operator also calls `check`, a function of the main entry and no
   call of the handle, before a deploy.
 
-A test calls none of them. It calls `rehearse`, which runs the program with no database to set up and no clock
-([Testing](design.md#testing)).
+Most tests of a program call none of them. They call `rehearse`, which runs the program with no database to set up and
+no clock ([Testing](design.md#testing)). A test that runs a program on the runtime, or that tries a boundary, makes the
+calls that a caller makes.
 
 ## The life of an entity
 

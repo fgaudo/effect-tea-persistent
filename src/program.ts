@@ -330,10 +330,10 @@ export type Update<State, Message, Sender, Reason> = (
 
 /**
  * The entity's program and id, the work's key and its incarnation, and the id of the database: the same when a crash
- * restarts the work, and different for every other piece of work of every entity, in another database too. An idempotent
- * runner passes it on to a service outside, readable as JSON, or as its digest when the runner is declared with
- * `operation.digest`. `inspect` gives it while the work is under way. Nothing of the library reads it back, and a request
- * to another entity is a value of its own.
+ * restarts the work, and different for every other piece of work of every entity, in another database too. Only in a
+ * copy of the database may other work have a key of the original. An idempotent runner passes it on to a service
+ * outside, readable as JSON, or as its digest when the runner is declared with `operation.digest`. `inspect` gives it
+ * while the work is under way.
  */
 export type IdempotencyKey = string & Brand.Brand<'IdempotencyKey'>
 
@@ -385,7 +385,7 @@ export type Runner<Operation, Message, R> =
     delivery: 'AtMostOnce'
     /** Runs the operation, and ends with the internal message its entity is delivered. */
     run: (operation: Operation, meta: RunnerMeta) => Effect.Effect<Message, never, R>
-    /** The message delivered for an operation the process died during, whose outcome is not known. */
+    /** The message delivered for an operation whose process or whose runner died, so that its outcome is not known. */
     unknown: (operation: Operation) => Message
   }>
   /**
@@ -431,8 +431,9 @@ export const operation: {
     run: (operation: Operation, meta: RunnerMeta) => Effect.Effect<Message, never, R>,
   ) => Runner<Operation, Message, R>
   /**
-   * An operation never run again after a crash, as an email a second copy of is worse than none. An operation the
-   * process died during delivers the message that `unknown` gives instead, which says that its outcome is not known.
+   * An operation never run again after a crash, as an email a second copy of is worse than none. An operation whose
+   * process or whose runner died delivers the message that `unknown` gives instead, which says that its outcome is not
+   * known.
    */
   readonly atMostOnce: <Operation, Message, R>(
     run: (operation: Operation, meta: RunnerMeta) => Effect.Effect<Message, never, R>,
@@ -1185,11 +1186,9 @@ export const program = <
 }
 
 /**
- * What creating an entity is answered. Only `Created` is stored, as the request that created the entity, so its retry
- * is answered so whatever the `keep`.
- * `Rejected` is the program's `init`'s, and is not stored: the entity does not exist, and a caller's retry runs `init`
- * again, as a message's `NotFound` is not stored. An operation's is kept for its work, so a run after
- * a crash is given it again.
+ * What creating an entity is answered. `Created` is stored, as the request that created the entity, so its retry is
+ * answered so whatever the `keep`. `Rejected` is the program's `init`'s, and stores no entity. A caller's is stored
+ * nowhere, so a retry runs `init` again. An operation's is kept for its work, so a run after a crash is given it again.
  */
 export type Creation<Reason = never> =
   | Readonly<{ _tag: 'Created' }>
