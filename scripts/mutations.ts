@@ -2372,15 +2372,25 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'a closed runtime steps an entity',
+    name: 'a process that has stopped steps an entity',
     file: process,
     from: `and tells no reading that waits of it.
-    if (p.phase === 'Closed') return defect('the runtime has closed, and steps no entity')
+    if (isStopped(p)) return refused(p, 'steps no entity')
 `,
     to: `and tells no reading that waits of it.
 `,
     killedBy: [
       ['src/runtime.launch.test.ts', 'once the scope has closed a call that steps is its caller’s defect and runs no statement, and a read is served'],
+      ['src/runtime.transaction.test.ts', 'a process that a newer launch replaced refuses a call that steps and a transaction before any statement, and leaves no job'],
+    ],
+  },
+  {
+    name: 'a process that a newer launch replaced refuses as one that closed',
+    file: process,
+    from: "p.phase === 'Closed' ? defect(`the runtime has closed, and ${what}`) : Effect.die(new Replaced())",
+    to: 'defect(`the runtime has closed, and ${what}`)',
+    killedBy: [
+      ['src/runtime.transaction.test.ts', 'a process that a newer launch replaced refuses a call that steps and a transaction before any statement, and leaves no job'],
     ],
   },
   {
@@ -3377,18 +3387,19 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'a transaction opens in a closed process',
+    name: 'a transaction opens in a process that has stopped',
     file: process,
-    from: "if (p.phase === 'Closed') return defect('the runtime has closed, and opens no transaction')",
+    from: "if (isStopped(p)) return yield* answering(refused(p, 'opens no transaction'))",
     to: '',
     killedBy: [
+      ['src/runtime.transaction.test.ts', 'a process that a newer launch replaced refuses a call that steps and a transaction before any statement, and leaves no job'],
       ['src/runtime.transaction.test.ts', 'a transaction, and a call within one, are refused once the scope has closed'],
     ],
   },
   {
-    name: 'a call steps in a closed process',
+    name: 'a call joins in a process that has stopped',
     file: process,
-    from: `      if (p.phase === 'Closed') return defect('the runtime has closed, and steps no entity')
+    from: `      if (isStopped(p)) return refused(p, 'steps no entity')
       entities.set`,
     to: '      entities.set',
     killedBy: [

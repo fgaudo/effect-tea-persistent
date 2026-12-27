@@ -24,16 +24,11 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 ## The list
 
-The ninth hunt, of 2026-12-27, found bugs 239 and 240 at `b78f47b`. The number of a bug stands above its test. The steps
-of the [roadmap](roadmap.md) that fix them say what their cause is.
+The ninth hunt, of 2026-12-27, found bug 240 at `b78f47b`. The number of a bug stands above its test. The step of the
+[roadmap](roadmap.md) that fixes it says what its cause is.
 
 ### Low
 
-- **239. A process that a newer launch replaced keeps some 300 bytes for each `runtime.transaction` that fails there.**
-  The end of the transaction leaves its host a job, and the reader of the jobs has stopped. At 100 a second that is some
-  100 MB an hour, until the old server is stopped. The process refuses a step once it has closed, and not once it is
-  replaced. Step 122 fixes it. The test is `a process that a newer launch replaced refuses a call that steps and a
-  transaction before any statement, and leaves no job`, of `src/runtime.transaction.test.ts`.
 - **240. A runner of a rehearsal dies of a suspension that the runtime would answer it, and its own entity is
   suspended.** A call of a handle and a `world.transaction` tell what they suspended to whoever made them, by `telling` of
   `src/rehearse.ts`. A runner is told so too, though its run tells the test. It is Low, since the run fails either way, and

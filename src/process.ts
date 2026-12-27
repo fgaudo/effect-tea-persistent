@@ -447,14 +447,18 @@ export interface Process {
   /** Told when the process stops, closed or replaced: what ends a reading that waits. */
   readonly stopped: Signal
   /**
-   * `Closing` from the start of the closing, which refuses a deploy and starts no operation. `Closed` refuses a step and
-   * a wait too. `Replaced` refuses a deploy and a wait, from the step that read the number of a newer launch.
+   * `Closing` from the start of the closing, which refuses a deploy and starts no operation. `Closed` refuses a step, a
+   * transaction and a wait too. So does `Replaced`, from the step that read the number of a newer launch.
    */
   readonly phase: typeof phases[number]
 }
 
 /** Whether the process has stopped, closed or replaced: it holds no run, acts on no commit and forks no fiber. */
 export const isStopped = ({ phase }: Process): boolean => phase === 'Closed' || phase === 'Replaced'
+
+/** The refusal of what would begin in a process that has stopped: it stores nothing more, and its host takes no job. */
+const refused = (p: Process, what: string): Effect.Effect<never> =>
+  p.phase === 'Closed' ? defect(`the runtime has closed, and ${what}`) : Effect.die(new Replaced())
 
 /** A process with no deployment, which holds the database from then on: it takes the number of a launch. */
 export const make = (
@@ -660,7 +664,7 @@ const owned = <T extends Types, A>(
 ): Effect.Effect<A> =>
   Effect.suspend(() => {
     // The process goes on with nothing of what this step would store, and tells no reading that waits of it.
-    if (p.phase === 'Closed') return defect('the runtime has closed, and steps no entity')
+    if (isStopped(p)) return refused(p, 'steps no entity')
     const entity: Address = { name: d.program.name, id }
     const address = addressText(entity)
     const runs = runsOf(p, entity)
@@ -875,7 +879,7 @@ const called = <T extends Types, A>(
         return result
       })
     return passing(door, Effect.suspend(() => {
-      if (p.phase === 'Closed') return defect('the runtime has closed, and steps no entity')
+      if (isStopped(p)) return refused(p, 'steps no entity')
       entities.set(address, { d, id })
       p.joined.set(address, (p.joined.get(address) ?? new Set()).add(ended))
       return Effect.onError(writing(p, d, id, visited, 'joins'), (cause) => Effect.sync(() => void (door.undone ??= cause)))
@@ -900,7 +904,7 @@ export const transaction = <A, E, R>(
 ): Effect.Effect<A, E | Unavailable, R> =>
   Effect.gen(function*() {
     const outer = yield* doorIn(p)
-    if (p.phase === 'Closed') return defect('the runtime has closed, and opens no transaction')
+    if (isStopped(p)) return yield* answering(refused(p, 'opens no transaction'))
     // The storage begins the transaction by its own statement, so the caller's would be lost in silence.
     const asked = yield* SqlClient.BeginTransaction
     if (asked !== undefined) {
@@ -1456,10 +1460,7 @@ export const restarted = <T extends Types>(p: Process, d: Deployment<T>): Effect
       for (const id of d.owed.keys()) if (d.restarts.has(id)) return Effect.succeedNone
       return Effect.succeed(Option.some(undefined))
     }),
-    (phase) =>
-      phase === 'Replaced'
-        ? Effect.die(new Replaced())
-        : defect(`the runtime has closed, and restarts no entity of '${d.program.name}'`),
+    () => refused(p, `restarts no entity of '${d.program.name}'`),
   )
 
 /**

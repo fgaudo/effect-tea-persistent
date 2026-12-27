@@ -763,18 +763,18 @@ test('settled ends where the waker has taken the step that the fiber after a tra
 test('a transaction of a process that a newer launch replaced fails, with no call too, and stores no row', () =>
   onHostClock(Effect.gen(function*() {
     const { add, ids } = yield* orders
-    for (const calls of [true, false]) {
+    // The refusal of the call may be handled, and the transaction still commits nothing. Each is the first that its process
+    // refuses, since a process that has stopped refuses a transaction before its body.
+    for (const how of ['a call', 'a call, handled', 'no call'] as const) {
       const runtime = yield* launch()
       const older = yield* runtime.deploy(note, { keep })
       yield* older.create('n', { requestId: 'c' })
       yield* launch()
       const call = older.send('n', { _tag: 'Set', value: 'b' }, { requestId: 's' })
-      const error = yield* Effect.flip(runtime.transaction(Effect.andThen(add('o'), calls ? call : Effect.void)))
+      const calls: Effect.Effect<unknown, unknown> = how === 'a call' ? call : how === 'no call' ? Effect.void : Effect.exit(call)
+      const error = yield* Effect.flip(runtime.transaction(Effect.andThen(add('o'), calls)))
       expect(error).toBeInstanceOf(Unavailable)
       expect((error as Unavailable).cause).toBeInstanceOf(Replaced)
-      // The refusal of the call may be handled, and the transaction still commits nothing.
-      const handled = runtime.transaction(Effect.andThen(add('o'), Effect.exit(call)))
-      expect(yield* Effect.flip(handled)).toBeInstanceOf(Unavailable)
     }
     // The refusal of the end, with no call before it, has stopped the process: its operation runs no more.
     let interrupted = 0
@@ -1582,7 +1582,7 @@ test('what a host does at the end of a transaction is done once, before the call
   })))
 
 // Bug 239. The process has stopped, and so has the reader of the jobs that a transaction leaves to its host.
-test.failing('a process that a newer launch replaced refuses a call that steps and a transaction before any statement, and leaves no job', () =>
+test('a process that a newer launch replaced refuses a call that steps and a transaction before any statement, and leaves no job', () =>
   onHostClock(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     yield* createTables([note])
