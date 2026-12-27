@@ -1,0 +1,67 @@
+diff --git a/src/hunt.storage.test.ts b/src/hunt.storage.test.ts
+new file mode 100644
+index 0000000..0c5b193
+--- /dev/null
++++ b/src/hunt.storage.test.ts
+@@ -0,0 +1,61 @@
++/** What the tenth hunt found in the storage. Each test fails on the commit that the hunt read. */
++import { expect, test } from 'bun:test'
++import * as Cause from 'effect/Cause'
++import * as Deferred from 'effect/Deferred'
++import * as Effect from 'effect/Effect'
++import * as Exit from 'effect/Exit'
++import * as Logger from 'effect/Logger'
++import { launch, Replaced, Unavailable } from './runtime.ts'
++import { counted, counter } from './runtime.test_counter.ts'
++import { later } from './runtime.test_release.ts'
++import { onHostClock } from './runtime.test_shared.ts'
++import type { Dialect } from './storage.ts'
++
++/**
++ * A later release that gives the entities another form, and so another name, as `docs/design.md` asks: "What takes another
++ * form takes another name, and the old one goes". Only the list of the migrations and `effecttea_launch` stay for ever.
++ */
++const newer = await later('ALTER TABLE effecttea_entities RENAME TO effecttea_entities_2')
++
++const saying = () => {
++  const logged = { errors: 0, warnings: 0 }
++  const layer = Logger.layer([Logger.make(({ logLevel }) => {
++    if (logLevel === 'Error') logged.errors++
++    if (logLevel === 'Warn') logged.warnings++
++  })])
++  return { logged, layer }
++}
++
++const replaced = (exit: Exit.Exit<unknown, unknown>) => {
++  const failed = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
++  return failed instanceof Unavailable && failed.cause instanceof Replaced ? 'Unavailable' : failed
++}
++
++// storage-1. SQLite passes: its gate reads the number of the launch first.
++for (const dialect of ['sqlite', 'pg'] as ReadonlyArray<Dialect>) {
++  test(`a write of an older process fails with Unavailable where a newer release named the entities' table otherwise: ${dialect}`, () => {
++    const { layer, logged } = saying()
++    return onHostClock(Effect.gen(function*() {
++      const counts = yield* (yield* launch()).deploy(counter(() => Effect.never), { keep: 'forever' })
++      yield* counts.create('c', { requestId: 'c' })
++      yield* newer.createTables([])
++      expect(replaced(yield* Effect.exit(counts.send('c', { _tag: 'Touch' }, { requestId: 't' })))).toBe('Unavailable')
++      expect(logged.errors).toBe(1)
++    }).pipe(Effect.provide(layer)), [dialect])
++  }, 20_000)
++
++  test(`the end of an operation of such a process stops it, and is not tried again without end: ${dialect}`, () => {
++    const { layer, logged } = saying()
++    return onHostClock(Effect.gen(function*() {
++      const go = yield* Deferred.make<void>()
++      const runtime = yield* launch({ retry: { millis: 10 } })
++      const counts = yield* runtime.deploy(counter(() => Effect.as(Deferred.await(go), counted)), { keep: 'forever' })
++      yield* counts.create('c', { requestId: 'c' })
++      yield* counts.send('c', { _tag: 'Go' }, { requestId: 'go' })
++      yield* newer.createTables([])
++      yield* Deferred.succeed(go, undefined)
++      yield* Effect.sleep(500)
++      expect(logged).toEqual({ errors: 1, warnings: 0 })
++    }).pipe(Effect.provide(layer)), [dialect])
++  }, 20_000)
++}

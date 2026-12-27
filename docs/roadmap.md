@@ -19,11 +19,12 @@ ten bugs are open.
 The six hunts of 2026-12-22 to 2026-12-24 found 81 bugs, the seventh 13, the eighth 4 and the ninth, of 2026-12-27, 3. All
 are fixed. The measure of a hunt is no bug above Low, and no regression. The seventh did not meet it, by three Medium
 bugs, nor the eighth, by the regressions 233 and 236. The ninth met it. Its three bugs share one class: a rule stood in
-each way in, and one lacked it. So each fix puts the rule in one place, or takes out what it guarded.
+each way in, and one lacked it. So each fix puts the rule in one place, or takes out what it guarded. The tenth, of
+2026-12-27 too, waits for step 136, which analyses its report.
 
-Of the seven bugs of the last two hunts five are what an earlier fix left: 233 and 236 are regressions of the fix of 227,
-234 stood in the same lines, and 235 and 238 are 221 by another way in. A reviewer searches each fix, and the next hunt
-comes before the release.
+Of the seven bugs of the eighth and the ninth hunt five are what an earlier fix left: 233 and 236 are regressions of the fix of 227,
+234 stood in the same lines, and 235 and 238 are 221 by another way in. A reviewer searches each fix, and the tenth
+hunt came before the release for it.
 
 | Class | Before | Ninth hunt | What let the ninth through |
 | ----- | ------ | ---------- | -------------------------- |
@@ -43,7 +44,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed for a user, and `bun run typecheck`, `bun test`,
 `bun run links` and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail.
 `docs/design.md` and the code of the runtime are at their budgets, which a step raises where no line there can go
-without a loss. The next number is 136.
+without a loss. The next number is 137.
 
 Four trials began from a need, two on 2026-12-25 and two on 2026-12-26, at `6f864b6`. Agents that did not know the
 library built an application each from the documents alone. The first two would not adopt it, since a step committed with
@@ -70,7 +71,7 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 127 and 130 to 135 are done, the last on 2026-12-27. What comes next is the first release, by steps 128 and
+Steps 110 to 128 and 130 to 135 are done, the last on 2026-12-27. What comes next is the first release, by steps 136 and
 129, in this order.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
@@ -94,12 +95,17 @@ and step 129 names it in what it asks the owner.
 No step publishes, since the owner does. A step that one of these plans stands before the next one here, and that next
 one then names it among those it depends on.
 
-- **Step 128. Hunt for bugs before the release, by the skill `bug-hunt`.** (Opus 5.6 · high) It depends on no step.
-  - The areas are what changed in `src/` since the ninth hunt, at `b78f47b`: steps 121 to 124 and
-    130 to 132. Steps 126, 134 and 135 changed no module of `src/`, their tests aside, and step 133 its comments alone.
-  - The measure is the one of the hunts before: no bug above Low, and no regression.
-  - It is done when its report is committed, and the step that analyses the report is first here.
-- **Step 129. Make version 0.1.0 ready for the owner to publish.** (Opus 5.6 · high) It depends on step 128, and on no
+- **Step 136. Analyse the report of the tenth hunt.** It waits for the owner, who names its model and effort. The report
+  is [`2026-12-27-hunt.md`](reports/2026-12-27-hunt.md), of the commit `3f348b1`, with the tests of its findings in five
+  patches beside it. It holds six findings, and the reviewers' suspicions and notes.
+  - The step follows the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md), under its section What the step that
+    analyses the report does. It says whether the hunt met its measure, which was no bug above Low, and no regression.
+  - The areas were all four: the rehearsal, the process with the runtime, the storage, and the pure core.
+  - The reviewers graded storage-1 Low, and hold that it weighs more than that before the release. It is in the older of two
+    releases, so once 0.1.0 is published no later release can mend it in a server of 0.1.0.
+  - The step is done when each finding, suspicion and note of the report is decided, and has its bug, its question, its
+    choice or its step, and when the report and its patches are deleted.
+- **Step 129. Make version 0.1.0 ready for the owner to publish.** (Opus 5.6 · high) It depends on step 136, and on no
   bug above Low being open.
   - The README says how to install the library. Its Status says that the library is published and experimental, that
     `effect/sql` and every driver of Effect are unstable, which range of Effect it takes, and that a new minor of Effect

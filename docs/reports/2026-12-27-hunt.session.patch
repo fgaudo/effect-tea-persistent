@@ -1,0 +1,78 @@
+diff --git a/src/hunt.session.test.ts b/src/hunt.session.test.ts
+new file mode 100644
+index 0000000..ac3dc2c
+--- /dev/null
++++ b/src/hunt.session.test.ts
+@@ -0,0 +1,72 @@
++/** What the session of the tenth hunt ran, to show or to discard the two suspicions of the process's reviewer. */
++import { expect, test } from 'bun:test'
++import * as Deferred from 'effect/Deferred'
++import * as Effect from 'effect/Effect'
++import * as Exit from 'effect/Exit'
++import * as Fiber from 'effect/Fiber'
++import * as Logger from 'effect/Logger'
++import * as Scope from 'effect/Scope'
++import { SqlClient } from 'effect/sql'
++import { launch } from './runtime.ts'
++import { first as note } from './runtime.test_note.ts'
++import { later } from './runtime.test_release.ts'
++import { fixed, onHostClock } from './runtime.test_shared.ts'
++import { server } from './storage.test_databases.ts'
++
++const keep = 'forever' as const
++const newer = await later('ALTER TABLE effecttea_projections RENAME COLUMN projection TO shown')
++
++for (const dialect of ['sqlite', 'pg'] as const) {
++  // The first suspicion: the transaction of a process whose tables were migrated, whose body goes on past a reading that died.
++  test(`a transaction whose body goes on past a reading of a migrated table fails with Unavailable: ${dialect}`, () =>
++    onHostClock(Effect.gen(function*() {
++      const sql = yield* SqlClient.SqlClient
++      yield* sql`CREATE TABLE app (n INTEGER)`
++      const runtime = yield* launch()
++      const notes = yield* runtime.deploy(note, { keep })
++      yield* notes.create('n', { requestId: 'c' })
++      yield* newer.createTables([])
++      const exit = yield* Effect.exit(
++        runtime.transaction(Effect.andThen(Effect.exit(notes.read('n')), sql`INSERT INTO app VALUES (1)`)),
++      )
++      const told = Exit.isSuccess(exit) ? 'Success' : JSON.stringify(exit.cause)
++      console.log('S1', dialect, told.slice(0, 700), 'rows', (yield* sql`SELECT n FROM app`).length)
++      expect(told).toContain('Unavailable')
++    }).pipe(Effect.provide(Logger.layer([]))), [dialect]), 20_000)
++
++  // The second suspicion: a transaction asked for before the scope closes, which has a connection once the scope has closed.
++  test(`a transaction that waits for a connection as the scope closes runs no body afterwards: ${dialect}`, () =>
++    onHostClock(Effect.gen(function*() {
++      const sql = yield* SqlClient.SqlClient
++      yield* sql`CREATE TABLE app (n INTEGER)`
++      const scope = yield* Scope.make()
++      const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
++      yield* runtime.deploy(note, { keep })
++      const go = yield* Deferred.make<void>()
++      const many = dialect === 'pg' && server !== undefined ? fixed : 1
++      const holders = []
++      for (let at = 0; at < many; at++) {
++        const holds = yield* Deferred.make<void>()
++        holders.push(yield* Effect.forkChild(sql.withTransaction(
++          Effect.andThen(Deferred.succeed(holds, undefined), Deferred.await(go)),
++        )))
++        yield* Deferred.await(holds)
++      }
++      let ran = false
++      const waits = yield* Effect.forkChild(Effect.exit(runtime.transaction(
++        Effect.andThen(Effect.sync(() => void (ran = true)), sql`INSERT INTO app VALUES (1)`),
++      )))
++      yield* Effect.sleep(100)
++      const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
++      yield* Effect.sleep(100)
++      const closed = closing.pollUnsafe() !== undefined
++      const ranBefore = ran
++      yield* Deferred.succeed(go, undefined)
++      for (const holder of holders) yield* Fiber.join(holder)
++      const exit = yield* Fiber.join(waits)
++      yield* Fiber.join(closing)
++      const rows = (yield* sql`SELECT n FROM app`).length
++      console.log('S2', dialect, JSON.stringify({ closed, ranBefore, ran, exit: exit._tag, rows }))
++      expect({ closed, ranBefore, ran, rows }).toEqual({ closed: true, ranBefore: false, ran: false, rows: 0 })
++    }).pipe(Effect.provide(Logger.layer([]))), [dialect]), 20_000)
++}

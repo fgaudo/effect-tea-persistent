@@ -1,0 +1,345 @@
+diff --git a/src/hunt.core.keys.test.ts b/src/hunt.core.keys.test.ts
+new file mode 100644
+index 0000000..e08a0d3
+--- /dev/null
++++ b/src/hunt.core.keys.test.ts
+@@ -0,0 +1,49 @@
++import { expect, test } from 'bun:test'
++import * as Effect from 'effect/Effect'
++import * as Schema from 'effect/Schema'
++import * as DateTime from 'effect/DateTime'
++import { createHash } from 'node:crypto'
++import { key, launch, operation, program, timer, type Json } from '@fgaudo/effect-tea-persistent'
++import { databaseId } from './runtime.test_desk.ts'
++import { clientOf, dialects, quietly } from './runtime.test_shared.ts'
++import { onEach } from './storage.test_databases.ts'
++const given: Array<[string, string, string]> = []
++const P = Schema.Json as unknown as Schema.Codec<Json, Json>
++const make = (name: string, k: string) => program({
++  state: Schema.Struct({ items: Schema.Array(P) }), flags: Schema.Array(P), inbound: Schema.Never, internal: Schema.Literal('Done'),
++  operation: Schema.TaggedUnion({ A: { at: Schema.Json }, B: {} }), projection: Schema.Null,
++})({
++  name, keys: [key(k as 'k', P), 'plain'], init: (items) => ({ items }), update: () => (s) => s,
++  work: ({ items }) => ({ [k as 'k']: items.map((p, i) => [p, i % 3 === 2 ? timer(DateTime.makeUnsafe('2999-01-01T00:00:00Z'), 'Done') : { _tag: 'A', at: p }] as const), plain: { _tag: 'B' } }),
++  operations: {
++    A: operation(({ at }, { id, idempotencyKey }) => Effect.andThen(Effect.sync(() => { given.push(['A' + JSON.stringify(at), id, idempotencyKey]) }), Effect.never)),
++    B: operation.digest((_, { id, idempotencyKey }) => Effect.andThen(Effect.sync(() => { given.push(['B', id, idempotencyKey]) }), Effect.never)),
++  }, project: () => null })
++const ids = ['a', '"', '\\', 'a","b', '["a"]', '\n\t\u0001', 'è€😀', "'; --", ' ', '\u2028', 'é', 'e\u0301', '%_', 'null']
++const params: Json[] = ['x', 1, 'timer', null, { b: 1, a: { d: 1, c: -0 } }, 't2', '\u0000\ud800', [1.5e300, 1e-7, 0.1], 't3', { 10: 1, 9: 2 }, '["x"]']
++test('keys', () => onEach(dialects, (dialect) => Effect.runPromise(quietly(Effect.gen(function*() {
++  for (const p of [make('P"\\é', 'k"\\'), make('Q', 'plainé')]) {
++    given.length = 0
++    let db = ''
++    for (let round = 0; round < 3; round++) yield* Effect.scoped(Effect.gen(function*() {
++      const r = yield* launch({ sweep: 'none' })
++      const h = yield* r.deploy(p, { keep: 'forever' })
++      if (round === 0) for (const id of ids) yield* h.create(id, { flags: params, requestId: id })
++      yield* Effect.sleep('300 millis')
++      db = yield* databaseId
++      for (const id of ids) {
++        const work = (yield* h.inspect(id))!.work
++        for (const w of work) {
++          const op = w.work as any
++          const mine = given.filter(([what, i, k]) => i === id && k === w.idempotencyKey)
++          if (op._tag === undefined) { expect(w.idempotencyKey).toBeNull(); continue }
++          expect(mine.length).toBe(round + 1)
++          const readable = JSON.stringify([p.name, id, w.key.parameter === undefined ? w.key.name : [w.key.name, w.key.parameter], w.incarnation, db])
++          expect(w.idempotencyKey as string).toBe(op._tag === 'A' ? readable : createHash('sha256').update(readable).digest('base64url'))
++        }
++      }
++    }))
++    expect(new Set(given.map(([, , k]) => k)).size).toBe(ids.length * 9)
++    expect(given.length).toBe(ids.length * 9 * 3)
++  }
++}).pipe(Effect.provide(clientOf(dialect)))))), 60000)
+diff --git a/src/hunt.core.test_worlds.ts b/src/hunt.core.test_worlds.ts
+new file mode 100644
+index 0000000..419411b
+--- /dev/null
++++ b/src/hunt.core.test_worlds.ts
+@@ -0,0 +1,284 @@
++// Random programs whose messages say what the next state holds, on the machine, against invariants read off the design.
++import * as DateTime from 'effect/DateTime'
++import * as Effect from 'effect/Effect'
++import * as Schema from 'effect/Schema'
++import * as M from './machine.ts'
++import { defect, isTimer, type Json, key, operation, program, reject, rejectWith, timer, canonical, idempotencyKey } from './program.ts'
++
++let seed = Number(Bun.argv[2] ?? 1)
++let s = 0
++const rnd = () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
++const int = (n: number) => Math.floor(rnd() * n)
++const pick = <A>(xs: ReadonlyArray<A>): A => xs[int(xs.length)]!
++
++
++type Piece = { k: string; p?: Json; kind: string; v: Json; due: number; plan: any }
++const J = Schema.Json as unknown as Schema.Codec<any, Json>
++const isParam = (k: string) => k === 'p' || k === 'q'
++const params: Array<() => Json> = [() => 'x', () => 1, () => -0, () => null, () => (rnd() < 0.5 ? { a: 1, b: 2 } : { b: 2, a: 1 }), () => (rnd() < .5 ? { 10: 1, 9: 2 } : { 9: 2, 10: 1 }), () => ['x', 1], () => '\u0000\ud800', () => '["p"]', () => ({ ['__proto__x']: [] })]
++const kinds = ['Timer', 'Idem', 'Digest', 'Least', 'Most', 'Drop', 'Flip']
++const vals: Array<() => Json> = [() => 1, () => 2, () => (rnd() < 0.5 ? { a: 1, b: 2 } : { b: 2, a: 1 }), () => -0, () => 0]
++const ident = ({ k, p }: { k: string; p?: Json | undefined }) => p === undefined ? k : k + canonical(p === 0 ? 0 : p)
++type Version = { mended: boolean; shift: number; flip: boolean }
++
++const planned = (state: any, m: any) => {
++  const gone = new Set(m.remove)
++  const put = new Set((m.put as Piece[]).map(ident))
++  return { ...state, n: state.n + (m.quiet ? 0 : 1), shown: m.shown ?? state.shown, bad: m.bad ?? null, work: [...(state.work as Piece[]).filter((x) => !gone.has(ident(x)) && !put.has(ident(x))), ...m.put] }
++}
++const pieceJson = (version: Version, x: Piece): any =>
++  x.kind === 'Timer'
++    ? { _tag: 'Timer', at: x.due + (x.v === 2 ? version.shift : 0), message: x.plan }
++    : { _tag: 'Operation', operation: { _tag: x.kind, v: x.kind === 'Drop' ? [x.v, version.shift] : x.v, me: ident(x), plan: x.plan } }
++
++const make = (version: Version) => {
++  const runner = () => Effect.never as any
++  return program({
++    state: Schema.Struct({ work: J, n: J, shown: J, bad: J }), flags: J, inbound: J, internal: J, rejection: Schema.String,
++    operation: Schema.Struct({ _tag: Schema.String, v: J, me: Schema.String, plan: J }) as any, projection: Schema.Json,
++  } as any)({
++    name: 'P', keys: ['a', 'b', key('p', J), key('q', J)],
++    init: (f: any) => f.reject ? reject : f,
++    update: (m: any) => (state: any) => {
++      if (m.die && !version.mended) return defect('die')
++      if (m.reject && !(m.internal && version.mended)) return m.reason ? rejectWith(m.reason) : reject
++      return m.same ? state : planned(state, m)
++    },
++    work: (state: any) => {
++      if (state.bad === 'work' && !version.mended) throw new Error('work')
++      const out: any = {}
++      for (const x of state.work as Piece[]) {
++        const j = pieceJson(version, x)
++        const w = j._tag === 'Timer' ? timer(DateTime.makeUnsafe(j.at), j.message) : j.operation
++        if (isParam(x.k)) (out[x.k] ??= []).push([x.p, w]); else out[x.k] = w
++      }
++      return out
++    },
++    operations: {
++      Idem: operation(runner), Digest: operation.digest(runner), Least: operation.atLeastOnce(runner), Most: operation.atMostOnce(runner, (o: any) => o.plan), Drop: operation.droppable(runner),
++      Flip: version.flip ? operation.droppable(runner) : operation.atLeastOnce(runner),
++    } as any,
++    project: (state: any) => { if (state.bad === 'project' && !version.mended) throw new Error('project'); return state.shown },
++  } as any) as any
++}
++
++const drawPiece = (deep: number, now: number): Piece => {
++  const k = pick(['a', 'b', 'p', 'q', 'p', 'q'])
++  const x: any = { k, kind: pick(kinds), v: pick(vals)(), due: now + int(5) }
++  if (isParam(k)) x.p = pick(params)()
++  x.plan = drawPlan(deep - 1, now, [], x)
++  return x
++}
++const drawPlan = (deep: number, now: number, work: Piece[], self?: Piece): any => {
++  const r = rnd()
++  if (r < 0.06) return { die: true, internal: self !== undefined, remove: self ? [ident(self)] : [], put: [], quiet: false }
++  if (r < 0.10) return { reject: true, reason: rnd() < .5 ? 'why' : null, internal: self !== undefined, remove: self ? [ident(self)] : [], put: [] }
++  if (r < 0.15 && self === undefined) return { same: true, remove: [], put: [] }
++  const free = work.filter((x) => x.kind === 'Timer' || x.kind === 'Drop' || rnd() < 0.04)
++  const put: Piece[] = deep <= 0 ? [] : Array.from({ length: int(3) }, () => drawPiece(deep, now))
++  // Mostly keep what is under way.
++  const under = new Set(work.filter((x) => !free.includes(x)).map(ident))
++  const seen = new Set<string>()
++  return {
++    remove: [...(self && rnd() < 0.85 ? [ident(self)] : []), ...free.filter(() => rnd() < 0.3).map(ident)],
++    put: put.filter((x) => { const i = ident(x); if (seen.has(i) || (under.has(i) && rnd() < 0.9)) return false; seen.add(i); return true }),
++    quiet: rnd() < 0.3, shown: rnd() < 0.5 ? pick(vals)() : null, bad: rnd() < 0.04 ? pick(['work', 'project']) : null,
++    internal: self !== undefined,
++  }
++}
++
++type Db = { state: Json; keys: Map<string, M.KeyRow>; inc: number; mailbox: M.EnvelopeRow[]; suspension: any; creation: Json; replies: Map<string, M.ReplyRow>; shown: any; outbox: any[] }
++const clone = (db: Db): Db => ({ ...db, keys: new Map(db.keys), mailbox: [...db.mailbox], replies: new Map(db.replies), outbox: [...db.outbox] })
++const parse = (j: Json): Json => JSON.parse(JSON.stringify(j))
++const apply = (db: Db | null, w: M.Written | null): Db => {
++  if (w === null) return db!
++  const to: Db = db === null ? { state: null, keys: new Map(), inc: 0, mailbox: [], suspension: null, creation: null, replies: new Map(), shown: null, outbox: [] } : clone(db)
++  if (w.entity) { to.state = parse(w.entity.state); to.creation = parse(w.entity.creation) }
++  to.suspension = w.suspension
++  for (const k of w.gone) to.keys.delete(M.keyText(k))
++  for (const k of w.keys) to.keys.set(M.keyText(k.key), parse(k as any) as any)
++  to.inc = w.incarnations
++  to.mailbox = [...to.mailbox.slice(w.handled), ...w.queued.map((q) => parse(q as any) as any)]
++  for (const r of w.replies) to.replies.set(r.request, r)
++  if (w.shown) to.shown = parse(w.shown as any)
++  if (w.published) to.outbox.push(w.published)
++  return to
++}
++const load = (p: any, db: Db): M.Stored<any> => {
++  const D = (c: any, j: Json) => Schema.decodeUnknownSync(c)(j) as any
++  const keys: any = {}
++  for (const [t, r] of db.keys) keys[t] = { key: r.key, incarnation: r.incarnation, work: D(M.workCodec(p), r.work), ...(r.delivery === null ? {} : { delivery: r.delivery }) }
++  return { name: 'P', id: 'e', state: D(p.schemas.state, db.state), keys, incarnations: db.inc, mailbox: db.mailbox.map((q) => ({ _tag: 'Internal', key: q.key, incarnation: q.incarnation, message: D(p.schemas.internal, q.message) })), creation: db.creation as any, suspension: db.suspension }
++}
++const view = (p: any, st: M.Stored<any>) => {
++  const E = (c: any, v: any) => Schema.encodeUnknownSync(c)(v) as any
++  const keys = Object.fromEntries(Object.entries(st.keys).map(([text, r]) => [text, { key: r.key, incarnation: r.incarnation, work: E(M.workCodec(p), r.work), delivery: r.delivery ?? null, due: isTimer(r.work) ? DateTime.toEpochMillis(r.work.at) : null }]))
++  const mail = st.mailbox.map((m) => ({ message: E(p.schemas.internal, m.message), key: m.key, incarnation: m.incarnation }))
++  return canonical({ state: E(p.schemas.state, st.state), keys, inc: st.incarnations, mail, on: st.suspension === null ? null : st.suspension.on } as any)
++}
++const viewDb = (db: Db) => canonical({ state: db.state, keys: Object.fromEntries(db.keys) as any, inc: db.inc, mail: db.mailbox as any, on: db.suspension === null ? null : db.suspension.on } as any)
++
++const check = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
++const stats: Record<string, number> = {}
++const count = (x: string) => { stats[x] = (stats[x] ?? 0) + 1 }
++
++const world = () => {
++  let version: Version = { mended: false, shift: 0, flip: false }
++  let p = make(version)
++  let now = 1000
++  let db: Db
++  const used = new Map<number, string>()
++  const startedMost = new Set<number>(), untold = new Set<number>()
++  const idemKeys = new Map<string, string>()
++  let runs = new Map<string, { key: any; incarnation: number; op: any }>()
++  let active = false, closing = false
++  const ends: Array<any> = []
++  const log: any[] = []
++  const reqs: any[] = []
++  try {
++    const flags = planned({ work: [], n: 0, shown: 0, bad: null }, { ...drawPlan(3, now, []), die: false, reject: false, remove: [], put: [drawPiece(2, now)], bad: null })
++    const first = M.start(p, 'e', flags, { at: DateTime.makeUnsafe(now), from: { _tag: 'Self' } } as any, { _tag: 'Caller', id: 'c' })
++    if (first._tag !== 'Created') throw new Error('not created ' + JSON.stringify(first) + String((first as any).cause))
++    db = apply(null, first.written)
++    const act = (outputs: ReadonlyArray<M.Output<any>>) => {
++      for (const o of outputs) {
++        if (o._tag === 'Started') {
++          const t = M.runText(o)
++          check(!runs.has(t), 'started twice in a process ' + t)
++          check(o.incarnation > 0, 'started unstarted')
++          const row = db.keys.get(M.keyText(o.key))
++          runs.set(t, { key: o.key, incarnation: o.incarnation, op: o.operation })
++          const what = canonical([o.key as any, o.operation])
++          check((used.get(o.incarnation) ?? what) === what, 'incarnation names two runs ' + o.incarnation + what + used.get(o.incarnation))
++          used.set(o.incarnation, what)
++          if (o.operation._tag === 'Most') { check(!startedMost.has(o.incarnation), 'at most once twice'); startedMost.add(o.incarnation) }
++          void row
++          count('Started ' + o.operation._tag)
++        }
++        if (o._tag === 'Recorded' || o._tag === 'Dropped') { runs.delete(M.runText(o)) }
++        count(o._tag + ((o as any).unknown ? ' unknown' : '') + (o._tag === 'Replied' ? o.reply._tag : ''))
++      }
++      for (const t of [...runs.keys()]) { const r = runs.get(t)!; if (db.keys.get(M.keyText(r.key))?.incarnation !== r.incarnation) runs.delete(t) }
++    }
++    act(first.outputs); active = true
++    const txn = (event: ((m: M.Machine<any>) => M.Event<any> | null), joined = false) => {
++      const before = db
++      let at = db
++      const outputs: M.Output<any>[] = []
++      const take = (t: M.Transition<any>, was: M.Machine<any> | null) => {
++        const prev = at
++        at = apply(at, t.written)
++        check(viewDb(at) === view(p, t.machine.stored), 'what is written is not what is stored ' + viewDb(at) + ' | ' + view(p, t.machine.stored))
++        check(t.written !== null || viewDb(prev) === viewDb(at), 'x')
++        check(at.inc >= prev.inc, 'counter back')
++        // Rows that left.
++        for (const [text, row] of prev.keys) {
++          const next = at.keys.get(text)
++          if (next?.incarnation === row.incarnation && row.incarnation > 0) { check(canonical(next.work) === canonical(row.work) && next.delivery === row.delivery, 'kept run changed'); continue }
++          if (row.delivery === null || row.delivery === 'Droppable') continue
++          if (row.incarnation === 0 && next !== undefined && canonical(next.work) === canonical(row.work) && next.delivery === row.delivery) continue
++          const ok = t.outputs.some((o) => o._tag === 'Delivered' && M.keyText(o.key) === text && o.incarnation === row.incarnation)
++          check(ok, 'an operation left before its completion ' + text)
++        }
++        const died = t.outputs.find((o) => o._tag === 'Suspended')
++        if (died) { check(canonical(at.state) === canonical(prev.state), 'state moved at a suspension'); check(at.suspension !== null, 'no suspension'); }
++        if (canonical(at.state) !== canonical(prev.state)) check(t.written!.entity !== null, 'state')
++        const published = at.outbox.length - prev.outbox.length
++        check(published === ((canonical(p.schemas.projection && (prev.state as any).shown) !== canonical((at.state as any).shown)) ? 1 : 0), 'outbox ' + published)
++        check(canonical((at.shown as any).projection) === canonical((at.state as any).shown), 'read model')
++        for (const e of t.written?.ended ?? []) check(prev.keys.get(M.keyText(e.key))?.incarnation === e.incarnation && at.keys.get(M.keyText(e.key))?.incarnation !== e.incarnation, 'ended')
++        outputs.push(...t.outputs)
++        void was
++        return t.machine
++      }
++      const stored = load(p, db)
++      let machine = take(joined ? M.visit(p, stored) : M.meet(p, stored, active ? [...runs.values()] : null, closing), null)
++      if (rnd() < 0.7) while (machine.stored.suspension === null && machine.stored.mailbox.length > 0) machine = take(M.step(p, machine, { _tag: 'Handle', at: DateTime.makeUnsafe(now) }), machine)
++      const e = event(machine)
++      if (e) machine = take(M.step(p, machine, e), machine)
++      while (machine.stored.suspension === null && machine.stored.mailbox.length > 0) machine = take(M.step(p, machine, { _tag: 'Handle', at: DateTime.makeUnsafe(now) }), machine)
++      // How the commit ends.
++      const r = rnd()
++      if (r < 0.03) { log.push('rolled back'); return null }
++      db = at
++      for (const o of outputs) if (o._tag === 'Recorded' && o.unknown) {
++        check(startedMost.has(o.incarnation) || untold.has(o.incarnation), 'unknown of an operation that never ran ' + o.incarnation)
++        check(!active || (e && e._tag === 'Resume'), 'unknown in a process that knows')
++      }
++      if (r < 0.06 || joined) { for (const o of outputs) if (o._tag === 'Started') untold.add(o.incarnation); log.push('committed, untold'); return joined ? outputs : null }
++      act(outputs)
++      if (!joined) active = true
++      if (db.suspension === null) {
++        check(db.mailbox.length === 0, 'mail left')
++        const want = Object.fromEntries((db.state as any).work.map((x: Piece) => [M.keyText({ name: x.k, ...(x.p === undefined ? {} : { parameter: JSON.parse(canonical(x.p)) }) }), canonical(pieceJson(version, x))]))
++        const have = Object.fromEntries([...db.keys].map(([t, r]) => [t, canonical(r.work)]))
++        check(canonical(want) === canonical(have), 'work is not the states ' + canonical(want) + ' | ' + canonical(have))
++        for (const [t, row] of db.keys) {
++          if (row.delivery === null) { check(row.incarnation > 0, 'timer 0'); continue }
++          const tag = (row.work as any).operation._tag
++          check(row.delivery === p.operations[tag].delivery, 'delivered otherwise than the program says')
++          if (closing) continue
++          check(runs.has(`${t}@${row.incarnation}`), 'an operation is under way nowhere ' + t)
++        }
++      } else if (!closing) {
++        // an operation started here whose end is not stored runs on
++      }
++      for (const [t, row] of db.keys) {
++        const k = M.idempotencyKeyOf('d', { name: 'P', id: 'e' }, { ...row, delivery: row.delivery ?? undefined })
++        if (k !== null) { const id = t + '@' + row.incarnation; check((idemKeys.get(k) ?? id) === id, 'one key for two'); idemKeys.set(k, id) }
++        check((k !== null) === (row.incarnation > 0 && (row.delivery === 'Idempotent' || row.delivery === 'IdempotentDigest')), 'key')
++      }
++      void before
++      return outputs
++    }
++    let r = 0
++    const steps = 5 + int(40)
++    for (let i = 0; i < steps; i++) {
++      const x = rnd()
++      if (x < 0.3) {
++        const joined = rnd() < 0.3
++        const m = drawPlan(3, now, (db.state as any).work)
++        const id = rnd() < 0.15 && reqs.length ? pick(reqs) : { _tag: 'Caller', id: 'r' + r++ }
++        reqs.push(id)
++        log.push(['send', joined, m, id])
++        const was = db
++        const stored = db.replies.get(M.requestKey(id))
++        const out = txn(() => ({ _tag: 'Receive', request: id, from: { _tag: 'Caller', sender: null }, message: m, reply: stored ? (stored.tag === 'Rejected' ? { _tag: 'Rejected', reason: stored.reason } : { _tag: 'Accepted' }) as any : null, at: DateTime.makeUnsafe(now), keep: rnd() < 0.2 ? 0 : 5 }), joined)
++        if (out) {
++          const a = out.find((o) => o._tag === 'Replied' || o._tag === 'Failed' || o._tag === 'Repeated') as any
++          check(a, 'no answer')
++          if (stored) check(a._tag === 'Repeated', 'not repeated')
++          if (!out.some((o) => o._tag === 'Delivered') && (a._tag === 'Failed' || a.reply?._tag === 'Rejected' || a.reply?._tag === 'Suspended')) check(canonical(db.state) === canonical(was.state), 'state moved')
++          if (a.reply?._tag === 'Accepted' && a._tag === 'Replied' && !out.some((o) => o._tag === 'Delivered')) check(m.same || canonical((db.state as any).work) === canonical(parse(planned(was.state, m)).work), 'not applied')
++          if (a._tag === 'Failed') count(String(a.cause?.reason ?? a.cause).replace(/'.*'/, '_').slice(0, 60))
++        }
++      } else if (x < 0.6 && runs.size) {
++        const run = pick([...runs.values()])
++        const already = ends.find((e) => M.runText(e) === M.runText(run))
++        const e = already ?? (rnd() < 0.1 ? { _tag: 'Die', key: run.key, incarnation: run.incarnation, cause: 'boom' } : { _tag: 'Complete', key: run.key, incarnation: run.incarnation, message: drawPlan(3, now, (db.state as any).work.filter((x: Piece) => ident(x) !== run.op.me), { k: '', ...(db.state as any).work.find((x: Piece) => ident(x) === run.op.me) }) })
++        if (!already) ends.push(e)
++        log.push(['end', e])
++        const out = txn(() => e)
++        if (out && e._tag === 'Die') runs.delete(M.runText(run))
++      } else if (x < 0.75) {
++        now += int(4)
++        log.push(['time', now])
++        for (let j = 0; j < 5; j++) txn((m) => { const due = M.nextTimer(m, DateTime.makeUnsafe(now)); return due ? { _tag: 'Fire', key: due.key, incarnation: due.incarnation } : null })
++      } else if (x < 0.80) { log.push('nothing'); txn(() => null) }
++      else if (x < 0.85) { log.push('resume'); txn(() => ({ _tag: 'Resume' })) }
++      else if (x < 0.88 && !closing) { log.push('closing'); closing = true }
++      else if (x < 0.93) {
++        log.push(['crash', closing])
++        runs = new Map(); active = false; closing = false; ends.length = 0
++        if (rnd() < 0.5) { version = { mended: rnd() < 0.6, shift: int(3), flip: rnd() < 0.5 }; p = make(version); log.push(['deploy', version]) }
++        if ([...db.keys.values()].some((k) => k.delivery !== null) && db.suspension === null) txn(() => null)
++      }
++    }
++    count('worlds')
++  } catch (cause) {
++    console.log(JSON.stringify(log.slice(-6), null, 1).slice(0, 3000)); throw cause
++  }
++}
++const n = Number(Bun.argv[3] ?? 1000)
++for (let i = 0; i < n; i++) { s = seed * 1000003 + i; try { world() } catch (c) { console.log('seed', seed, 'i', i, c); process.exit(1) } }
++console.log(stats)
