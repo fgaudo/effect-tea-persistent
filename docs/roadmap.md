@@ -43,14 +43,14 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed for a user, and `bun run typecheck`, `bun test`,
 `bun run links` and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail.
 `docs/design.md` and the code of the runtime are at their budgets, which a step raises where no line there can go
-without a loss. The next number is 133.
+without a loss. The next number is 134.
 
 Four trials began from a need, two on 2026-12-25 and two on 2026-12-26, at `6f864b6`. Agents that did not know the
 library built an application each from the documents alone. The first two would not adopt it, since a step committed with
 no row of the application, which `runtime.transaction` answers since. The last two would choose it once it is published
 and stable. What weighed most against it then was the data held twice, which [the guide's page on
 rows](guide/rows.md#rows-and-entities-in-one-query) answers since 2026-12-27. The promises were read against the tests on
-2026-12-25.
+2026-12-25, and what changed since on 2026-12-27.
 
 The fixes of the bugs of the seventh and the eighth hunt left four rules for a step that changes a fiber or a guard. The
 owner asked for causes mended, for no patch that only closes a finding, and for no change likely to bring new bugs.
@@ -70,8 +70,8 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 126 and 130 to 132 are done, the last on 2026-12-27. What comes next is the first release, by steps 127 to
-129.
+Steps 110 to 127 and 130 to 132 are done, the last on 2026-12-27. What comes next is the first release, by steps 133, 128
+and 129, in this order.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
 the one of 2026-12-14, which was to release nothing until Effect marks that module stable. These facts are new:
@@ -94,12 +94,14 @@ and step 129 names it in what it asks the owner.
 No step publishes, since the owner does. A step that one of these plans stands before the next one here, and that next
 one then names it among those it depends on.
 
-- **Step 127. Read the promises against the tests, by the skill `promise-reading`.** (Opus 5.6 · high, and its readers
-  as the skill says) It depends on no step. It reads what changed since the last reading, which the skill names. It is
-  done when its report is committed, and the step that analyses the report is first here.
-- **Step 128. Hunt for bugs before the release, by the skill `bug-hunt`.** (Opus 5.6 · high) It depends on step 127.
+- **Step 133. Analyse the report of the reading of the promises, [`2026-12-27-promises.md`](reports/2026-12-27-promises.md).**
+  It waits for the owner to name its model and effort, and depends on no step. It decides each finding, as the skill
+  `promise-reading` says under What the step that analyses the report does, and plans the steps that it needs. The
+  section What stands out names the findings that several readers met. It is done when no finding is left with no
+  decision, and the report is deleted.
+- **Step 128. Hunt for bugs before the release, by the skill `bug-hunt`.** (Opus 5.6 · high) It depends on step 133.
   - The areas are what changed in `src/` since the ninth hunt, at `b78f47b`: steps 121 to 124, 130 to 132, and what
-    step 127 leads to. Step 126 changed no module of `src/`, its tests aside.
+    step 133 leads to. Step 126 changed no module of `src/`, its tests aside.
   - The measure is the one of the hunts before: no bug above Low, and no regression.
   - It is done when its report is committed, and the step that analyses the report is first here.
 - **Step 129. Make version 0.1.0 ready for the owner to publish.** (Opus 5.6 · high) It depends on step 128, and on no

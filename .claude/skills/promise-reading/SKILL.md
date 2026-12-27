@@ -12,8 +12,8 @@ effect-tea's skill of the same name, whose first reading found 65 of 488 sentenc
 A reading is an audit, as [`AGENTS.md`](../../../AGENTS.md) calls it: the session that runs it collects, and decides
 nothing.
 
-**The last reading read `84a7d3a`**, "docs/guide: teach rows with entities, loading, telling and waiting". A reading
-names the commit it read here, in the commit of its report.
+**The last reading read `bc8392d`**, "scripts: pack the library, and try the archive outside". A reading names the commit
+it read here, in the commit of its report.
 
 ## What is read
 
