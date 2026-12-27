@@ -27,10 +27,11 @@ The eighth, of 2026-12-26, read `runtime.transaction` and the rehearsal once mor
 236. All are Low. But 233 and 236 are regressions, both of `e6d2d92`, so the hunt did not meet its measure, which was the
 same. A transaction that promised less, with none within it and no fiber left behind, would have had each of the four.
 
-No ninth hunt follows. Of the runtime itself the hunt found one bug, in a call that nobody makes within a transaction.
-The other three have one cause, in some 40 lines of the rehearsal, and lose no data of a user. The review of step 108,
-which fixed them, searched those lines. Step 109 fixed the one in `check`. The next hunt follows the next change of
-what the runtime does, or comes before the release.
+The eighth called for no hunt of its own. Of the runtime itself the hunt found one bug, in a call that nobody makes
+within a transaction. The other three have one cause, in some 40 lines of the rehearsal, and lose no data of a user. The
+review of step 108, which fixed them, searched those lines. Step 109 fixed the one in `check`. A hunt follows a change
+of what the runtime does, or comes before the release. So steps 115 and 118 brought the ninth, of 2026-12-27, and step
+120 analyses its report.
 
 | Class | Before | Eighth hunt | What let the eighth through |
 | ----- | ------ | ----------- | --------------------------- |
@@ -50,7 +51,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed for a user, and `bun run typecheck`, `bun test`,
 `bun run links` and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail.
 `docs/design.md` and the code of the runtime are at their budgets, which a step raises where no line there can go
-without a loss. The next number is 120.
+without a loss. The next number is 121.
 
 The two trials of 2026-12-25 began from a need. Two applications were invented by agents that did not know the library,
 and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
@@ -67,8 +68,8 @@ against it in both is that the data is held twice, in the entities and in rows t
 page on rows](guide/rows.md#rows-and-entities-in-one-query) answers since 2026-12-27. Steps 115 to 118 come from these
 trials.
 
-The fixes of the last two hunts' bugs left four rules for a step that changes a fiber or a guard. The owner asked for
-causes mended, for no patch that only closes a finding, and for no change likely to bring new bugs.
+The fixes of the bugs of the seventh and the eighth hunt left four rules for a step that changes a fiber or a guard. The
+owner asked for causes mended, for no patch that only closes a finding, and for no change likely to bring new bugs.
 
 - Its review cuts what the step changes at each yield, and asks for the cut some yields before the moment it aims at,
   since an interruption takes as many to arrive.
@@ -85,19 +86,21 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111, on 2026-12-26. Each came with the fix or the
 analysis of a bug, from 2026-12-24 to 2026-12-26: the fix wrote in the contract the corner that it met, and the eighth
 hunt then read one of them to the letter. So no cut would have made one of the 47 bugs impossible. The cuts narrow what
-the next hunt reads as promised, and the skill `bug-hunt` names the corners.
+a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 118 are done, the last on 2026-12-27. After the hunt below comes a need that an application shows, or a
-piece of Parked whose wait has ended.
+Steps 110 to 119 are done, the last on 2026-12-27. Step 119 was the ninth hunt, in what steps 115 and 118 changed, and
+step 120 analyses its report. After it comes a need that an application shows, or a piece of Parked whose wait has
+ended.
 
-- **Step 119. Hunt for bugs in the process, by the skill `bug-hunt`.** (Opus 5.6 · high) It depends on no step.
-  - Steps 115 and 118 changed what the process does since the eighth hunt. Step 115 made `runtime.transaction` refuse a
-    `SqlClient.BeginTransaction` that its caller provides. Step 118 gives a runner the id of its entity in a record, and
-    decided that an operation that loses a field needs no migration.
-  - The areas are these two changes, with what they touch: `src/process.ts`, `src/runtime.ts`, `src/rehearse.ts`, and
-    the reading of stored work in `src/machine.ts` and `src/program.ts`.
-  - The measure is the one of the hunts before: no bug above Low, and no regression.
-  - It is done when its report is committed, and the step that analyses the report is first here.
+- **Step 120. Analyse the report of the ninth hunt.** It waits for the owner, who names its model and effort. The
+  report is [`2026-12-27-hunt.md`](reports/2026-12-27-hunt.md), of the commit `b78f47b`, with the tests of its findings
+  in four patches beside it. It holds five findings, and the reviewers' suspicions and notes.
+  - The step follows the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md), under its section What the step that
+    analyses the report does. It says whether the hunt met its measure, which was no bug above Low, and no regression.
+  - The areas were the process with the runtime, the rehearsal, and the reading of stored work. The storage was read only
+    where these call it.
+  - The step is done when each finding, suspicion and note of the report is decided, and has its bug, its question, its
+    choice or its step, and when the report and its patches are deleted.
 
 ## Later
 
