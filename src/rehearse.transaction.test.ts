@@ -205,6 +205,9 @@ test('an act that joins no transaction is refused within one, and changes nothin
       world_.advance('1 second'), world_.restart, world_.deploy(desk), world_.create(desk, 'e'), member.state,
       member.send({ _tag: 'Added' }), member.fire('alarm'), member.run('mail'), member.answer('mail', { _tag: 'Mailed' }),
       member.resume, desks.resume('d'), desks.reindex, desks.sweep, desks.readAfter('d', 9),
+      world_.createFrom(desk, 'e', { name: 'Desk', id: 'd' }), world_.handle(desk, { keep }),
+      member.sendFrom({ _tag: 'Added' }, { name: 'Desk', id: 'other' }), member.projection, member.suspension,
+      member.pending('mail'), member.underWay('mail'),
     ]
     for (const call of calls) {
       const exit = yield* Effect.exit(world_.transaction(call))
@@ -244,6 +247,50 @@ test('a scenario reads the client that its test provided, and the world gives it
       expect(yield* notes.read('m')).toBeNull()
     }))
   }).pipe(Effect.provide(SqliteClient.layer({ filename: ':memory:' })), Effect.scoped, Effect.orDie)))
+
+/** A contract that ends with one bill, which its runner writes as a row of the application. */
+const contract = (ran: Array<string>) =>
+  program({
+    state: Schema.Struct({ billed: Schema.Boolean }),
+    flags: Schema.Null,
+    inbound: Schema.Never,
+    internal: Schema.TaggedStruct('Billed', {}),
+    operation: Schema.TaggedStruct('Bill', {}),
+    projection: Schema.Boolean,
+  })({
+    name: 'Contract',
+    keys: ['bill'],
+    init: () => ({ billed: false }),
+    update: () => () => ({ billed: true }),
+    work: ({ billed }) => (billed ? noWork : { bill: { _tag: 'Bill' } as const }),
+    operations: {
+      Bill: operation.atLeastOnce((_, { id }) =>
+        Effect.gen(function*() {
+          const sql = yield* SqlClient.SqlClient
+          ran.push(id)
+          yield* sql.withTransaction(sql`INSERT INTO bills (id) VALUES (${id}) ON CONFLICT (id) DO NOTHING`)
+          return { _tag: 'Billed' } as const
+        }).pipe(Effect.orDie)),
+    },
+    project: ({ billed }) => billed,
+  })
+
+test('the row that a runner writes by the client of the world is kept through a crash, and the run after it writes no other', () =>
+  Effect.runPromise(rehearse.together(at, (world_) =>
+    Effect.gen(function*() {
+      const { sql } = world_
+      yield* sql`CREATE TABLE bills (id TEXT PRIMARY KEY)`
+      const ran: Array<string> = []
+      const one = yield* world_.create(contract(ran), 'c-1')
+      yield* one.run('bill', { crash: true })
+      // The row is stored, and the message of the runner is not.
+      expect(yield* sql`SELECT id FROM bills`).toEqual([{ id: 'c-1' }])
+      expect(yield* one.projection).toBe(false)
+      expect(yield* one.run('bill')).toBe('Delivered')
+      expect(ran).toEqual(['c-1', 'c-1'])
+      expect(yield* sql`SELECT id FROM bills`).toEqual([{ id: 'c-1' }])
+      expect(yield* one.projection).toBe(true)
+    }).pipe(Effect.orDie, Effect.provideService(SqlClient.SqlClient, world_.sql)))))
 
 test('a transaction within another is undone alone, and what its calls gave is not heard', () =>
   Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
@@ -395,8 +442,16 @@ test('a scenario that fails beside a transaction left open ends, and tells what 
 test('a restart undoes a transaction left open, and so does the end of the scenario', async () => {
   expect(await ended(besideOpen(({ restart }) => restart))).toBe(String(Exit.void))
   // The fiber outlives the scenario, whose end interrupts the ones it forked alone.
-  const left = rehearse.together(at, (world_) => Effect.andThen(Effect.forkDetach(world_.transaction(Effect.never)), Effect.sleep(20)))
-  expect(await ended(left)).toBe(String(Exit.void))
+  let left: Fiber.Fiber<unknown, unknown> | undefined
+  const leaving = rehearse.together(at, (world_) =>
+    Effect.gen(function*() {
+      left = yield* Effect.forkDetach(world_.transaction(Effect.never))
+      yield* Effect.sleep(20)
+      expect(left.pollUnsafe()).toBeUndefined()
+    }))
+  expect(await ended(leaving)).toBe(String(Exit.void))
+  const undone = await Effect.runPromise(Fiber.await(left!))
+  expect(Exit.isFailure(undone) && Cause.hasInterruptsOnly(undone.cause)).toBe(true)
 })
 
 // Bug 228.

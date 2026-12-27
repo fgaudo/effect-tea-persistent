@@ -46,7 +46,7 @@ import {
   type TypesOf,
   type Work,
 } from './program.ts'
-import { EntitySuspended, type Member, rehearse, type World } from './rehearse.ts'
+import { EntitySuspended, type Member, type Pending, rehearse, type World } from './rehearse.ts'
 import { failure, together } from './rehearse.test_shared.ts'
 
 const placedAt = DateTime.makeUnsafe('2026-10-30T10:00:00Z')
@@ -331,6 +331,46 @@ describe('a rehearsal', () => {
         expect(given).toEqual([digestOf(readable)])
       }),
     ).pipe(Effect.provide([payments, Layer.mock(Warehouse, {}), Layer.mock(Mailer, {})])))
+  })
+
+  test('gives no idempotency key for an operation at least once, at most once or droppable, whose runner is given none', () => {
+    const ends = () => Effect.succeed('Ended' as const)
+    const kinds = declare({
+      state: Schema.Struct({}),
+      flags: Schema.Null,
+      inbound: Schema.Never,
+      internal: Schema.Literal('Ended'),
+      operation: Schema.TaggedUnion({ Keyed: {}, AtLeastOnce: {}, AtMostOnce: {}, Droppable: {} }),
+      projection: Schema.Null,
+    })({
+      name: 'Kinds',
+      keys: ['keyed', 'atLeastOnce', 'atMostOnce', 'droppable'],
+      init: () => ({}),
+      update: () => (state) => state,
+      work: () => ({
+        keyed: { _tag: 'Keyed' } as const,
+        atLeastOnce: { _tag: 'AtLeastOnce' } as const,
+        atMostOnce: { _tag: 'AtMostOnce' } as const,
+        droppable: { _tag: 'Droppable' } as const,
+      }),
+      operations: {
+        Keyed: operation(ends),
+        AtLeastOnce: operation.atLeastOnce(ends),
+        AtMostOnce: operation.atMostOnce(ends, () => 'Ended' as const),
+        Droppable: operation.droppable(ends),
+      },
+      project: () => null,
+    })
+    return Effect.runPromise(rehearse.together(
+      placedAt,
+      Effect.fnUntraced(function*(world) {
+        const one = yield* world.create(kinds, 'k')
+        expect((yield* one.pending('keyed')).idempotencyKey).not.toBeNull()
+        for (const key of ['atLeastOnce', 'atMostOnce', 'droppable'] as const) {
+          expect((yield* one.pending(key)).idempotencyKey).toBeNull()
+        }
+      }),
+    ))
   })
 
   // Time stands at the start's time, and moves to a timer's when it fires: a message after it is handled at the
@@ -777,6 +817,16 @@ describe('a world', () => {
     })
     // @ts-expect-error the run of the hold asks for `Receipts`, which only the confirmation uses
     void (() => Effect.runPromise(rehearse.together(at, scenario)))
+    // So does each other form of `run`, whose types name the services by themselves.
+    void ((held: Member<TypesOf<typeof mailing>>, pending: Pending) => {
+      // @ts-expect-error the run of a pending
+      const ofPending: Effect.Effect<unknown> = held.run(pending)
+      // @ts-expect-error the run of a pending that a crash cuts
+      const ofPendingCut: Effect.Effect<unknown> = held.run(pending, { crash: true })
+      // @ts-expect-error the run of a key that a crash cuts
+      const ofKeyCut: Effect.Effect<unknown> = held.run('hold', { crash: true })
+      return [ofPending, ofPendingCut, ofKeyCut]
+    })
     await Effect.runPromise(rehearse.together(at, scenario).pipe(Effect.provide(Layer.mock(Receipts, {}))))
   })
 
@@ -2356,19 +2406,19 @@ describe('a failure a scenario catches', () => {
       },
     } as unknown as typeof booking
     // The storage keys a wait by the name an operation sends under, so a name that is no text is the operation's.
-    const unnamed = {
+    const sendingUnder = (under: string, name: string) => ({
       ...booking,
-      name: 'Unnamed',
+      name,
       operations: {
         ...booking.operations,
         Hold: operation(({ event, seats }: { _tag: 'Hold'; event: string; seats: number }) =>
           Effect.as(
-            send(inventory, event, { _tag: 'HoldRequested', seats }, 'hold\u0000'),
+            send(inventory, event, { _tag: 'HoldRequested', seats }, under),
             { _tag: 'SeatsHeld' } as const,
           )
         ),
       },
-    } as unknown as typeof booking
+    } as unknown as typeof booking)
     const dying = {
       ...booking,
       name: 'Dying',
@@ -2385,7 +2435,6 @@ describe('a failure a scenario catches', () => {
       yield* world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
       const programs = [
         ['a run that sends twice under one name', twice],
-        ['a run that sends under a name that is no text', unnamed],
         ['a runner that dies', dying],
         ['a runner that ends interrupted', interrupted],
       ] as const
@@ -2396,10 +2445,20 @@ describe('a failure a scenario catches', () => {
           yield* ended(held.send({ _tag: 'CancelRequested' }, { sender: customer })),
         ]
       }
+      // The JSON of a name holds at most 256 bytes of UTF-8, the quotes with it.
+      for (const [at, under] of ['hold\u0000', 'hold\ud800', 'é'.repeat(128)].entries()) {
+        const held = yield* world.create(sendingUnder(under, `Unnamed${at}`), 'booking-1', { flags, sender: ada })
+        const suspended = failure(yield* Effect.exit(held.run('hold')))
+        expect(suspended).toBeInstanceOf(EntitySuspended)
+        expect(suspended).toMatchObject({
+          cause: { reason: `the operation sent under the name ${JSON.stringify(under)}, which is no text a database holds` },
+        })
+      }
+      const longest = yield* world.create(sendingUnder('é'.repeat(127), 'Longest'), 'booking-1', { flags, sender: ada })
+      expect(yield* longest.run('hold')).toBe('Delivered')
     })))
     expect(seen).toEqual({
       'a run that sends twice under one name': ['Failure', 'Failure'],
-      'a run that sends under a name that is no text': ['Failure', 'Failure'],
       'a runner that dies': ['Failure', 'Failure'],
       'a runner that ends interrupted': ['Failure', 'Failure'],
     })

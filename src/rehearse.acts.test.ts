@@ -907,6 +907,47 @@ describe('a rehearsal tells who asked', () => {
       })))
 })
 
+/** Asks until it is told yes, and waits a minute after each no. One key holds the asking, and then the wait. */
+const persistent = declare({
+  state: Schema.Struct({ again: Schema.NullOr(Schema.DateTimeUtcFromMillis), told: Schema.Boolean }),
+  flags: Schema.Null,
+  inbound: Schema.Never,
+  internal: Schema.TaggedUnion({ No: {}, Yes: {}, Due: {} }),
+  operation: Schema.TaggedStruct('Ask', {}),
+  projection: Schema.Boolean,
+})({
+  name: 'Persistent',
+  keys: ['attempt'],
+  init: () => ({ again: null, told: false }),
+  update: ({ _tag }, { at }) => () =>
+    _tag === 'No' ? { again: DateTime.add(at, { minutes: 1 }), told: false } : { again: null, told: _tag === 'Yes' },
+  work: ({ again, told }) =>
+    told
+      ? noWork
+      : { attempt: again === null ? { _tag: 'Ask' } as const : timer(again, { _tag: 'Due' } as const) },
+  operations: { Ask: operation(() => Effect.succeed({ _tag: 'Yes' } as const)) },
+  project: ({ told }) => told,
+})
+
+test('one key holds an operation, then the timer it waits behind, and then the operation again, each in an incarnation of its own', () =>
+  together((world) =>
+    Effect.gen(function*() {
+      const one = yield* world.create(persistent, 'p')
+      const asked = yield* one.pending('attempt')
+      yield* one.answer('attempt', { _tag: 'No' })
+      const waits = yield* one.pending('attempt')
+      expect(waits.work).toEqual(timer(DateTime.makeUnsafe(minute), { _tag: 'Due' }))
+      expect(yield* one.fire('attempt')).toBe('Delivered')
+      const again = yield* one.pending('attempt')
+      expect(again.work).toEqual(asked.work)
+      expect([asked, waits, again].map(({ incarnation }) => incarnation)).toEqual([1, 2, 3])
+      expect(again.idempotencyKey).not.toBe(asked.idempotencyKey)
+      // An answer to the first attempt is none to the second.
+      expect(yield* one.answer(asked, { _tag: 'Yes' })).toBe('Dropped')
+      expect(yield* one.run('attempt')).toBe('Delivered')
+      expect(yield* one.projection).toBe(true)
+    })))
+
 describe('the member of an entity that exists', () => {
   /** An entity that asks once, and keeps the answer the test or its runner gives. */
   const asks = asker(() => Effect.succeed('answered'))

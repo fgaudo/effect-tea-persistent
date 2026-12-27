@@ -34,11 +34,13 @@ import {
   type Rejected,
   type RejectedWith,
   rejectWith,
+  type Reply,
   type RunnerMeta,
   send,
   create,
   timer,
   type TypesOf,
+  type Update,
   key,
   type Migration,
 } from './program.ts'
@@ -386,11 +388,17 @@ test('a program whose name or key is no text a database holds is refused, naming
     project: () => null,
     indexes: {},
   })
-  expect(() => checkProgram({ ...charges, name: 'Charges\ud800' })).toThrow('has a name that is no text a database holds')
-  expect(() => checkProgram({ ...charges, keys: { 'a\u0000': null } as unknown as typeof charges.keys })).toThrow(
-    `the program 'Charges' has a key "a\\u0000" whose name is no text a database holds`,
-  )
-  expect(() => checkProgram(charges)).not.toThrow()
+  const keyed = (key: string) => ({ ...charges, keys: { [key]: null } as unknown as typeof charges.keys })
+  // The JSON of a name holds at most 256 bytes of UTF-8, the quotes with it.
+  for (const name of ['a\u0000', 'a\ud800', 'é'.repeat(128)]) {
+    expect(() => checkProgram({ ...charges, name })).toThrow('has a name that is no text a database holds')
+    expect(() => checkProgram(keyed(name))).toThrow(
+      `the program 'Charges' has a key ${JSON.stringify(name)} whose name is no text a database holds`,
+    )
+  }
+  for (const held of [charges, { ...charges, name: 'é'.repeat(127) }, keyed('é'.repeat(127))]) {
+    expect(() => checkProgram(held)).not.toThrow()
+  }
 })
 
 // A store writes an index's type into a statement, as it writes its name, and reads the value by the type. The types
@@ -493,6 +501,28 @@ test('isRejected tells a rejection, with a reason or with none, from a state, an
   expect(ended(reject)).toBe(reject)
   expect(ended(rejectWith('Closed'))).toEqual(rejectWith('Closed'))
   expect(ended({ reason: 'a state' })).toEqual({ reason: 'a state, ended' })
+  // The reply of `send` is told by its `_tag`, and a state may have that tag too.
+  const replies: ReadonlyArray<Reply<'Closed'>> = [{ _tag: 'Rejected', reason: 'Closed' }, { _tag: 'Rejected', reason: null }]
+  expect(replies.map(isRejected)).toEqual([false, false])
+})
+
+test('an Update takes the reasons it names, and a program an update that rejects with those of its schema alone', () => {
+  type State = Readonly<{ open: boolean }>
+  // @ts-expect-error a program with no reasons rejects by `reject` alone
+  const reasoned: Update<State, 'Close', null, never> = () => () => rejectWith('Closed')
+  const plain: Update<State, 'Close', null, never> = () => () => reject
+  const declare = program({
+    state: Schema.Struct({ open: Schema.Boolean }),
+    flags: Schema.Null,
+    inbound: Schema.Literal('Close'),
+    rejection: Schema.Literal('Closed'),
+    projection: Schema.Boolean,
+  })
+  const pieces = { name: 'Doors', init: () => ({ open: true }), project: ({ open }: { open: boolean }) => open }
+  const known = declare({ ...pieces, update: () => ({ open }) => (open ? { open: false } : rejectWith('Closed')) })
+  // @ts-expect-error a program's update rejects with the reasons of its schema, and no other
+  const unknown = declare({ ...pieces, update: () => () => rejectWith('Locked') })
+  expect([reasoned, plain, known, unknown]).toHaveLength(4)
 })
 
 // A case of `Match.valueTags` has no return type around it, so a reason typed as its argument alone would widen to
@@ -784,7 +814,9 @@ test('a rehearsal and a query name only the keys and the indexes the program dec
     // @ts-expect-error an index is declared with its type
     indexes: { charging: () => true },
   })
-  expect([pending, found, misnamed, mistyped, unstored, undeclared]).toHaveLength(6)
+  // @ts-expect-error an index holds one value for each entity, and no list
+  const listed = index.string(() => ['a', 'b'])
+  expect([pending, found, misnamed, mistyped, unstored, undeclared, listed]).toHaveLength(7)
 })
 
 // A key with a parameter: `work` returns a list of pairs under it and one piece under a key without, the
@@ -1087,7 +1119,21 @@ test("a runner is given its entity's id and never the state, and no other piece 
     // @ts-expect-error the meta says when and from whom, and holds no id of the entity
     update: (_message, meta) => () => ({ charging: meta.id === 'charge-1' }),
   })
-  expect([whole, idempotent, atLeastOnce, byId, keyed, unknownById, initById, updateById, metaById]).toHaveLength(9)
+  const workById = program(schemas)({
+    ...pieces,
+    // @ts-expect-error `work` is given the state alone
+    work: ({ charging }: { charging: boolean }, _id: string) => (charging ? { charge } : noWork),
+  })
+  const projectById = program(schemas)({
+    ...pieces,
+    // @ts-expect-error `project` is given the state alone, and `read` and a query give the id beside the projection
+    project: (_state: { charging: boolean }, _id: string) => null,
+  })
+  // @ts-expect-error an index is given the projection alone
+  const indexById = index.string((_projection: null, id: string) => id)
+  expect([
+    whole, idempotent, atLeastOnce, byId, keyed, unknownById, initById, updateById, metaById, workById, projectById, indexById,
+  ]).toHaveLength(12)
 })
 
 test('update gives a state or a rejection, and never sends', () => {

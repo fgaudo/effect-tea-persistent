@@ -202,6 +202,20 @@ describe('a timer that fires twice in one state', () => {
       })
     ))
 
+  // The operation runs again after the crash, and ends as any does, so that no `unknown` says that the process died.
+  test('passes where the world restarted between the two, and is refused where it did not', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const one = yield* world.create(payment, 'one', { flags: 'wait' })
+        yield* one.fire('timer')
+        yield* world.restart
+        yield* one.answer('act', done)
+        expect(yield* said(one.fire('timer'))).toBe('passed')
+        yield* one.answer('act', done)
+        expect(yield* said(one.fire('timer'))).toContain(refusal)
+      })
+    ))
+
   // The operation dies, and the resumption gives `unknown`, as a restart does. The rule took its lap for a loop.
   test('passes where a resumption sent the entity back to it, by the `unknown` of an operation', () =>
     together((world) =>

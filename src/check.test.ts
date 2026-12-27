@@ -455,10 +455,16 @@ describe('the check of a program', () => {
       ['pg'],
     ))
 
-  test('refuses a program that cannot run as written, before it reads a row', () =>
+  test('refuses a program that cannot run as written for the reason a deploy gives, before it reads a row', () =>
     database(Effect.gen(function*() {
-      const broken = { ...program, name: '' } as Program<T>
-      expect(yield* diesWith(check(broken, { limit: all }))).not.toBeNull()
+      const unnamed = { ...program, name: '' } as Program<T>
+      const unindexed = { ...program, indexes: { 'not a word': index.string(() => null) } } as unknown as Program<T>
+      for (const [broken, reason] of [[unnamed, 'has an empty name'], [unindexed, "has an index 'not a word'"]] as const) {
+        const refusal = yield* process({}, (runtime) =>
+          Effect.flatMap(hands(), ({ layer }) => diesWith(Effect.provide(runtime.deploy(broken, { keep: 'forever' }), layer))))
+        expect(refusal).toContain(reason)
+        expect(yield* diesWith(check(broken, { limit: all }))).toBe(refusal)
+      }
     })))
 
   // The check runs in the new version's process, on a client of its own, while the old version's runtime holds the

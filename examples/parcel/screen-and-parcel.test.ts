@@ -9,9 +9,11 @@ import * as TestClock from 'effect/testing/TestClock'
 import type { StateOf } from '@fgaudo/effect-tea'
 import { type Rehearsal, rehearse as rehearseScreen } from '@fgaudo/effect-tea/testing'
 import { rehearse, type World } from '@fgaudo/effect-tea-persistent/testing'
+import { patience } from './api.ts'
 import * as Boundary from './boundary.ts'
 import { parcel } from './parcel.ts'
 import { type Message, type Model, ParcelClient, screen, Unreachable } from './screen.ts'
+import type { Reading } from './schemas.ts'
 import { makeWorld } from './services.test_doubles.ts'
 
 /** The customer's page and the parcel rehearsed together, through the boundary's own functions, with no HTTP. */
@@ -165,6 +167,43 @@ test('a page that lost its connection says so, and shows the reading that stands
           connection.answers = 'Come'
           yield* TestClock.adjust({ seconds: 30 })
           yield* Fiber.join(asking)
+          expect(yield* shown(first)).toMatchObject({ connection: '', price: '€ 10.10' })
+        })).pipe(Effect.provideService(ParcelClient, server))
+      }),
+    ).pipe(Effect.provide([services, TestClock.layer()])),
+  )
+})
+
+test('a page whose reading outlasts the patience is given the parcel it shows, and waits for the change', () => {
+  const { services } = makeWorld()
+  return Effect.runPromise(
+    rehearse.together(
+      at,
+      Effect.fnUntraced(function*(world) {
+        const p1 = yield* world.create(parcel, 'p-1', { flags, sender: 'Customer' })
+        const read = Boundary.follow(yield* world.handle(parcel, { keep: 'forever' }), patience)
+        const given: Array<Reading | null> = []
+        const server = ParcelClient.of({
+          ...(yield* serverOf(world, { answers: 'Come' })),
+          follow: (id, after) =>
+            Effect.tap(Effect.orDie(read(id, after ?? undefined)), (reading) => Effect.sync(() => given.push(reading))),
+        })
+        yield* page('first', Effect.fnUntraced(function*(first) {
+          yield* follow(first)
+          const before = yield* shown(first)
+          const [standing] = given
+          expect(standing).toMatchObject({ step: 1 })
+
+          const waiting = yield* Effect.forkChild(follow(first))
+          yield* TestClock.adjust({ seconds: 24 })
+          expect(given).toHaveLength(1)
+          yield* TestClock.adjust({ seconds: 1 })
+          expect(given).toEqual([standing!, standing!])
+          expect(yield* shown(first)).toEqual(before)
+          expect(waiting.pollUnsafe()).toBeUndefined()
+
+          yield* p1.run('price')
+          yield* Fiber.join(waiting)
           expect(yield* shown(first)).toMatchObject({ connection: '', price: '€ 10.10' })
         })).pipe(Effect.provideService(ParcelClient, server))
       }),

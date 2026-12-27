@@ -78,6 +78,32 @@ test('a creation and each step that changes the projection write one row, in the
     expect(written.every((at, index) => at >= before && at >= (written[index - 1] ?? before))).toBe(true)
   })))
 
+/** A tally by name, whose projection writes its fields in the order that the names were last given in. */
+const tally = program({
+  state: Schema.Struct({ names: Schema.Array(Schema.String) }),
+  flags: Schema.Null,
+  inbound: Schema.Array(Schema.String),
+  projection: Schema.Record(Schema.String, Schema.Struct({ size: Schema.Int })),
+})({
+  name: 'Tally',
+  init: () => ({ names: ['a', 'bc'] }),
+  update: (names) => () => ({ names }),
+  project: ({ names }) => Object.fromEntries(names.map((name) => [name, { size: name.length }])),
+})
+
+test('a step that changes the order of the fields of the projection alone writes no row', () =>
+  onHostClock(Effect.gen(function*() {
+    const runtime = yield* launch()
+    const tallies = yield* runtime.deploy(tally, { keep: 'forever', outbox: true })
+    yield* tallies.create('t', { requestId: 'c' })
+    yield* tallies.send('t', ['bc', 'a'], { requestId: 'r1' })
+    expect((yield* tallies.inspect('t'))?.state).toEqual({ names: ['bc', 'a'] })
+    expect((yield* tallies.read('t'))?.step).toBe(1)
+    yield* tallies.send('t', ['bc'], { requestId: 'r2' })
+    expect((yield* outbox).map(([id, step, , , projection]) => [id, step, projection]))
+      .toEqual([['t', 1, { a: { size: 1 }, bc: { size: 2 } }], ['t', 3, { bc: { size: 2 } }]])
+  })))
+
 test('a deploy and a reindex write no row, and a step of a later version writes its version', () =>
   onHostClock(Effect.gen(function*() {
     const scope = yield* Scope.make()

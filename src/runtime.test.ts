@@ -41,13 +41,14 @@ import {
   type RunnerMeta,
   timer,
   type Types,
+  type TypesOf,
 } from './program.ts'
 import { type Handle, type Keep, launch, launchProbed, type Point } from './runtime.ts'
 import { batch, createTables, dialectOf } from './storage.ts'
 import { onEach } from './storage.test_databases.ts'
 import { counted, counter } from './runtime.test_counter.ts'
 import { databaseId } from './runtime.test_desk.ts'
-import { clientOf, dialects, failure, onHostClock, quiet, quietBeside, quietly } from './runtime.test_shared.ts'
+import { clientOf, dialects, failure, onHostClock, onTestClock, quiet, quietBeside, quietly } from './runtime.test_shared.ts'
 
 /**
  * A process on the client: its runtime with the toy deployed under `keep`, the runs its runner was given, and how it
@@ -666,8 +667,10 @@ test('an id or a request id that is no such value is the caller’s defect', () 
 
 test('a retry or a sweep that is no positive integer of milliseconds is the launcher’s defect', () =>
   onHostClock(Effect.gen(function*() {
-    const launched = Effect.scoped(launch({ retry: { millis: 0 } }))
-    expect(yield* defect(launched)).toBe('the retry is {"millis":0}, which is no positive integer of millis')
+    for (const millis of [1.5, 0, -1]) {
+      expect(yield* defect(Effect.scoped(launch({ retry: { millis } }))))
+        .toBe(`the retry is {"millis":${millis}}, which is no positive integer of millis`)
+    }
     // `JSON.stringify` writes a number that JSON does not hold as null.
     const refused: ReadonlyArray<readonly [unknown, string]> = [
       [{ millis: 1.5 }, '{"millis":1.5}'],
@@ -959,6 +962,31 @@ test('reindex and sweep go past one page, and count every entity and every reply
     expect(yield* handle.sweep).toBe(many)
     expect(yield* handle.sweep).toBe(0)
   })).pipe(Effect.provide([clientOf('sqlite'), TestClock.layer()]))), 30_000)
+
+test('a reindex that fails in the database keeps the rows of its pages before, since each is a transaction', () =>
+  Effect.runPromise(Effect.gen(function*() {
+    const under = <A>(factor: number, use: (handle: Handle<TypesOf<ReturnType<typeof tally>>>) => Effect.Effect<A, unknown>) =>
+      Effect.scoped(Effect.flatMap(launch(), (runtime) => Effect.flatMap(runtime.deploy(tally(factor), { keep: 'forever' }), use)))
+    const ids = Array.from({ length: batch + 3 }, (_, at) => `t${at}`)
+    yield* under(1, (handle) =>
+      Effect.forEach(ids, (id) => handle.create(id, { requestId: 'c', flags: { count: 1 } }), { discard: true }))
+    let written = 0
+    // The second row of the second page.
+    const failing: Statement.Transformer = (statement) =>
+      statement.compile()[0].includes('INTO effecttea_projections') && ++written === batch + 2
+        ? Effect.die(failure)
+        : Effect.succeed(statement)
+    const again = (handle: Handle<TypesOf<ReturnType<typeof tally>>>) =>
+      Effect.map(handle.query({ where: [{ index: 'count', is: '=', value: 10 }], limit: ids.length }), (found) => found.length)
+    yield* under(10, (handle) =>
+      Effect.gen(function*() {
+        const exit = yield* Effect.exit(Effect.provideService(handle.reindex, Statement.CurrentTransformer, failing))
+        expect(Exit.isFailure(exit)).toBe(true)
+        expect(yield* again(handle)).toBe(batch)
+        expect(yield* handle.reindex).toEqual({ written: ids.length, failed: [] })
+        expect(yield* again(handle)).toBe(ids.length)
+      }))
+  }).pipe(Effect.provide(clientOf('sqlite')))), 30_000)
 
 // PGlite holds no statistics, and its planner may then delete more than a batch in one statement.
 test('a sweep that fails in the database keeps what its batches before deleted, since each is a transaction', () =>
@@ -1301,6 +1329,81 @@ test('no table holds the flags of a creation, or an inbound message of a program
     yield* die
   })))
 
+/** A contact holds a text in its state, and in the operation or the timer that it is told to begin. */
+const contact = (mended: boolean) => {
+  const Text = Schema.NullOr(Schema.String)
+  return program({
+    state: Schema.Struct({ text: Text, does: Schema.Literals(['Nothing', 'Mail', 'Wait']) }),
+    flags: Schema.Struct({ text: Schema.String }),
+    inbound: Schema.Literals(['Mail', 'Wait', 'Forget']),
+    internal: Schema.TaggedStruct('Ended', { text: Text }),
+    operation: Schema.TaggedStruct('Mail', { text: Text }),
+    projection: Text,
+  })({
+    name: 'Contact',
+    keys: ['mail', 'wait'],
+    init: ({ text }) => ({ text, does: 'Nothing' }),
+    update: (message) => (state) => {
+      if (message === 'Mail' || message === 'Wait') return { ...state, does: message }
+      if (message !== 'Forget' && message.text === 'text-dies' && !mended) return dies(`no end for ${message.text}`)
+      return { text: null, does: 'Nothing' }
+    },
+    work: ({ text, does }) =>
+      does === 'Mail'
+        ? { mail: { _tag: 'Mail', text } as const }
+        : does === 'Wait'
+        ? { wait: timer(DateTime.makeUnsafe(1_000), { _tag: 'Ended', text } as const) }
+        : noWork,
+    operations: { Mail: operation(({ text }) => Effect.as(Effect.sleep(1_000), { _tag: 'Ended', text } as const)) },
+    project: ({ text }) => text,
+  })
+}
+
+test('no table holds a text that a message took out of the state, nor one of work that ended or of a suspension resumed', () =>
+  onTestClock(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const before = yield* processWith(contact(false))
+    const begun = [['text-state', null], ['text-operation', 'Mail'], ['text-timer', 'Wait'], ['text-dies', 'Mail']] as const
+    for (const [id, [text, does]] of begun.entries()) {
+      yield* before.handle.create(`${id}`, { requestId: 'c', flags: { text } })
+      if (does !== null) yield* before.handle.send(`${id}`, does, { requestId: 'begin' })
+      expect(yield* storedRows(sql)).toContain(text)
+    }
+    yield* before.handle.send('0', 'Forget', { requestId: 'forget' })
+    expect(yield* storedRows(sql)).not.toContain('text-state')
+    yield* TestClock.adjust(1_000)
+    yield* quiet
+    const ended = yield* storedRows(sql)
+    expect(ended).toContain('no end for text-dies')
+    expect(ended).not.toMatch(/text-(?!dies)/)
+    yield* before.die
+    const mended = yield* processWith(contact(true))
+    expect(yield* mended.handle.resume('3')).toEqual({ _tag: 'Resumed' })
+    yield* quiet
+    expect(yield* storedRows(sql)).not.toContain('text-')
+    for (const id of begun.keys()) expect((yield* mended.handle.read(`${id}`))?.projection).toBeNull()
+    yield* mended.die
+  })))
+
+test('a sweep leaves an entity that ended, with its projection and the request that created it', () =>
+  onTestClock(Effect.gen(function*() {
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch({ sweep: 'none' }), Scope.Scope, scope)
+    const handle = yield* Effect.provideService(runtime.deploy(late, { keep: { millis: 10 } }), Scope.Scope, scope)
+    yield* handle.create('l', { requestId: 'creation' })
+    yield* quiet
+    const ended = yield* handle.inspect('l')
+    expect(ended).toMatchObject({ state: { _tag: 'Fired' }, work: [] })
+    yield* TestClock.adjust({ days: 1_000 })
+    yield* handle.sweep
+    expect(yield* handle.inspect('l')).toEqual(ended)
+    expect((yield* handle.read('l'))?.projection).toEqual({ status: 'Fired' })
+    expect((yield* handle.query({ limit: 10 })).map(({ id }) => id)).toEqual(['l'])
+    expect(yield* handle.create('l', { requestId: 'creation' })).toEqual({ _tag: 'Created' })
+    expect(yield* handle.create('l', { requestId: 'another' })).toEqual({ _tag: 'AlreadyExists' })
+    yield* Scope.close(scope, Exit.void)
+  })))
+
 test('a reply kept for ever outlives a call of sweep and the sweep at its interval, after a move of the clock by a thousand years', () =>
   onHostClock(Effect.provide(
     Effect.gen(function*() {
@@ -1347,7 +1450,7 @@ test('resume answers NotFound and NotSuspended, and Resumed with no fix, after w
     yield* quiet
     expect((yield* handle.suspended).map(({ id }) => id)).toEqual(['e'])
     expect(yield* handle.resume('e')).toEqual({ _tag: 'Resumed' })
-    yield* quiet
+    // The message that the entity died on is stepped before the answer, so the operator reads the list at once.
     expect((yield* handle.suspended).map(({ id }) => id)).toEqual(['e'])
     yield* die
   })))

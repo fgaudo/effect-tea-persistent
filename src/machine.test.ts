@@ -741,7 +741,7 @@ describe('the machine', () => {
     }))
 
   // At most once as the program that started it declared, whatever a later version says.
-  test('an at-most-once operation is started once per incarnation, and a restarted one gets the same key', () =>
+  test('an at-most-once operation is started once per incarnation, and any other is given again what it was given', () =>
     property(({ trace }) => {
       const started = new Map<string, IdempotencyKey | null>()
       const atMostOnce = new Set<string>()
@@ -1697,6 +1697,25 @@ describe('what a runtime writes', () => {
     ) {
       expect(reasonOfFailure(machine, handled(machine, inbound))).toStartWith(reason)
     }
+  })
+
+  // A caller's message fails its request alone, as above. The message of an operation is stored, and would come again.
+  test('an index that dies on the message of an operation, or reads what no database holds, suspends the entity', () => {
+    const reads = [() => defect('the index dies'), () => 'é'.repeat(129)]
+    const reasons = reads.map((read) => {
+      const machine = checked(
+        (message) => message,
+        (state) => (state === 'start' ? { charge: 'operation' } : {}),
+        undefined,
+        undefined,
+        index.string((projection) => (projection === 'done' ? read() : projection)),
+      )
+      const done = handled(machine, { _tag: 'Complete', key: { name: 'charge' }, incarnation: 1, message: 'done' })
+      expect(done.machine.stored.suspension?.on).toEqual({ _tag: 'Message' })
+      expect(done.machine.stored.state).toEqual({ last: 'start' })
+      return reasonOfSuspension(done)
+    })
+    expect(reasons).toEqual(['the index dies', "the index 'shown' is a string a database does not hold"])
   })
 
   // The types refuse a projection of another type than its JSON. In each of these the two sides have one type.

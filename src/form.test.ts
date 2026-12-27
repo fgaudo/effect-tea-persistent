@@ -19,7 +19,7 @@
  *   `<module>.test_<role>.ts`, which the other rules do not read;
  * - `bun test` runs no file only tests import, so no role ends in `_test` or `_spec`;
  * - no statement deletes the row of an entity, which holds the count of its incarnations, so that an incarnation is
- *   never drawn again and a sweep reads a key gone as work that has ended.
+ *   never drawn again and a sweep reads a key gone as work that has ended. Every statement that deletes is listed.
  *
  * It checks too the form of the examples, of the workflow and of the documents, and the budgets of lines.
  *
@@ -184,13 +184,13 @@ export const forksAmiss = (text: string): ReadonlyArray<string> => {
 }
 
 /**
- * The lines of `text` that delete or truncate rows of `effecttea_entities`. The statements stand in the text of
- * templates, so the whole text is read, comments too.
+ * The statements of `text` that delete rows or a table, each with its table, or with the code that gives the table. The
+ * statements stand in the text of templates, so the whole text is read, comments too.
  */
-export const entitiesDeleted = (text: string): ReadonlyArray<string> =>
-  [...text.matchAll(/\b(?:DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+effecttea_entities\b/giu)].map((match) =>
-    `${lineOf(text, match.index)}: ${match[0].replace(/\s+/gu, ' ')}`
-  )
+export const deletions = (text: string): ReadonlyArray<string> =>
+  [...text.matchAll(
+    /\b(DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?|DROP\s+TABLE(?:\s+IF\s+EXISTS)?)\s+(?:ONLY\s+)?(\$\{[^}]*\}|["\w.]+)/giu,
+  )].map((match) => `${lineOf(text, match.index)}: ${match[1]!.replace(/\s+/gu, ' ').toUpperCase()} ${match[2]}`)
 
 /**
  * The lines of `text` that step the machine or write a storage, outside comments and strings. A rehearsal calls the
@@ -444,9 +444,24 @@ describe('the form of src', () => {
     expect(each(countsSplit)).toEqual([])
   })
 
-  test('no statement of src deletes the row of an entity', () => {
-    expect(modules).toContain('storage/entities.ts')
-    expect(each(entitiesDeleted)).toEqual([])
+  // An entity that ended keeps its row and its projection, and a caller's reply goes by a sweep alone. A row of the outbox
+  // stays until the reader that handled it deletes it. So a statement added here is one that `docs/guide/operator.md`
+  // must tell of, where it says what a sweep and a step delete.
+  test('src deletes by these statements alone, none of which deletes the row of an entity, a projection or the outbox', () => {
+    expect(each(deletions).map((found) => found.replace(/:\d+:/, ''))).toEqual([
+      'storage/entities.ts DELETE FROM effecttea_answers',
+      'storage/entities.ts DELETE FROM effecttea_entity_keys',
+      'storage/entities.ts DELETE FROM effecttea_mailbox',
+      'storage/entities.ts DELETE FROM effecttea_replies',
+      'storage/entities.ts DELETE FROM ${sql(table)}',
+      'storage/entities.ts DELETE FROM effecttea_waiting',
+      'storage/entities.ts DELETE FROM effecttea_replies',
+      'storage/entities.ts DELETE FROM ${sql(table)}',
+    ])
+    // The `table` of the two is a key of `keptForRuns`.
+    const kept = /^export const keptForRuns = \{$([^]*?)^\}/m.exec(readFileSync(join(import.meta.dir, 'storage/entities.ts'), 'utf8'))
+    expect([...kept![1]!.matchAll(/^  (\w+):/gm)].map((match) => match[1]))
+      .toEqual(['effecttea_replies', 'effecttea_answers', 'effecttea_waiting'])
   })
 
   test('no list of src is spread into the arguments of a call, whose number the stack bounds', () => {
@@ -889,7 +904,7 @@ describe('the form of the workflow', () => {
   })
 
   // A newer version may hold what the lowest one lacks, so the job tries the package on the lowest ones it promises.
-  test('the job of the package runs the lowest Node and the lowest Bun that package.json names', () => {
+  test('the job of the package runs the lowest Node and the lowest Bun that package.json names, and the README names them', () => {
     const { engines } = JSON.parse(readFileSync(join(import.meta.dir, '..', 'package.json'), 'utf8')) as {
       engines: Record<string, string>
     }
@@ -899,6 +914,9 @@ describe('the form of the workflow', () => {
     const given = Object.assign({}, ...jobs['package']!.steps.map((step) => step.with)) as Record<string, unknown>
     expect(given).toEqual({ 'node-version': engines['node']!.slice(2), 'bun-version': engines['bun']!.slice(2) })
     expect(Object.values(engines).every((range) => /^>=\d+\.\d+\.\d+$/.test(range))).toBe(true)
+    const [bun, node] = [engines['bun']!, engines['node']!].map((range) => range.slice(2).replace(/\.0$/, ''))
+    const readme = readFileSync(join(import.meta.dir, '..', 'README.md'), 'utf8')
+    expect(readme.replace(/\s+/g, ' ')).toContain(`The library runs on Bun from ${bun} on, and on Node from ${node} on.`)
   })
 
   // The job of PostgreSQL runs the sample of each sampled test, and the job `release` runs every case on PGlite alone.
@@ -1181,15 +1199,23 @@ describe('the check of the form', () => {
     ])
   })
 
-  test('a deletion of the rows of effecttea_entities is found, and one of another table passes', () => {
+  test('a statement that deletes is found with its table, whatever its case and its lines', () => {
     const text = [
       'yield* sql`DELETE FROM effecttea_entity_keys WHERE name = ${name}`',
       'yield* sql`delete from',
       '  effecttea_entities WHERE name = ${name}`',
       'yield* sql`TRUNCATE TABLE effecttea_entities`',
-      'yield* sql`DELETE FROM effecttea_entities_old`',
+      'yield* sql`DELETE FROM ${sql(table)} AS kept WHERE name = ${name}`',
+      'yield* sql`DROP TABLE IF EXISTS "effecttea_projections"`',
+      '// A sweep deletes from the table of the replies.',
     ].join('\n')
-    expect(entitiesDeleted(text)).toEqual(['2: delete from effecttea_entities', '4: TRUNCATE TABLE effecttea_entities'])
+    expect(deletions(text)).toEqual([
+      '1: DELETE FROM effecttea_entity_keys',
+      '2: DELETE FROM effecttea_entities',
+      '4: TRUNCATE TABLE effecttea_entities',
+      '5: DELETE FROM ${sql(table)}',
+      '6: DROP TABLE IF EXISTS "effecttea_projections"',
+    ])
   })
 
   test('a list spread into the arguments of a call is found, and a rest parameter and a list written there pass', () => {
@@ -1237,19 +1263,6 @@ describe('the check of the form', () => {
     ].join('\n')
     expect(countsSplit(text)).toEqual([])
   })
-})
-
-// The library deletes no row of the outbox: a reader deletes the rows it handled, so a sweep must leave them.
-test('no statement of src deletes or truncates a row of the outbox', () => {
-  const outboxDeleted = (text: string) =>
-    [...text.matchAll(/\b(?:DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+effecttea_outbox\b/giu)].map((match) =>
-      `${lineOf(text, match.index)}: ${match[0].replace(/\s+/gu, ' ')}`
-    )
-  const text = ['sql`DELETE FROM effecttea_outbox WHERE name = ${name}`', 'sql`delete from', '  effecttea_outbox`']
-    .join('\n')
-  expect(outboxDeleted(text)).toEqual(['1: DELETE FROM effecttea_outbox', '2: delete from effecttea_outbox'])
-  expect(modules).toContain('storage/entities.ts')
-  expect(each(outboxDeleted)).toEqual([])
 })
 
 /**

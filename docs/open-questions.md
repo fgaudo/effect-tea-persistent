@@ -31,13 +31,6 @@ No question waits for the owner now.
   A body that an application runs in the client's own `withTransaction`, and that handles the failure of its statement,
   loses its rows on PGlite and is not told. It would be decided by:
   - a report to Effect, which the owner publishes, and a release that answers it.
-- **The order of the fields of a projection.** `canonical` of `src/program.ts` sorts the fields of every object, and a
-  step compares the canonical text of its projection with the one before to decide whether it writes a row of the
-  outbox. The columns are `TEXT` on both dialects, so PostgreSQL does not reorder what it holds. The test
-  `an operation is the same whatever the order its schema writes its fields in`, of `src/machine.test.ts`, holds the
-  order for work, and no test holds it for a projection.
-  - A test of a step whose projection differs from the one before only in the order of its fields, which expects no
-    row of the outbox, would decide it.
 - **A query that pages across `reindex`.** A row no step changes is given once, on one page. `reindex` writes the rows
   of a program again with no step, after a deploy that changed an index, so a caller that pages across it may be
   given a row twice or not at all.
