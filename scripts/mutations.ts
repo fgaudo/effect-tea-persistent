@@ -3599,6 +3599,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: "if (row!.level !== 'read committed') {",
     to: 'if (false) {',
     killedBy: [
+      ['src/runtime.transaction.test.ts', 'on PostgreSQL a transaction that its caller set at another level than READ COMMITTED dies as it ends, though it makes no call'],
       ['src/runtime.transaction.pool.test.ts', 'a transaction that its caller set at REPEATABLE READ, and that a newer launch replaced, stores no row'],
     ],
   },

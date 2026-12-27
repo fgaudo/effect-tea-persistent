@@ -28,6 +28,7 @@ import {
   type Answer,
   first,
   type Inbound,
+  type Internal,
   type Operation,
   type Played,
   type Runner,
@@ -254,6 +255,54 @@ test('a first send to an entity whose caller gives up anywhere, for good, has th
     )
     expect(applied).toBeGreaterThan(1)
     expect(swept).toBeGreaterThan(applied)
+  }))), 120_000)
+
+// The run under `d` died, which suspended the entity, and the end of the run under `b` waits in the mailbox.
+// Who may act: a caller, at a step.
+test('a resumption whose caller gives up anywhere, for good, has resumed the entity whole, or stored nothing', () =>
+  run(Effect.scoped(Effect.gen(function*() {
+    const runs: Array<Operation> = []
+    let ends = yield* Deferred.make<Internal>()
+    const runner = (run: Operation) =>
+      Effect.suspend(() => {
+        runs.push(run)
+        if (run.key === 'b') return Deferred.await(ends)
+        return counted(runs, 'd') === 1 ? Effect.die('the run died') : Effect.never
+      })
+    const handle = yield* (yield* launch()).deploy(toy(first, runner), { keep: 'forever' })
+    let resumed = 0
+    const swept = yield* sweep((at) =>
+      Effect.gen(function*() {
+        const id = `e${at}`
+        runs.length = 0
+        ends = yield* Deferred.make<Internal>()
+        yield* handle.create(id, { requestId: 'c' })
+        yield* handle.send(id, { _tag: 'Start', key: 'd', nonce: 'n' }, { requestId: 'r' })
+        yield* quiet
+        yield* Deferred.succeed(ends, { _tag: 'Done', run: runs.find(({ key }) => key === 'b')!, then: 'End' })
+        yield* quiet
+        const found = Effect.gen(function*() {
+          yield* quiet
+          const suspended = (yield* handle.suspended).some((entity) => entity.id === id)
+          const seen = (yield* handle.inspect(id))?.state.seen.map(({ tag }) => tag)
+          return { suspended, seen, runs: counted(runs, 'd') }
+        })
+        const before: Effect.Success<typeof found> = { suspended: true, seen: [], runs: 1 }
+        const after: Effect.Success<typeof found> = { suspended: false, seen: ['Done'], runs: 2 }
+        expect(yield* found).toEqual(before)
+        const reached = yield* interrupted(handle.resume(id), at)
+        const left = yield* found
+        if (!left.suspended) resumed++
+        expect(left).toEqual(left.suspended ? before : after)
+        // An entity that the caller left suspended is resumed by the next call.
+        expect(yield* handle.resume(id)).toEqual({ _tag: left.suspended ? 'Resumed' : 'NotSuspended' })
+        expect(yield* found).toEqual(after)
+        return reached
+      })
+    )
+    // Some callers gave up before the step began, and some after.
+    expect(resumed).toBeGreaterThan(1)
+    expect(swept).toBeGreaterThan(resumed)
   }))), 120_000)
 
 // The step that starts the droppable run under `d` commits, and the step that drops the run runs whole some turns of

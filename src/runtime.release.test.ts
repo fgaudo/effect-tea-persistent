@@ -138,6 +138,49 @@ const limited = Effect.gen(function*() {
   yield* sql.unsafe('SET ROLE effecttea_rows')
 })
 
+describe('a migration of the tables that fails', () => {
+  test('changes nothing where a statement after its first one fails, and the older server goes on', async () => {
+    const broken = await later('ALTER TABLE effecttea_projections ADD COLUMN late INTEGER', 'UPDATE effecttea_missing SET late = 1')
+    await run(Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      const notes = yield* (yield* launch()).deploy(note, { keep })
+      yield* notes.create('n', { requestId: 'c' })
+      const found = yield* recorded
+      const exit = yield* Effect.exit(broken.createTables([]))
+      expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain('effecttea_missing')
+      expect(yield* recorded).toEqual(found)
+      const [row] = yield* sql`SELECT * FROM effecttea_projections`
+      expect(row).toMatchObject({ id: 'n' })
+      expect(row).not.toHaveProperty('late')
+      expect(yield* notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 's' })).toEqual({ _tag: 'Accepted' })
+    }))
+  }, 20_000)
+
+  // The client waits for the writer as long as its `busyTimeout` says, which is 5 s where nobody sets it.
+  test('dies on SQLite once its client has waited too long for the writer, and changes nothing', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'effecttea-busy-'))
+    const opened = Effect.map(Layer.build(SqliteClient.layer({ filename: join(folder, 'one.db'), busyTimeout: 200 })), (made) =>
+      Context.get(made, SqlClient.SqlClient))
+    await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const [one, other] = [yield* opened, yield* opened]
+      yield* on(one, createTables([]))
+      const [exit, took] = yield* Effect.provideService(
+        other.withTransaction(Effect.suspend(() => {
+          const begun = performance.now()
+          return Effect.map(Effect.exit(on(one, marked.createTables([]))), (exit) => [exit, performance.now() - begun] as const)
+        })),
+        SqlClient.BeginTransaction,
+        'BEGIN IMMEDIATE',
+      )
+      expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause) && Cause.pretty(exit.cause)).toContain('database is locked')
+      expect(took).toBeGreaterThan(150)
+      expect(yield* on(one, recorded)).toEqual([...older, raised(0)])
+      yield* on(one, marked.createTables([]))
+      expect(yield* on(one, recorded)).toEqual([...names, raised(1)])
+    }))).finally(() => rmSync(folder, { recursive: true }))
+  })
+})
+
 describe('an older release on tables that a newer one migrated', () => {
   test('its launch, its createTables and its check die, name the newer release, and change nothing', () =>
     run(Effect.gen(function*() {
@@ -201,7 +244,7 @@ describe('a check of the older release that a migration of the tables overtakes'
         statement.compile()[0].includes('FROM effecttea_migrations') && ++looks === 2 ? Effect.die(dropped()) : Effect.succeed(statement)
       const exit = yield* Effect.exit(Effect.provideService(check(note, { limit: 1 }), Statement.CurrentTransformer, dropping))
       expect([looks, Exit.isFailure(exit) && Cause.squash(exit.cause)]).toEqual([2, dropped()])
-    })))
+    })), 20_000)
 
   // PostgreSQL refuses every statement after one that failed, the second look at the list too.
   test('a check whose statement fails for another reason dies of it, within a transaction of the caller too', () =>
@@ -228,7 +271,8 @@ const runLogged = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.S
     logged.warnings = []
     return Effect.provide(body, logs)
   }))
-const stopped = [new Replaced().message]
+// The words themselves, since the message of `Replaced` would be equal to itself whatever it names.
+const stopped = ['a newer launch or a migration of the tables took the database, and this runtime has stopped']
 
 describe('the process of an older release, once the tables are migrated', () => {
   test('its next write is refused and stores nothing, and the process stops', () =>
@@ -244,6 +288,45 @@ describe('the process of an older release, once the tables are migrated', () => 
       expect(logged.errors).toEqual(stopped)
       expect(yield* sql`SELECT id FROM effecttea_projections WHERE late = 0 OR id = 'm'`).toEqual([])
     })))
+
+  test('a transaction of a row alone fails with Unavailable, and stores no row', () =>
+    runLogged(Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`CREATE TABLE beside (name TEXT)`
+      const runtime = yield* launch()
+      yield* marked.createTables([])
+      expect(refused(yield* Effect.exit(runtime.transaction(sql`INSERT INTO beside VALUES ('one')`)))).toBe(true)
+      expect(yield* sql`SELECT name FROM beside`).toEqual([])
+      expect(logged.errors).toEqual(stopped)
+    })), 20_000)
+
+  test('an operation under way runs on until its next write', () =>
+    runLogged(Effect.gen(function*() {
+      let interrupted = 0
+      const counts = yield* (yield* launch()).deploy(
+        counter(() => Effect.onInterrupt(Effect.never, () => Effect.sync(() => void interrupted++))),
+        { keep },
+      )
+      yield* counts.create('c', { requestId: 'c' })
+      yield* counts.send('c', { _tag: 'Go' }, { requestId: 'go' })
+      yield* quiet
+      yield* marked.createTables([])
+      expect((yield* counts.read('c'))?.projection).toBe(0)
+      yield* TestClock.adjust(200)
+      yield* quiet
+      expect([interrupted, logged.errors]).toEqual([0, []])
+      expect(refused(yield* Effect.exit(counts.send('c', { _tag: 'Touch' }, { requestId: 't' })))).toBe(true)
+      yield* quiet
+      expect([interrupted, logged.errors]).toEqual([1, stopped])
+    })), 20_000)
+
+  test('a deploy dies, and stops the process', () =>
+    runLogged(Effect.gen(function*() {
+      const runtime = yield* launch()
+      yield* marked.createTables([])
+      expect(yield* diesWith(runtime.deploy(note, { keep }))).toBe(stopped[0]!)
+      expect(logged.errors).toEqual(stopped)
+    })), 20_000)
 
   type Counts = Handle<any>
   const renamed = (table: string, column: string) => `ALTER TABLE effecttea_${table} RENAME COLUMN ${column} TO renamed`

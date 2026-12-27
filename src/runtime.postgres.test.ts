@@ -36,15 +36,16 @@ const recording = (sql: SqlClient.SqlClient, levels: Array<string>): SqlClient.S
         : Reflect.get(target, property, receiver),
   })
 
-test('on PostgreSQL a step begins at READ COMMITTED, and a page, inspect, suspended and check at REPEATABLE READ', () =>
+test('on PostgreSQL a step and a transaction of the runtime begin at READ COMMITTED, and a page, inspect, suspended and check at REPEATABLE READ', () =>
   Effect.runPromise(Effect.gen(function*() {
     const levels: Array<string> = []
     const sql = recording(yield* SqlClient.SqlClient, levels)
     const scope = yield* Scope.make()
     const program = toy(first)
-    const handle: Handle<T> = yield* Effect.gen(function*() {
+    const { runtime, handle } = yield* Effect.gen(function*() {
       const runtime = yield* launch()
-      return yield* runtime.deploy(program, { keep: 'forever' })
+      const handle: Handle<T> = yield* runtime.deploy(program, { keep: 'forever' })
+      return { runtime, handle }
     }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.provideService(Scope.Scope, scope))
     yield* handle.create('e', { requestId: 'creation' })
     yield* quiet
@@ -59,6 +60,7 @@ test('on PostgreSQL a step begins at READ COMMITTED, and a page, inspect, suspen
     expect(yield* levelOf(handle.send('e', { _tag: 'Refuse', nonce: 'n' }, { requestId: 'r' })))
       .toEqual(['read committed'])
     yield* quiet
+    expect(yield* levelOf(runtime.transaction(Effect.void))).toEqual(['read committed'])
     expect(yield* levelOf(handle.query({ limit: 10 }))).toEqual(['repeatable read'])
     expect(yield* levelOf(handle.inspect('e'))).toEqual(['repeatable read'])
     expect(yield* levelOf(handle.suspended)).toEqual(['repeatable read'])

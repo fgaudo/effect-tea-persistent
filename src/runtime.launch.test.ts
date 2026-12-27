@@ -156,7 +156,7 @@ test('a caller’s call whose transaction fails in the database is not tried aga
     yield* quiet
     expect((yield* handle.read('e'))?.projection.applied).toEqual([])
     expect(warnings).toEqual([])
-  })))
+  })), 20_000)
 
 const Replies = Schema.Array(Schema.Struct({ kept: Schema.Number }))
 

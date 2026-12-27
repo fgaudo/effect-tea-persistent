@@ -863,16 +863,31 @@ test('on PostgreSQL a call joins no transaction that its caller set at another l
     const sql = yield* SqlClient.SqlClient
     const runtime = yield* launch()
     const notes = yield* runtime.deploy(note, { keep })
-    for (const level of ['REPEATABLE READ', 'SERIALIZABLE']) {
-      const joined = runtime.transaction(Effect.andThen(
-        sql.unsafe(`SET TRANSACTION ISOLATION LEVEL ${level}`),
-        notes.create('n', { requestId: 'c' }),
-      ))
+    yield* notes.create('m', { requestId: 'c' })
+    const calls: ReadonlyArray<Effect.Effect<unknown, Unavailable>> = [
+      notes.create('n', { requestId: 'c' }),
+      notes.send('m', { _tag: 'Set', value: 'b' }, { requestId: 's' }),
+    ]
+    for (const level of ['REPEATABLE READ', 'SERIALIZABLE']) for (const call of calls) {
+      const joined = runtime.transaction(Effect.andThen(sql.unsafe(`SET TRANSACTION ISOLATION LEVEL ${level}`), call))
       expect(yield* defectOf(joined))
         .toBe(`the call joins a transaction at the level '${level.toLowerCase()}', and a step reads what is committed`)
     }
     expect(yield* notes.read('n')).toBeNull()
-  }), ['pg']))
+    expect((yield* notes.read('m'))?.projection).toBe('a')
+  }), ['pg']), 20_000)
+
+test('on PostgreSQL a transaction that its caller set at another level than READ COMMITTED dies as it ends, though it makes no call', () =>
+  onHostClock(Effect.gen(function*() {
+    const { sql, add, ids } = yield* orders
+    const runtime = yield* launch()
+    for (const level of ['REPEATABLE READ', 'SERIALIZABLE']) {
+      const alone = runtime.transaction(Effect.andThen(sql.unsafe(`SET TRANSACTION ISOLATION LEVEL ${level}`), add('o')))
+      expect(yield* defectOf(alone))
+        .toBe(`the transaction runs at the level '${level.toLowerCase()}', and its end reads what is committed`)
+    }
+    expect(yield* ids).toEqual([])
+  }), ['pg']), 20_000)
 
 test('on PostgreSQL a transaction whose statement failed is not given as committed, though its body handled the failure', () =>
   onHostClock(Effect.gen(function*() {
@@ -1039,6 +1054,29 @@ test('on SQLite a closing beside a transaction left open ends by the drain, with
 test('on SQLite a closing beside a transaction left open ends by the drain, though an operation of another entity has ended meanwhile', () =>
   onHostClock(Effect.map(closedBeside(true), (closed) => expect(closed).toBe(true)), ['sqlite']))
 
+test('a drain waits for the step of an operation that has ended, which a transaction holds back', () =>
+  onHostClock(Effect.gen(function*() {
+    const release = yield* Deferred.make<void>()
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch({ drain: { millis: 10_000 } }), Scope.Scope, scope)
+    const desks = yield* Effect.provideService(runtime.deploy(desk, { keep }), World, { act: () => Deferred.await(release) })
+    yield* desks.create('d', { requestId: 'c' })
+    yield* desks.send('d', { _tag: 'MailRequested' }, { requestId: 'mail' })
+    yield* quiet
+    yield* beside(runtime, desks.send('d', { _tag: 'Added' }, { requestId: 'one' }), (end) =>
+      Effect.gen(function*() {
+        yield* Deferred.succeed(release, undefined)
+        yield* quietBeside(1)
+        const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+        yield* Effect.sleep(200)
+        expect(closing.pollUnsafe()).toBeUndefined()
+        yield* end
+        yield* Fiber.join(closing)
+      }))
+    // The closing recorded the end, so the next process has no mail to give `unknown` to.
+    expect((yield* desks.read('d'))?.projection).toMatchObject({ count: 1, mail: 'Sent' })
+  })), 20_000)
+
 // The runtime steps the entity that the first transaction joined. On one connection that step waits for the second one.
 test('a closing beside a transaction left open ends, though another transaction has ended just before it', () =>
   onHostClock(Effect.gen(function*() {
@@ -1200,14 +1238,14 @@ test('a transaction that a body opens on another client begins as its caller say
 
 test('a transaction that its caller asks to begin otherwise dies, and runs nothing', () =>
   onHostClock(Effect.gen(function*() {
-    const { add, ids } = yield* orders
+    let ran = 0
     const runtime = yield* launch()
     const begins = 'BEGIN ISOLATION LEVEL SERIALIZABLE'
-    const asked = Effect.provideService(runtime.transaction(add('o')), SqlClient.BeginTransaction, begins)
+    const asked = Effect.provideService(runtime.transaction(Effect.sync(() => ran++)), SqlClient.BeginTransaction, begins)
     const refused = `a transaction of the runtime begins by a statement of its own, and not by '${begins}'`
     expect(yield* defectOf(asked)).toBe(refused)
     expect(yield* defectOf(runtime.transaction(asked))).toBe(refused)
-    expect(yield* ids).toEqual([])
+    expect(ran).toBe(0)
   })))
 
 test('what a transaction stored while its process closed is started by the next process', () =>
@@ -1460,6 +1498,9 @@ test('a call within a transaction of another runtime on the client is refused, a
     yield* desks.create('d', { requestId: 'c' })
     const mixed = older.transaction(desks.send('d', { _tag: 'Added' }, { requestId: 'a' }))
     expect(yield* defectOf(mixed)).toBe('the call runs within a transaction of another runtime')
+    const creating = older.transaction(desks.create('e', { requestId: 'c' }))
+    expect(yield* defectOf(creating)).toBe('the call runs within a transaction of another runtime')
+    expect(yield* desks.read('e')).toBeNull()
     expect(yield* defectOf(older.transaction(newer.transaction(Effect.void)))).toBe('the call runs within a transaction of another runtime')
     const at = DateTime.add(yield* DateTime.now, { milliseconds: 50 })
     yield* desks.send('d', { _tag: 'AlarmSet', at }, { requestId: 'alarm' })
@@ -1472,14 +1513,25 @@ test('a reading within a transaction waits for the call that another fiber of th
     const runtime = yield* launch()
     const notes = yield* runtime.deploy(note, { keep })
     yield* notes.create('n', { requestId: 'c' })
-    const begun = yield* Deferred.make<void>()
-    const slowly = Effect.provideService(Statement.CurrentTransformer, (statement) =>
-      Effect.as(Effect.andThen(Deferred.succeed(begun, undefined), Effect.sleep(20)), statement))
-    const [, read] = yield* runtime.transaction(Effect.all([
-      slowly(notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 's' })),
-      Effect.andThen(Deferred.await(begun), notes.read('n')),
-    ], { concurrency: 2 }))
-    expect(read?.projection).toBe('b')
+    const readings: Readonly<Record<string, Effect.Effect<unknown, Unavailable>>> = {
+      read: Effect.map(notes.read('n'), (read) => read?.projection),
+      query: Effect.map(notes.query({ limit: 1 }), ([row]) => row?.projection),
+      inspect: Effect.map(notes.inspect('n'), (found) => found?.state.last),
+      // No call of a note suspends it, so the order of the ends alone tells that this one waited.
+      suspended: notes.suspended,
+    }
+    for (const [name, reading] of Object.entries(readings)) {
+      const begun = yield* Deferred.make<void>()
+      const ends: Array<string> = []
+      const slowly = Effect.provideService(Statement.CurrentTransformer, (statement) =>
+        Effect.as(Effect.andThen(Deferred.succeed(begun, undefined), Effect.sleep(20)), statement))
+      const [, read] = yield* runtime.transaction(Effect.all([
+        Effect.tap(slowly(notes.send('n', { _tag: 'Set', value: name }, { requestId: name })), () => Effect.sync(() => ends.push('send'))),
+        Effect.andThen(Deferred.await(begun), Effect.tap(reading, () => Effect.sync(() => ends.push(name)))),
+      ], { concurrency: 2 }))
+      expect(ends).toEqual(['send', name])
+      expect(read).toEqual(name === 'suspended' ? [] : name)
+    }
   })), 20_000)
 
 test('a reading refused for what its caller gave undoes nothing, and the transaction commits', () =>

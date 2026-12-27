@@ -11,11 +11,11 @@ import * as Exit from 'effect/Exit'
 import * as Logger from 'effect/Logger'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
-import { type SqlClient, SqlError } from 'effect/sql'
+import { SqlClient, SqlError } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { check } from './check.ts'
-import { create, type Entities, type IdempotencyKey, type Index, index, type Json, type Migration, noWork, operation, program, timer } from './program.ts'
-import { launch, launchProbed, type Point, type Runtime } from './runtime.ts'
+import { create, type Entities, type IdempotencyKey, type Index, index, type Json, type Migration, noWork, operation, program, timer, type TypesOf } from './program.ts'
+import { type Handle, launch, launchProbed, type Point, type Runtime } from './runtime.ts'
 import { counted, counter } from './runtime.test_counter.ts'
 import { databaseId } from './runtime.test_desk.ts'
 import { onTestClock, quiet } from './runtime.test_shared.ts'
@@ -77,6 +77,10 @@ const bell = (migrations: ReadonlyArray<Migration>, indexed = false) =>
     },
     migrations,
   })
+
+/** The ids of the bells that a query by the index finds, rung or not. */
+const found = (bells: Handle<TypesOf<ReturnType<typeof bell>>>, rang: boolean) =>
+  Effect.map(bells.query({ where: [{ index: 'rang', is: '=', value: rang }], limit: 10 }), (rows) => rows.map(({ id }) => id))
 
 /** A time no test reaches, so that a bell created for it never rings. */
 const never = 2 ** 40
@@ -373,6 +377,135 @@ test('an operation of a suspended entity that the new schema refuses fails the c
     yield* third.die
   })))
 
+type Ring = Readonly<{ _tag: 'Ring'; loud?: boolean }>
+
+/** An alarm whose timer sends `rings` at 10. `ring` is the schema of that message. The alarm ships a parcel too where its flags say so. */
+const alarm = (ring: Schema.Codec<Ring, Json>, rings: Ring, migrations: ReadonlyArray<Migration> = []) =>
+  program({
+    state: Schema.Struct({ ships: Schema.Boolean, rang: Schema.Boolean }),
+    flags: Schema.Struct({ ships: Schema.Boolean }),
+    inbound: Schema.TaggedStruct('Ping', {}),
+    internal: ring,
+    operation: Schema.TaggedStruct('Ship', {}),
+    projection: Schema.Struct({ rang: Schema.Boolean }),
+  })({
+    name: 'Alarm',
+    keys: ['ring', 'ship'],
+    init: ({ ships }) => ({ ships, rang: false }),
+    update: (message) => (state) => (message._tag === 'Ring' ? { ...state, rang: true } : state),
+    work: ({ ships, rang }) => ({
+      ...(rang ? {} : { ring: timer(DateTime.makeUnsafe(10), rings) }),
+      ...(ships ? { ship: { _tag: 'Ship' } as const } : {}),
+    }),
+    operations: { Ship: operation(() => Effect.never) },
+    project: ({ rang }) => ({ rang }),
+    migrations,
+  })
+
+/** The first version of the alarm, and a second one whose message has a field more. No migration gives the field. */
+const quietAlarm = alarm(Schema.TaggedStruct('Ring', {}), { _tag: 'Ring' })
+const loudAlarm = alarm(Schema.TaggedStruct('Ring', { loud: Schema.Boolean }) as unknown as Schema.Codec<Ring, Json>, { _tag: 'Ring', loud: true }, [{}])
+
+test('a timer’s message that the new schema refuses fails the check on Load and each call that loads the entity, and a deploy that restarts it', () =>
+  run(Effect.gen(function*() {
+    const failed = { active: { checked: 1, failing: 1, failed: [{ id: 'a', on: 'Load', cause: expect.stringContaining('["loud"]') }] } }
+    const first = yield* process
+    const alarms = yield* first.deploy(quietAlarm, { keep })
+    yield* alarms.create('a', { requestId: 'c', flags: { ships: false } })
+    yield* first.die
+    expect(yield* check(loudAlarm, { limit: 10 })).toMatchObject(failed)
+    // The entity holds a timer alone, so the deploy does not restart it.
+    const second = yield* process
+    const later = yield* second.deploy(loudAlarm, { keep })
+    const calls = [
+      later.send('a', { _tag: 'Ping' }, { requestId: 'p' }),
+      later.create('a', { requestId: 'again', flags: { ships: false } }),
+      later.resume('a'),
+      later.inspect('a'),
+    ]
+    for (const call of calls) expect(yield* defect(call)).toContain('["loud"]')
+    // Each step of the clock passes the retry.
+    for (let round = 0; round < 3; round++) {
+      yield* TestClock.adjust(60)
+      yield* quiet
+    }
+    expect((yield* later.read('a'))?.projection).toEqual({ rang: false })
+    expect(errors).toEqual(["a step of Alarm 'a' died; it waits for a deploy"])
+    yield* second.die
+    // A migration of the message lets it ring.
+    const third = yield* process
+    const mended = yield* third.deploy({ ...loudAlarm, migrations: [{ internal: () => ({ _tag: 'Ring', loud: false }) }] }, { keep })
+    yield* quiet
+    expect((yield* mended.read('a'))?.projection).toEqual({ rang: true })
+    yield* third.die
+  })), 20_000)
+
+test('a timer’s message that the new schema refuses fails the deploy where the entity holds an operation too', () =>
+  run(Effect.gen(function*() {
+    const first = yield* process
+    const alarms = yield* first.deploy(quietAlarm, { keep })
+    yield* alarms.create('a', { requestId: 'c', flags: { ships: true } })
+    yield* quiet
+    yield* first.die
+    expect(yield* defect((yield* launch()).deploy(loudAlarm, { keep }))).toContain('["loud"]')
+  })), 20_000)
+
+/** A box whose state and projection both have the schema of `fields`. Its first state is `init`, and `Add` adds one to `n`. */
+const box = <Fields extends Schema.Struct.Fields & { n: typeof Schema.Int }>(
+  fields: Fields,
+  init: Schema.Struct<Fields>['Type'],
+  migrations: ReadonlyArray<Migration> = [],
+) => {
+  const state = Schema.Struct(fields) as unknown as Schema.Codec<Readonly<{ n: number; label?: string }>, Json>
+  return program({ state, flags: Schema.Null, inbound: Schema.TaggedStruct('Add', {}), projection: state })({
+    name: 'Box',
+    keys: [],
+    init: () => init as Readonly<{ n: number }>,
+    update: () => (held) => ({ ...held, n: held.n + 1 }),
+    work: () => noWork,
+    operations: {},
+    project: (held) => held,
+    migrations,
+  })
+}
+
+test('a field taken out needs no migration and stays stored until a step, and a later version that names it again reads the old value where no migration drops it', () =>
+  run(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const labelled = { n: Schema.Int, label: Schema.String }
+    const first = yield* process
+    const boxes = yield* first.deploy(box(labelled, { n: 0, label: 'first' }), { keep })
+    for (const id of ['left', 'stepped']) yield* boxes.create(id, { requestId: 'c' })
+    yield* first.die
+
+    const second = yield* process
+    const without = yield* second.deploy(box({ n: Schema.Int }, { n: 0 }, [{}]), { keep })
+    expect((yield* without.inspect('left'))?.state).toEqual({ n: 0 })
+    expect((yield* without.read('left'))?.projection).toEqual({ n: 0 })
+    expect(yield* without.send('stepped', { _tag: 'Add' }, { requestId: 'a' })).toEqual({ _tag: 'Accepted' })
+    const stored = sql<{ state: string; projection: string }>`
+      SELECT state, projection FROM effecttea_entities JOIN effecttea_projections USING (name, id) ORDER BY id`
+    expect((yield* stored).map((row) => [JSON.parse(row.state), JSON.parse(row.projection)])).toEqual([
+      [{ n: 0, label: 'first' }, { n: 0, label: 'first' }],
+      [{ n: 1 }, { n: 1 }],
+    ])
+    yield* second.die
+
+    // The third version means another thing by `label`.
+    const fresh = (json: Json) => ({ ...(json as { n: number }), label: 'third' })
+    const third = (migration: Migration) => box(labelled, { n: 0, label: 'third' }, [{}, migration])
+    const labels = (migration: Migration) =>
+      Effect.gen(function*() {
+        const later = yield* process
+        const handle = yield* later.deploy(third(migration), { keep })
+        const seen = [(yield* handle.inspect('left'))?.state.label, (yield* handle.read('left'))?.projection.label]
+        yield* later.die
+        return seen
+      })
+    expect(yield* labels({})).toEqual(['first', 'first'])
+    expect(yield* labels({ state: fresh, projection: fresh })).toEqual(['third', 'third'])
+  })), 20_000)
+
 test('read gives the defect of a migration that dies on the row', () =>
   run(Effect.gen(function*() {
     const first = yield* process
@@ -403,14 +536,25 @@ test('a query by an index a deploy adds misses the rows the version before wrote
     yield* first.die
     const indexed = yield* (yield* launch()).deploy(bell([], true), { keep })
     yield* indexed.create('b', { requestId: 'c', flags: { at: never } })
-    const unrung = Effect.map(
-      indexed.query({ where: [{ index: 'rang', is: '=', value: false }], limit: 10 }),
-      (rows) => rows.map(({ id }) => id),
-    )
+    const unrung = found(indexed, false)
     expect(yield* unrung).toEqual(['b'])
     expect(yield* indexed.reindex).toEqual({ written: 2, failed: [] })
     expect(yield* unrung).toEqual(['a', 'b'])
   })))
+
+test('a step of a version that declares a new index writes its value in the row the version before wrote', () =>
+  run(Effect.gen(function*() {
+    const first = yield* process
+    const bells = yield* first.deploy(bell([]), { keep })
+    yield* bells.create('rings', { requestId: 'c', flags: { at: 20 } })
+    yield* bells.create('waits', { requestId: 'c', flags: { at: never } })
+    yield* first.die
+    const indexed = yield* (yield* launch()).deploy(bell([{}], true), { keep })
+    expect([yield* found(indexed, true), yield* found(indexed, false)]).toEqual([[], []])
+    yield* TestClock.adjust(30)
+    yield* quiet
+    expect([yield* found(indexed, true), yield* found(indexed, false)]).toEqual([['rings'], []])
+  })), 20_000)
 
 // The version before knows no index, so rows its `reindex` wrote would be missed by a query of the version after.
 test('reindex of a process whose launch is behind writes no row over the ones of the newer version', () =>

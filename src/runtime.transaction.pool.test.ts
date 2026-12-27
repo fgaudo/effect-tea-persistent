@@ -13,6 +13,8 @@ import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
+import { check } from './check.ts'
+import { createTables } from './storage.ts'
 import { server } from './storage.test_databases.ts'
 import { index, noWork, program, type TypesOf } from './program.ts'
 import { type Handle, launch, launchProbed, type Point, Replaced, type Runtime, Unavailable } from './runtime.ts'
@@ -482,6 +484,22 @@ onServer('a launch behind a deploy that waits for a transaction to make an index
     const newer = yield* Fiber.join(launching)
     yield* Fiber.join(deploying)
     expect((yield* (yield* newer.deploy(note, { keep })).read('n'))?.projection).toBe('a')
+  })), 20_000)
+
+onServer('a createTables that makes an index waits for an open transaction', () =>
+  run(Effect.gen(function*() {
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    const end = yield* leftOpen(runtime, notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 's' }))
+    // A `createTables` that makes no index waits for no transaction.
+    yield* Effect.timeout(createTables([]), 3_000)
+    const making = yield* Effect.forkChild(createTables([ranked]))
+    yield* Effect.sleep(200)
+    expect(making.pollUnsafe()).toBeUndefined()
+    expect(Exit.isSuccess(yield* end)).toBe(true)
+    yield* Fiber.join(making)
+    expect((yield* notes.read('n'))?.projection).toBe('b')
   })), 20_000)
 
 onServer('a reindex writes an entity that another process holds once it is let go, from the state that the other stored', () =>
@@ -988,6 +1006,82 @@ onServer('a transaction left open beside a reindex holds back no timer of an ent
     yield* end
     yield* Fiber.join(reindex)
     expect(rang).toEqual([1, 1])
+  })), 20_000)
+
+// The page has taken its entities, and is held back before it writes one.
+// Who may act: the waker, beside an open transaction.
+onServer('a timer of an entity that a page of a reindex holds as it comes due fires at a retry after the page', () =>
+  run(Effect.gen(function*() {
+    const runtime = yield* launch({ retry: { millis: 2_000 } })
+    const desks = yield* Effect.provideService(runtime.deploy(desk, { keep }), World, { act: () => Effect.void })
+    yield* desks.create('d', { requestId: 'c' })
+    // Late enough that, on a loaded host, the page takes the entity before the timer is due.
+    yield* alarmed(desks, 'd', 600)
+    const [taken, go] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+    const holding: Statement.Transformer = (statement) =>
+      statement.compile()[0].includes('INSERT INTO effecttea_projections')
+        ? Effect.as(Effect.andThen(Deferred.succeed(taken, undefined), Deferred.await(go)), statement)
+        : Effect.succeed(statement)
+    const reindex = yield* Effect.forkScoped(Effect.provideService(desks.reindex, Statement.CurrentTransformer, holding))
+    yield* Deferred.await(taken)
+    yield* Effect.sleep(900)
+    expect(yield* rung(desks, 'd')).toBe(0)
+    yield* Deferred.succeed(go, undefined)
+    expect(yield* Fiber.join(reindex)).toEqual({ written: 1, failed: [] })
+    // The waker found the entity held as the timer came due, and tries the entity again a whole retry later.
+    yield* Effect.sleep(200)
+    expect(yield* rung(desks, 'd')).toBe(0)
+    const begun = Date.now()
+    while ((yield* rung(desks, 'd')) !== 1 && Date.now() - begun < 10_000) yield* Effect.sleep(20)
+    expect(yield* rung(desks, 'd')).toBe(1)
+  })), 20_000)
+
+// The guide teaches it for a rule over several rows: a lock first, and then the count.
+onServer('of two transactions that send to one entity and then count by a query, the second counts what the first wrote', () =>
+  run(Effect.gen(function*() {
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('lock', { requestId: 'c' })
+    const signing = (id: string, then: Effect.Effect<unknown>) =>
+      runtime.transaction(Effect.gen(function*() {
+        yield* notes.send('lock', { _tag: 'Touch' }, { requestId: id })
+        const counted = (yield* notes.query({ limit: 10 })).length
+        if (counted < 2) yield* notes.create(id, { requestId: 'c' })
+        yield* then
+        return counted
+      }))
+    const [wrote, go] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+    const one = yield* Effect.forkScoped(signing('one', Effect.andThen(Deferred.succeed(wrote, undefined), Deferred.await(go))))
+    yield* Deferred.await(wrote)
+    const two = yield* Effect.forkScoped(signing('two', Effect.void))
+    yield* Effect.sleep(200)
+    expect(two.pollUnsafe()).toBeUndefined()
+    yield* Deferred.succeed(go, undefined)
+    expect([yield* Fiber.join(one), yield* Fiber.join(two)]).toEqual([1, 2])
+    expect((yield* notes.query({ limit: 10 })).map(({ id }) => id)).toEqual(['lock', 'one'])
+  })), 20_000)
+
+onServer('a check ends beside an open transaction, and a send ends beside a check', () =>
+  run(Effect.gen(function*() {
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    const end = yield* leftOpen(runtime, notes.send('n', { _tag: 'Touch' }, { requestId: 'open' }))
+    const whole = { checked: 1, failing: 0, failed: [] }
+    expect((yield* Effect.timeout(check(note, { limit: 1 }), 3_000)).active).toEqual(whole)
+    expect(Exit.isSuccess(yield* end)).toBe(true)
+    // Before each statement of the check, a caller outside any transaction sends. Two of these sends fall within the
+    // snapshot that the check reads the entity from.
+    let sent = 0
+    const stepping: Statement.Transformer = (statement) =>
+      Effect.as(
+        Effect.promise(() => Effect.runPromise(Effect.timeout(notes.send('n', { _tag: 'Touch' }, { requestId: `t${sent++}` }), 3_000))),
+        statement,
+      )
+    const checked = yield* Effect.provideService(check(note, { limit: 1 }), Statement.CurrentTransformer, stepping)
+    expect(checked.active).toEqual(whole)
+    expect(sent).toBeGreaterThan(3)
+    expect((yield* notes.inspect('n'))?.state.touched).toBe(sent + 1)
   })), 20_000)
 
 // An end that shared the launch's lock within the savepoint that the fiber has open would lose the lock by its rollback.
