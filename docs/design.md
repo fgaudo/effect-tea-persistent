@@ -80,8 +80,9 @@ The library checks nothing of the rules below. A rule that no type and no defect
   flags, messages, operations, timers and projections, and for what the library gives back. A new value is a new
   object. The library relies on the rule. A step whose next state is the same object stores nothing callers read,
   and an operation changed in place is never seen to change.
-- **Only the library writes its tables.** An application reads them, and deletes the rows of the outbox it handled.
-  The library reads a row as it wrote it, and promises nothing of a row written by hand.
+- **Only the library writes its tables.** An application reads two of them, the [projections](#reading) and the
+  [outbox](#publishing-what-happened), and deletes the rows of the outbox it handled. The library reads a row as it
+  wrote it, and promises nothing of a row written by hand.
 - **A `runtime.transaction` is short, and may run twice.** The entities it joined wait for it, so its caller bounds it,
   as by `Effect.timeout`. One given up so, or that failed with `Unavailable`, may have committed. So it is run again
   whole, under the same request ids, and writes its own rows so that a second run changes nothing. One that failed by an
@@ -155,7 +156,7 @@ ends with an internal message, and expected failures become messages.
 - **The runner says what a crash does.** An idempotent one is given an **idempotency key**, the entity's program and id,
   the key and its incarnation, so a restart gets the same key and a later attempt another. One that may act twice runs
   again. One that acts at most once is not run again, and delivers its `unknown` message. `operation.digest` gives the
-  key's SHA-256 in 43 characters of base64url. The key's form is stored, so a deploy cannot change it.
+  key's SHA-256 in 43 characters of base64url. A service holds the key, so a run keeps it through every deploy.
 - **An operation leaves the state only by its completion**, since an act in the world cannot be cut halfway. A step
   that drops one still running is a defect. So is one that changes it, since a restart from the stored state would
   act with other parameters under the same idempotency key. The rule holds until `update` is given the message.
@@ -453,10 +454,11 @@ and `false` before `true`. Rows with no value come first, and a descending order
 a join with its own rows, a search by one of several values. So it holds no copy of what its entities show, which would
 be stale after a step that no caller made. Each step that changes a state writes the entity's row in its own
 transaction, a timer's step too. The columns `name`, `id`, `projection`, `step` and `version` are of this contract, with
-the key `(name, id)`, and `indexes` is the library's own. A row's JSON is as its `version` wrote it, not migrated, until
-a step or `reindex` writes it. The application writes nothing there, and makes no index there: one whose expression
-fails on a row would fail the step that writes the row, and the server's role may not own the table. A **report**
-answers from the outbox what the table cannot: about a past, for another store, or by an index of the words of a text.
+the key `(name, id)`, in [every release](#a-new-release-of-the-library), and `indexes` is the library's own. A row's JSON
+is as its `version` wrote it, not migrated, until a step or `reindex` writes it. The application writes nothing there,
+and makes no index and no trigger there: one that fails on a row would fail the step that writes the row, and the
+server's role may not own the table. A **report** answers from the outbox what the table cannot: about a past, for another store,
+or by an index of the words of a text.
 
 An index added to a program is a deploy and a `reindex`. **`reindex`** writes each row from its stored state. It reads
 and writes a page of entities in one transaction that first locks them, as a step does, so no step lands between the
@@ -712,6 +714,43 @@ launcher's defect from then on, since no timer of the program would fire. Once t
 an entity is its caller's defect and runs no statement, since the process goes on with nothing. So a boundary closes
 before its runtime. What a step stored before the closing, and the process has not acted on, is left as by a crash.
 
+### A new release of the library
+
+A program has versions, and the library has releases. **A release reads what every release of a lower number stored, from
+0.1.0 on, the first.** A database outlives each release, and no application could make its entities again, since no call
+creates one with the work, the replies and the incarnations it had. So no release asks for tables made again, and a
+release may be passed over.
+
+- **`createTables` alone migrates the tables**, in one transaction, so a failure changes nothing. A `launch` makes them
+  where there are none. Where its release has to migrate them first, it dies, and names `createTables`. So no server
+  migrates a database by being started, and the older ones serve until somebody migrates it. A release asks for no more,
+  save to grant the server's role the rows of a new table.
+- **A patch migrates nothing**, as 0.1.3 after 0.1.1, so a server takes it, and goes back from it, with no act of an
+  operator.
+- **No older release runs on tables that a newer one migrated.** Its `launch`, its `createTables` and its `check` die,
+  and name the newer release, since it would write rows that the newer one misreads, in silence. So a fault found
+  afterwards is mended by a later release. Only a copy of the database, taken before, goes back. It loses every step
+  since, and undoes nothing of what they did in the world.
+- **A migration of the tables stops the processes of an older release**, as a newer launch does, so that none writes
+  beside it. It waits for their transactions. A `runtime.transaction` that ends meanwhile fails with `Unavailable`, and
+  stores nothing. Such a process learns of it at its next write, or at a reading of what has changed, and either fails
+  with `Unavailable`. A reading within a transaction that the client opened dies instead. Until then the process still
+  reads, and its operations run on.
+
+Three things stay as they are in every release:
+
+- **The two tables that an application reads.** The columns `name`, `id`, `projection`, `step` and `version` of
+  `effecttea_projections`, and [those of the outbox](#publishing-what-happened), keep their name, their type and their
+  meaning, and each table keeps its key. No release makes either table anew. A release may add a column, and a `kind` of
+  row that only a call new in it writes. No compiler tells an application that a column its SQL reads has moved.
+- **The idempotency key of a run, and its digest.** The service that was given one holds it, and would act again under
+  another.
+- **The JSON of a program.** The schemas of the program alone say how it is written, and no migration of the tables
+  changes it.
+
+The rest of the tables is the library's own, and a release may change it. [Steps 130 to 132](roadmap.md#next) build what
+this section says, before 0.1.0.
+
 ### The public surface
 
 The library exports what a program, a boundary, a test and an operator use, and the machine and the storage may change
@@ -755,6 +794,20 @@ request's text, which no version writes, so it outlives a deploy, and its `versi
 the migrations and a launch, which make and move what it reads. It refuses a transaction of the client, takes the
 entity's lock where it has one, and reads the launch. A process takes its launch's number as it is made, a rehearsal's
 too, so none writes without one. The gate alone gives what writes, so no entrance leaves a guard out.
+
+**The list of `effecttea_migrations` says in which form the storage is.** A change of what the runtime writes that an
+older release would misread, or refuse, is a migration of the tables after the last: a table, a field of a JSON, or one
+more value of a column. An older release learns from the list alone that it must not write. A value mended in the form
+that it had is no such migration, so a patch may mend one.
+
+- A release keeps every migration of the tables, and never changes one that was published, since a database that ran it
+  does not run it again. Only the highest release adds one, since `Migrator` passes over those below the last that ran.
+  Its name holds its release, as `0002_0.2.0_shards`, which the refusal of an older release shows.
+- What takes another form takes another name, and the old one goes, so that an older process that still reads fails, and
+  misreads nothing. So a column that keeps its name keeps the value of each row. No table is written anew under its name,
+  since a reading of PostgreSQL whose snapshot is older than the migration would find it empty.
+- `effecttea_migrations` and `effecttea_launch` stay the tables that 0.1.0 makes, and the lock of the launch keeps its
+  key, since every release learns by them that it is the older. Whoever takes the list and the lock takes the list first.
 
 **A call that joins a transaction passes the gate in two parts.** It takes the lock of its entity and reads the launch,
 as a savepoint of the transaction. On PostgreSQL it takes no share of the launch's lock, since a launch would wait for

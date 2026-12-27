@@ -79,6 +79,8 @@ so.
 - **Migration.** A record of pure functions from the JSON a version wrote to the JSON the next one reads, by kind of
   stored value: `state`, `operation`, `internal`, `rejection` and `projection`. A program carries every migration it
   ever had, in order.
+- **Migration of the tables.** What a release of the library changes, once on each database, of the tables and of what
+  the runtime wrote in them. A migration alone is a program's. `effecttea_migrations` lists those of the tables that ran.
 - **Migration case.** A JSON value a version wrote of one kind, and the JSON value the next version reads of it,
   recorded by a test when the migration is written. `migrationViolations` checks a program against its cases.
 - **Name.** What the runtime stores a program's entities under, and what other entities address them by. A process
@@ -112,6 +114,8 @@ so.
   step of a reading before, so a caller follows an entity with no call while its projection stands.
 - **Reference, `reference`.** A program's name with its types, and none of its code, which `send` and `create`
   name a receiver by. `reference<typeof p>(name)` makes one, and the compiler checks the name against `p`'s.
+- **Release.** A published version of the library, as 0.1.0. A program has versions, and the library has releases. Of two
+  releases the *older* is the one of the lower number. A *patch* changes only the last of the three numbers.
 - **Report.** A question that the read model does not answer: about a past that the entities show no more, as a series
   over time; of a store outside the database; or by an index that the read model does not have, as of the words of a
   text. It is answered by a store made for it, which a reader of the outbox fills.

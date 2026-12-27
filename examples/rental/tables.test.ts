@@ -1,6 +1,6 @@
 /**
  * The rental on PostgreSQL, under a role that may only read and write rows. The owner of the database makes the
- * tables and the indexes at each release, the runtime's and the application's, and the server's role makes none.
+ * tables and the indexes before each deploy, the runtime's and the application's, and the server's role makes none.
  */
 import { PgliteClient } from '@effect/sql-pglite'
 import { expect, test } from 'bun:test'
@@ -12,13 +12,13 @@ import { bike } from './bike.ts'
 import { createCustomers, rent } from './boundary.ts'
 import { Mailer, ride, Routes } from './ride.ts'
 
-/** What the owner runs at each release, before the server's new version starts. */
-const release = Effect.gen(function*() {
+/** What the owner runs before each deploy of the server. */
+const byOwner = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient
   // Every program the server deploys, so that the indexes they declare are made too.
   yield* createTables([bike, ride])
   yield* createCustomers
-  // A release may add a table, so the role is granted the rows of every table again.
+  // A new release of the library may add a table, so the role is granted the rows of every table again.
   yield* sql`GRANT USAGE ON SCHEMA public TO rental_server`
   yield* sql`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO rental_server`
 })
@@ -33,7 +33,7 @@ test('a server whose role makes no table runs on the tables its owner made', () 
     Effect.scoped(Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
       yield* sql`CREATE ROLE rental_server`
-      yield* release
+      yield* byOwner
       yield* sql`INSERT INTO customers (id, email) VALUES ('ann', 'ann@example.com')`
 
       // The database of this test holds one session, so the session takes the server's role. A server logs in as it.

@@ -141,7 +141,8 @@ what the transaction wrote. These columns are for the application to read:
 | `step`       | the `step` that a `read` gives with the projection                              |
 | `version`    | the version of the program that wrote the row, which `versionOf(program)` gives |
 
-The other column, `indexes`, is the library's own and may change. The application writes nothing in the table.
+These columns stay as they are in [every release of the library](../design.md#a-new-release-of-the-library). The other
+one, `indexes`, is the library's own and may change. The application writes nothing in the table.
 
 A count is a `GROUP BY` of the same expression. [The page on items](items.md#finding-the-carts-that-hold-an-article)
 finds the entities by one of several values that each holds.
@@ -160,7 +161,8 @@ compared, as by `CAST(… AS BIGINT)`. On SQLite it gives a number as a number, 
 that runs on one database alone, its tests included, writes one form, without `onDialectOrElse`.
 
 **Each column is named with its table.** `json_each` of SQLite, which gives a row for each item of a list, has an `id`
-of its own beside the entity's.
+of its own beside the entity's. A release of the library may also add a column, of a name that a table of the
+application has.
 
 **On a server of PostgreSQL `@effect/sql-pg` gives `step` and `version` as a `bigint`**, which never equals a number by
 `===`. So the application turns them to numbers with `Number`. PGlite gives numbers, so a test on it does not show this.
@@ -176,9 +178,9 @@ that a client sends. So where the projection shows a text that a caller wrote, t
 flags refuse the two: `Schema.String.check(Schema.isPattern(/^[^\0\p{Cs}]*$/u))`. A text that a service gave is cleaned
 by the runner, since an internal message that its schema refuses is a defect, which suspends the entity.
 
-**A view over the table is made after the runtime's tables**, so after `launch` or `createTables`. PostgreSQL then
-refuses to drop or to retype a column that the view reads, which a new release of the library may have to do. So the
-owner drops the view, runs `createTables`, makes the view again, and grants the rights last, at each release. A view
+**A view over the table names the columns that it reads**, and takes none by `*`. PostgreSQL refuses to drop a column
+that a view reads. No release of the library drops the columns above, and one may drop `indexes`. So a view of these
+columns is made once, after `launch` or `createTables` has made the table, and it stays through every release. A view
 takes no parameter, so the name of the program stands in its text.
 
 ## What such a query costs
@@ -434,7 +436,7 @@ const loadContract = ({ rooms, leases }: Office) => (contract: Contract) =>
   )
 ```
 
-It runs in the release that brings the entities, and in no later one. The old application is stopped first, and the
+It runs in the deploy that brings the entities, and in no later one. The old application is stopped first, and the
 database copied. The programs are then deployed, and the loading ends before the server takes a request. A loading run
 later would find the rooms that the office has let since, and give their contracts as problems, though they are signed.
 
@@ -481,7 +483,7 @@ alone, so a database that fails for now still fails the page, which is run again
 loading, so no limit of time stands around a page.
 
 **A loading that leaves rows out must say so.** `load` gives how many contracts it read, with the list of those that it
-did not load. The release stops where the list is not empty, and a person decides on each contract before the server
+did not load. The deploy stops where the list is not empty, and a person decides on each contract before the server
 takes a request. The loading empties the table as it begins, so the table holds the problems of the last loading alone.
 
 A flag that the program's schema refuses is a defect, and no answer. `Effect.catchTag` does not catch it, so it stops
@@ -554,6 +556,6 @@ requests.
 11. **A runner writes its rows so that a second run changes nothing**, since they commit before its message is stored.
 12. **A count, or a list beside rows of the application, reads what the entities show in `effecttea_projections`**, and
     no row repeats it.
-13. **The application writes nothing in that table, and makes no index on it.**
+13. **The application writes nothing in that table, and makes no index and no trigger on it.**
 14. **A text that the projection shows holds no U+0000 and no half of a surrogate pair**, or one row fails every such
     query on PostgreSQL.

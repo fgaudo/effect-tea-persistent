@@ -83,11 +83,14 @@ No question waits for the owner now.
   page](guide/operator.md#the-calls-that-keep-the-database-small) says so. One builder of the trials of 2026-12-26 would
   ask for this feature alone. A message takes a person's data out of an entity, as the page says, so an erasure needs no
   deletion. What stays for ever is a row of each table that holds the entity, about 200 bytes in all for the smallest. A
-  step is no slower for it, and a `check` and a `reindex` read it each time. A deletion must answer four things:
+  step is no slower for it, and a `check` and a `reindex` read it each time. A deletion must answer five things:
   - A late retry of the creation would create the entity anew, since its row is what remembers the request.
   - An entity created again under the id counts its steps from 1. A screen and a reader of the outbox keep the `step` of
     what they hold, and would pass over the readings and the rows of the new one.
   - Another entity's operation that sends to it is told `NotFound`, which its program may take for a bug.
+  - The incarnations of an entity created again count from 1 too. So a run of it may take the idempotency key of a run of
+    the deleted entity, which a service still knows, or make a request whose reply another entity still keeps. The
+    counter must outlive the entity.
   - Who asks for it: an operator's call, or a state that says it is over, which the sweep then deletes.
 
   It would be decided by:
@@ -142,13 +145,6 @@ No question waits for the owner now.
   its message twice. It would be decided by:
   - a rule of the guide that a boundary adds the skew it allows to its `keep`;
   - or a measure of the skew between the hosts of a boundary and of a runtime that the library supports.
-- **An older release of the library launched on tables a newer release migrated.** The newest launch holds the
-  database, whatever release of the library it runs. A release rolled back launches after the newer one, and steps
-  on tables the newer one migrated, since `tablesMade` of `src/storage/tables.ts` makes `check` die there and a launch
-  does not. The storage has one migration today, so no release meets the case yet. Step 125 of the
-  [roadmap](roadmap.md) decides it, before the release. It would be decided by:
-  - the first migration after `0001_tables`, and whether a launch dies where `effecttea_migrations` records a
-    migration it does not have, as `check` does.
 - **A launch that waits for a step whose connection hangs.** On PostgreSQL a launch takes alone the advisory lock
   that every step shares, by `raise` of `src/storage/tables.ts`, and so waits for each step under way. A step whose
   connection hangs with its transaction open holds the launch until the server ends that session. It holds its

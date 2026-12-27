@@ -59,6 +59,9 @@ the program that wrote both, and `written_at` the step's time in milliseconds. N
 program whose readers must know who did what keeps the sender in its state, from `meta.from`, and shows it in its
 projection. `init` is given `meta.from` too, so the state can hold who asked for the entity.
 
+**These columns stay as they are in [every release of the library](../design.md#a-new-release-of-the-library).** A
+release may add a column, so a reader names those that it reads.
+
 **An audit needs a row for every step, so its projection changes at every step.** The state holds who sent the last
 message, and a count that each step raises, and the projection shows both. `init` writes the first sender and
 the first count. One function, given `meta.from`, writes the new ones after every branch of `update`, as `isRejected`

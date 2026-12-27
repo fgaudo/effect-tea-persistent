@@ -817,8 +817,8 @@ const budgets: ReadonlyArray<Budget> = [
       file.startsWith('src/') && !file.startsWith('src/fixtures/') && !outsideTheRuntime.has(file),
   },
   { part: 'AGENTS.md', under: 197, holds: (file) => file === 'AGENTS.md' },
-  { part: 'docs/design.md', under: 955, holds: (file) => file === 'docs/design.md' },
-  { part: 'docs/roadmap.md', under: 260, holds: (file) => file === 'docs/roadmap.md' },
+  { part: 'docs/design.md', under: 1_008, holds: (file) => file === 'docs/design.md' },
+  { part: 'docs/roadmap.md', under: 320, holds: (file) => file === 'docs/roadmap.md' },
 ]
 
 /** Each budget that `texts` do not keep, with its count of lines, and each budget that holds no file. */

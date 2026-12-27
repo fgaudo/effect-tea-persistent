@@ -365,10 +365,9 @@ has nothing to do with a runner's own retries of a service, which `Effect.retry`
 `launch` makes the runtime's tables, and runs the migrations of a new release of the library. A deploy makes an index
 of the database for each of its program's `indexes`. So by default the server logs in to the database as the role that
 owns the tables. Where the server's role may only read and write rows, the owner of the database makes both first.
-**`createTables(programs)` makes the runtime's tables and the indexes of the programs, and is what the owner runs at
-each release**, on the owner's own `SqlClient`, before the new version of the server starts. It starts nothing of the
-programs. It is imported from the main entry. The bike declares an index, by which the operator's page lists the bikes
-in a dock:
+**`createTables(programs)` makes the runtime's tables and the indexes of the programs, and is what the owner runs
+before each deploy of the server**, on the owner's own `SqlClient`. It starts nothing of the programs. It is imported
+from the main entry. The bike declares an index, by which the operator's page lists the bikes in a dock:
 
 ```ts
 // bike.ts
@@ -378,13 +377,13 @@ indexes: { status: index.string(({ status }) => status) },
 The owner gives `createTables` every program the server deploys:
 
 ```ts
-/** What the owner runs at each release, before the server's new version starts. */
-const release = Effect.gen(function*() {
+/** What the owner runs before each deploy of the server. */
+const byOwner = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient
   // Every program the server deploys, so that the indexes they declare are made too.
   yield* createTables([bike, ride])
   yield* createCustomers
-  // A release may add a table, so the role is granted the rows of every table again.
+  // A new release of the library may add a table, so the role is granted the rows of every table again.
   yield* sql`GRANT USAGE ON SCHEMA public TO rental_server`
   yield* sql`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO rental_server`
 })
@@ -416,7 +415,7 @@ program, and the server starts again. The rows stored before a new index hold no
 7. **A fix is a deploy, and a resume follows it.** No call drops the message an entity died on.
 8. **The runtime sweeps at an interval**, and an operator at any time, by the handle's `sweep`.
 9. **A server that may not make tables runs on what its owner made**, the tables and the indexes, with
-   `createTables`, at each release.
+   `createTables`, before each deploy.
 10. **A deploy stops the old process with a drain**, and launches the new one after it, so that an at-most-once
     operation that ends within the drain is known.
 11. **An operator's script asks the server**, and launches no runtime of its own, since a launch would stop the

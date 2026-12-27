@@ -160,7 +160,7 @@ const loadContract = ({ rooms, leases }: Office) => (contract: Contract) =>
 
 /**
  * Makes the rooms and the leases of the contracts signed before there were entities. It gives how many contracts it
- * read, and the problems: those that could not be loaded, which it writes in a table too. It runs in the release that
+ * read, and the problems: those that could not be loaded, which it writes in a table too. It runs in the deploy that
  * brings the entities alone, with the old application stopped, and before the server takes a request. Cut halfway, it
  * is run again from its start.
  */

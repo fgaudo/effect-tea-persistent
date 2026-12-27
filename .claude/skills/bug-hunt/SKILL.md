@@ -126,7 +126,6 @@ It opens no bug, fixes none, and plans no step. It leaves the three lists below 
 - The incarnation 0 of an operation that waits for the next process shows in `inspect`.
 - A `send` within an `Effect.tx` commits at once, and is made again as that transaction runs again.
 - A launch with a migration to run waits for a `pg_dump`, as the lock of `Migrator` asks.
-- A launch on the tables of a newer release looks for no migration. An open question asks whether it should die.
 - A migration that gives `undefined` under a field, past the types, is refused, though the schema would drop the field.
 - A deploy that makes an index waits for a transaction left open, and each step that changes a state waits behind it.
 - An entity that no version reads is logged again at each transaction that calls it, since each of them fails.

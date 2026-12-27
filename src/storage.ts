@@ -169,7 +169,7 @@ export const storage = <T extends Types>(
 
 /**
  * Makes the runtime's tables, and the indexes of `programs`, where they are missing: what `launch` and the deploys
- * of the programs make, with nothing of the programs run. The owner of a database runs it at each release, with every
+ * of the programs make, with nothing of the programs run. The owner of a database runs it before each deploy, with every
  * program the server deploys, where the server's role may only read and write rows. It refuses a program as a deploy
  * does, before it makes anything, and dies within a transaction of its client.
  */
