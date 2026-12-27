@@ -20,7 +20,7 @@ import { InvariantDefect } from './program.ts'
 import { join } from 'node:path'
 import * as Process from './process.ts'
 import { launch, launchProbed, type Point, Replaced, Unavailable } from './runtime.ts'
-import { first } from './runtime.test_note.ts'
+import { first, note } from './runtime.test_note.ts'
 import { failure, onTestClock, quiet } from './runtime.test_shared.ts'
 import { createTables } from './storage.ts'
 
@@ -49,6 +49,34 @@ test('a reading bears the step of the last step that changed the projection, and
     yield* notes.send('n', set('c'), { requestId: 'r4' })
     expect(yield* notes.read('n')).toEqual({ step: 5, projection: 'c' })
     expect(yield* notes.query({ limit: 10 })).toEqual([{ id: 'n', step: 5, projection: 'c', indexes: {} }])
+  })))
+
+// An application reads this table by its own SQL, so its columns are of the contract.
+test('the table of the projections holds what a step showed, as its version wrote it, until a step or a reindex', () =>
+  onTestClock(Effect.gen(function*() {
+    const rows = Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      const read = yield* sql<{ name: string; id: string; step: number; version: number; projection: string }>`
+        SELECT name, id, step, version, projection FROM effecttea_projections ORDER BY id`
+      // `@effect/sql-pg` gives a `BIGINT` as a bigint.
+      return read.map(({ name, id, step, version, projection }) =>
+        [name, id, Number(step), Number(version), JSON.parse(projection)])
+    })
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
+    const notes = yield* Effect.provideService(runtime.deploy(first, { keep: 'forever' }), Scope.Scope, scope)
+    yield* notes.create('m', { requestId: 'm' })
+    yield* notes.create('n', { requestId: 'n' })
+    yield* notes.send('n', set('b'), { requestId: 'r1' })
+    // A step that changes the state alone leaves the `step` of the row.
+    yield* notes.send('n', { _tag: 'Touch' }, { requestId: 'r2' })
+    expect(yield* rows).toEqual([['Note', 'm', 1, 1, 'a'], ['Note', 'n', 2, 1, 'b']])
+    yield* Scope.close(scope, Exit.void)
+    const later = yield* (yield* launch()).deploy(note((last) => last.toUpperCase(), [{}]), { keep: 'forever' })
+    yield* later.send('n', set('c'), { requestId: 'r3' })
+    expect(yield* rows).toEqual([['Note', 'm', 1, 1, 'a'], ['Note', 'n', 4, 2, 'C']])
+    yield* later.reindex
+    expect(yield* rows).toEqual([['Note', 'm', 1, 2, 'A'], ['Note', 'n', 4, 2, 'C']])
   })))
 
 test('a reading that waits is given what the next step that changes the projection leaves, as it commits', () =>

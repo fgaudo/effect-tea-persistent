@@ -1,17 +1,19 @@
 # Rows and entities together
 
-This page commits rows of the application with entities, and makes entities of what the application had before. Its code
-is [`examples/lease`](../../examples/lease), a company that lets rooms, which `bun test` runs. Read the guide's
-[first page](README.md) before it: this page uses its words for a boundary, a request id and a handle. Its words
-are defined in [`glossary.md`](../glossary.md), and [`design.md`](../design.md#rows-and-entities-in-one-transaction) is
-the specification behind each rule.
+This page commits rows of the application with entities, reads the two in one query, and makes entities of what the
+application had before. Its code is [`examples/lease`](../../examples/lease), a company that lets rooms, which
+`bun test` runs. Read the guide's [first page](README.md) before it: this page uses its words for a boundary, a request
+id and a handle. Its words are defined in [`glossary.md`](../glossary.md), and
+[`design.md`](../design.md#rows-and-entities-in-one-transaction) is the specification behind each rule.
 
 ## Contents
 
 - [The requirement](#the-requirement)
 - [One transaction for the row and the entities](#one-transaction-for-the-row-and-the-entities)
 - [A rejection within the transaction](#a-rejection-within-the-transaction)
-- [A row that repeats an entity](#a-row-that-repeats-an-entity)
+- [Rows and entities in one query](#rows-and-entities-in-one-query)
+- [What such a query must know](#what-such-a-query-must-know)
+- [What such a query costs](#what-such-a-query-costs)
 - [A rule over several rows](#a-rule-over-several-rows)
 - [Running the transaction again](#running-the-transaction-again)
 - [Two contracts, or neither](#two-contracts-or-neither)
@@ -32,6 +34,7 @@ A company lets rooms for storage. The requirement, as the business writes it:
 - The office signs a contract with a tenant, for one room and until a day. A room is let under one contract at a time.
 - The accountant's queries read the contracts, in a table of the application. A contract with no room let must never
   show there.
+- The accountant lists the contracts that still run.
 - The door of a room opens with a code, which the tenant changes at any time. At the contract's end the room is vacant.
 - The company has hundreds of contracts already, in that table.
 
@@ -107,26 +110,113 @@ The error reaches the caller of `transaction` as the body raised it, and the han
 `NotFound` and for `Suspended`. The reply is undone with the rest, so the same request sent again asks the room again. It
 may find the room vacant.
 
-## A row that repeats an entity
+## Rows and entities in one query
 
-A row may repeat what an entity shows, as the status of a lease beside its contract. **A `read` within the transaction
-gives what the transaction wrote.** So the body sends the message, reads the projection, and writes the row from it.
+The accountant lists the contracts that still run. The row of a contract does not say whether it runs, and the lease
+does. **The application reads what its entities show by its own SQL, in the table `effecttea_projections`:**
 
-**A step that no caller made writes no row of the application.** A timer's step is one, and so is the step of an
-operation's answer. The lease ends by a timer, so no body runs that could change the row. An operation that this step
-starts may write it, as [a runner may](#rows-that-a-runner-writes), and so may a reader of [the outbox](outbox.md). Both
-write a little later, and until then the row says what the entity was.
+```ts
+export const runningContracts = Effect.gen(function*() {
+  const sql = yield* SqlClient.SqlClient
+  const status = sql.onDialectOrElse({
+    pg: () => sql`CAST(shown.projection AS JSONB) ->> 'status'`,
+    orElse: () => sql`shown.projection ->> 'status'`,
+  })
+  return yield* sql<{ id: string; tenant: string; room: string }>`
+    SELECT contracts.id, contracts.tenant, contracts.room
+    FROM contracts JOIN effecttea_projections AS shown ON shown.name = ${lease.name} AND shown.id = contracts.id
+    WHERE ${status} = 'Active' ORDER BY contracts.id`
+})
+```
+
+The table holds one row for each entity stored. The step that changes an entity writes its row in the same transaction,
+and so does the step of a timer. So the query is never behind the entities, and one within a `runtime.transaction` finds
+what the transaction wrote. These columns are for the application to read:
+
+| Column       | What it holds                                                                   |
+| ------------ | ------------------------------------------------------------------------------- |
+| `name`       | the name of the program                                                         |
+| `id`         | the id of the entity, a text, which with `name` is the key of the table         |
+| `projection` | the projection, as the text of its JSON                                         |
+| `step`       | the `step` that a `read` gives with the projection                              |
+| `version`    | the version of the program that wrote the row, which `versionOf(program)` gives |
+
+The other column, `indexes`, is the library's own and may change. The application writes nothing in the table.
+
+A count is a `GROUP BY` of the same expression. [The page on items](items.md#finding-the-carts-that-hold-an-article)
+finds the entities by one of several values that each holds.
+
+**So no row of the application repeats what an entity shows.** Suppose that the row of a contract held the status of its
+lease. The lease ends by a timer. No body of a transaction runs then, so the row would still say that the lease runs.
+The same goes for the step of an operation's answer.
+
+A row may say what an entity showed at one moment, as a line of a log does. The body then sends the message, reads the
+projection, and writes the row from it. **A `read` within the transaction gives what the transaction wrote.**
+
+## What such a query must know
+
+**Each database reads JSON in its own way.** On PostgreSQL `->>` gives a text, so a number is cast before it is
+compared, as by `CAST(… AS BIGINT)`. On SQLite it gives a number as a number, and a boolean as 1 or 0. An application
+that runs on one database alone, its tests included, writes one form, without `onDialectOrElse`.
+
+**Each column is named with its table.** `json_each` of SQLite, which gives a row for each item of a list, has an `id`
+of its own beside the entity's.
+
+**On a server of PostgreSQL `@effect/sql-pg` gives `step` and `version` as a `bigint`**, which never equals a number by
+`===`. So the application turns them to numbers with `Number`. PGlite gives numbers, so a test on it does not show this.
+
+**A row holds the JSON of the version that wrote it.** `read` migrates it, and SQL does not. A deploy that changes the
+projection leaves the old rows until a step or [`reindex`](schemas.md#how-a-stored-row-is-read) writes them. So a new
+query that names a changed field serves once `reindex` has ended, or reads both shapes until then. Where it must be
+right from the first request, the server runs `reindex` before it takes one.
+
+**One text that PostgreSQL cannot hold fails the whole query there**, whatever field the query reads. Such a text holds
+the character U+0000, or one half of a pair of surrogates. A `string` of JavaScript may hold either, and so may the JSON
+that a client sends. So where the projection shows a text that a caller wrote, the schemas of the message and of the
+flags refuse the two: `Schema.String.check(Schema.isPattern(/^[^\0\p{Cs}]*$/u))`. A text that a service gave is cleaned
+by the runner, since an internal message that its schema refuses is a defect, which suspends the entity.
+
+**A view over the table is made after the runtime's tables**, so after `launch` or `createTables`. PostgreSQL then
+refuses to drop or to retype a column that the view reads, which a new release of the library may have to do. So the
+owner drops the view, runs `createTables`, makes the view again, and grants the rights last, at each release. A view
+takes no parameter, so the name of the program stands in its text.
+
+## What such a query costs
+
+A query that begins at rows of the application reads the entities of those rows alone, by the key of the table. One
+that filters on the projection alone reads every entity of the program. Over 50,000 leases it took 11 ms on SQLite and
+41 ms on PostgreSQL. A count of the contracts by the status of their lease took 34 and 57 ms.
+
+SQLite gathers no statistics by itself. So it may begin at the entities and read them all, though the query asks for the
+contracts of one tenant. In a query for SQLite `CROSS JOIN` in place of `JOIN` makes it begin at the table on the left.
+Over the same leases, with an index on the tenant of a contract, that took the query from 13 ms to less than 0.1.
+
+**The application makes no index of its own on the table.** An index of a value of the JSON fails on a row where the
+value cannot be read, and the step that writes the row fails with it. A question asked often has two other answers:
+
+- **an [index of the program](README.md#a-list-across-entities) and a `query`**, where the question is a filter and an
+  order by values that the program declares, read a page at a time;
+- **a table filled from [the outbox](outbox.md)**, where it needs an index that the database alone has, as one of the
+  words of a text. The table is a little behind the entities.
+
+A question about the past, as how long a lease ran before its code changed, is for the outbox too. A row of this table
+says what an entity shows now, and nothing of what it showed before.
 
 ## A rule over several rows
 
 Suppose that a tenant may hold two rooms at most. The body counts the tenant's contracts, and signs where it finds fewer
 than two. **On PostgreSQL two transactions at once do not see each other's rows.** Each counts one contract, and both
-sign. A `runtime.transaction` runs at `READ COMMITTED`, so the database refuses neither.
+sign. A `runtime.transaction` runs at `READ COMMITTED`, so the database refuses neither. It runs at no other level: one
+whose caller provides `SqlClient.BeginTransaction`, to begin it otherwise, dies before its body runs. A count of what
+the entities show, by [a query of the two](#rows-and-entities-in-one-query), misses the other transaction alike.
 
 **So the two transactions take one lock before they count.** Two things serve:
 
 - a row of the application that both update first, as the row of the tenant;
 - an entity to which both send first, since a `send` holds its entity until the transaction ends.
+
+For the first, the body begins with `UPDATE tenants SET id = id WHERE id = …`, which changes nothing and holds the row.
+What it counts after that may be rows of its own, or the entities that a `query` of a handle finds.
 
 The second transaction then waits for the first, and counts the contract that the first one wrote. SQLite has one
 writer, so a test on SQLite passes without the lock, and so does a rehearsal. Only a test on a server of PostgreSQL
@@ -151,8 +241,8 @@ own has its request ids alone, and is sent again within the `keep`.
 
 **So the row of a contract stays, though its lease has ended.** Were it deleted, the same contract sent again would
 write it again. Within the `keep` the room gives its stored reply, and the row would stand with no room. After it the
-room would be let again, and nobody would give it back. A query that needs the contracts still running compares
-`ends_at`, or reads a table filled from [the outbox](outbox.md).
+room would be let again, and nobody would give it back. [The accountant's query](#rows-and-entities-in-one-query)
+leaves the contract out, since it asks the lease.
 
 A statement of the body fails with its own `SqlError`, whose `isRetryable` says whether it failed for now. The boundary
 retries both a few times:
@@ -266,11 +356,12 @@ yield* Effect.andThen(createContracts, scenario(world, office)).pipe(
 )
 ```
 
-A runner that asks for the `SqlClient` is given this one too, where the scenario runs it.
+A runner that asks for the `SqlClient` is given this one too, where the scenario runs it. The world's database holds
+`effecttea_projections`, so [a query of rows and entities](#rows-and-entities-in-one-query) is rehearsed with the rest.
 
 **A world runs on SQLite.** A statement that only PostgreSQL reads, as `SELECT … FOR UPDATE`, stands in
-`sql.onDialectOrElse`, beside one that SQLite reads. Or the function that needs it is tested on the runtime, on PGlite
-or on a server.
+`sql.onDialectOrElse`, beside one that SQLite reads. The PostgreSQL form is tested on the runtime, on a server or on
+PGlite, whose layer is `PgliteClient.layer({})` of `@effect/sql-pglite`.
 
 The first scenario to write is the one that must leave nothing:
 
@@ -461,3 +552,8 @@ requests.
 9. **A timer already past fires at once**, so a loading leaves out the rows whose work was done.
 10. **A rule over several rows needs one lock that every such transaction takes first**, on a row or by a `send`.
 11. **A runner writes its rows so that a second run changes nothing**, since they commit before its message is stored.
+12. **A count, or a list beside rows of the application, reads what the entities show in `effecttea_projections`**, and
+    no row repeats it.
+13. **The application writes nothing in that table, and makes no index on it.**
+14. **A text that the projection shows holds no U+0000 and no half of a surrogate pair**, or one row fails every such
+    query on PostgreSQL.

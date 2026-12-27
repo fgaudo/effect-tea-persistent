@@ -8,11 +8,12 @@ import { expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
+import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { Migrator, SqlClient, SqlError } from 'effect/sql'
 import { check } from './check.ts'
 import { first, type T, toy } from './machine.test_histories.ts'
-import { index, InvariantDefect } from './program.ts'
+import { index, InvariantDefect, noWork, program } from './program.ts'
 import { type Handle, launch } from './runtime.ts'
 import { createTables } from './storage.ts'
 import { client, server, session } from './storage.test_databases.ts'
@@ -222,3 +223,44 @@ test.skipIf(server !== undefined)(
       yield* runtime.deploy(indexed('Missing'), { keep: 'forever' })
     })).pipe(Effect.provide(client('pg')), quietly)),
 )
+
+// An application reads the rows of the read model by its own SQL, as the guide's page on rows teaches. PostgreSQL reads a
+// JSON whole, whatever field is asked of it, so one text it does not hold fails the list of every entity.
+test('one text whose JSON PostgreSQL does not read fails a list of the projections, and the schema of the message refuses it', () =>
+  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const runtime = yield* launch({ sweep: 'none' })
+    const remark = (name: string, text: Schema.Codec<string>) =>
+      program({
+        state: Schema.Struct({ text: Schema.String }),
+        flags: Schema.Null,
+        inbound: text,
+        projection: Schema.Struct({ status: Schema.String, text: Schema.String }),
+      })({
+        name,
+        keys: [],
+        init: () => ({ text: '' }),
+        update: (message) => () => ({ text: message }),
+        work: () => noWork,
+        operations: {},
+        project: ({ text }) => ({ status: 'Open', text }),
+      })
+    const list = (name: string, type: 'JSON' | 'JSONB') =>
+      sql`SELECT id, CAST(projection AS ${sql.literal(type)}) ->> 'status' AS status
+        FROM effecttea_projections WHERE name = ${name} ORDER BY id`
+    const texts = { unheld: Schema.String, held: Schema.String.check(Schema.isPattern(/^[^\0\p{Cs}]*$/u)) }
+    for (const [name, text] of Object.entries(texts)) {
+      const remarks = yield* runtime.deploy(remark(name, text), { keep: 'forever' })
+      for (const id of ['a', 'b']) yield* remarks.create(id, { requestId: id })
+      yield* remarks.send('a', 'two lines\nand a 😀', { requestId: 'good' })
+      for (const [requestId, bad] of Object.entries({ zero: 'a\0b', lone: 'a\ud800b' })) {
+        const sent = yield* Effect.exit(remarks.send('b', bad, { requestId }))
+        expect(sent._tag).toBe(name === 'held' ? 'Failure' : 'Success')
+        for (const type of ['JSON', 'JSONB'] as const) {
+          const read = yield* Effect.exit(list(name, type))
+          if (name === 'held') expect(read).toEqual(Exit.succeed([{ id: 'a', status: 'Open' }, { id: 'b', status: 'Open' }]))
+          else expect(read._tag).toBe('Failure')
+        }
+      }
+    }
+  })).pipe(Effect.provide(client('pg')), quietly)), 60_000)

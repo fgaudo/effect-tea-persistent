@@ -249,7 +249,7 @@ process's other entities, so the program splits a large state, and no size is re
 The runtime writes JSON through the program's schemas in its own tables, each row with the version that wrote it.
 
 - **Names.** Every object of the runtime is named with the fixed prefix `effecttea_`, so an application's tables are
-  never taken for its own, and an application uses no such name. A launch where an object holds one of the runtime's
+  never taken for its own, and an application gives no such name. A launch where an object holds one of the runtime's
   names dies, and leaves nothing. On PostgreSQL the runtime makes every object in the first schema of the
   `search_path`, and no statement names a schema. A launch dies where a schema further on holds the tables, since the
   database cannot tell a schema put in front on purpose from one made by chance.
@@ -261,7 +261,8 @@ The runtime writes JSON through the program's schemas in its own tables, each ro
   is gone. A value its schema does not decode back, as a date past the last one, that comes back with another JSON, or
   that is nested deeper than the stack holds, is a defect.
 - **U+0000 is held**, since a column of JSON is text on both dialects, and an operation may complete with a text its
-  program does not control. An application that reads the tables as `jsonb` refuses U+0000 in its own schemas.
+  program does not control. PostgreSQL reads no field of a JSON that holds it, or a lone surrogate. So an application
+  that [reads the projections](#reading) by its own SQL refuses the two in its own schemas.
 
 ### The sweep
 
@@ -447,11 +448,20 @@ the last row as `after`. The next page starts past its value, and past its id am
 so a row no step changes is given once, and a moved row where it stands. Strings are ordered by their bytes of UTF-8,
 and `false` before `true`. Rows with no value come first, and a descending order reverses it all.
 
-A question added is an index, a deploy and a `reindex`. Any other question, as a count or a search, is a **report**,
-built from the outbox in a store made for it. **`reindex`** writes each row from its stored state. It reads and writes a
-page of entities in one transaction that first locks them, as a step does, so no step lands between the two. `reindex`
-holds back no entity while it waits for one that a step or a `runtime.transaction` holds. A caller rests on a row only
-once `reindex` has ended. An entity whose row cannot be computed keeps its row, and `reindex` names it with its cause.
+**An application reads the table `effecttea_projections` by its own SQL**, for what a `query` does not answer: a count,
+a join with its own rows, a search by one of several values. So it holds no copy of what its entities show, which would
+be stale after a step that no caller made. Each step that changes a state writes the entity's row in its own
+transaction, a timer's step too. The columns `name`, `id`, `projection`, `step` and `version` are of this contract, with
+the key `(name, id)`, and `indexes` is the library's own. A row's JSON is as its `version` wrote it, not migrated, until
+a step or `reindex` writes it. The application writes nothing there, and makes no index there: one whose expression
+fails on a row would fail the step that writes the row, and the server's role may not own the table. A **report**
+answers from the outbox what the table cannot: about a past, for another store, or by an index of the words of a text.
+
+An index added to a program is a deploy and a `reindex`. **`reindex`** writes each row from its stored state. It reads
+and writes a page of entities in one transaction that first locks them, as a step does, so no step lands between the
+two. `reindex` holds back no entity while it waits for one that a step or a `runtime.transaction` holds. A caller rests
+on a row only once `reindex` has ended. An entity whose row cannot be computed keeps its row, and `reindex` names it
+with its cause.
 
 ## Publishing what happened
 
@@ -516,8 +526,10 @@ stored is `unknown`, as after a crash. The end of the transaction is a savepoint
 - On SQLite in a file a row and a `send` took 7 ms in one transaction, and 13 to 17 ms in two. On a server that did not
   wait for its disk they took 1.5 ms in one, and 1.0 ms in two.
 
-A step runs no effect of the caller's in its own transaction, since that would serve one entity alone. Rows derived from
-an entity are what a reader of the [outbox](#publishing-what-happened) writes, later and exactly once.
+A step runs no effect of the application's in its own transaction, and a deploy takes none that would write rows derived
+from an entity. It would run under the entity's lock, where a failure would stop the entity's timers and completions.
+The application [reads the projections](#reading) in place of such rows, or a reader of the
+[outbox](#publishing-what-happened) writes them, later and exactly once.
 
 ## Testing
 

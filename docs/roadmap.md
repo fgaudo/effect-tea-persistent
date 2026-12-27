@@ -50,7 +50,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed for a user, and `bun run typecheck`, `bun test`,
 `bun run links` and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail.
 `docs/design.md` and the code of the runtime are at their budgets, which a step raises where no line there can go
-without a loss. The next number is 119.
+without a loss. The next number is 120.
 
 The two trials of 2026-12-25 began from a need. Two applications were invented by agents that did not know the library,
 and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
@@ -63,8 +63,9 @@ guide](guide/rows.md) teaches it. The promises were read against the tests on 20
 Two more trials followed on 2026-12-26, at `6f864b6`: the planned interruptions of an electricity distributor, and the
 crew booking and timesheets of an events agency. Neither builder would choose the library today, since it is not
 published, and both would were it published and stable. `runtime.transaction` holds up that yes. What weighs most
-against it in both is that the data is held twice, in the entities and in rows that repeat them, which step 117 answers
-for lists and reports. Steps 115 to 118 come from these trials.
+against it in both is that the data is held twice, in the entities and in rows that repeat them, which [the guide's
+page on rows](guide/rows.md#rows-and-entities-in-one-query) answers since 2026-12-27. Steps 115 to 118 come from these
+trials.
 
 The fixes of the last two hunts' bugs left four rules for a step that changes a fiber or a guard. The owner asked for
 causes mended, for no patch that only closes a finding, and for no change likely to bring new bugs.
@@ -86,44 +87,17 @@ analysis of a bug, from 2026-12-24 to 2026-12-26: the fix wrote in the contract 
 hunt then read one of them to the letter. So no cut would have made one of the 47 bugs impossible. The cuts narrow what
 the next hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 116 and 118 are done, the last on 2026-12-27. After step 117 the next one is the hunt named above, which
-steps 115 and 118 make due as they changed the process. Then comes a need that an application shows, or a piece of
-Parked whose wait has ended.
+Steps 110 to 118 are done, the last on 2026-12-27. After the hunt below comes a need that an application shows, or a
+piece of Parked whose wait has ended.
 
-- **Step 117. Teach an application to read its entities by its own SQL.** (Opus 5.6 · high) It depends on no step.
-  - Each step writes what callers read in `effecttea_projections`, in its own transaction, a timer's step too. The
-    design lets an application read the tables, and no page names this one. So both builders copied their entities into
-    rows, for lists, joins and reports. The copy is stale after a step that no caller made.
-  - It was tried on the application of the interruptions, on SQLite and PGlite. Two views over the table took the place
-    of two tables, and of the function that filled them. 33 of its 35 tests passed. The other two are one test, which
-    expected the copy to be stale, and found it current. A query within a `runtime.transaction` saw what it had written.
-  - Over 50,000 entities, a count by status joined with a table took 120 ms on SQLite and 45 ms on PostgreSQL 18. The
-    rows of one tenant in a thousand, whom a column of the application's table names, took 25 ms and 2.5 ms.
-  - A filter on a value of the projection alone reads every row of the program, about 100 ms on the server. Decision:
-    the application makes no index of its own on the table. An index whose expression dies on a row would fail the step
-    that writes the row, and the server's role may not own the table. A search that is asked often is an index of the
-    program and a `query`, or a table filled from the outbox, and the page says when each serves.
-  - Decision: the columns `name`, `id`, `step`, `version` and `projection` of that table join the contract. `indexes`
-    stays the library's own. The table is then part of what the release fixes.
-  - Decision: a deploy takes no effect that writes such rows in the step's transaction. It would run the application's
-    code under the entity's lock, where a failure would stop its timers and its completions.
-  - The page says what the trial met. A row holds the shape of an older version until `reindex`. PostgreSQL gives `step`
-    and `version` as a `bigint`. `json_each` of SQLite has a column `id` of its own. On PostgreSQL a view is made after
-    the tables, and holds back a later change of its columns.
-  - One row that holds U+0000 fails the whole list on PostgreSQL, as `jsonb` and `json` alike and whatever field is
-    read. So a text that a caller writes is refused by the schema of its message, and a test on PostgreSQL shows both.
-  - The page on rows says too, under A rule over several rows, that a `runtime.transaction` asked to begin at another
-    level by `SqlClient.BeginTransaction` dies, which holds since step 115.
-  - Its code is a query of `examples/lease`: the contracts whose lease still runs. The page on rows says today that such
-    a query compares `ends_at`, or reads a table filled from the outbox.
-  - It changes what the design, the glossary and the outbox's page say of a report, which stays for a past that the
-    entities no longer show and for a store outside the database. It answers three needs: a search by one of several
-    values that an entity holds, a list in one of several stages, which took three queries in the trials of 2026-12-25,
-    and `count`, `sum` and `countBy`, which then leave Parked.
-  - It is done when a test of the lease finds the contracts that run after a timer ended one, on both dialects, and the
-    design names the columns. A reader has then checked, by the skill `guide-reader`, the first page and those on rows,
-    on the outbox and for an operator, since step 114 added to each. The reader checks too the pages on items and on
-    schemas, and the first page's sections on the work and on an attempt after a long outage, which step 118 changed.
+- **Step 119. Hunt for bugs in the process, by the skill `bug-hunt`.** (Opus 5.6 · high) It depends on no step.
+  - Steps 115 and 118 changed what the process does since the eighth hunt. Step 115 made `runtime.transaction` refuse a
+    `SqlClient.BeginTransaction` that its caller provides. Step 118 gives a runner the id of its entity in a record, and
+    decided that an operation that loses a field needs no migration.
+  - The areas are these two changes, with what they touch: `src/process.ts`, `src/runtime.ts`, `src/rehearse.ts`, and
+    the reading of stored work in `src/machine.ts` and `src/program.ts`.
+  - The measure is the one of the hunts before: no bug above Low, and no regression.
+  - It is done when its report is committed, and the step that analyses the report is first here.
 
 ## Later
 
@@ -183,15 +157,14 @@ once what it waits for holds. Several machines is parked too, though it was neve
     It breaks the second where the storage does, and in no place of its own. Step 27 keeps the sixth.
 - **The consumers of the log**: topics by reader, partitions, cursors, `fetch`, `consume`, `prune`. They wait for a
   user that reads the outbox with more than its own SQL. They come back as a module of their own.
-- **`count`, `sum` and `countBy`.** They wait for a question an application cannot ask of the table of projections. The
-  trials of 2026-12-25 asked theirs, and their searches and joins, of tables of their own.
 - **Renames.** They wait for a user that renames a program.
 - **The release.** The owner chose on 2026-12-14 to release nothing while `src/` imports `effect/sql` and
   `effect/encoding`, which Effect marks `@stability unstable`. A minor of Effect may change them, so no user could count
   on the library. `src/` imports `effect/encoding` no more since 2026-12-25, so the release comes back as a step once
   Effect marks `effect/sql` stable. Effect marks unstable the driver `@effect/sql-sqlite-node` too, which `./testing`
   imports and the owner's choice did not name. So the step first asks the owner whether the driver holds the release
-  back. That step decides what `exports` names, writes the metadata of `package.json`, and packs the package into a
+  back. The release fixes the columns of `effecttea_projections` that `docs/design.md` names, with the API. That step
+  decides what `exports` names, writes the metadata of `package.json`, and packs the package into a
   project outside Bun that runs and typechecks it. The project runs a rehearsal on Node too, at a version that has
   `node:sqlite` without a flag, since `./testing` imports the optional peer `@effect/sql-sqlite-node`. The owner chose
   on 2026-12-13 to declare `effect` as a peer at `~4.2.1`, over a caret, for the same unstable modules, so the range is

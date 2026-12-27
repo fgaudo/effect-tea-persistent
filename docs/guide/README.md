@@ -496,6 +496,7 @@ BuyLabel: operation.atLeastOnce(buyLabel),
 The parcel holds the attempt under the key `label` and the wait under the key `delay`. One key may hold the two in turn,
 since no state holds both. So a program that sends each invoice of a list needs one key with a parameter, and not two.
 
+`OperationOf` and `shortOutage` are the parcel's own: the type of one operation, and the few tries of a short outage.
 The runner does not use the library's key, so its delivery is `atLeastOnce`. The id alone is the key because a parcel
 buys one label, and the carrier hears from parcels alone. An entity that buys twice, or shares the service with another
 program, adds to the id a name for the purchase. A service that caps the length of a key needs an id that fits, which
@@ -503,7 +504,11 @@ the boundary derives from the caller's request id.
 
 **An attempt after an answer that was lost carries the key of the attempt before.** An attempt after a refusal is
 another act, and needs another key. A card that was declined is charged again under the key the library gives the new
-run, as [`examples/subscription`](../../examples/subscription/subscription.ts) does two days later.
+run, as [`examples/subscription`](../../examples/subscription/subscription.ts) does two days later. A program that meets
+both makes the key of the id and of a count that only a refusal raises.
+
+**An entity that stops trying after a lost answer does not know whether the service acted.** So the state it ends in
+says that nobody knows, and a person asks the service.
 
 ## A projection reads no clock
 
@@ -905,6 +910,11 @@ it again at an interval.
 An index added to a program with entities stored, or declared again with another type, finds them once an operator
 has run [`reindex`](schemas.md#how-a-stored-row-is-read).
 
+**Any other question is asked by the application's own SQL**, of the table where the runtime writes what each entity
+shows. [Rows and entities in one query](rows.md#rows-and-entities-in-one-query) joins it with the application's rows,
+and the page on items [searches it](items.md#finding-the-carts-that-hold-an-article) by one of several values that an
+entity holds.
+
 ## Rehearsing, then running
 
 A program is tested first with no database to set up and no clock. `rehearse` runs one entity, and the test answers each
@@ -941,8 +951,9 @@ operation or the timer, as the state holds it, and its `idempotencyKey` is the o
 `restart` is an effect that stands for the process dying: the email under way then delivers its `StartEmailUnsure`. A
 rehearsal starts from `start`, `{ flags, sender, at }`, the flags, the sender and the time of the creation, as
 `examples/rental/scenarios.test.ts` declares it. It starts from a creation that `init` accepts, and dies on one it
-rejects. A test of a rejection calls `init` itself, `ride.init(flags, { at, from })`, or creates the entity on the
-runtime. An entity that only another entity may create is rehearsed in a world, by `world.createFrom`.
+rejects. A test of a rejection calls `init` itself, `ride.init(flags, { at, from })`, and compares what it gives with
+`reject` or `rejectWith('…')`, or creates the entity on the runtime. An entity that only another entity may create is
+rehearsed in a world, by `world.createFrom`.
 
 A rehearsal's `send` gives each message a new request id, unless the test names one. A second send under the same
 request id is a retry, answered from the stored reply and not applied again:
@@ -998,8 +1009,10 @@ Here `rideOne` is `{ name: 'Ride', id: 'ride-1' }`. The bike's `update` finds it
 `send` gives a `Caller` there.
 
 **A defect fails the test with `EntitySuspended`**, of `./testing`, where the runtime would suspend the entity. The
-error holds the `entity`, and the `reason` that the program gave to `defect`. It is a defect of the effect, so a test
-that expects one reads it off the exit:
+error holds the `entity`, and as its `reason` what the entity died of. That is the value a runner gave to `Effect.die`,
+as the text here. A `defect('…')` of the program gives an `InvariantDefect`, whose own `reason` is the text. A later
+send to the suspended entity gives as `reason` the text that an operator reads. The error is a defect of the effect, so
+a test that expects one reads it off the exit:
 
 ```ts
 const reasonOf = (exit: Exit.Exit<unknown>) => {
@@ -1091,6 +1104,10 @@ expect(yield* rides.query({ limit: 10 })).toHaveLength(1)
 expect(first._tag === 'Rented' ? (yield* rides.read(first.ride))?.projection : null).toMatchObject({ status: 'Riding' })
 ```
 
+**A test waits by `settled` or by `readAfter`, and by no loop that only reads.** On PGlite under `TestClock` such a loop
+never ends, since nothing else runs between two readings. Where a test on PGlite must loop, as on
+`suspended`, each turn lets a moment of real time go by.
+
 A test on the runtime may check the idempotency key that a service was given. The key is JSON, as
 `["Order","o-1","charge",2]`. It holds the program's name, the entity's id, the key of the work, and the incarnation.
 The incarnation counts the pieces of work that the entity has held, timers too. An order first holds its deadline, so
@@ -1129,11 +1146,12 @@ expect(charged).toEqual([digestOf(readable)])
     starts the next telling.
 12. **A caller that needs the outcome in one call reads until the status is final**, with a bound, and passing the bound
     is an answer.
-13. **A list is a query by an index of the projection**, and a page starts after the last row of the page before.
+13. **A list is a query by an index of the projection**, and a page starts after the last row of the page before. A
+    count or a join is the application's own SQL.
 
 The pages of this guide by topic are read when a program needs them. [A screen](screen.md) shows an entity in the
-browser, follows it, and sends it messages. [Items](items.md) holds a list of items
-inside an entity, each with work of its own. [Rows and entities together](rows.md) commits the application's rows with
-entities, and loads what the application had before. [The outbox](outbox.md) tells other systems what an entity did.
-[Schemas that change](schemas.md) changes a program whose entities are stored. [The operator's calls](operator.md)
-handle an entity suspended on its own work, and keep the database small.
+browser, follows it, and sends it messages. [Items](items.md) holds a list of items inside an entity, each with work of
+its own. [Rows and entities together](rows.md) commits the application's rows with entities, reads the two in one query,
+and loads what the application had before. [The outbox](outbox.md) tells other systems what an entity did. [Schemas that
+change](schemas.md) changes a program whose entities are stored. [The operator's calls](operator.md) handle an entity
+suspended on its own work, and keep the database small.

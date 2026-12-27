@@ -2,6 +2,7 @@
  * The office's boundary, in a world: a contract, its room and its lease change together or not at all, and the lease then
  * runs. Then the contracts the company had before its entities, loaded on the runtime.
  */
+import { PgliteClient } from '@effect/sql-pglite'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
@@ -14,7 +15,7 @@ import { TestClock } from 'effect/testing'
 import { launch, type Runtime, Unavailable } from '@fgaudo/effect-tea-persistent'
 import { rehearse, type World } from '@fgaudo/effect-tea-persistent/testing'
 import { lease } from './lease.ts'
-import { addRooms, type Contract, createContracts, load, type Office, sign, signBoth } from './office.ts'
+import { addRooms, type Contract, createContracts, load, type Office, runningContracts, sign, signBoth } from './office.ts'
 import { room } from './room.ts'
 
 const at = DateTime.makeUnsafe('2026-12-01T10:00:00Z')
@@ -66,7 +67,9 @@ test('the lease that a signing created tells the lock each code, and gives the r
     yield* lease1.send({ _tag: 'CodeChanged', code: '5678' }, { sender: { _tag: 'Tenant', id: 'ann' } })
     expect(yield* lease1.run('lock')).toBe('Delivered')
     expect(yield* room7.state).toEqual({ _tag: 'Let', lease: 'c-1', code: '5678' })
+    expect((yield* runningContracts).map(({ id }) => id)).toEqual(['c-1'])
     yield* lease1.fire('end')
+    expect(yield* runningContracts).toEqual([])
     yield* lease1.run('lock')
     expect(yield* room7.state).toEqual({ _tag: 'Vacant' })
   })))
@@ -177,7 +180,35 @@ const onRuntime = Effect.gen(function*() {
   return { runtime, office }
 })
 
-const services = Layer.merge(SqliteClient.layer({ filename: ':memory:' }), TestClock.layer())
+const sqlite = SqliteClient.layer({ filename: ':memory:' })
+const services = Layer.merge(sqlite, TestClock.layer())
+
+const databases: ReadonlyArray<readonly [string, Layer.Layer<SqlClient.SqlClient, SqlError.SqlError>]> = [
+  ['SQLite', sqlite],
+  ['PostgreSQL', PgliteClient.layer({})],
+]
+for (const [name, database] of databases) {
+  test(`the contracts that run are read off the leases, on ${name}`, () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const { runtime, office } = yield* onRuntime
+      yield* addRooms(office, Effect.void)(['r-7', 'r-8', 'r-9'])
+      yield* sign(office)(ann)
+      yield* sign(office)({ ...bob, room: 'r-8', endsAt: DateTime.add(at, { days: 60 }) })
+      // An entity of another program may have the id of a contract, and is no lease of it.
+      const others = yield* runtime.deploy({ ...lease, name: 'Sublease' }, { keep: 'forever' })
+      yield* others.create('c-1', { flags: { ...ann, endsAt: DateTime.add(at, { days: 90 }) }, requestId: 'c-1', sender: { _tag: 'Office' } })
+      expect((yield* runningContracts).map(({ id }) => id)).toEqual(['c-1', 'c-2'])
+      // The first lease ends by its timer, with no call of the office.
+      yield* TestClock.adjust({ days: 30 })
+      yield* runtime.settled
+      expect(yield* contracts).toEqual(['c-1', 'c-2'])
+      expect(yield* runningContracts).toEqual([{ id: 'c-2', tenant: 'bob', room: 'r-8' }])
+      // Within a transaction the query finds what the transaction wrote.
+      const carl: Contract = { ...bob, id: 'c-3', tenant: 'carl', room: 'r-9', endsAt: DateTime.add(at, { days: 90 }) }
+      const seen = yield* office.transaction(Effect.andThen(sign(office)(carl), runningContracts))
+      expect(seen.map(({ id }) => id)).toEqual(['c-2', 'c-3'])
+    })).pipe(Effect.provide(Layer.merge(database, TestClock.layer())), Effect.orDie)), 60_000)
+}
 
 // No reply of the room is kept by then, so nothing but the row tells the office that it signed before.
 test('a contract sent again after its end does not let its room again', () =>

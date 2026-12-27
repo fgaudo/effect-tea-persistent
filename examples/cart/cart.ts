@@ -32,9 +32,13 @@ const State = Schema.Struct({
 })
 type State = typeof State.Type
 
+// The code of an article. The cart shows it, and a character that PostgreSQL reads in no JSON would fail each search of
+// the carts.
+const Sku = Schema.String.check(Schema.isPattern(/^[\w-]+$/))
+
 const Inbound = Schema.Union([
-  Schema.TaggedStruct('ItemAdded', { sku: Schema.String, quantity: Quantity }),
-  Schema.TaggedStruct('RemoveRequested', { sku: Schema.String }),
+  Schema.TaggedStruct('ItemAdded', { sku: Sku, quantity: Quantity }),
+  Schema.TaggedStruct('RemoveRequested', { sku: Sku }),
   Schema.TaggedStruct('CheckoutRequested', {}),
 ])
 

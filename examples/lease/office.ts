@@ -1,6 +1,6 @@
 /**
- * The office's boundary. A contract is a row of the application's, which the accountant's queries read. The room and the
- * lease are entities. The three change together, or none does.
+ * The office's boundary. A contract is a row of the application's, which the accountant's queries read beside what the
+ * leases show. The room and the lease are entities. The three change together, or none does.
  */
 import * as Data from 'effect/Data'
 import * as DateTime from 'effect/DateTime'
@@ -9,7 +9,7 @@ import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import { SqlClient, SqlSchema } from 'effect/sql'
 import type { Handle, Runtime, TypesOf, Unavailable } from '@fgaudo/effect-tea-persistent'
-import type { lease } from './lease.ts'
+import { lease } from './lease.ts'
 import type { room } from './room.ts'
 
 /** What the office calls: the runtime's `transaction`, or a world's, and the handles of the two programs. */
@@ -100,6 +100,22 @@ export const signBoth = (office: Office) => (first: Contract, second: Contract) 
     Effect.timeout('5 seconds'),
     Effect.retry(again),
   )
+
+/**
+ * The contracts whose lease still runs, for the accountant, as each lease shows it. The contract's own row does not say
+ * so, since the lease ends by a timer, which writes no row of the application.
+ */
+export const runningContracts = Effect.gen(function*() {
+  const sql = yield* SqlClient.SqlClient
+  const status = sql.onDialectOrElse({
+    pg: () => sql`CAST(shown.projection AS JSONB) ->> 'status'`,
+    orElse: () => sql`shown.projection ->> 'status'`,
+  })
+  return yield* sql<{ id: string; tenant: string; room: string }>`
+    SELECT contracts.id, contracts.tenant, contracts.room
+    FROM contracts JOIN effecttea_projections AS shown ON shown.name = ${lease.name} AND shown.id = contracts.id
+    WHERE ${status} = 'Active' ORDER BY contracts.id`
+})
 
 /**
  * Adds the rooms of a new floor, all of them or none. `listChanged` clears the list of rooms that the office's pages

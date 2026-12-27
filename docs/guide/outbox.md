@@ -1,10 +1,10 @@
 # The outbox
 
-This page tells other systems what an entity did. Its code is [`examples/order`](../../examples/order), an order
-that is paid, charged and shipped, with a dashboard that counts the orders in each status. `bun test` runs it. Read
-the guide's [first page](README.md) before it: this page uses its words for a step, a projection and the boundary.
-The words in bold are defined in [`glossary.md`](../glossary.md), and
-[`design.md`](../design.md#publishing-what-happened) is the specification behind each rule.
+This page tells other systems what an entity did. Its code is [`examples/order`](../../examples/order), an order that is
+paid, charged and shipped, with a dashboard that counts the orders that reached each status. `bun test` runs it. Read
+the guide's [first page](README.md) before it: this page uses its words for a step, a projection and the boundary. The
+words in bold are defined in [`glossary.md`](../glossary.md), and [`design.md`](../design.md#publishing-what-happened)
+is the specification behind each rule.
 
 ## Contents
 
@@ -17,8 +17,13 @@ The words in bold are defined in [`glossary.md`](../glossary.md), and
 
 ## The requirement
 
-A dashboard shows how many orders are in each status. It may miss no order, and a crash of its reader may lose
-nothing it was told.
+A dashboard shows how many orders ever reached each status: how many were created, and how many were paid, cancelled or
+shipped. It may miss no order, and a crash of its reader may lose nothing it was told.
+
+An order shows the status it is in, and not those it left. So the dashboard asks about a past, which only the outbox
+holds. **A question on what the entities show now needs no outbox.** How many orders are in each status now is [a query
+of the application](rows.md#rows-and-entities-in-one-query), in the same database. The outbox is for a past, for a store
+outside that database, and for a table with an index that the runtime's own cannot have, as of the words of a text.
 
 ## A deploy with the outbox
 
@@ -32,10 +37,10 @@ From then on the creation of an order, and each step that changes its projection
 `effecttea_outbox` in the step's own transaction. So a row is written exactly when its step commits, and no row
 tells of a step that did not. A program deployed without the option writes no row.
 
-A program that turns the outbox on later has no row of what happened before. A store that needs it is filled from a
-`query` of every entity, once the deploy with the outbox is done. A row found bears the `step` of its projection, as a
-row of the outbox does. The store keeps the `step` of what it holds of each entity, and passes over a row of either
-kind that is not past it.
+A program that turns the outbox on later has no row of what happened before, and nothing else holds it. A store that
+begins at what the entities show now is filled from a `query` of every entity, once the deploy with the outbox is done.
+A row found bears the `step` of its projection, as a row of the outbox does. The store keeps the `step` of what it holds
+of each entity, and passes over a row of either kind that is not past it.
 
 A step writes a row only where the projection it leaves differs from the one before, compared as canonical JSON. A step
 that changes nothing callers read writes none. Nor does a rejected message, a deploy, or `reindex`. **A fact that must
@@ -83,8 +88,8 @@ only `canCancel`, and writes a row all the same, since the projection changed.
 ## One reader, which deletes what it handled
 
 The library never deletes a row of the outbox: neither `expire` nor the sweep does. A reader deletes by key the rows
-it handled, with its own SQL. The report of [`report.ts`](../../examples/order/report.ts) keeps the last status of
-each order in a table of its own, beside the library's, and fills it from the outbox:
+it handled, with its own SQL. The report of [`report.ts`](../../examples/order/report.ts) keeps each status that an
+order reached in a table of its own, beside the library's, and fills it from the outbox:
 
 ```ts
 record: (limit: number) =>
@@ -96,8 +101,7 @@ record: (limit: number) =>
     for (const { id, step, projection } of rows) {
       const { status } = yield* Schema.decodeUnknownEffect(Shown)(JSON.parse(projection))
       yield* sql`
-        INSERT INTO order_status (id, status) VALUES (${id}, ${status})
-        ON CONFLICT (id) DO UPDATE SET status = excluded.status
+        INSERT INTO order_reached (id, status) VALUES (${id}, ${status}) ON CONFLICT (id, status) DO NOTHING
       `
       yield* sql`DELETE FROM effecttea_outbox WHERE name = ${order.name} AND id = ${id} AND step = ${step}`
     }
@@ -145,9 +149,9 @@ connection, as on SQLite, and a step's commit waits for that connection.
 ## No order across entities
 
 The rows of one entity are in the order of its steps, by `step`. No order holds across entities: a row of one order
-written before a row of another may be read after it. The report relies on the first only, since an order's last row
-is its last status. A reader that needs an effect after its cause in another entity waits for the cause, or reads the
-cause's projection, which a row holds whole.
+written before a row of another may be read after it. The report needs neither order, since it counts an order once in
+each status. A store of the last status of each order would need the first. A reader that needs an effect after its
+cause in another entity waits for the cause, or reads the cause's projection, which a row holds whole.
 
 ## The rules, in one list
 
@@ -159,3 +163,5 @@ cause's projection, which a row holds whole.
    writes its store.
 5. **The library migrates no row.** A reader knows the rows of its own version by `versionOf`, and reads the older ones
    as their version wrote them.
+6. **What the entities show now is read by a query on them.** The outbox is for a past, for a store outside the
+   database, or for a table with an index of the application's own.

@@ -5,7 +5,10 @@ import { type Json, versionOf } from '@fgaudo/effect-tea-persistent/program'
 import { fromFirstVersion } from './parcel-migrations.ts'
 import { parcel } from './parcel.ts'
 
-/** Finance's own table: a line for each parcel delivered. */
+/**
+ * Finance's own table: a line for each parcel delivered. It stands for a system of finance's outside this database.
+ * Within it, a query of what the parcels show would do.
+ */
 export const createDeliveries = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient
   yield* sql`

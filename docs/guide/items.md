@@ -17,6 +17,7 @@ The words in bold are defined in [`glossary.md`](../glossary.md), and
 - [A rule across the lines is one step](#a-rule-across-the-lines-is-one-step)
 - [A line leaves the cart once its work has ended](#a-line-leaves-the-cart-once-its-work-has-ended)
 - [Rehearsing a cart](#rehearsing-a-cart)
+- [Finding the carts that hold an article](#finding-the-carts-that-hold-an-article)
 - [What many lines cost](#what-many-lines-cost)
 - [The rules, in one list](#the-rules-in-one-list)
 
@@ -106,9 +107,11 @@ is used once is kept in the state beside the record.
 A message to a line is a message to the cart that carries the article:
 
 ```ts
+const Sku = Schema.String.check(Schema.isPattern(/^[\w-]+$/))
+
 const Inbound = Schema.Union([
-  Schema.TaggedStruct('ItemAdded', { sku: Schema.String, quantity: Quantity }),
-  Schema.TaggedStruct('RemoveRequested', { sku: Schema.String }),
+  Schema.TaggedStruct('ItemAdded', { sku: Sku, quantity: Quantity }),
+  Schema.TaggedStruct('RemoveRequested', { sku: Sku }),
   Schema.TaggedStruct('CheckoutRequested', {}),
 ])
 ```
@@ -311,6 +314,31 @@ project: (state) => ({
   canCheckout: state.phase === 'Open',
 }),
 ```
+
+## Finding the carts that hold an article
+
+An article is recalled, and the shop must find the carts that hold it. An index of a program holds one value for each
+entity, and a cart holds many articles. So the application asks by its own SQL, over the table where the runtime writes
+what each entity shows. [Rows and entities in one query](rows.md#rows-and-entities-in-one-query) says what the table
+holds. Each line of a cart becomes a row, by a function that each database has under a name of its own:
+
+```ts
+const lines = sql.onDialectOrElse({
+  pg: () => sql`jsonb_array_elements(CAST(shown.projection AS JSONB) -> 'lines') AS line(value)`,
+  orElse: () => sql`json_each(shown.projection, '$.lines') AS line`,
+})
+const found = yield* sql<{ id: string }>`
+  SELECT shown.id FROM effecttea_projections AS shown CROSS JOIN ${lines}
+  WHERE shown.name = ${cart.name} AND line.value ->> 'sku' = ${sku}
+    AND line.value ->> 'status' IN ('Reserved', 'Sold')
+  ORDER BY shown.id`
+```
+
+`IN` asks for a line in one of several stages, which a `query` by an index takes one at a time.
+
+**A caller names the article, so its schema refuses what PostgreSQL cannot read.** [One such
+text](rows.md#what-such-a-query-must-know) in one cart would fail the search of all the carts. `Sku` takes letters,
+digits, `_` and `-` alone.
 
 ## What many lines cost
 

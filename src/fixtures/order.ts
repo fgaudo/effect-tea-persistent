@@ -298,7 +298,6 @@ export const order = program({
   // "The orders nobody paid by now": the deadline of an order still awaiting its payment, as the projection
   // holds it, and nothing for an order that is being charged, paid or over. "What they owe": the total of such an
   // order, which a query orders by. "The orders in a status": its status, which a query takes one status at a time.
-  // How many orders are in each status is a report, built from the outbox in `report.ts`.
   indexes: {
     unpaidUntil: index.number(({ deadline, status }) => (status === 'AwaitingPayment' ? deadline : null)),
     owedInCents: index.number(({ status, totalInCents }) => (status === 'AwaitingPayment' ? totalInCents : null)),

@@ -369,10 +369,10 @@ const tables = Effect.gen(function*() {
       PRIMARY KEY (name, id, seq)
     )
   `
-  // What callers read of each entity, and the values of the program's indexes on it: the read model of a
-  // query across entities, written in the step's transaction. `step` is the entity's `steps` after
-  // the last step that changed the projection, its creation the first: the `step` of that step's row of the outbox,
-  // which orders two readings of the entity.
+  // The read model: what callers read of each entity, and the values of the program's indexes on it, written in the
+  // step's transaction. An application reads it by its own SQL, so its columns but `indexes` are of the contract.
+  // `step` is the entity's `steps` after the last step that changed the projection, its creation the first: the
+  // `step` of that step's row of the outbox, which orders two readings of the entity.
   yield* sql`
     CREATE TABLE effecttea_projections (
       name ${text} NOT NULL,

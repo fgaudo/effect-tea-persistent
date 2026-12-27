@@ -67,10 +67,12 @@ is stored ([Rows and entities](design.md#rows-and-entities-in-one-transaction)).
 
 ## Who calls what
 
-`deploy(program, { keep })` gives a **handle** to one program's entities. Each call of the handle is made by one of three
-people:
+`deploy(program, { keep })` gives a **handle** to one program's entities. A caller and an
+operator call it, and two others read a table by SQL:
 
 - **A caller**, through the **boundary**: `create`, `send`, `read`, `readAfter` and `query` ([Reading](design.md#reading)).
+- **The application's own SQL**, which reads the table `effecttea_projections`, for a count, a join or a search
+  ([Reading](design.md#reading)). It calls nothing of the handle.
 - **A reader of the outbox**, which reads the table `effecttea_outbox` with its own SQL and calls nothing of the
   handle ([Publishing what happened](design.md#publishing-what-happened)).
 - **An operator**: `suspended`, `inspect`, `resume`, `reindex` and `expire`

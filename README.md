@@ -53,8 +53,9 @@ run, and the runtime drops an answer whose run is no longer the current one.
 
 Callers read a **projection**, data made from the state, such as `{ status: 'Paid' }`. A caller that follows an entity
 waits for the reading past the one it holds, and makes no call while the projection stands. A query across entities
-reads the projection too. The **outbox** publishes it for other systems: a program deployed with it gets a row in one
-table at each creation and each time its projection changes, which another system reads with its own SQL.
+reads the projections too, and the application's own SQL may join them with its rows. The **outbox** publishes the
+projection for other systems: a program deployed with it gets a row in one table at each creation and each time its
+projection changes, which another system reads with its own SQL.
 
 ```mermaid
 flowchart LR
@@ -252,7 +253,7 @@ Each example is a program with its scenarios as tests. If an example reads badly
 | [`cart`](examples/cart)                      | a cart whose lines reserve their stock      | a list of items inside an entity, each with work of its own under a key with a parameter                                      |
 | [`booking`](examples/booking)                | a booking that holds seats of an event      | two entities that talk, rehearsed together and run on the runtime                                                             |
 | [`transfer`](examples/transfer)              | accounts that pay each other                | a program that sends to its own kind, two entities that send to each other at once                                            |
-| [`lease`](examples/lease)                    | rooms let by contract                       | a row and two entities signed in one transaction, a code that changes while it is being told, the contracts of before loaded as entities |
+| [`lease`](examples/lease)                    | rooms let by contract                       | a row and two entities signed in one transaction, a query that joins the application's rows with what its entities show, a code that changes while it is being told, the contracts of before loaded as entities |
 | [`rental`](examples/rental)                  | bikes rented by the minute                  | the guide's running example: a value sent with the request and refused once changed, an id derived from the request id, an email carried into the end, a look-up of a route that another station starts anew, a window a timer closes, a table of the application, a migration, a ride suspended and resumed by a fix |
 | [`stream`](examples/stream)                  | meters fed by a stream of readings          | a boundary that acknowledges an item once its answer is stored, an offset kept in the state, a reading its meter dies on, left unacknowledged until a fix applies it |
 | [`parcel`](examples/parcel)                  | a parcel, from its quote to its delivery    | an application whole: a depot that parcels share, a label bought once through a long outage, a courier booked at most once, a list by pages, a report from the outbox, a second version over the first one's rows, a page in the browser, an operator's script |

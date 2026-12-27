@@ -171,7 +171,7 @@ test('what an order wrote to the outbox is what another system learns of it, ste
     expect(yield* outbox).toEqual(rows.slice(1))
   }))))
 
-test('a report built from the outbox counts the orders in each status, as a query of the read model finds them', () =>
+test('a report built from the outbox counts the orders that ever reached each status, those that left it too', () =>
   database(Effect.scoped(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const runtime = yield* launch()
@@ -201,15 +201,16 @@ test('a report built from the outbox counts the orders in each status, as a quer
     while ((yield* report.record(3)) > 0) {}
     expect(yield* outbox).toEqual([])
 
-    // The store answers the question in one statement, and a query of the read model finds as many in each status.
-    expect(yield* report.counts).toEqual({ AwaitingPayment: 1, Paid: 2, Cancelled: 1 })
-    for (const [status, count] of [['AwaitingPayment', 1], ['Paid', 2], ['Cancelled', 1]] as const) {
-      expect(yield* orders.query({ limit: all, where: [{ index: 'status', is: '=', value: status }] })).toHaveLength(count)
-    }
+    // The orders paid went through `Charging`, which none of them shows any more.
+    const inStatus = (value: string) =>
+      Effect.map(orders.query({ limit: all, where: [{ index: 'status', is: '=', value }] }), (rows) => rows.map(({ id }) => id))
+    expect(yield* inStatus('Paid')).toEqual(['o-2', 'o-3'])
+    expect(yield* inStatus('Charging')).toEqual([])
+    expect(yield* report.counts).toEqual({ AwaitingPayment: 4, Charging: 2, Paid: 2, Cancelled: 1 })
 
-    // A later step writes its row, which the next reading handles.
+    // A later step writes its row, which the next reading handles. The order cancelled is still counted as created.
     yield* orders.send('o-1', { _tag: 'CancelRequested' }, { requestId: 'x-o-1', sender: ada })
     yield* runtime.settled
     while ((yield* report.record(3)) > 0) {}
-    expect(yield* report.counts).toEqual({ Paid: 2, Cancelled: 2 })
+    expect(yield* report.counts).toEqual({ AwaitingPayment: 4, Charging: 2, Paid: 2, Cancelled: 2 })
   }))))

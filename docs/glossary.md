@@ -105,16 +105,16 @@ so.
   `project`, `indexes` and `migrations`.
 - **Projection, read model.** `project(state)`: what a caller reads of an entity, with the actions it allows, as JSON,
   a time as its milliseconds. Stored as a row with the value of each index, which `read` and a query read. The row
-  bears the `step` of the last step that changed the projection. The read model answers what the program's application
-  reads to act; any other question over the entities is a *report*.
+  bears the `step` of the last step that changed the projection. The table of these rows, `effecttea_projections`, is
+  open to the application's own SQL, for a count, a join or a search. A question about a past is a *report*.
 - **Reading, a reading that waits.** What `read` gives of an entity, of the type `Reading`: its projection, and the
   `step` of the last step that changed it. `readAfter(id, step)` waits until the entity's step is past `step`, the
   step of a reading before, so a caller follows an entity with no call while its projection stands.
 - **Reference, `reference`.** A program's name with its types, and none of its code, which `send` and `create`
   name a receiver by. `reference<typeof p>(name)` makes one, and the compiler checks the name against `p`'s.
-- **Report.** A question over the entities the read model does not answer: a count, a grouping, a disjunction, a
-  search in a text, a join across programs, a series over time. It is answered by a store made for it, which a
-  reader of the outbox fills.
+- **Report.** A question that the read model does not answer: about a past that the entities show no more, as a series
+  over time; of a store outside the database; or by an index that the read model does not have, as of the words of a
+  text. It is answered by a store made for it, which a reader of the outbox fills.
 - **Rehearsal, `rehearse`.** A scenario run on the process the runtime runs, over a database in memory, with no clock,
   where the test answers or runs the operations, fires the timers or lets time pass, kills the process and deploys
   new versions. `rehearse` runs one entity, and `rehearse.together` a world.
