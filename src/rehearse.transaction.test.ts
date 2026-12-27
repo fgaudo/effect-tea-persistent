@@ -204,7 +204,7 @@ test('an act that joins no transaction is refused within one, and changes nothin
     const calls: ReadonlyArray<Effect.Effect<unknown, unknown, World>> = [
       world_.advance('1 second'), world_.restart, world_.deploy(desk), world_.create(desk, 'e'), member.state,
       member.send({ _tag: 'Added' }), member.fire('alarm'), member.run('mail'), member.answer('mail', { _tag: 'Mailed' }),
-      member.resume, desks.resume('d'), desks.reindex, desks.expire, desks.readAfter('d', 9),
+      member.resume, desks.resume('d'), desks.reindex, desks.sweep, desks.readAfter('d', 9),
     ]
     for (const call of calls) {
       const exit = yield* Effect.exit(world_.transaction(call))

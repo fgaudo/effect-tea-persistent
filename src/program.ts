@@ -510,11 +510,6 @@ export type Work<Key extends string, Parameter, Operation, Message> = {
     | undefined
 }
 
-/** The work under a key as `work` may return it: one piece, or a piece for each parameter. */
-export type Returned<Operation, Message> =
-  | Piece<Operation, Message>
-  | ReadonlyArray<readonly [unknown, Piece<Operation, Message>]>
-
 /**
  * How a program holds its keys: for each name, the schema of its parameter, or null for a key without one. A
  * declaration lists them, and `program` makes this record of the list.
@@ -596,6 +591,13 @@ export type Types = Readonly<{
  */
 export type SenderOf<T extends Types> = [T['sender']] extends [null] ? Readonly<{ sender?: null }>
   : Readonly<{ sender: T['sender'] }>
+
+/**
+ * The services a program's runners need from outside the library: those a deploy asks for, and a run of a member of a
+ * world. `Entities` is not among them, since the runtime and the world give it to each run. A key may hold any operation
+ * of the program, so no type tells which runner a run reaches.
+ */
+export type ServicesOf<T extends Types> = Exclude<T['services'], Entities>
 
 /**
  * The flags of a creation, as the program's schema writes them. A program whose flags are `null` takes none, and a
@@ -734,10 +736,18 @@ export interface Program<T extends Types, Name extends string = string> {
   readonly init: (flags: T['flags'], meta: Meta<T['sender']>) => T['state'] | Rejected<T['rejection']>
   /** The next state for an inbound or an internal message, or a rejection of the message. */
   readonly update: Update<T['state'], T['inbound'] | T['internal'], T['sender'], T['rejection']>
-  /** The work each state holds, which the machine reads by key, under the keys the program declares. */
-  readonly work: (
-    state: T['state'],
-  ) => Readonly<Record<string, Returned<T['operation'], T['internal']> | undefined>>
+  /**
+   * The work each state holds, which the machine reads by key, under the keys the program declares: a piece, or for a
+   * key with a parameter a piece for each.
+   */
+  readonly work: (state: T['state']) => Readonly<
+    Record<
+      string,
+      | Piece<T['operation'], T['internal']>
+      | ReadonlyArray<readonly [unknown, Piece<T['operation'], T['internal']>]>
+      | undefined
+    >
+  >
   /** The runner of each operation, by its tag, with its delivery. */
   readonly operations: Runners<T>
   /** The projection of a state: what callers read, what a query filters on, and what the outbox holds. */
@@ -936,7 +946,7 @@ type Declared<Operation extends Readonly<{ _tag: string }>, Internal> = {
 }
 
 /** What the runners of a declaration run in: the services they need, together. */
-type ServicesOf<Operations> = Effect.Services<
+type ServicesOfRunners<Operations> = Effect.Services<
   Operations[keyof Operations] extends Readonly<{ run: (...args: never[]) => infer Running }> ? Running : never
 >
 
@@ -993,7 +1003,7 @@ type Declaring<
   rejection: Rejection
   sender: Sender
   projection: Projection
-  services: ServicesOf<Operations>
+  services: ServicesOfRunners<Operations>
   index: IndexValues<Indexes>
 }>
 

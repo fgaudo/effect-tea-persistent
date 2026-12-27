@@ -21,7 +21,7 @@ import { SqlClient, SqlError } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { EntitySuspended, type Member as Rehearsed, type Pending, Unanswered, watched } from './rehearse.ts'
 import type { TypesOf } from './program.ts'
-import { type Handle, launch, type Operated, type Runtime, Unavailable } from './runtime.ts'
+import { type Handle, launch, type Resumption, type Runtime, Unavailable } from './runtime.ts'
 import { scheduled } from './runtime.test_scheduler.ts'
 import { clientOf, quiet, quietly } from './runtime.test_shared.ts'
 import {
@@ -291,7 +291,7 @@ const onRehearsal = (
        * What the resumption of the entity `on` answers on the runtime. A rehearsal is stricter: where the message the
        * entity died on suspends it again, the act fails, and says so nowhere else.
        */
-      const resuming = <E>(on: number, act: Effect.Effect<Operated, E>): Effect.Effect<Operated, E> =>
+      const resuming = <E>(on: number, act: Effect.Effect<Resumption, E>): Effect.Effect<Resumption, E> =>
         Effect.gen(function*() {
           const { id } = members[on]!
           const answer = yield* Effect.catchDefect(act, (defect) =>

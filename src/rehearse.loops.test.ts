@@ -20,7 +20,7 @@ import {
   reject,
   timer,
 } from './program.ts'
-import { accepted, rehearse, rejected } from './rehearse.ts'
+import { rehearse } from './rehearse.ts'
 import { start, together } from './rehearse.test_shared.ts'
 
 const plus = (milliseconds: number) => DateTime.add(start, { milliseconds })
@@ -110,7 +110,7 @@ describe('a timer that fires twice in one state', () => {
         yield* asking
         yield* one.fire('timer')
         yield* one.answer('act', done)
-        expect(yield* asking).toEqual(accepted)
+        expect(yield* asking).toEqual({ _tag: 'Accepted' })
         expect(yield* said(one.fire('timer'))).toContain(refusal)
       })
     ))
@@ -140,7 +140,7 @@ describe('a timer that fires twice in one state', () => {
           const one = yield* world.create(payment, id, { flags: 'wait' })
           yield* one.fire('timer')
           if (id === 'moved') yield* world.advance(1)
-          else expect(yield* one.send({ _tag: 'Refused' })).toMatchObject(rejected)
+          else expect(yield* one.send({ _tag: 'Refused' })).toMatchObject({ _tag: 'Rejected' })
           yield* one.answer('act', done)
           expect(yield* said(one.fire('timer'))).toContain(refusal)
         }
@@ -178,7 +178,7 @@ describe('a timer that fires twice in one state', () => {
         const one = yield* world.create(index, 'one', { flags: 'rest' })
         const touches = [one.send(go('touched')), one.sendFrom(go('touched'), { name: 'Product', id: 'p' })]
         for (const touch of [...touches, ...touches]) {
-          expect(yield* touch).toEqual(accepted)
+          expect(yield* touch).toEqual({ _tag: 'Accepted' })
           yield* one.fire('timer')
           yield* one.answer('act', done)
         }

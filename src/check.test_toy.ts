@@ -11,7 +11,7 @@ import * as Schema from 'effect/Schema'
 import type { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { defect, type IdempotencyKey, index, noWork, operation, type Program, rejectWith, timer } from './program.ts'
-import { launch, type Options, type Runtime } from './runtime.ts'
+import { launch, type LaunchOptions, type Runtime } from './runtime.ts'
 import { createTables, type Dialect } from './storage.ts'
 import { client, onEach } from './storage.test_databases.ts'
 
@@ -176,7 +176,7 @@ export const onBoth = <A, E>(test: Effect.Effect<A, E, SqlClient.SqlClient>) => 
  * nothing unless `sweep` is given.
  */
 export const process = <A, E, R>(
-  given: Options,
+  given: LaunchOptions,
   body: (runtime: Runtime) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R | SqlClient.SqlClient> => Effect.scoped(Effect.flatMap(launch({ sweep: 'none', ...given }), body))
 

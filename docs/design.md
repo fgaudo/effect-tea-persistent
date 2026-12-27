@@ -266,11 +266,12 @@ The runtime writes JSON through the program's schemas in its own tables, each ro
 
 ### The sweep
 
-The runtime runs `expire` on each program at the `sweep` of `launch`, `{ millis }`, 300 000 by default, or `'none'`.
-Anything else is the launcher's defect. A sweep that fails logs a warning, and a sweep changes no answer. It deletes the
-replies past their `keep`, and the replies, answers and waits kept for work that ended, never a row of the outbox. No
-call deletes an entity, ended or not. Under `'none'` a caller's reply past its `keep` stays until an `expire`, and the
-waits on a suspended entity until then or its resumption. A batch is a transaction, to hold SQLite's one writer briefly.
+The runtime sweeps each program at the interval that the `sweep` of `launch` gives, `{ millis }`, 300 000 by default, or
+`'none'`. Anything else is the launcher's defect. An operator sweeps by the `sweep` of a handle. A sweep deletes the
+replies past their `keep`, and the replies, answers and waits kept for work that ended, never a row of the outbox. It
+changes no answer. A sweep of the runtime's that fails logs a warning. No call deletes an entity, ended or not. Under
+`'none'` a caller's reply past its `keep` stays until an operator sweeps, and the waits on a suspended entity until then
+or its resumption. A batch is a transaction, to hold SQLite's one writer briefly.
 
 ## Schemas that change
 
@@ -614,21 +615,21 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
 ## Where it runs
 
 On one database, of SQLite or PostgreSQL, which holds the mailbox, the states and the timers, so each step is one
-transaction. `launch` gives a runtime, and `deploy(program, { keep })` a handle: `create`, `send`, `read`, `readAfter`,
-`query`, `reindex` and `expire`, and `suspended`, `inspect` and `resume` for an operator. The operations run with the
-services of the deploy ([`src/runtime.ts`](../src/runtime.ts)). `runtime.transaction` is
-[above](#rows-and-entities-in-one-transaction). `runtime.settled` ends once no operation runs in the
-process, no stored timer is due, save one the waker passed over, and no step is owed, or once a newer launch or the
-closing has stopped the process. So a test waits for it.
+transaction. `launch` gives a runtime, and `deploy(program, { keep })` a handle: `create`, `send`, `read`, `readAfter`
+and `query` for callers, and `suspended`, `inspect`, `resume`, `reindex` and `sweep` for an operator. The operations run
+with the services of the deploy ([`src/runtime.ts`](../src/runtime.ts)). `runtime.transaction` is
+[above](#rows-and-entities-in-one-transaction). `runtime.settled` ends once no operation runs in the process, no stored
+timer is due, save one the waker passed over, and no step is owed, or once a newer launch or the closing has stopped the
+process. So a test waits for it.
 
 **A database has one runtime: the newest launch holds it.** Two runtimes would start each other's operations, and an
 older version would suspend an entity whose operation a newer one started. So a launch raises a number the database
-keeps, and a process whose number is behind is refused at its next write: a step, the end of a `runtime.transaction`,
-a deploy, a `reindex`, or an `expire`, as its sweep runs. From then on a call that writes or waits there fails with
-`Unavailable`, since the same request succeeds at the newer process, and a deploy dies. The process then stops as a
-closing with no drain stops it, since its work is the newer launch's. Until that write it stores and starts nothing,
-it still reads, its readings that wait go on waiting, and its operations run on, beside those the newer process ran
-again, which the idempotency key is for. So a launcher that wants no `unknown`, and no operation run twice at once,
+keeps, and a process whose number is behind is refused at its next write: a step, the end of a `runtime.transaction`, a
+deploy, a `reindex`, or a sweep, which the runtime makes at its interval. From then on a call that writes or waits there
+fails with `Unavailable`, since the same request succeeds at the newer process, and a deploy dies. The process then
+stops as a closing with no drain stops it, since its work is the newer launch's. Until that write it stores and starts
+nothing, it still reads, its readings that wait go on waiting, and its operations run on, beside those the newer process
+ran again, which the idempotency key is for. So a launcher that wants no `unknown`, and no operation run twice at once,
 stops the old process first, by a [planned stop](#deployments).
 
 A launch runs the tables' migrations not yet recorded in `effecttea_migrations`, in one transaction. Where every one is
@@ -713,21 +714,27 @@ before its runtime. What a step stored before the closing, and the process has n
 
 ### The public surface
 
-The library exports what a program, a test and an operator use, and the machine and the storage may change without
-notice. The package `@fgaudo/effect-tea-persistent` has three entries:
+The library exports what a program, a boundary, a test and an operator use, and the machine and the storage may change
+without notice. The package `@fgaudo/effect-tea-persistent` has three entries:
 
 - `.`, [`src/index.ts`](../src/index.ts), gives what a program, its boundary and an operator use;
 - `./program`, [`src/index.program.ts`](../src/index.program.ts), gives what declares a program, the schemas a boundary
   and a browser share, and nothing that runs a program or reaches Node. A program's module imports from it;
-- `./testing`, [`src/index.testing.ts`](../src/index.testing.ts), gives `rehearse`, `accepted`, `rejected`,
-  `EntitySuspended`, `projectionViolations`, `migrationViolations` and `digestOf`, with their types.
+- `./testing`, [`src/index.testing.ts`](../src/index.testing.ts), gives `rehearse`, `EntitySuspended`,
+  `projectionViolations`, `migrationViolations` and `digestOf`, with their types.
 
 A browser imports no program, since a program's module brings its runners and their services. It imports a module of the
 application's schemas, which imports `effect/Schema` alone and which the program imports too, and from `./program` the
 schemas of an id, a request id and an answer, as [`examples/seat`](../examples/seat) does. `Answer(rejection)` and
 `Creation(rejection)` take the program's `rejection` schema, not the program, for this reason. The library maps no
 answer to a status of a protocol, which is the boundary's choice. A boundary matches every `_tag` of `Creation`,
-`Answer` and `Operated`, so a tag the library adds fails to compile there. A `null` sender or `null` flags are left out.
+`Answer` and `Resumption`, so a tag the library adds fails to compile there. A `null` sender or `null` flags are left out.
+
+**A handle is one value, for the callers and the operator.** An operator's script launches no runtime, so the server
+answers both, and its boundary holds the calls of both. A boundary that makes fewer takes a `Pick` of the handle, as
+[`examples/seat`](../examples/seat/boundary.ts) does, and the compiler refuses it the others. `inspect` is a call of the
+handle, and no function of a program and a client as `check` is, since it reads a state by the program deployed, where
+`check` reads by a program not deployed yet. `suspended` gives the ids that `inspect` takes.
 
 **The library ships no client for a browser.** It would tie every user to one protocol and to effect-tea, to save the
 few lines that the two screens of the examples share, which [the guide](guide/screen.md) shows.
@@ -767,7 +774,7 @@ ends the work leaves it to the sweep, since an index by the sender would cost ev
 
 **A statement that writes on a condition reads it from a row it has locked**, `FOR UPDATE` on PostgreSQL. On a pool it
 then reads the row committed, and not a snapshot that a commit has moved past. There the receiver's step that stores a
-reply and the asker's step that ends the work may both leave the row. `expire` deletes, from every table that holds a
+reply and the asker's step that ends the work may both leave the row. A sweep deletes, from every table that holds a
 row for a run, those whose asker's key is not stored in the row's incarnation. That absence needs no lock, since an
 incarnation is never drawn again. A batch leaves the rows that steps hold to a later one, by `SKIP LOCKED`.
 

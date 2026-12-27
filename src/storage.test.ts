@@ -195,9 +195,9 @@ test('an answer kept for work that no longer holds goes as it is kept, and a cre
 
 // A reply or an answer whose asker's step did not see it outlives its work, as two steps at once on a pool leave it.
 // The test takes the asker's key out by hand, as that step does without deleting the reply, and renews it to a
-// later incarnation, as a step that starts the work again does. `expire` deletes what the ended work was given, more
+// later incarnation, as a step that starts the work again does. A sweep deletes what the ended work was given, more
 // rows than a batch, and keeps what the work that holds was given.
-test('expire deletes the replies and the answers kept for work that has ended, and keeps those of work that holds', () =>
+test('a sweep deletes the replies and the answers kept for work that has ended, and keeps those of work that holds', () =>
   database((sql) =>
     Effect.gen(function*() {
       const work = { _tag: 'Operation', operation: { _tag: 'Ask' } }
@@ -209,18 +209,18 @@ test('expire deletes the replies and the answers kept for work that has ended, a
       yield* store.write('r', created({ replies: [reply('renewed', 1)] }), 0)
       yield* store.keepAnswer('r', 'Message', asked('renewed', 1), { _tag: 'NotFound' })
       yield* store.keepAnswer('r', 'Create', asked('held', 1), { _tag: 'NotFound' })
-      expect(yield* store.expire(0)).toBe(0)
+      expect(yield* store.sweep(0)).toBe(0)
       // The work starts again in its second incarnation: what the first was given goes.
       yield* sql`UPDATE effecttea_entity_keys SET incarnation = 2 WHERE name = 'Asker' AND id = 'a'`
       yield* store.write('s', created({ replies: [reply('again', 2)] }), 0)
       yield* store.keepAnswer('s', 'Message', asked('again', 2), { _tag: 'NotFound' })
       // A batch of the replies goes with the two answers, and then the rest of the replies.
-      expect([yield* store.expire(0), yield* store.expire(0), yield* store.expire(0)]).toEqual([batch + 2, 301 - batch, 0])
+      expect([yield* store.sweep(0), yield* store.sweep(0), yield* store.sweep(0)]).toEqual([batch + 2, 301 - batch, 0])
       expect(yield* store.reply('s', asked('again', 2), 0)).toEqual({ _tag: 'Accepted' })
       expect(yield* store.answer('s', 'Message', asked('again', 2))).toEqual({ _tag: 'NotFound' })
       // The work ends: its key is gone, and so is what it was given.
       yield* sql`DELETE FROM effecttea_entity_keys WHERE name = 'Asker' AND id = 'a'`
-      expect(yield* store.expire(0)).toBe(2)
+      expect(yield* store.sweep(0)).toBe(2)
       expect(yield* sql`SELECT id FROM effecttea_replies`).toEqual([])
       expect(yield* sql`SELECT id FROM effecttea_answers`).toEqual([])
     }).pipe(Effect.orDie)), 60_000)
@@ -510,32 +510,32 @@ describe('how long a caller’s reply is kept', () => {
         expect(yield* sql`SELECT request FROM effecttea_replies`).toHaveLength(1)
       }).pipe(Effect.orDie)))
 
-  test('expire deletes the replies of the program past their time, counts them, and leaves the rest', () =>
+  test('a sweep deletes the replies of the program past their time, counts them, and leaves the rest', () =>
     database((sql) =>
       Effect.gen(function*() {
         const store = writable(receiver, sql)
         yield* store.write('r', created({ replies: [until('gone', 500), until('kept', 900), until('ever', null)] }), 0)
         yield* store.write('s', created({ replies: [until('gone', 500)] }), 0)
         yield* writable(asker, sql).write('a', created({ replies: [until('gone', 500)] }), 0)
-        expect(yield* store.expire(600)).toBe(2)
+        expect(yield* store.sweep(600)).toBe(2)
         expect(yield* store.reply('r', caller('kept'), 600)).toEqual({ _tag: 'Accepted' })
         expect(yield* store.reply('r', caller('ever'), 600)).toEqual({ _tag: 'Accepted' })
-        expect(yield* writable(asker, sql).expire(0)).toBe(0)
-        expect(yield* writable(asker, sql).expire(600)).toBe(1)
+        expect(yield* writable(asker, sql).sweep(0)).toBe(0)
+        expect(yield* writable(asker, sql).sweep(600)).toBe(1)
       })))
 
-  test('expire deletes a batch of rows at a time, and counts them', () =>
+  test('a sweep deletes a batch of rows at a time, and counts them', () =>
     database((sql) =>
       Effect.gen(function*() {
         const store = writable(receiver, sql)
         const many = Array.from({ length: 2 * batch + 1 }, (_, i) => until(`gone ${i}`, 500))
         yield* store.write('r', created({ replies: [...many, until('kept', 900)] }), 0)
-        for (const count of [batch, batch, 1]) expect(yield* store.expire(600)).toBe(count)
+        for (const count of [batch, batch, 1]) expect(yield* store.sweep(600)).toBe(count)
         expect(yield* store.reply('r', caller('kept'), 600)).toEqual({ _tag: 'Accepted' })
         const left = (table: string) =>
           Effect.map(sql<{ count: number }>`SELECT count(*) AS count FROM ${sql(table)}`, (rows) => Number(rows[0]?.count))
         expect(yield* left('effecttea_replies')).toBe(1)
-        expect(yield* store.expire(600)).toBe(0)
+        expect(yield* store.sweep(600)).toBe(0)
       }).pipe(Effect.orDie), ['sqlite']))
 })
 
@@ -1794,7 +1794,7 @@ test('a suspended entity lists the stored waits whose run holds, and its resumpt
     }).pipe(Effect.orDie)))
 
 // No step deletes the wait of a run that ended, so a run that bounds its wait and asks again left one at each try.
-test('expire deletes the waits of runs that ended, more than a batch, and keeps those of runs that hold', () =>
+test('a sweep deletes the waits of runs that ended, more than a batch, and keeps those of runs that hold', () =>
   database((sql) =>
     Effect.gen(function*() {
       const store = writable(receiver, sql)
@@ -1808,7 +1808,7 @@ test('expire deletes the waits of runs that ended, more than a batch, and keeps 
       const suspension = { on: { _tag: 'Message' }, cause: 'broken' } as const
       const waits = Array.from({ length: 400 }, (_, at) => wait(at + 1))
       yield* store.write('r', created({ queued: [internal('one')], suspension, waits }), 0)
-      expect([yield* store.expire(0), yield* store.expire(0), yield* store.expire(0)]).toEqual([batch, 399 - batch, 0])
+      expect([yield* store.sweep(0), yield* store.sweep(0), yield* store.sweep(0)]).toEqual([batch, 399 - batch, 0])
       expect((yield* store.suspended).flatMap(({ waiting }) => waiting.map(({ incarnation }) => incarnation))).toEqual([400])
     }).pipe(Effect.orDie)), 60_000)
 

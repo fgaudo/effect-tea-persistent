@@ -6,14 +6,11 @@
  */
 export { digestOf } from './machine.ts'
 export {
-  accepted,
   EntitySuspended,
   type Member,
-  type Outside,
   type Pending,
   type Rehearsal,
   rehearse,
-  rejected,
   type World,
 } from './rehearse.ts'
 export {

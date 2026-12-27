@@ -10,7 +10,7 @@ import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
 import type { Address } from '@fgaudo/effect-tea-persistent'
 import { reject } from '@fgaudo/effect-tea-persistent/program'
-import { accepted, rehearse, rejected } from '@fgaudo/effect-tea-persistent/testing'
+import { rehearse } from '@fgaudo/effect-tea-persistent/testing'
 import { bike } from './bike.ts'
 import { Mailer, ride, Routes, type Sender } from './ride.ts'
 
@@ -32,7 +32,7 @@ describe('ride', () => {
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.answer('unlock', { _tag: 'Unlocked' })
         yield* rehearsal.advance({ minutes: 10, seconds: 30 })
-        expect(yield* rehearsal.send({ _tag: 'EndRequested' }, { sender: ann })).toEqual(accepted)
+        expect(yield* rehearsal.send({ _tag: 'EndRequested' }, { sender: ann })).toEqual({ _tag: 'Accepted' })
         yield* rehearsal.answer('dock', { _tag: 'Docked' })
         expect(yield* rehearsal.projection).toMatchObject({ status: 'Ended', costInCents: 11 * 20 })
       }),
@@ -45,7 +45,7 @@ describe('ride', () => {
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.answer('unlock', { _tag: 'UnlockRefused', reason: 'RateChanged' })
         expect(yield* rehearsal.state).toMatchObject({ _tag: 'Refused', reason: 'RateChanged' })
-        expect(yield* rehearsal.send({ _tag: 'EndRequested' }, { sender: ann })).toMatchObject(rejected)
+        expect(yield* rehearsal.send({ _tag: 'EndRequested' }, { sender: ann })).toMatchObject({ _tag: 'Rejected' })
       }),
     )))
 
@@ -68,7 +68,7 @@ describe('ride', () => {
         })
         yield* rehearsal.advance({ minutes: 2 })
         expect(yield* rehearsal.projection).toMatchObject({ canCancel: false, cancellableUntil: null })
-        expect(yield* rehearsal.send({ _tag: 'CancelRequested' }, { sender: ann })).toMatchObject(rejected)
+        expect(yield* rehearsal.send({ _tag: 'CancelRequested' }, { sender: ann })).toMatchObject({ _tag: 'Rejected' })
       }),
     )))
 
@@ -79,7 +79,7 @@ describe('ride', () => {
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.answer('unlock', { _tag: 'Unlocked' })
         yield* rehearsal.advance({ minutes: 1 })
-        expect(yield* rehearsal.send({ _tag: 'CancelRequested' }, { sender: ann })).toEqual(accepted)
+        expect(yield* rehearsal.send({ _tag: 'CancelRequested' }, { sender: ann })).toEqual({ _tag: 'Accepted' })
         yield* rehearsal.answer('dock', { _tag: 'Docked' })
         expect(yield* rehearsal.projection).toMatchObject({ status: 'Ended', costInCents: 0 })
       }),
@@ -93,10 +93,10 @@ describe('ride', () => {
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.answer('unlock', { _tag: 'Unlocked' })
         const end = { sender: ann, requestId: 'end-1' }
-        expect(yield* rehearsal.send({ _tag: 'EndRequested' }, end)).toEqual(accepted)
+        expect(yield* rehearsal.send({ _tag: 'EndRequested' }, end)).toEqual({ _tag: 'Accepted' })
         // The phone never got the answer, and sends the end again: the ride ended once, and is told so again.
-        expect(yield* rehearsal.send({ _tag: 'EndRequested' }, end)).toEqual(accepted)
-        expect(yield* rehearsal.send({ _tag: 'EndRequested' }, { sender: ann, requestId: 'end-2' })).toMatchObject(rejected)
+        expect(yield* rehearsal.send({ _tag: 'EndRequested' }, end)).toEqual({ _tag: 'Accepted' })
+        expect(yield* rehearsal.send({ _tag: 'EndRequested' }, { sender: ann, requestId: 'end-2' })).toMatchObject({ _tag: 'Rejected' })
         expect((yield* rehearsal.state)._tag).toBe('Docking')
       }),
     )))
@@ -108,7 +108,7 @@ describe('ride', () => {
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.answer('unlock', { _tag: 'Unlocked' })
         expect(yield* rehearsal.send({ _tag: 'EndRequested' }, { sender: { _tag: 'Customer', id: 'bob' } }))
-          .toMatchObject(rejected)
+          .toMatchObject({ _tag: 'Rejected' })
       }),
     )))
 
@@ -167,7 +167,7 @@ describe('ride', () => {
         const second = yield* rehearsal.pending('route')
         expect(second.work).toMatchObject({ _tag: 'FindRoute', station: 'station-4' })
         // The end of the ride drops the look-up under way, and no state carries it.
-        expect(yield* rehearsal.send({ _tag: 'EndRequested' }, { sender: ann })).toEqual(accepted)
+        expect(yield* rehearsal.send({ _tag: 'EndRequested' }, { sender: ann })).toEqual({ _tag: 'Accepted' })
         expect(yield* rehearsal.underWay('route')).toBeNull()
         expect(yield* rehearsal.answer(second, { _tag: 'RouteFound', minutes: 9 })).toBe('Dropped')
       }),
@@ -217,10 +217,10 @@ describe('bike', () => {
       bike,
       docked,
       Effect.fnUntraced(function*(rehearsal) {
-        expect(yield* rehearsal.send({ _tag: 'RateSet', centsPerMinute: 25 }, { sender: operator })).toEqual(accepted)
+        expect(yield* rehearsal.send({ _tag: 'RateSet', centsPerMinute: 25 }, { sender: operator })).toEqual({ _tag: 'Accepted' })
         expect(yield* rehearsal.sendFrom({ _tag: 'UnlockRequested', centsPerMinute: 20 }, rideOne))
           .toEqual({ _tag: 'Rejected', reason: 'RateChanged' })
-        expect(yield* rehearsal.sendFrom({ _tag: 'UnlockRequested', centsPerMinute: 25 }, rideOne)).toEqual(accepted)
+        expect(yield* rehearsal.sendFrom({ _tag: 'UnlockRequested', centsPerMinute: 25 }, rideOne)).toEqual({ _tag: 'Accepted' })
       }),
     )))
 
@@ -232,8 +232,8 @@ describe('bike', () => {
         yield* rehearsal.sendFrom({ _tag: 'UnlockRequested', centsPerMinute: 20 }, rideOne)
         expect(yield* rehearsal.sendFrom({ _tag: 'UnlockRequested', centsPerMinute: 20 }, rideTwo))
           .toEqual({ _tag: 'Rejected', reason: 'InUse' })
-        expect(yield* rehearsal.sendFrom({ _tag: 'DockRequested' }, rideTwo)).toMatchObject(rejected)
-        expect(yield* rehearsal.sendFrom({ _tag: 'DockRequested' }, rideOne)).toEqual(accepted)
+        expect(yield* rehearsal.sendFrom({ _tag: 'DockRequested' }, rideTwo)).toMatchObject({ _tag: 'Rejected' })
+        expect(yield* rehearsal.sendFrom({ _tag: 'DockRequested' }, rideOne)).toEqual({ _tag: 'Accepted' })
         expect(yield* rehearsal.projection).toMatchObject({ status: 'Docked', canUnlock: true })
       }),
     )))

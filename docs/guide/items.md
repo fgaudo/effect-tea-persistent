@@ -292,7 +292,7 @@ yield* rehearsal.answer(reserve, { _tag: 'StockReserved', sku: 'mug', reservatio
 ```ts
 yield* rehearsal.send({ _tag: 'ItemAdded', sku: 'mug', quantity: 1 })
 // A line reserving its stock cannot be removed: only the reservation's answer leaves that state.
-expect(yield* rehearsal.send({ _tag: 'RemoveRequested', sku: 'mug' })).toMatchObject(rejected)
+expect(yield* rehearsal.send({ _tag: 'RemoveRequested', sku: 'mug' })).toMatchObject({ _tag: 'Rejected' })
 yield* rehearsal.answer('reserve', 'mug', { _tag: 'StockReserved', sku: 'mug', reservation: 'r-1' })
 yield* rehearsal.send({ _tag: 'RemoveRequested', sku: 'mug' })
 expect((yield* rehearsal.state).lines['mug']?._tag).toBe('Releasing')

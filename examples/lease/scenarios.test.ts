@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { reject } from '@fgaudo/effect-tea-persistent/program'
-import { accepted, rehearse, rejected } from '@fgaudo/effect-tea-persistent/testing'
+import { rehearse } from '@fgaudo/effect-tea-persistent/testing'
 import { lease, type Sender } from './lease.ts'
 import { room } from './room.ts'
 
@@ -21,8 +21,8 @@ test('a code changed twice while the lock is being told is told once more, and l
     Effect.fnUntraced(function*(rehearsal) {
       yield* rehearsal.send(codeOf('1111'), { sender: ann })
       const first = yield* rehearsal.pending('lock')
-      expect(yield* rehearsal.send(codeOf('2222'), { sender: ann })).toEqual(accepted)
-      expect(yield* rehearsal.send(codeOf('3333'), { sender: ann })).toEqual(accepted)
+      expect(yield* rehearsal.send(codeOf('2222'), { sender: ann })).toEqual({ _tag: 'Accepted' })
+      expect(yield* rehearsal.send(codeOf('3333'), { sender: ann })).toEqual({ _tag: 'Accepted' })
       // The lock is still being told the first code: an operation under way may not change.
       expect(yield* rehearsal.pending('lock')).toEqual(first)
       yield* rehearsal.answer('lock', { _tag: 'LockTold' })
@@ -57,9 +57,9 @@ test('only the tenant changes the code, and only until the end', () =>
     lease,
     start,
     Effect.fnUntraced(function*(rehearsal) {
-      expect(yield* rehearsal.send(codeOf('1111'), { sender: { _tag: 'Tenant', id: 'bob' } })).toMatchObject(rejected)
+      expect(yield* rehearsal.send(codeOf('1111'), { sender: { _tag: 'Tenant', id: 'bob' } })).toMatchObject({ _tag: 'Rejected' })
       yield* rehearsal.advance({ days: 30 })
-      expect(yield* rehearsal.send(codeOf('1111'), { sender: ann })).toMatchObject(rejected)
+      expect(yield* rehearsal.send(codeOf('1111'), { sender: ann })).toMatchObject({ _tag: 'Rejected' })
       expect(lease.init(flags, { at, from: { _tag: 'Caller', sender: ann } })).toBe(reject)
     }),
   )))
@@ -70,8 +70,8 @@ test('a room takes the code of its own lease alone', () =>
     { flags: { letting: { lease: 'l-1', code: '1234' } }, sender: 'Office', at },
     Effect.fnUntraced(function*(rehearsal) {
       const set = { _tag: 'CodeSet', code: null } as const
-      expect(yield* rehearsal.sendFrom(set, { name: 'Lease', id: 'l-2' })).toMatchObject(rejected)
-      expect(yield* rehearsal.send(set, { sender: 'Office' })).toMatchObject(rejected)
-      expect(yield* rehearsal.sendFrom(set, { name: 'Lease', id: 'l-1' })).toEqual(accepted)
+      expect(yield* rehearsal.sendFrom(set, { name: 'Lease', id: 'l-2' })).toMatchObject({ _tag: 'Rejected' })
+      expect(yield* rehearsal.send(set, { sender: 'Office' })).toMatchObject({ _tag: 'Rejected' })
+      expect(yield* rehearsal.sendFrom(set, { name: 'Lease', id: 'l-1' })).toEqual({ _tag: 'Accepted' })
     }),
   )))

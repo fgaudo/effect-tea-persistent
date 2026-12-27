@@ -138,7 +138,7 @@ test('a retry, a sweep, a drain and a keep of the longest time are served, and c
     // The retry of a request is given its reply, and applies nothing.
     for (let time = 0; time < 2; time++) yield* counters.send('c', { _tag: 'Go' }, { requestId: 'go' })
     yield* runtime.settled
-    expect([yield* counters.expire, (yield* counters.read('c'))?.projection]).toEqual([0, 1])
+    expect([yield* counters.sweep, (yield* counters.read('c'))?.projection]).toEqual([0, 1])
     expect(yield* within(2_000, Effect.as(Scope.close(scope, Exit.void), 'closed'))).toBe('closed')
   })))
 

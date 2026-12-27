@@ -122,10 +122,10 @@ No question waits for the owner now.
   stored for it, in `effecttea_replies` and `effecttea_answers`, by an index of the sender on each. The sweep deletes
   the same rows where that step missed them. The sweep alone would take out two deletions of each operation, the two
   indexes, and `ended` of `Written` in `src/machine.ts`. Under `sweep: 'none'` the rows would then stay until an
-  operator's `expire`, and an `expire` beside sends that never pause would have more to delete at each batch. It would
-  be decided by:
+  operator's sweep, and a sweep beside sends that never pause would have more to delete at each batch. It would be
+  decided by:
   - the cost of a step that ends an operation, with and without the two deletions, in `spikes/runtime-cost.test.ts`;
-  - whether `expire` ends beside a steady flow of operations that send.
+  - whether a sweep ends beside a steady flow of operations that send.
 - **An index a program no longer declares.** `indexed` of `src/storage/projections.ts` makes an index of
   `effecttea_projections` for each index a program declares, and an index the program drops, or declares again with
   another type, is left. The comment of
@@ -199,10 +199,10 @@ No question waits for the owner now.
 - **`settled` where the database fails for a while.** It dies of the bare `SqlError` of its own reading, where the
   waker reads again after `retry`. It would be decided by:
   - whether a test that breaks the database wants `settled` to wait for its return, or to be told.
-- **A sweep on PostgreSQL with no statistics.** `expire` read every reply past its time for each batch of 256: 100,000
+- **A sweep on PostgreSQL with no statistics.** It read every reply past its time for each batch of 256: 100,000
   replies on one entity took 8 s on PGlite, and 1 s after `ANALYZE`. A server's autovacuum gathers statistics by
   itself. With no statistics the planner may also run the selection of a batch again for each row, as a nested loop, so
-  one transaction of `expire` deletes more than a batch: 257 replies in one, on PGlite. It would be decided by:
+  one transaction of a sweep deletes more than a batch: 257 replies in one, on PGlite. It would be decided by:
   - a measure on a server, right after a burst of replies and before its autovacuum, beside a selection that is run once,
     as a materialized one.
 - **A resumption of an entity with thousands of messages.** It handles the whole mailbox in one transaction, and each
@@ -328,17 +328,6 @@ No question waits for the owner now.
   each sender. It would be decided by:
   - a deployment whose operator meets it, and whether `resume` then takes many ids, or a deploy resumes the senders
     whose cause is a receiver's.
-- **A handle divided by who uses it.** A `Handle` of `src/process.ts` gives ten calls in one interface: a caller's
-  `create`, `send`, `read`, `readAfter` and `query`, and an operator's `reindex`, `expire`, `suspended`, `inspect`
-  and `resume`. A boundary that serves callers holds the operator's calls too. Whether a handle is divided into
-  views is not decided. An operator's script holds no handle, since only a deploy gives one. So the server of
-  `examples/parcel` answers the script on routes of its own, with a key and a client. Yet `suspended` and `inspect`
-  only read, as `check` does. Step 124 of the [roadmap](roadmap.md) decides it, before the release. It would be decided
-  by:
-  - the boundaries of the examples, and which calls each uses;
-  - whether a view is a type over one handle, or a value a deployment gives, so that a boundary cannot reach what it
-    was not given;
-  - whether `suspended` and `inspect` are functions of a program and an `SqlClient` that launch nothing, as `check` is.
 
 ## The project's tooling and process
 
@@ -371,17 +360,11 @@ promises of the documents. The rest is not decided, and is listed here.
   that a dependency is never changed there. It would be decided by:
   - whether a patch of the compiler that only the typecheck runs counts as a change of a dependency;
   - whether the language service runs without the patch, and which of its rules this repository would keep.
-- **The principles of an API.** effect-tea's `AGENTS.md` says that a function earns its place by doing what Effect
-  alone cannot, that a type is Effect's or the library's and never half of each, and how a key of the library is
-  named. This repository has no such rules for its three entries. Step 124 of the [roadmap](roadmap.md) decides it,
-  before the release. It would be decided by:
-  - a reading of the three entries against those rules, before the surface is published.
-- **A report of the API.** effect-tea's `bun run api` writes what each entry exports to a file of `api/`, with
-  `@microsoft/api-extractor`, so that a commit shows a change of the surface that no one meant. Here the site's build
-  fails on an export with no doc comment, and nothing shows an export added, removed or typed otherwise. The report
-  would cost a dependency of development, which the owner decides. It would be decided by:
-  - whether a test of `src/form.test.ts` that lists the names each entry exports holds enough, with no dependency;
-  - a change of a type of the surface that such a list misses, after the release.
+- **A report of the types of the API.** The test `each entry exports the names listed for it, and no other` of
+  `src/form.test.ts` fails on a name added, renamed or taken out. It sees no change of a type, as a field that `Found`
+  loses. effect-tea's `bun run api` writes what each entry exports, with its types, to a file of `api/`, by
+  `@microsoft/api-extractor`. It would be a dependency of development, which the owner decides. It would be decided by:
+  - a type of the surface that a release changed and that no one meant to change, which the tests of the types let pass.
 - **Advice on a bug that a program can go on from.** effect-tea's guide advises, under Rejections and defects, that a
   branch for such a bug returns the state with a command that reports the bug, and throws nothing. Here a defect on
   an internal message suspends the entity until an operator resumes it, so the choice weighs more than in a browser.

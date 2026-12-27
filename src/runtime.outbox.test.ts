@@ -133,7 +133,7 @@ test('a program deployed without the outbox writes no row, beside one deployed w
     expect(names.map(({ name }) => name)).toEqual(['Kept'])
   })))
 
-test('expire deletes the replies past their time, and no row of the outbox', () =>
+test('a sweep deletes the replies past their time, and no row of the outbox', () =>
   onHostClock(Effect.provide(
     Effect.gen(function*() {
       const runtime = yield* launch({ sweep: 'none' })
@@ -144,7 +144,7 @@ test('expire deletes the replies past their time, and no row of the outbox', () 
       const written = yield* outbox
       expect(written).toHaveLength(2)
       yield* TestClock.adjust(20)
-      expect(yield* notes.expire).toBe(1)
+      expect(yield* notes.sweep).toBe(1)
       expect(yield* outbox).toEqual(written)
     }),
     TestClock.layer(),

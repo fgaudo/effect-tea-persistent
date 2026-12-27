@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
-import { accepted, rehearse } from '@fgaudo/effect-tea-persistent/testing'
+import { rehearse } from '@fgaudo/effect-tea-persistent/testing'
 import { account } from './account.ts'
 
 const start = DateTime.makeUnsafe('2026-12-22T10:00:00Z')
@@ -13,8 +13,8 @@ test('two accounts that pay each other at once each take the money of the other'
     Effect.gen(function*() {
       const ann = yield* world.create(account, 'ann', { flags: { balance: 100 } })
       const bob = yield* world.create(account, 'bob', { flags: { balance: 50 } })
-      expect(yield* ann.send({ _tag: 'PayRequested', to: 'bob', cents: 30 })).toEqual(accepted)
-      expect(yield* bob.send({ _tag: 'PayRequested', to: 'ann', cents: 50 })).toEqual(accepted)
+      expect(yield* ann.send({ _tag: 'PayRequested', to: 'bob', cents: 30 })).toEqual({ _tag: 'Accepted' })
+      expect(yield* bob.send({ _tag: 'PayRequested', to: 'ann', cents: 50 })).toEqual({ _tag: 'Accepted' })
       // The money left each balance at once, before the other account took it.
       expect(yield* ann.projection).toEqual({ balance: 70, paying: { to: 'bob', cents: 30 } })
       yield* Effect.all([ann.run('pay'), bob.run('pay')], { concurrency: 'unbounded' })

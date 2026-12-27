@@ -440,7 +440,7 @@ test('a call that waits, and a call of an operator, are refused within a transac
     const notes = yield* runtime.deploy(note, { keep })
     yield* notes.create('n', { requestId: 'c' })
     const refused = 'the call runs within a transaction of the client of the runtime'
-    for (const call of [notes.resume('n'), notes.reindex, notes.expire, notes.readAfter('n', 5), runtime.settled, runtime.deploy(note, { keep })]) {
+    for (const call of [notes.resume('n'), notes.reindex, notes.sweep, notes.readAfter('n', 5), runtime.settled, runtime.deploy(note, { keep })]) {
       let ran = 0
       const counting: Statement.Transformer = (statement) => Effect.sync(() => (ran++, statement))
       const counted = Effect.provideService(call as Effect.Effect<unknown, unknown>, Statement.CurrentTransformer, counting)

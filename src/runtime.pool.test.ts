@@ -368,9 +368,9 @@ const overlapping = (event: 'gig' | 'none', first: 'receiver' | 'asker') =>
     const table = event === 'gig' ? 'effecttea_replies' : 'effecttea_answers'
     const status = (yield* bookings.read('b1'))?.projection.status
     const left = yield* leftBy(sql, table)
-    // The row is stored under the receiver's name, so the receiver's `expire` deletes it, as the sweep of each
+    // The row is stored under the receiver's name, so the receiver's `sweep` deletes it, as the sweep of each
     // program deployed does.
-    yield* inventories.expire
+    yield* inventories.sweep
     const found = { status, left, after: yield* leftBy(sql, table) }
     yield* Scope.close(scope, Exit.void)
     return found

@@ -541,7 +541,7 @@ const callers: Readonly<Record<string, (w: World) => Effect.Effect<unknown, unkn
       w.handle.query({ where: [], limit: 10 }),
       w.handle.suspended,
       w.handle.reindex,
-      w.handle.expire,
+      w.handle.sweep,
     ]),
 }
 

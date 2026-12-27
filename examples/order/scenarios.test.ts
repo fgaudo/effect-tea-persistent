@@ -5,7 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { reject } from '@fgaudo/effect-tea-persistent/program'
-import { accepted, rehearse, rejected } from '@fgaudo/effect-tea-persistent/testing'
+import { rehearse } from '@fgaudo/effect-tea-persistent/testing'
 import { order, type Sender } from './order.ts'
 
 const placedAt = DateTime.makeUnsafe('2026-10-30T10:00:00Z')
@@ -32,7 +32,7 @@ describe('order', () => {
         yield* rehearsal.send({ _tag: 'PayRequested', payment: 'card-1' }, { sender: ada })
         yield* rehearsal.answer('charge', { _tag: 'ChargeSucceeded', charge: 'ch-1' })
         yield* rehearsal.answer('tell-warehouse', { _tag: 'WarehouseTold' })
-        expect(yield* rehearsal.send({ _tag: 'ShipmentReported', tracking: 'tr-1' }, { sender: warehouse })).toEqual(accepted)
+        expect(yield* rehearsal.send({ _tag: 'ShipmentReported', tracking: 'tr-1' }, { sender: warehouse })).toEqual({ _tag: 'Accepted' })
         yield* rehearsal.answer('email-shipment', { _tag: 'ShipmentEmailed' })
         expect(yield* rehearsal.state).toMatchObject({ _tag: 'Shipped', email: 'Sent' })
       }),
@@ -106,10 +106,10 @@ describe('order', () => {
         yield* rehearsal.send({ _tag: 'PayRequested', payment: 'card-1' }, { sender: ada })
         yield* rehearsal.answer('charge', { _tag: 'ChargeSucceeded', charge: 'ch-1' })
         yield* rehearsal.answer('tell-warehouse', { _tag: 'WarehouseTold' })
-        expect(yield* rehearsal.send({ _tag: 'CancelRequested' }, { sender: ada })).toEqual(accepted)
+        expect(yield* rehearsal.send({ _tag: 'CancelRequested' }, { sender: ada })).toEqual({ _tag: 'Accepted' })
         // The warehouse hands the parcel over only on an accepted report.
         expect(yield* rehearsal.send({ _tag: 'ShipmentReported', tracking: 'tr-1' }, { sender: warehouse }))
-          .toMatchObject(rejected)
+          .toMatchObject({ _tag: 'Rejected' })
         yield* rehearsal.answer('refund', { _tag: 'RefundCompleted' })
         expect(yield* rehearsal.state).toMatchObject({ _tag: 'Cancelled', reason: 'Refunded' })
       }),
@@ -122,7 +122,7 @@ describe('order', () => {
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.send({ _tag: 'PayRequested', payment: 'card-1' }, { sender: ada })
         expect((yield* rehearsal.projection).canCancel).toBe(false)
-        expect(yield* rehearsal.send({ _tag: 'CancelRequested' }, { sender: ada })).toMatchObject(rejected)
+        expect(yield* rehearsal.send({ _tag: 'CancelRequested' }, { sender: ada })).toMatchObject({ _tag: 'Rejected' })
       }),
     )))
 
@@ -132,8 +132,8 @@ describe('order', () => {
       start,
       Effect.fnUntraced(function*(rehearsal) {
         expect(yield* rehearsal.send({ _tag: 'CancelRequested' }, { sender: { _tag: 'Customer', id: 'eve' } }))
-          .toMatchObject(rejected)
-        expect(yield* rehearsal.send({ _tag: 'CancelRequested' }, { sender: warehouse })).toMatchObject(rejected)
+          .toMatchObject({ _tag: 'Rejected' })
+        expect(yield* rehearsal.send({ _tag: 'CancelRequested' }, { sender: warehouse })).toMatchObject({ _tag: 'Rejected' })
       }),
     )))
 })

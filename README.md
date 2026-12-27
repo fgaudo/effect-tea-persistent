@@ -138,7 +138,7 @@ import { expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { launch } from '@fgaudo/effect-tea-persistent'
-import { rehearse, rejected } from '@fgaudo/effect-tea-persistent/testing'
+import { rehearse } from '@fgaudo/effect-tea-persistent/testing'
 import { hold } from './hold.ts'
 
 // Rehearsed, with no database to set up and no clock: the timer fires because the test fires it.
@@ -148,7 +148,7 @@ test('a seat nobody confirms in time is released', () =>
     { at: DateTime.makeUnsafe('2026-11-08T10:00:00Z') },
     Effect.fnUntraced(function*(rehearsal) {
       yield* rehearsal.fire('expiry')
-      expect(yield* rehearsal.send({ _tag: 'Confirm' })).toMatchObject(rejected)
+      expect(yield* rehearsal.send({ _tag: 'Confirm' })).toMatchObject({ _tag: 'Rejected' })
       expect(yield* rehearsal.projection).toEqual({ status: 'Released' })
     }),
   )))

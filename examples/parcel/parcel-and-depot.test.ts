@@ -4,7 +4,7 @@ import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
 import * as TestClock from 'effect/testing/TestClock'
 import type { TypesOf } from '@fgaudo/effect-tea-persistent/program'
-import { accepted, type Member, rehearse, rejected, type World } from '@fgaudo/effect-tea-persistent/testing'
+import { type Member, rehearse, type World } from '@fgaudo/effect-tea-persistent/testing'
 import { depot } from './depot.ts'
 import { parcel } from './parcel.ts'
 import type { Couriers, Labels, Tariff } from './services.ts'
@@ -128,7 +128,7 @@ describe('a depot', () => {
     'takes no caller for a parcel',
     scenario(Effect.fnUntraced(function*(rehearsal) {
       const main = yield* rehearsal.create(depot, 'main', { flags: { capacity: 1 } })
-      expect(yield* main.send({ _tag: 'PlaceTaken' })).toMatchObject(rejected)
+      expect(yield* main.send({ _tag: 'PlaceTaken' })).toMatchObject({ _tag: 'Rejected' })
     })),
   )
 })
@@ -143,7 +143,7 @@ describe('at most one courier', () => {
       expect(yield* p1.projection).toMatchObject({ status: 'CourierUnknown', canCheckBooking: true })
       expect(yield* p1.underWay('courier')).toBeNull()
 
-      expect(yield* p1.send({ _tag: 'BookingChecked', booked: true }, staff)).toEqual(accepted)
+      expect(yield* p1.send({ _tag: 'BookingChecked', booked: true }, staff)).toEqual({ _tag: 'Accepted' })
       expect(yield* statusOf(p1)).toBe('AwaitingPickup')
       expect(outside.bookings).toEqual(['label-1'])
     })),

@@ -399,7 +399,7 @@ onServer('a sweep waits for no open transaction, and deletes the replies of the 
     yield* notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'past' })
     yield* Effect.sleep(50)
     const end = yield* leftOpen(runtime, notes.send('n', { _tag: 'Set', value: 'c' }, { requestId: 'joined' }))
-    const deleted = yield* Effect.timeoutOption(notes.expire, 1_000)
+    const deleted = yield* Effect.timeoutOption(notes.sweep, 1_000)
     expect(Option.getOrUndefined(deleted)).toBe(1)
     expect(Exit.isSuccess(yield* end)).toBe(true)
     expect((yield* notes.read('n'))?.projection).toBe('c')

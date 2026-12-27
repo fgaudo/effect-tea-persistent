@@ -28,7 +28,7 @@ import {
   type Keep,
   launch,
   launchProbed,
-  type Options,
+  type LaunchOptions,
   type Point,
   type Probed,
   Replaced,
@@ -522,7 +522,7 @@ const replacedIn = (call: Effect.Effect<unknown, unknown>) =>
  * `interrupted.count` counts. The newer launch deploys the toy with runs that wait for ever. Each statement of the
  * older process and of its fibers passes through `transformer`.
  */
-const replacing = (options: Options = {}, transformer: Statement.Transformer = (statement) => Effect.succeed(statement)) =>
+const replacing = (options: LaunchOptions = {}, transformer: Statement.Transformer = (statement) => Effect.succeed(statement)) =>
   Effect.gen(function*() {
     const interrupted = { count: 0 }
     const runner: Runner = () => Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted.count++))
@@ -559,7 +559,7 @@ test('a newer launch holds the database: the older process is refused at its nex
       before.resume('e'),
       before.readAfter('e', 0),
       before.reindex,
-      before.expire,
+      before.sweep,
     ]
     for (const call of calls) expect(yield* replacedIn(call)).toBe('Unavailable')
     const deploy = older.deploy({ ...toy(firstToy, () => Effect.never), name: 'Second' }, { keep: 'forever' })
@@ -578,7 +578,7 @@ test('a newer launch holds the database: the older process is refused at its nex
 /** What an older process writes first after a newer launch, but for a step, with what the caller of each is given. */
 const firstWrites: Record<string, (process: Effect.Success<ReturnType<typeof replacing>>) => Effect.Effect<unknown>> = {
   'a reindex': ({ before }) => replacedIn(before.reindex),
-  'an expire': ({ before }) => replacedIn(before.expire),
+  'a call of sweep': ({ before }) => replacedIn(before.sweep),
   'a sweep': () => Effect.as(TestClock.adjust(100), 'Unavailable'),
   'a deploy': ({ older }) =>
     Effect.map(
@@ -1010,7 +1010,7 @@ test('a client that renames its columns and its tables serves an entity on the t
       yield* notes.create('n', { requestId: 'create' })
       expect(yield* notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 'set' })).toEqual({ _tag: 'Accepted' })
       expect(yield* notes.reindex).toEqual({ written: 1, failed: [] })
-      expect(yield* notes.expire).toBe(0)
+      expect(yield* notes.sweep).toBe(0)
       expect((yield* notes.query({ limit: 10 })).map(({ projection }) => projection)).toEqual(['b'])
       // `check` reads the migrations of the tables by their name in the text of a statement.
       expect(yield* check(first, { limit: 1 })).toMatchObject({ active: { checked: 1, failing: 0 } })

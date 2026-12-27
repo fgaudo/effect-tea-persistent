@@ -284,7 +284,7 @@ test('a bike suspended holds up the ride that waits to unlock it, until the bike
     }))
   })))
 
-test('an operator expires the replies at an hour of their own, where no sweep runs', () =>
+test('an operator sweeps at an hour of their own, where the runtime does not', () =>
   Effect.runPromise(
     Effect.scoped(Effect.gen(function*() {
       const runtime = yield* launch({ sweep: 'none' })
@@ -293,7 +293,7 @@ test('an operator expires the replies at an hour of their own, where no sweep ru
       const kept = { requestId: 'rate-1', sender: operator }
       yield* bikes.send('bike-7', { _tag: 'RateSet', centsPerMinute: 25 }, kept)
       yield* TestClock.adjust({ hours: 1 })
-      expect(yield* bikes.expire).toBe(1)
-      expect(yield* bikes.expire).toBe(0)
+      expect(yield* bikes.sweep).toBe(1)
+      expect(yield* bikes.sweep).toBe(0)
     })).pipe(Effect.provide([SqliteClient.layer({ filename: ':memory:' }), TestClock.layer()])),
   ))

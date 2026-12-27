@@ -44,8 +44,8 @@ so.
   and the entity is then not created.
 - **Gate.** The one function of the storage that every transaction that writes passes. It refuses a transaction of the
   client, save for a call that joins one, and a process whose launch is behind, and alone gives what writes.
-- **Handle.** What `deploy` gives: `create`, `send`, `read`, `readAfter` and `query` for callers, `reindex` and
-  `expire`, and `suspended`, `inspect` and `resume` for an operator.
+- **Handle.** What `deploy` gives: `create`, `send`, `read`, `readAfter` and `query` for callers, and `suspended`,
+  `inspect`, `resume`, `reindex` and `sweep` for an operator.
 - **Host.** What runs a process: the runtime, or a rehearsal. A host decides only when a run of an operation lives,
   when a round is taken, when a send is tried, and how long one with no reply waits. The process is the same under both.
 - **Idempotency key.** The entity's program and id, the operation's key and its incarnation, given to an idempotent
@@ -130,8 +130,9 @@ so.
   timer due, and fires one timer of each. A rehearsal takes a round where the test moves the time.
 - **Runner.** Of an operation: the function in `operations` that runs its kind. It is given the operation, and beside it
   the id of the entity, with the idempotency key where its delivery is idempotent. It is never given the state.
-- **Sweep.** What the runtime runs for each program at the interval `launch`'s `sweep` gives: `expire` alone, in
-  batches.
+- **Sweep.** The deletion, in batches, of a program's replies past their `keep` and of what was kept for work that has
+  ended. The runtime sweeps at the interval that the `sweep` of `launch` gives, and an operator by the `sweep` of a
+  handle.
 - **Sender.** Who sent an inbound message, or asked for a creation, as the program's schema types it, read in `update` or
   `init` as `meta.from`. A caller's sender is the identity the boundary authenticated, given with each call. Nothing
   stores it, and it is no part of a request.

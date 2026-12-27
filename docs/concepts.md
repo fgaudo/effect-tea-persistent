@@ -75,7 +75,7 @@ operator call it, and two others read a table by SQL:
   ([Reading](design.md#reading)). It calls nothing of the handle.
 - **A reader of the outbox**, which reads the table `effecttea_outbox` with its own SQL and calls nothing of the
   handle ([Publishing what happened](design.md#publishing-what-happened)).
-- **An operator**: `suspended`, `inspect`, `resume`, `reindex` and `expire`
+- **An operator**: `suspended`, `inspect`, `resume`, `reindex` and `sweep`
   ([the operator's calls](guide/operator.md)). An operator also calls `check`, a function of the main entry and no
   call of the handle, before a deploy.
 

@@ -43,17 +43,12 @@ import {
   type Request,
   requestIdFault,
   type SenderOf,
+  type ServicesOf,
   type Types,
 } from './program.ts'
 import * as Process from './process.ts'
-import { type Deployment, type Handle, type Keep, keptFor, type Operated, type Unavailable } from './process.ts'
+import { type Deployment, type Handle, type Keep, keptFor, type Resumption, type Unavailable } from './process.ts'
 import { createTables, outside, type Suspended } from './storage.ts'
-
-/** The reply `Accepted`, to compare with. */
-export const accepted: Readonly<{ _tag: 'Accepted' }> = { _tag: 'Accepted' }
-
-/** Matches any rejection, whatever its reason. */
-export const rejected: Readonly<{ _tag: 'Rejected' }> = { _tag: 'Rejected' }
 
 /**
  * The defect of an act that suspended an entity, or of a send to an entity that is suspended: the entity, and the
@@ -63,8 +58,8 @@ export const rejected: Readonly<{ _tag: 'Rejected' }> = { _tag: 'Rejected' }
  */
 export class EntitySuspended extends Error {
   readonly _tag = 'EntitySuspended'
-  constructor(readonly entity: Address, readonly reason: unknown) {
-    super(`${entity.name} '${entity.id}' is suspended: ${Machine.render(reason)}`)
+  constructor(readonly entity: Address, override readonly cause: unknown) {
+    super(`${entity.name} '${entity.id}' is suspended: ${Machine.render(cause)}`)
   }
 }
 
@@ -169,7 +164,7 @@ interface Acts<T extends Types> {
    * An operator resumes the entity, as `Handle.resume` does, and is told what the resumption did. It fails the test, as
    * `answer` does, where the end of an operation that the suspension kept returns the same operation.
    */
-  readonly resume: Effect.Effect<Operated>
+  readonly resume: Effect.Effect<Resumption>
 }
 
 /** A rehearsal of one entity, as `rehearse` gives it to the scenario: what the test does to the entity, and reads of it. */
@@ -200,12 +195,6 @@ export interface Rehearsal<T extends Types> extends Acts<T> {
   readonly advance: (duration: Duration.Input) => Effect.Effect<void>
 }
 
-/**
- * The services a run of `T` needs from the scenario: those of all its runners but `Entities`, which the world
- * provides. A key may hold any operation of `T`, so no type tells which runner a run reaches.
- */
-export type Outside<T extends Types> = Exclude<T['services'], Entities>
-
 /** An entity of a world: what a rehearsal does to one entity, and the runs of its operations. */
 export interface Member<T extends Types> extends Acts<T> {
   /**
@@ -219,22 +208,22 @@ export interface Member<T extends Types> extends Acts<T> {
    * test when the work under `pending` is not an operation running in that incarnation.
    */
   readonly run: {
-    (pending: Pending): Effect.Effect<'Delivered' | 'Dropped', never, Outside<T>>
+    (pending: Pending): Effect.Effect<'Delivered' | 'Dropped', never, ServicesOf<T>>
     /**
      * Runs the runner to its end, drops its message, and restarts the world: the process died between the replies
      * the runner was given and the completion. The next run of the operation is given the stored replies. A runner that
      * dies has no message to drop: its entity is suspended, as without `crash`, and nothing restarts.
      */
-    (pending: Pending, options: Readonly<{ crash: true }>): Effect.Effect<void, never, Outside<T>>
+    (pending: Pending, options: Readonly<{ crash: true }>): Effect.Effect<void, never, ServicesOf<T>>
     /** Runs the operation under way under `key`, and fails the test when there is none. */
     <K extends T['key']>(
       key: K,
       ...parameter: Parameter<T, K>
-    ): Effect.Effect<'Delivered' | 'Dropped', never, Outside<T>>
+    ): Effect.Effect<'Delivered' | 'Dropped', never, ServicesOf<T>>
     <K extends T['key']>(
       key: K,
       ...rest: [...parameter: Parameter<T, K>, options: Readonly<{ crash: true }>]
-    ): Effect.Effect<void, never, Outside<T>>
+    ): Effect.Effect<void, never, ServicesOf<T>>
   }
 }
 
@@ -638,7 +627,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
   }
 
   /** Whether `answer`, of an operator's act on `address`, tells the suspension that the act would fail with. */
-  const resuming = (address: Address) => ({ _tag }: Operated, entity: Address): boolean =>
+  const resuming = (address: Address) => ({ _tag }: Resumption, entity: Address): boolean =>
     _tag === 'StillSuspended' && isSame(entity, address)
 
   // The next process takes the older one's place once every program is deployed in it. A reading asked for until then is
@@ -947,7 +936,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
       readAfter: (id, step) => Effect.suspend(() => now().readAfter(id, step)),
       query: (query) => calling(Effect.suspend(() => now().query(query))),
       reindex: act(Effect.suspend(() => now().reindex)),
-      expire: act(Effect.suspend(() => now().expire)),
+      sweep: act(Effect.suspend(() => now().sweep)),
       suspended: calling(Effect.suspend(() => now().suspended)),
       inspect: (id) => calling(Effect.suspend(() => now().inspect(id))),
       // An operator's act, whose answer tells the test the suspension of the entity it resumes, as a member's `resume`.

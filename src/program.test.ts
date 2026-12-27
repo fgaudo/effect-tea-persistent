@@ -1214,7 +1214,7 @@ test("a handle has no call that drops a message, so a suspended entity's message
   })
   type Calls = keyof Handle<TypesOf<typeof doors>>
   const only: [Calls] extends
-    ['create' | 'send' | 'read' | 'readAfter' | 'query' | 'reindex' | 'expire' | 'suspended' | 'inspect' | 'resume'] ? true : false =
+    ['create' | 'send' | 'read' | 'readAfter' | 'query' | 'reindex' | 'sweep' | 'suspended' | 'inspect' | 'resume'] ? true : false =
       true
   const resumes = (handle: Handle<TypesOf<typeof doors>>) => [
     handle.resume('door-1'),

@@ -191,7 +191,7 @@ const everyCall = (sql: SqlClient.SqlClient) =>
     yield* sealed(sql, Infinity)
     // The work of two entities ends unseen by the replies and the answers it was given, which the sweep then finds.
     yield* sql`UPDATE effecttea_entity_keys SET incarnation = 2 WHERE name = 'P' AND id IN ('e001001', 'e002001')`
-    expect(yield* store.expire(from + 3)).toBeGreaterThan(4)
+    expect(yield* store.sweep(from + 3)).toBeGreaterThan(4)
   })
 
 type Recorded = Map<string, ReadonlyArray<unknown>>

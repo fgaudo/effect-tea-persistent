@@ -35,7 +35,7 @@ import {
 } from './program.ts'
 import { storage } from './storage.ts'
 import { counted, counter } from './runtime.test_counter.ts'
-import { launchProbed, type Options, type Probed } from './runtime.ts'
+import { launchProbed, type LaunchOptions, type Probed } from './runtime.ts'
 import { onEach } from './storage.test_databases.ts'
 import { clientOf, dialects, failure, onTestClock, quiet } from './runtime.test_shared.ts'
 
@@ -170,7 +170,7 @@ test('a resumption begun before the hold is given Suspended waits for that step,
  * which sends the hold again after `millis` and not before. The process acts on nothing of such a commit, so nothing
  * tells the hold of the resumption.
  */
-const resumedUntold = (millis: number, options?: Options) =>
+const resumedUntold = (millis: number, options?: LaunchOptions) =>
   run(Effect.gen(function*() {
     const broken = { now: true }
     const losing = { now: false }
@@ -754,7 +754,7 @@ test('the waits of runs that ended leave the storage while their receiver is sus
       const sql = yield* SqlClient.SqlClient
       const waits = Effect.orDie(sql`SELECT * FROM effecttea_waiting`)
       expect((yield* waits).length).toBeGreaterThan(2)
-      yield* shops.expire
+      yield* shops.sweep
       // One operation is under way at most. A run may have asked since the sweep.
       expect((yield* waits).length).toBeLessThanOrEqual(2)
     })).pipe(Effect.provide([clientOf(dialect), Logger.layer([])])))), 60_000)

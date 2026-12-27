@@ -730,14 +730,14 @@ describe('a reply to work that ends while its receiver stores it', () => {
         const second = yield* Effect.forkChild(then(other))
         yield* Effect.raceFirst(Fiber.await(second), waitingOnLocks(sql, 1))
         const sweeping = writable(receiver, yield* connect(url))
-        expect(yield* sweeping.expire(0).pipe(Effect.timeout('5 seconds'))).toBe(0)
+        expect(yield* sweeping.sweep(0).pipe(Effect.timeout('5 seconds'))).toBe(0)
         yield* Deferred.succeed(release, undefined)
         yield* Fiber.join(opening)
         yield* Fiber.join(second)
         const table = kept === 'a reply' ? 'effecttea_replies' : 'effecttea_answers'
         const left = sql`SELECT request FROM ${sql(table)} WHERE name = 'Receiver'`
         expect(yield* left).toHaveLength(1)
-        expect(yield* sweeping.expire(0)).toBe(1)
+        expect(yield* sweeping.sweep(0)).toBe(1)
         expect(yield* left).toEqual([])
       }))
   }
@@ -762,10 +762,10 @@ onServer('a batch of the sweep deletes a reply though more than a batch before i
     })))
     yield* Deferred.await(locked)
     const sweeping = writable(ranked, yield* connect(url))
-    expect(yield* sweeping.expire(10).pipe(Effect.timeout('5 seconds'))).toBe(1)
-    expect(yield* sweeping.expire(10).pipe(Effect.timeout('5 seconds'))).toBe(0)
+    expect(yield* sweeping.sweep(10).pipe(Effect.timeout('5 seconds'))).toBe(1)
+    expect(yield* sweeping.sweep(10).pipe(Effect.timeout('5 seconds'))).toBe(0)
     yield* Deferred.succeed(release, undefined)
     yield* Fiber.join(step)
     // The planner may run the selection of a batch again for each row, and one sweep then deletes more than a batch.
-    expect((yield* sweeping.expire(10)) + (yield* sweeping.expire(10))).toBe(held.length)
+    expect((yield* sweeping.sweep(10)) + (yield* sweeping.sweep(10))).toBe(held.length)
   }))

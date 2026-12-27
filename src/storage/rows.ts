@@ -163,6 +163,6 @@ export const Rows = {
 } as const
 
 /**
- * How many rows one reading gives, or one transaction of `expire` deletes: one that fills it is followed by another.
+ * How many rows one reading gives, or one transaction of a sweep deletes: one that fills it is followed by another.
  */
 export const batch = 256

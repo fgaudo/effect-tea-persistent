@@ -108,7 +108,7 @@ const everyAct: World = [
   { act: 'Send', to: 1, say: errand('often', 0, ['Pair']) },
   { act: 'Release', pick: 1, then: 'End' },
   { act: 'Lossy', commits: ['committed'], acts: [{ act: 'Send', to: 1, say: { _tag: 'Hear' } }, { act: 'Retry', pick: 0 }] },
-  { act: 'Expire', program: 0 },
+  { act: 'Sweep', program: 0 },
   { act: 'Drain', acts: [{ act: 'Send', to: 1, say: { _tag: 'Hear' } }] },
   { act: 'Send', to: 1, say: alarm(20_000) },
   { act: 'Fire', on: 1 },
@@ -268,10 +268,10 @@ kept('a world where a process drains with a timer due beside an operation that w
   { act: 'Drain', acts: [{ act: 'Send', to: 0, say: errand('often', 0, []) }, { act: 'Send', to: 0, say: alarm(0) }] },
 ])
 
-kept('a world where an expiry leaves the replies that a run started again is given', [
+kept('a world where a sweep leaves the replies that a run started again is given', [
   { act: 'Send', to: 0, say: errand('often', 2, ['Hear', 'Hear']) },
   release(),
-  { act: 'Expire', program: 1 },
+  { act: 'Sweep', program: 1 },
   { act: 'Restart' },
   release(),
   release(),

@@ -7,7 +7,7 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
-import { accepted, rehearse, rejected } from '@fgaudo/effect-tea-persistent/testing'
+import { rehearse } from '@fgaudo/effect-tea-persistent/testing'
 import { cart, Stock } from './cart.ts'
 
 const start = { at: DateTime.makeUnsafe('2026-11-05T10:00:00Z') }
@@ -22,7 +22,7 @@ describe('cart', () => {
         const reserve = yield* rehearsal.pending('reserve', 'mug')
         expect(reserve.work).toEqual({ _tag: 'Reserve', sku: 'mug', quantity: 2 })
         yield* rehearsal.answer(reserve, { _tag: 'StockReserved', sku: 'mug', reservation: 'r-1' })
-        expect(yield* rehearsal.send({ _tag: 'CheckoutRequested' })).toEqual(accepted)
+        expect(yield* rehearsal.send({ _tag: 'CheckoutRequested' })).toEqual({ _tag: 'Accepted' })
         expect(yield* rehearsal.projection).toEqual({
           phase: 'CheckedOut',
           lines: [{ sku: 'mug', status: 'Sold', quantity: 2, canRemove: false }],
@@ -68,7 +68,7 @@ describe('cart', () => {
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.send({ _tag: 'ItemAdded', sku: 'mug', quantity: 1 })
         // A line reserving its stock cannot be removed: only the reservation's answer leaves that state.
-        expect(yield* rehearsal.send({ _tag: 'RemoveRequested', sku: 'mug' })).toMatchObject(rejected)
+        expect(yield* rehearsal.send({ _tag: 'RemoveRequested', sku: 'mug' })).toMatchObject({ _tag: 'Rejected' })
         yield* rehearsal.answer('reserve', 'mug', { _tag: 'StockReserved', sku: 'mug', reservation: 'r-1' })
         yield* rehearsal.send({ _tag: 'RemoveRequested', sku: 'mug' })
         expect((yield* rehearsal.state).lines['mug']?._tag).toBe('Releasing')
@@ -86,7 +86,7 @@ describe('cart', () => {
         const first = yield* rehearsal.pending('reserve', 'mug')
         yield* rehearsal.answer(first, { _tag: 'StockRefused', sku: 'mug' })
         // A line whose stock was refused holds no work, so it leaves the cart at once.
-        expect(yield* rehearsal.send({ _tag: 'RemoveRequested', sku: 'mug' })).toEqual(accepted)
+        expect(yield* rehearsal.send({ _tag: 'RemoveRequested', sku: 'mug' })).toEqual({ _tag: 'Accepted' })
         yield* rehearsal.send({ _tag: 'ItemAdded', sku: 'mug', quantity: 1 })
         expect((yield* rehearsal.pending('reserve', 'mug')).idempotencyKey).not.toBe(first.idempotencyKey)
       }),
@@ -123,9 +123,9 @@ describe('cart', () => {
       cart,
       start,
       Effect.fnUntraced(function*(rehearsal) {
-        expect(yield* rehearsal.send({ _tag: 'RemoveRequested', sku: 'mug' })).toMatchObject(rejected)
+        expect(yield* rehearsal.send({ _tag: 'RemoveRequested', sku: 'mug' })).toMatchObject({ _tag: 'Rejected' })
         yield* rehearsal.send({ _tag: 'CheckoutRequested' })
-        expect(yield* rehearsal.send({ _tag: 'ItemAdded', sku: 'mug', quantity: 1 })).toMatchObject(rejected)
+        expect(yield* rehearsal.send({ _tag: 'ItemAdded', sku: 'mug', quantity: 1 })).toMatchObject({ _tag: 'Rejected' })
       }),
     )))
 
@@ -143,7 +143,7 @@ describe('cart', () => {
           expect((yield* rehearsal.state).lines).toEqual({})
         }
         // The refusal left the cart as it was: the same article with a unit is a line.
-        expect(yield* rehearsal.send({ _tag: 'ItemAdded', sku: 'mug', quantity: 1 })).toEqual(accepted)
+        expect(yield* rehearsal.send({ _tag: 'ItemAdded', sku: 'mug', quantity: 1 })).toEqual({ _tag: 'Accepted' })
         expect((yield* rehearsal.state).lines['mug']?._tag).toBe('Reserving')
       }),
     )))

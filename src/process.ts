@@ -48,6 +48,7 @@ import {
   requestIdFault,
   runnerOf,
   type SenderOf,
+  type ServicesOf,
   type Types,
 } from './program.ts'
 import {
@@ -96,7 +97,7 @@ export type Inspected<T extends Types> = Readonly<{
 }>
 
 /** What an operator's `resume` did. */
-export type Operated =
+export type Resumption =
   /**
    * The entity was stepped again. Where it died on a message, the message is handled next, by the program deployed.
    */
@@ -141,13 +142,15 @@ export class Unavailable extends Data.TaggedError('Unavailable')<Readonly<{ caus
 }
 
 /**
- * What a caller does with one program's entities. An id that is empty or no text a database holds is the caller's
- * defect, and so is a request id that is no such text. Nothing is read or stored for a call refused. A `create` or a
- * `send` within a transaction that `Runtime.transaction` opened commits with it, or not at all. In any other transaction
- * of the runtime's client a call that writes, which is `create`, `send`, `resume`, `reindex` or `expire`, is its caller's
- * defect, and the last three are one in that of the runtime too. So is `readAfter` in either, whose wait would hold the
- * connection that the step it waits for may need. From the start of the closing of the scope the runtime was launched in, an operation that a call
- * stores is started by the next process. Once the scope has closed, `create`, `send` and `resume` are the caller's defect.
+ * What a caller and an operator do with one program's entities. A boundary that makes a part of the calls takes a
+ * `Pick` of it. An id that is empty or no text a database holds is the caller's defect, and so is a request id that is
+ * no such text. Nothing is read or stored for a call refused. A `create` or a `send` within a transaction that
+ * `Runtime.transaction` opened commits with it, or not at all. In any other transaction of the runtime's client a call
+ * that writes, which is `create`, `send`, `resume`, `reindex` or `sweep`, is its caller's defect, and the last three
+ * are one in that of the runtime too. So is `readAfter` in either, whose wait would hold the connection that the step
+ * it waits for may need. From the start of the closing of the scope the runtime was launched in, an operation that a
+ * call stores is started by the next process. Once the scope has closed, `create`, `send` and `resume` are the
+ * caller's defect.
  *
  * Each call fails with `Unavailable` where the database failed it for a reason that passes. Where a newer launch holds
  * the database, a call that writes fails with `Unavailable` and stops the process, and `readAfter` fails so from then
@@ -207,9 +210,9 @@ export interface Handle<T extends Types> {
   readonly reindex: Effect.Effect<Reindexed, Unavailable>
   /**
    * Deletes the callers' replies past their time, and what is kept for work that has ended, its replies, its answers and
-   * its waits, and gives how many rows went. No step reads them again. The sweep runs it at an interval.
+   * its waits, and gives how many rows went. No step reads them again. The runtime does the same at an interval.
    */
-  readonly expire: Effect.Effect<number, Unavailable>
+  readonly sweep: Effect.Effect<number, Unavailable>
   /** The suspended entities of the program, the longest suspended first, read from what is stored. */
   readonly suspended: Effect.Effect<ReadonlyArray<Suspended>, Unavailable>
   /**
@@ -221,7 +224,7 @@ export interface Handle<T extends Types> {
    * Resumes the suspended entity `id`, and says what the resumption did. Called again after `Unavailable`, it answers
    * `NotSuspended` where the first call had resumed the entity.
    */
-  readonly resume: (id: string) => Effect.Effect<Operated, Unavailable>
+  readonly resume: (id: string) => Effect.Effect<Resumption, Unavailable>
 }
 
 /**
@@ -989,7 +992,7 @@ export const ran = <T extends Types>(
   started: Omit<Started<T>, '_tag'>,
   held: Held,
   sends: Sends,
-): Effect.Effect<Machine.Event<T>, never, Exclude<T['services'], Entities>> => {
+): Effect.Effect<Machine.Event<T>, never, ServicesOf<T>> => {
   const { key, incarnation, operation } = started
   const entity: Address = { name: d.program.name, id }
   const runner = runnerOf(d.program, operation)
@@ -1057,7 +1060,7 @@ export const life = <T extends Types>(
   started: Started<T>,
   run: Held,
   sends: Sends,
-): Effect.Effect<void, never, Exclude<T['services'], Entities>> => {
+): Effect.Effect<void, never, ServicesOf<T>> => {
   const ended = (event: Machine.Event<T>): Effect.Effect<void> =>
     Effect.catchCauseIf(Effect.asVoid(finish(p, d, id, run, event)), failedInDatabase, (cause) =>
       Effect.andThen(retried(cause), Effect.sleep(`${p.retry} millis`)).pipe(Effect.andThen(() => ended(event))))
@@ -1222,7 +1225,7 @@ export const create = <T extends Types>(
 
 /** An operator's resumption, in one transaction, with what it did read off the entity around it. */
 export const resume = <T extends Types>(p: Process, d: Deployment<T>, id: string) =>
-  step(p, d, id, (tx): Effect.Effect<Operated> =>
+  step(p, d, id, (tx): Effect.Effect<Resumption> =>
     Effect.gen(function*() {
       const before = tx.machine
       if (before === null) return { _tag: 'NotFound' }
@@ -1508,15 +1511,15 @@ export const settled = (p: Process): Effect.Effect<void> =>
   )
 
 /**
- * `Handle.expire`. Each batch is a transaction, so that a sweep holds SQLite's one writer for a batch at a time. A
+ * `Handle.sweep`. Each batch is a transaction, so that a sweep holds SQLite's one writer for a batch at a time. A
  * batch skips the rows a step holds, so the sweep ends at one that deletes nothing, and not at one that is not full.
  */
-export const expiring = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<number> =>
+export const sweep = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effect<number> =>
   Effect.gen(function*() {
     const now = DateTime.toEpochMillis(yield* p.now)
     let count = 0
     while (true) {
-      const deleted = yield* writing(p, d, null, (to) => to.expire(now))
+      const deleted = yield* writing(p, d, null, (to) => to.sweep(now))
       if (deleted === 0) return count
       count += deleted
     }
@@ -1654,7 +1657,7 @@ export const handleOf = <T extends Types>(p: Process, d: Deployment<T>, keep: nu
       )),
     query: (query) => answering(asked(query, d.storage.query)),
     reindex: answering(reindexing(p, d)),
-    expire: answering(expiring(p, d)),
+    sweep: answering(sweep(p, d)),
     suspended: answering(d.storage.suspended),
     inspect: (id) =>
       answering(checked(

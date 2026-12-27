@@ -5,7 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { reject } from '@fgaudo/effect-tea-persistent/program'
-import { accepted, rehearse, rejected } from '@fgaudo/effect-tea-persistent/testing'
+import { rehearse } from '@fgaudo/effect-tea-persistent/testing'
 import { type Sender, subscription } from './subscription.ts'
 
 const startedAt = DateTime.makeUnsafe('2026-01-31T10:00:00Z')
@@ -109,7 +109,7 @@ describe('subscription', () => {
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.answer('charge', { _tag: 'ChargeDeclined' })
         const retry = yield* rehearsal.pending('retry')
-        expect(yield* rehearsal.send({ _tag: 'PaymentMethodUpdated', payment: 'card-2' }, { sender: ada })).toEqual(accepted)
+        expect(yield* rehearsal.send({ _tag: 'PaymentMethodUpdated', payment: 'card-2' }, { sender: ada })).toEqual({ _tag: 'Accepted' })
         expect(yield* rehearsal.fire(retry)).toBe('Dropped')
         yield* rehearsal.answer('charge', { _tag: 'ChargeSucceeded' })
         expect((yield* rehearsal.state)._tag).toBe('Active')
@@ -124,7 +124,7 @@ describe('subscription', () => {
       Effect.fnUntraced(function*(rehearsal) {
         const before = yield* rehearsal.pending('charge')
         expect(before.work).toMatchObject({ _tag: 'Charge', payment: 'card-1', totalInCents: 900 })
-        expect(yield* rehearsal.send({ _tag: 'PaymentMethodUpdated', payment: 'card-2' }, { sender: ada })).toEqual(accepted)
+        expect(yield* rehearsal.send({ _tag: 'PaymentMethodUpdated', payment: 'card-2' }, { sender: ada })).toEqual({ _tag: 'Accepted' })
         yield* rehearsal.restart
         expect(yield* rehearsal.pending('charge')).toEqual(before)
         expect(yield* rehearsal.projection).toMatchObject({ status: 'Charging' })
@@ -136,7 +136,7 @@ describe('subscription', () => {
       subscription,
       start,
       Effect.fnUntraced(function*(rehearsal) {
-        expect(yield* rehearsal.send({ _tag: 'CancelRequested' }, { sender: ada })).toEqual(accepted)
+        expect(yield* rehearsal.send({ _tag: 'CancelRequested' }, { sender: ada })).toEqual({ _tag: 'Accepted' })
         yield* rehearsal.answer('charge', { _tag: 'ChargeSucceeded' })
         // The period is paid: the subscription ends with it.
         expect(yield* rehearsal.projection).toMatchObject({ status: 'Active', canResume: true })
@@ -164,7 +164,7 @@ describe('subscription', () => {
       subscription,
       start,
       Effect.fnUntraced(function*(rehearsal) {
-        expect(yield* rehearsal.send({ _tag: 'CreditGranted', amountInCents: 2_000 }, { sender: ada })).toMatchObject(rejected)
+        expect(yield* rehearsal.send({ _tag: 'CreditGranted', amountInCents: 2_000 }, { sender: ada })).toMatchObject({ _tag: 'Rejected' })
       }),
     )))
 })

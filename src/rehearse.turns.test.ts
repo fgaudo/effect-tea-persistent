@@ -13,7 +13,7 @@ import * as Fiber from 'effect/Fiber'
 import * as Scheduler from 'effect/Scheduler'
 import * as Schema from 'effect/Schema'
 import { defect, type Entities, noWork, operation, type Program, program as declare, reference, send, timer } from './program.ts'
-import { accepted, type Member, rehearse, type Watch, watched, type World } from './rehearse.ts'
+import { type Member, rehearse, type Watch, watched, type World } from './rehearse.ts'
 import { start, together } from './rehearse.test_shared.ts'
 import { scheduled } from './runtime.test_scheduler.ts'
 import { batch } from './storage.ts'
@@ -148,7 +148,7 @@ describe('a run by a key', () => {
         yield* Deferred.await(held.reached)
         yield* Deferred.succeed(held.goes, undefined)
         const [, ran, sent] = yield* Fiber.join(running)
-        expect(sent).toEqual(accepted)
+        expect(sent).toEqual({ _tag: 'Accepted' })
         expect(['Delivered', 'Dropped']).toContain(ran as string)
       })))
   })

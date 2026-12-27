@@ -11,7 +11,7 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import type { Address } from '@fgaudo/effect-tea-persistent'
 import { reject } from '@fgaudo/effect-tea-persistent/program'
-import { accepted, EntitySuspended, rehearse, rejected } from '@fgaudo/effect-tea-persistent/testing'
+import { EntitySuspended, rehearse } from '@fgaudo/effect-tea-persistent/testing'
 import { booking, type Sender } from './booking.ts'
 import { inventory } from './inventory.ts'
 
@@ -44,7 +44,7 @@ describe('booking', () => {
       start,
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.answer('hold', { _tag: 'SeatsHeld' })
-        expect(yield* rehearsal.send({ _tag: 'ConfirmRequested' }, { sender: ada })).toEqual(accepted)
+        expect(yield* rehearsal.send({ _tag: 'ConfirmRequested' }, { sender: ada })).toEqual({ _tag: 'Accepted' })
         yield* rehearsal.answer('confirm', { _tag: 'SeatsConfirmed' })
         expect((yield* rehearsal.state)._tag).toBe('Confirmed')
       }),
@@ -66,7 +66,7 @@ describe('booking', () => {
       booking,
       start,
       Effect.fnUntraced(function*(rehearsal) {
-        expect(yield* rehearsal.send({ _tag: 'CancelRequested' }, { sender: ada })).toEqual(accepted)
+        expect(yield* rehearsal.send({ _tag: 'CancelRequested' }, { sender: ada })).toEqual({ _tag: 'Accepted' })
         expect((yield* rehearsal.projection).canCancel).toBe(false)
         yield* rehearsal.answer('hold', { _tag: 'SeatsHeld' })
         yield* rehearsal.answer('release', { _tag: 'SeatsReleased' })
@@ -82,7 +82,7 @@ describe('booking', () => {
         yield* rehearsal.answer('hold', { _tag: 'SeatsHeld' })
         // With no clock, firing the timer at once stands for a deadline already past when the seats were held.
         yield* rehearsal.fire('deadline')
-        expect(yield* rehearsal.send({ _tag: 'ConfirmRequested' }, { sender: ada })).toMatchObject(rejected)
+        expect(yield* rehearsal.send({ _tag: 'ConfirmRequested' }, { sender: ada })).toMatchObject({ _tag: 'Rejected' })
         yield* rehearsal.answer('release', { _tag: 'SeatsReleased' })
         expect(yield* rehearsal.state).toMatchObject({ _tag: 'Cancelled', reason: 'Expired' })
       }),
@@ -107,7 +107,7 @@ describe('booking', () => {
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.answer('hold', { _tag: 'SeatsHeld' })
         expect(yield* rehearsal.send({ _tag: 'ConfirmRequested' }, { sender: { _tag: 'Customer', id: 'eve' } }))
-          .toMatchObject(rejected)
+          .toMatchObject({ _tag: 'Rejected' })
       }),
     )))
 })
@@ -126,11 +126,11 @@ describe('inventory', () => {
       inventory,
       event,
       Effect.fnUntraced(function*(rehearsal) {
-        expect(yield* rehearsal.sendFrom({ _tag: 'HoldRequested', seats: 3 }, first)).toEqual(accepted)
+        expect(yield* rehearsal.sendFrom({ _tag: 'HoldRequested', seats: 3 }, first)).toEqual({ _tag: 'Accepted' })
         expect(yield* rehearsal.sendFrom({ _tag: 'HoldRequested', seats: 2 }, second))
           .toEqual({ _tag: 'Rejected', reason: 'SoldOut' })
-        expect(yield* rehearsal.sendFrom({ _tag: 'ReleaseRequested' }, first)).toEqual(accepted)
-        expect(yield* rehearsal.sendFrom({ _tag: 'HoldRequested', seats: 2 }, second)).toEqual(accepted)
+        expect(yield* rehearsal.sendFrom({ _tag: 'ReleaseRequested' }, first)).toEqual({ _tag: 'Accepted' })
+        expect(yield* rehearsal.sendFrom({ _tag: 'HoldRequested', seats: 2 }, second)).toEqual({ _tag: 'Accepted' })
         expect((yield* rehearsal.projection).available).toBe(2)
       }),
     )))
@@ -141,10 +141,10 @@ describe('inventory', () => {
       event,
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.sendFrom({ _tag: 'HoldRequested', seats: 2 }, first)
-        expect(yield* rehearsal.send({ _tag: 'CloseRequested' }, { sender: { _tag: 'Organizer' } })).toEqual(accepted)
+        expect(yield* rehearsal.send({ _tag: 'CloseRequested' }, { sender: { _tag: 'Organizer' } })).toEqual({ _tag: 'Accepted' })
         expect(yield* rehearsal.sendFrom({ _tag: 'HoldRequested', seats: 1 }, second))
           .toEqual({ _tag: 'Rejected', reason: 'SalesClosed' })
-        expect(yield* rehearsal.sendFrom({ _tag: 'ConfirmRequested' }, first)).toEqual(accepted)
+        expect(yield* rehearsal.sendFrom({ _tag: 'ConfirmRequested' }, first)).toEqual({ _tag: 'Accepted' })
       }),
     )))
 
@@ -154,10 +154,10 @@ describe('inventory', () => {
       event,
       Effect.fnUntraced(function*(rehearsal) {
         yield* rehearsal.sendFrom({ _tag: 'HoldRequested', seats: 2 }, first)
-        expect(yield* rehearsal.sendFrom({ _tag: 'HoldRequested', seats: 1 }, first)).toMatchObject(rejected)
-        expect(yield* rehearsal.sendFrom({ _tag: 'ReleaseRequested' }, second)).toMatchObject(rejected)
+        expect(yield* rehearsal.sendFrom({ _tag: 'HoldRequested', seats: 1 }, first)).toMatchObject({ _tag: 'Rejected' })
+        expect(yield* rehearsal.sendFrom({ _tag: 'ReleaseRequested' }, second)).toMatchObject({ _tag: 'Rejected' })
         expect(yield* rehearsal.sendFrom({ _tag: 'HoldRequested', seats: 1 }, { name: 'Order', id: 'booking-2' }))
-          .toMatchObject(rejected)
+          .toMatchObject({ _tag: 'Rejected' })
       }),
     )))
 })
@@ -165,7 +165,7 @@ describe('inventory', () => {
 // A defect suspends its entity, as in the runtime, and the act fails with the suspension and its reason.
 const reasonOf = (exit: Exit.Exit<unknown>) => {
   const failed = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
-  return failed instanceof EntitySuspended ? failed.reason : failed
+  return failed instanceof EntitySuspended ? failed.cause : failed
 }
 
 describe('booking and inventory together', () => {
@@ -177,7 +177,7 @@ describe('booking and inventory together', () => {
         const ada1 = yield* world.create(booking, 'booking-1', asked)
         expect(yield* ada1.run('hold')).toBe('Delivered')
         expect((yield* seats.projection).available).toBe(2)
-        expect(yield* ada1.send({ _tag: 'ConfirmRequested' }, { sender: ada })).toEqual(accepted)
+        expect(yield* ada1.send({ _tag: 'ConfirmRequested' }, { sender: ada })).toEqual({ _tag: 'Accepted' })
         yield* ada1.run('confirm')
         expect((yield* ada1.state)._tag).toBe('Confirmed')
         expect((yield* seats.state).sold).toEqual({ 'booking-1': 2 })

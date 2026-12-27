@@ -10,6 +10,7 @@
  *   a browser imports it through;
  * - `src/index.ts`, the main entry, reaches through `src/` neither Effect's Cluster nor the modules of a test, which
  *   the entry `index.testing.ts` gives;
+ * - each entry exports the names of `surface` alone, so that a name is added, renamed or taken out on purpose;
  * - a count, a name the module both raises and lowers, is raised in the acquisition and lowered in the release of one
  *   `Effect.acquireUseRelease`, whose raise no interruption splits from its lowering;
  * - a module of a group, a folder of `src/` beside a module of its name, is imported only by that module and by the
@@ -34,7 +35,6 @@ import { isAbsolute, join, posix, relative, sep } from 'node:path'
 import { docsOf, stabilityOf } from '../scripts/jsdoc.ts'
 import { refusals } from '../scripts/mutate.ts'
 import { mutations } from '../scripts/mutations.ts'
-import type { Returned } from './index.program.ts'
 
 /** `text` with what is not code as spaces: comments, strings, regular expressions, and the text of templates. */
 export const codeOf = (text: string): string => {
@@ -388,6 +388,52 @@ const modules = filesOfSrc.filter((file) => !ofTheTests(file))
 const each = (check: (text: string) => ReadonlyArray<string>) =>
   modules.flatMap((file) => check(readFileSync(join(import.meta.dir, file), 'utf8')).map((line) => `${file}:${line}`))
 
+/**
+ * The names that each entry exports, with `type` before one that is a type alone. Each is a promise to a user: a name
+ * added costs them nothing, and one renamed or taken out costs them an edit. `AGENTS.md` says what earns a place here.
+ */
+const surface: Readonly<Record<string, ReadonlyArray<string>>> = {
+  'index.ts': [
+    "export * from './index.program.ts'",
+    'check', 'createTables', 'launch', 'Unavailable',
+    'type After', 'type Checked', 'type CheckedEntities', 'type CheckFailure', 'type Comparison', 'type Criterion',
+    'type Found', 'type Handle', 'type Inspected', 'type Keep', 'type LaunchOptions', 'type Query', 'type Reading',
+    'type Reindexed', 'type Resumption', 'type Runtime', 'type Suspended', 'type Waiting',
+  ],
+  'index.program.ts': [
+    'Answer', 'create', 'Creation', 'defect', 'Entities', 'Id', 'index', 'InvariantDefect', 'isRejected', 'key',
+    'noWork', 'operation', 'program', 'reference', 'reject', 'rejectWith', 'RequestId', 'send', 'timer', 'versionOf',
+    'type Address', 'type DeclaredKeys', 'type Flagged', 'type FlagsOf', 'type IdempotencyKey',
+    'type IdempotentRunnerMeta', 'type Index', 'type Indexes', 'type Json', 'type Key', 'type Keys',
+    'type KeyWithParameter', 'type Meta', 'type Migrated', 'type Migration', 'type Origin', 'type Piece',
+    'type Program', 'type Receiver', 'type Reference', 'type Rejected', 'type RejectedWith', 'type Reply',
+    'type Runner', 'type RunnerMeta', 'type Runners', 'type Scalar', 'type Schemas', 'type SenderOf',
+    'type ServicesOf', 'type Timer', 'type Types', 'type TypesOf', 'type Update', 'type Work',
+  ],
+  'index.testing.ts': [
+    'digestOf', 'EntitySuspended', 'migrationViolations', 'projectionViolations', 'rehearse',
+    'type Allows', 'type Candidate', 'type Member', 'type MigrationCase', 'type MigrationViolation', 'type Pending',
+    'type ProjectionViolation', 'type Rehearsal', 'type World',
+  ],
+}
+
+/**
+ * What an entry exports, each by the name a user imports. Whatever the entry holds beside its lists of names is given as it is,
+ * so that a name exported in another form is found, and is no part of `surface`.
+ */
+const exportsOf = (text: string): ReadonlyArray<string> => {
+  const found: Array<string> = []
+  const rest = codeOf(text).replaceAll(/export (?:\{([^}]*)\}|\*) from '[^']*'/g, (whole, list: string | undefined, at: number) => {
+    // The code of a string is blank, so the module that an `export *` names is read off the text.
+    found.push(...(list === undefined ? [text.slice(at, at + whole.length)] : list.split(',')))
+    return ''
+  })
+  // A name exported under another is known to a user by the other.
+  return [...found.map((name) => name.replace(/\S+ as /, '')), ...rest.split('\n')]
+    .map((name) => name.trim())
+    .filter((name) => name !== '')
+}
+
 describe('the form of src', () => {
   test('every fork of src runs with the context of a deploy or of a scenario, which holds no transaction', () => {
     expect(modules).toContain('runtime.ts')
@@ -416,7 +462,7 @@ describe('the form of src', () => {
   test('src/rehearse.ts takes from the process whole jobs alone, and no other than these', () => {
     const text = readFileSync(join(import.meta.dir, 'rehearse.ts'), 'utf8')
     const named = [...text.matchAll(/^import (.*) from '\.\/process\.ts'$/gm)].map((match) => match[1])
-    expect(named).toEqual(['* as Process', '{ type Deployment, type Handle, type Keep, keptFor, type Operated, type Unavailable }'])
+    expect(named).toEqual(['* as Process', '{ type Deployment, type Handle, type Keep, keptFor, type Resumption, type Unavailable }'])
     expect([...new Set([...codeOf(text).matchAll(/\bProcess\.(\w+)/g)].map((match) => match[1]!))].sort()).toEqual([
       'Process',
       'Sends',
@@ -510,32 +556,22 @@ describe('the form of src', () => {
     ])
     expect(readFileSync(join(import.meta.dir, '../README.md'), 'utf8')).toContain("depends on Effect's unstable module `effect/sql`,")
   })
-  test('the main entry gives every value of the entry of a program, as it is', async () => {
-    const main: Readonly<Record<string, unknown>> = await import('./index.ts')
-    const ofProgram: Readonly<Record<string, unknown>> = await import('./index.program.ts')
-    expect(Object.keys(ofProgram)).toContain('program')
-    expect(Object.keys(ofProgram).filter((name) => main[name] !== ofProgram[name])).toEqual([])
-  })
-  test('the entry of the tests gives the values design.md lists, and no other', async () => {
-    const entry: Readonly<Record<string, unknown>> = await import('./index.testing.ts')
-    expect([...Object.keys(entry)].sort()).toEqual(
-      [
-        'EntitySuspended',
-        'accepted',
-        'digestOf',
-        'migrationViolations',
-        'projectionViolations',
-        'rehearse',
-        'rejected',
-      ],
-    )
-  })
-  // A program writes its `work` with `Returned`, and only the runtime calls `isTimer`.
-  test('the entry of a program gives the type Returned, and not isTimer', async () => {
-    const empty: Returned<never, never> = []
-    const entry: Readonly<Record<string, unknown>> = await import('./index.program.ts')
-    expect(Object.hasOwn(entry, 'timer') && !Object.hasOwn(entry, 'isTimer')).toBe(true)
-    expect(empty).toEqual([])
+  test('each entry exports the names listed for it, and no other', async () => {
+    // The package may gain an entry, so its entries are read off `package.json`.
+    const manifest = JSON.parse(readFileSync(join(import.meta.dir, '..', 'package.json'), 'utf8')) as Readonly<{
+      exports: Readonly<Record<string, string>>
+    }>
+    expect(Object.values(manifest.exports).sort()).toEqual(Object.keys(surface).map((entry) => `./src/${entry}`).sort())
+    // A name of the main entry would hide the same one of the entry of a program, a type's too.
+    const named = ['index.ts', 'index.program.ts'].flatMap((entry) => surface[entry]!.map((name) => name.replace(/^type /, '')))
+    expect(named.filter((name, at) => named.indexOf(name) !== at)).toEqual([])
+    const values = (entry: string) => surface[entry]!.filter((name) => !/^(type|export) /.test(name))
+    for (const [entry, names] of Object.entries(surface)) {
+      expect([...exportsOf(readFileSync(join(import.meta.dir, entry), 'utf8'))].sort()).toEqual([...names].sort())
+      // The main entry gives all of the entry of a program.
+      const given = entry === 'index.ts' ? [...values(entry), ...values('index.program.ts')] : values(entry)
+      expect(Object.keys(await import(`./${entry}`)).sort()).toEqual(given.sort())
+    }
   })
   // The library's tests run on its own programs, in `src/fixtures/`, so that a change of an example breaks none.
   test('a module of a group of src is imported only by the entry of the group and by the files of its folder', () => {
@@ -780,8 +816,8 @@ const budgets: ReadonlyArray<Budget> = [
     holds: (file) =>
       file.startsWith('src/') && !file.startsWith('src/fixtures/') && !outsideTheRuntime.has(file),
   },
-  { part: 'AGENTS.md', under: 195, holds: (file) => file === 'AGENTS.md' },
-  { part: 'docs/design.md', under: 948, holds: (file) => file === 'docs/design.md' },
+  { part: 'AGENTS.md', under: 197, holds: (file) => file === 'AGENTS.md' },
+  { part: 'docs/design.md', under: 955, holds: (file) => file === 'docs/design.md' },
   { part: 'docs/roadmap.md', under: 260, holds: (file) => file === 'docs/roadmap.md' },
 ]
 
@@ -891,6 +927,13 @@ describe('the check of the form', () => {
     ])
   })
 
+  test('a name that an entry exports is found in each form, and a comment or a string gives none', () => {
+    const text = "/** `launch` */\nexport { a, type B } from './a.ts'\nexport {\n  // c\n  d as e,\n} from './d.ts'\n"
+    expect(exportsOf(text)).toEqual(['a', 'type B', 'e'])
+    expect(exportsOf("export * from './a.ts'\nexport * as A from './a.ts'")).toEqual(["export * from './a.ts'", "export * as A from '      '"])
+    expect(exportsOf("export type { A } from './a.ts'")).toEqual(["export type { A } from '      '"])
+    expect(exportsOf('export const a = 1')).toEqual(['export const a = 1'])
+  })
   test('a use of what Effect does not mark stable is found, a member of a stable module too, and a stable one passes', () => {
     const sources: Record<string, string> = {
       'effect/Kept': [

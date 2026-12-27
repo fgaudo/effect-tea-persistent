@@ -19,7 +19,7 @@ import { heldOf } from './storage/held.ts'
 import { type Found, type Page, projectionsOf, type Query, type Reading } from './storage/projections.ts'
 import { type Entrance, gate, migrate, outside, type Replaced } from './storage/tables.ts'
 
-export { keptForRuns, type Suspended, type Suspension, type Waiting } from './storage/entities.ts'
+export { keptForRuns, type Suspended, type Waiting } from './storage/entities.ts'
 export { batch } from './storage/rows.ts'
 export {
   type After,
@@ -142,8 +142,8 @@ export interface Writer<T extends Types> {
    * transaction holds, which it names. It waits for none, since it holds others.
    */
   readonly reindex: (ids: ReadonlyArray<string>) => Effect.Effect<Page>
-  /** A batch of `Handle.expire` at the time `at`, in milliseconds. It gives how many rows it deleted. */
-  readonly expire: (at: number) => Effect.Effect<number>
+  /** A batch of `Handle.sweep` at the time `at`, in milliseconds. It gives how many rows it deleted. */
+  readonly sweep: (at: number) => Effect.Effect<number>
 }
 
 /**

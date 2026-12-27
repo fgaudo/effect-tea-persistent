@@ -163,9 +163,9 @@ test('what an order wrote to the outbox is what another system learns of it, ste
     // `step` numbers every write of the entity, so the writes that changed no projection left gaps.
     expect(rows.map(({ step }) => Number(step))).toEqual([1, 2, 4, 6])
 
-    // The library deletes no row of the outbox, not even as it expires the replies. A reader deletes by key the
+    // The library deletes no row of the outbox, not even in a sweep. A reader deletes by key the
     // rows it handled.
-    yield* orders.expire
+    yield* orders.sweep
     expect(yield* outbox).toHaveLength(rows.length)
     yield* sql`DELETE FROM effecttea_outbox WHERE name = 'Order' AND id = 'o-1' AND step = ${rows[0]?.step ?? 0}`
     expect(yield* outbox).toEqual(rows.slice(1))

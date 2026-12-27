@@ -87,7 +87,7 @@ only `canCancel`, and writes a row all the same, since the projection changed.
 
 ## One reader, which deletes what it handled
 
-The library never deletes a row of the outbox: neither `expire` nor the sweep does. A reader deletes by key the rows
+The library never deletes a row of the outbox, and a sweep does not either. A reader deletes by key the rows
 it handled, with its own SQL. The report of [`report.ts`](../../examples/order/report.ts) keeps each status that an
 order reached in a table of its own, beside the library's, and fills it from the outbox:
 

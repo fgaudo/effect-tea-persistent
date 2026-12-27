@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import type { TypesOf } from '@fgaudo/effect-tea-persistent/program'
-import { accepted, type Rehearsal, rehearse, rejected } from '@fgaudo/effect-tea-persistent/testing'
+import { type Rehearsal, rehearse } from '@fgaudo/effect-tea-persistent/testing'
 import { parcel } from './parcel.ts'
 
 const at = DateTime.makeUnsafe('2026-12-22T10:00:00Z')
@@ -51,7 +51,7 @@ describe('the price', () => {
       expect(yield* parcel.send(accepts('1 Old Road', 900), customer)).toEqual(refused)
       yield* parcel.answer('price', { _tag: 'PriceFound', priceInCents: 900 })
       expect(yield* parcel.send(accepts('1 Old Road', 900), customer)).toEqual(refused)
-      expect(yield* parcel.send(accepts('2 New Road', 900), customer)).toEqual(accepted)
+      expect(yield* parcel.send(accepts('2 New Road', 900), customer)).toEqual({ _tag: 'Accepted' })
     })),
   )
 
@@ -60,7 +60,7 @@ describe('the price', () => {
     scenario(Effect.fnUntraced(function*(parcel) {
       yield* parcel.answer('price', { _tag: 'PriceFound', priceInCents: 900 })
       yield* parcel.send(accepts('1 Old Road', 900), customer)
-      expect(yield* parcel.send({ _tag: 'AddressCorrected', address: '2 New Road' }, customer)).toMatchObject(rejected)
+      expect(yield* parcel.send({ _tag: 'AddressCorrected', address: '2 New Road' }, customer)).toMatchObject({ _tag: 'Rejected' })
     })),
   )
 
@@ -103,7 +103,7 @@ describe('the pickup', () => {
       })
       yield* parcel.advance({ days: 30 })
       expect((yield* parcel.projection).status).toBe('Late')
-      expect(yield* parcel.send({ _tag: 'PickedUp' }, courier)).toEqual(accepted)
+      expect(yield* parcel.send({ _tag: 'PickedUp' }, courier)).toEqual({ _tag: 'Accepted' })
       expect(yield* parcel.projection).toMatchObject({ status: 'PickedUp', lateSince: null })
     })),
   )
@@ -122,9 +122,9 @@ describe('the pickup', () => {
     'staff cancels a late parcel, and only a late one',
     scenario(Effect.fnUntraced(function*(parcel) {
       yield* booked(parcel)
-      expect(yield* parcel.send({ _tag: 'Cancelled' }, staff)).toMatchObject(rejected)
+      expect(yield* parcel.send({ _tag: 'Cancelled' }, staff)).toMatchObject({ _tag: 'Rejected' })
       yield* parcel.fire('deadline')
-      expect(yield* parcel.send({ _tag: 'Cancelled' }, staff)).toEqual(accepted)
+      expect(yield* parcel.send({ _tag: 'Cancelled' }, staff)).toEqual({ _tag: 'Accepted' })
       expect((yield* parcel.projection).status).toBe('Cancelled')
       expect(yield* parcel.underWay('giveBack')).not.toBeNull()
     })),
@@ -138,15 +138,15 @@ describe('the delivery', () => {
       yield* booked(parcel)
       yield* parcel.send({ _tag: 'PickedUp' }, courier)
       const report = { ...courier, requestId: 'delivered-1' }
-      expect(yield* parcel.send({ _tag: 'Delivered' }, report)).toEqual(accepted)
+      expect(yield* parcel.send({ _tag: 'Delivered' }, report)).toEqual({ _tag: 'Accepted' })
       const ended = yield* parcel.projection
       expect(ended).toMatchObject({ status: 'Delivered', deliveredAt: DateTime.toEpochMillis(at) })
 
       yield* parcel.answer('giveBack', { _tag: 'PlaceFreed' })
       yield* parcel.advance({ days: 2 })
       // The courier's app never got the answer, and sends its report again.
-      expect(yield* parcel.send({ _tag: 'Delivered' }, report)).toEqual(accepted)
-      expect(yield* parcel.send({ _tag: 'Delivered' }, courier)).toMatchObject(rejected)
+      expect(yield* parcel.send({ _tag: 'Delivered' }, report)).toEqual({ _tag: 'Accepted' })
+      expect(yield* parcel.send({ _tag: 'Delivered' }, courier)).toMatchObject({ _tag: 'Rejected' })
       expect(yield* parcel.projection).toEqual(ended)
     })),
   )

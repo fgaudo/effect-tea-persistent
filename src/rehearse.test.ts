@@ -46,7 +46,7 @@ import {
   type TypesOf,
   type Work,
 } from './program.ts'
-import { accepted, EntitySuspended, type Member, rehearse, type World } from './rehearse.ts'
+import { EntitySuspended, type Member, rehearse, type World } from './rehearse.ts'
 import { failure, together } from './rehearse.test_shared.ts'
 
 const placedAt = DateTime.makeUnsafe('2026-10-30T10:00:00Z')
@@ -132,7 +132,7 @@ describe('a deploy', () => {
       }),
     ))
     const cause = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
-    const reason = cause instanceof EntitySuspended ? cause.reason : null
+    const reason = cause instanceof EntitySuspended ? cause.cause : null
     expect(reason instanceof InvariantDefect && reason.reason)
       .toBe("the program changed the operation under 'charge' before its completion")
   })
@@ -158,7 +158,7 @@ describe('a deploy', () => {
         }),
       ))
       const cause = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
-      const reason = cause instanceof EntitySuspended ? cause.reason : null
+      const reason = cause instanceof EntitySuspended ? cause.cause : null
       reasons.push(reason instanceof InvariantDefect ? reason.reason : reason)
     }
     expect(reasons).toEqual([
@@ -686,8 +686,8 @@ describe("a defect on a caller's message", () => {
       expect(yield* rehearsal.suspension).toBeNull()
       expect(yield* rehearsal.state).toEqual({ count: 0, rang: false })
       // No reply was stored under the request, so a retry under its id is applied.
-      expect(yield* rehearsal.send(ping, { requestId: 'p' })).toEqual(accepted)
-      expect(yield* rehearsal.send(ping)).toEqual(accepted)
+      expect(yield* rehearsal.send(ping, { requestId: 'p' })).toEqual({ _tag: 'Accepted' })
+      expect(yield* rehearsal.send(ping)).toEqual({ _tag: 'Accepted' })
       expect(yield* rehearsal.fire(bell)).toBe('Delivered')
       expect(yield* rehearsal.state).toEqual({ count: 2, rang: true })
     }))))
@@ -700,13 +700,13 @@ describe("a defect on a caller's message", () => {
       // The act that suspended the entity gives the cause itself, and a send after it the text an operator reads.
       const live = suspended instanceof EntitySuspended ? suspended : null
       expect(live?.entity).toEqual({ name: 'Meter', id: 'rehearsal' })
-      expect(live?.reason instanceof InvariantDefect && live.reason.reason).toBe('the bell breaks')
+      expect(live?.cause instanceof InvariantDefect && live.cause.reason).toBe('the bell breaks')
       const suspension = yield* rehearsal.suspension
       expect(suspension).toMatchObject({ on: { _tag: 'Message' } })
       const sent = yield* Effect.exit(rehearsal.send(ping))
       const refused = Exit.isFailure(sent) ? Cause.squash(sent.cause) : null
       expect(refused).toBeInstanceOf(EntitySuspended)
-      expect(refused instanceof EntitySuspended && refused.reason).toBe(suspension?.cause)
+      expect(refused instanceof EntitySuspended && refused.cause).toBe(suspension?.cause)
       expect(suspension?.cause).toContain('the bell breaks')
       yield* rehearsal.deploy(meter)
       expect(yield* rehearsal.resume).toEqual({ _tag: 'Resumed' })
@@ -735,7 +735,7 @@ describe('a world', () => {
   // A runner's defect suspends its entity, as in the runtime, and the act fails with the suspension.
   const reasonOf = (exit: Exit.Exit<unknown>) => {
     const failed = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
-    const cause = failed instanceof EntitySuspended ? failed.reason : failed
+    const cause = failed instanceof EntitySuspended ? failed.cause : failed
     return cause instanceof InvariantDefect ? cause.reason : cause
   }
   // A booking whose hold is the runner given: the rest of the booking is the example's.
@@ -1171,9 +1171,9 @@ describe("a world's handle", () => {
         expect(yield* seats.create('concert-1', { ...creation, requestId: 'create-2' }))
           .toEqual({ _tag: 'AlreadyExists' })
         const closing = { requestId: 'close-1', sender: organizer }
-        expect(yield* seats.send('concert-1', close, closing)).toEqual(accepted)
+        expect(yield* seats.send('concert-1', close, closing)).toEqual({ _tag: 'Accepted' })
         expect((yield* seats.read('concert-1'))?.projection).toEqual({ open: false, available: 4, canClose: false })
-        expect(yield* seats.send('concert-1', close, closing)).toEqual(accepted)
+        expect(yield* seats.send('concert-1', close, closing)).toEqual({ _tag: 'Accepted' })
         // The reply is kept for a second of the world's time, and the request is a new one after it.
         yield* world.advance('1001 millis')
         expect(yield* seats.send('concert-1', close, closing)).toEqual({ _tag: 'Rejected', reason: null })
@@ -1188,7 +1188,7 @@ describe("a world's handle", () => {
         const member = yield* world.create(inventory, 'concert-1', { flags: { capacity: 4 }, sender: organizer })
         const seats = yield* world.handle(inventory, { keep: 'forever' })
         const named = { requestId: 'request-1', sender: organizer } as const
-        expect(yield* seats.send('concert-1', close, named)).toEqual(accepted)
+        expect(yield* seats.send('concert-1', close, named)).toEqual({ _tag: 'Accepted' })
         expect(yield* member.send(close, { sender: organizer })).toEqual({ _tag: 'Rejected', reason: null })
       }),
     )))
@@ -2221,7 +2221,7 @@ describe("the order of two entities' timers due at one time", () => {
       const ran = yield* Effect.exit(held.run('hold'))
       const failed = Exit.isFailure(ran) ? Cause.squash(ran.cause) : null
       read.push(failed instanceof EntitySuspended ? failed.entity : failed)
-      const reason = failed instanceof EntitySuspended ? failed.reason : null
+      const reason = failed instanceof EntitySuspended ? failed.cause : null
       read.push(reason instanceof InvariantDefect ? reason.reason : reason)
       read.push((yield* held.suspension)?.on._tag, yield* seats.suspension, (yield* seats.state).held)
     })))
@@ -2447,9 +2447,9 @@ describe('a retry after a deploy', () => {
       migrations: [{}],
     }
     return Effect.runPromise(rehearse(wallet, { at: placedAt, sender: ann }, Effect.fnUntraced(function*(rehearsal) {
-      expect(yield* rehearsal.send({ _tag: 'Spend', n: 3 }, { sender: ann, requestId: 'r' })).toEqual(accepted)
+      expect(yield* rehearsal.send({ _tag: 'Spend', n: 3 }, { sender: ann, requestId: 'r' })).toEqual({ _tag: 'Accepted' })
       yield* rehearsal.deploy(prefixed)
-      expect(yield* rehearsal.send({ _tag: 'Spend', n: 3 }, { sender: ann, requestId: 'r' })).toEqual(accepted)
+      expect(yield* rehearsal.send({ _tag: 'Spend', n: 3 }, { sender: ann, requestId: 'r' })).toEqual({ _tag: 'Accepted' })
       expect(yield* rehearsal.state).toEqual({ spent: 3 })
     })))
   })
@@ -2467,9 +2467,9 @@ describe('a retry after a deploy', () => {
       migrations: [{}],
     }
     return Effect.runPromise(rehearse(wallet, { at: placedAt, sender: ann }, Effect.fnUntraced(function*(rehearsal) {
-      expect(yield* rehearsal.send({ _tag: 'Spend', n: 3 }, { sender: ann, requestId: 'r' })).toEqual(accepted)
+      expect(yield* rehearsal.send({ _tag: 'Spend', n: 3 }, { sender: ann, requestId: 'r' })).toEqual({ _tag: 'Accepted' })
       yield* rehearsal.deploy(textual)
-      expect(yield* rehearsal.send({ _tag: 'Spend', n: 3 }, { sender: ann, requestId: 'r' })).toEqual(accepted)
+      expect(yield* rehearsal.send({ _tag: 'Spend', n: 3 }, { sender: ann, requestId: 'r' })).toEqual({ _tag: 'Accepted' })
       expect(yield* rehearsal.state).toEqual({ spent: 3 })
     })))
   })

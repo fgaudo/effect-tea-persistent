@@ -198,7 +198,7 @@ describe('what comes back of a value at its end', () => {
         for (const requestId of ['r', 'r', 's']) {
           expect(yield* handle.send('e', null, { requestId })).toEqual({ _tag: 'Accepted' })
         }
-        expect(yield* handle.expire).toBe(0)
+        expect(yield* handle.sweep).toBe(0)
         expect((yield* handle.read('e'))?.projection.value).toBe(2)
       })).pipe(Effect.provideService(SqlClient.SqlClient, sql))))
 })

@@ -222,7 +222,7 @@ test('each call of a handle fails with Unavailable where the failure passes, and
           readAfter: counters.readAfter('c', 1),
           query: counters.query({ limit: 1 }),
           reindex: counters.reindex,
-          expire: counters.expire,
+          sweep: counters.sweep,
           suspended: counters.suspended,
           inspect: counters.inspect('c'),
           resume: counters.resume('c'),

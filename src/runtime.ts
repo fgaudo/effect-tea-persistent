@@ -12,7 +12,7 @@ import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
 import * as Scope from 'effect/Scope'
 import { SqlClient } from 'effect/sql'
-import { type Address, type Entities, type Program, type Types } from './program.ts'
+import type { Address, Program, ServicesOf, Types } from './program.ts'
 import { createTables } from './storage.ts'
 import * as Process from './process.ts'
 import { type Handle, type Keep, keptFor, type Point, type Unavailable } from './process.ts'
@@ -22,14 +22,14 @@ export {
   type Inspected,
   type Keep,
   keptFor,
-  type Operated,
+  type Resumption,
   type Point,
   Replaced,
   Unavailable,
 } from './process.ts'
 
 /** What a launch takes. */
-export interface Options {
+export interface LaunchOptions {
   /**
    * How long the runtime waits before it tries again an operation's send to a receiver that has no reply yet, a
    * transaction that failed in the database, and a timer or a restart of an entity that another process or a `reindex`
@@ -38,9 +38,9 @@ export interface Options {
    */
   readonly retry?: Readonly<{ millis: number }>
   /**
-   * How often the runtime runs `expire` on each program deployed: every `millis`, a positive integer, 300 000 by
-   * default. `'none'` leaves `expire` to an operator. A sweep that fails logs a warning with its cause, and the next
-   * one runs at the next interval.
+   * How often the runtime sweeps each program deployed: every `millis`, a positive integer, 300 000 by default.
+   * `'none'` leaves the sweep to an operator, by `Handle.sweep`. A sweep that fails logs a warning with its cause, and
+   * the next one runs at the next interval.
    */
   readonly sweep?: Readonly<{ millis: number }> | 'none'
   /**
@@ -54,7 +54,7 @@ export interface Options {
 }
 
 /** What a launch of the library's own tests takes: `probe` runs at each point of a transaction, given its entity. */
-export interface Probed extends Options {
+export interface Probed extends LaunchOptions {
   readonly probe?: (point: Point, entity: Address) => Effect.Effect<void>
 }
 
@@ -79,7 +79,7 @@ export interface Runtime {
   readonly deploy: <T extends Types>(
     program: Program<T>,
     options: Readonly<{ keep: Keep; outbox?: boolean }>,
-  ) => Effect.Effect<Handle<T>, never, Exclude<T['services'], Entities>>
+  ) => Effect.Effect<Handle<T>, never, ServicesOf<T>>
   /**
    * Runs `effect` in one transaction of the client the runtime was launched on. What `effect` writes with that client
    * commits with every `create` and `send` that it calls on a handle, or none of it is stored. The work these calls start
@@ -140,13 +140,13 @@ const waking = <T extends Types>(p: Process.Process, d: Process.Deployment<T>): 
   }))
 
 /**
- * Runs `expire` on a program's entities every `millis`, for ever. A sweep that fails is logged with its cause, and
+ * Sweeps a program's entities every `millis`, for ever. A sweep that fails is logged with its cause, and
  * the deployment goes on.
  */
 const sweeping = <T extends Types>(p: Process.Process, d: Process.Deployment<T>, millis: number): Effect.Effect<never> =>
   Effect.forever(Effect.andThen(
     Effect.sleep(`${millis} millis`),
-    Effect.catchCause(Process.expiring(p, d), (cause) =>
+    Effect.catchCause(Process.sweep(p, d), (cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.failCause(cause)
         : Effect.logWarning('a sweep failed; the next one runs at the next interval', cause).pipe(
@@ -254,7 +254,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
         })
         yield* Process.restarted(p, d)
         return Process.handleOf(p, d, keep)
-      }) as Effect.Effect<Handle<T>, never, Exclude<T['services'], Entities>>
+      }) as Effect.Effect<Handle<T>, never, ServicesOf<T>>
 
     return { deploy, transaction: (effect) => Process.transaction(p, effect), settled: Process.settled(p) }
   })
@@ -264,5 +264,5 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
  * waits for the steps under way of an older launch, whose process then steps nothing more. A retry or a sweep that is
  * no positive integer of milliseconds is the launcher's defect, and so is a drain that is no non-negative one.
  */
-export const launch = (options: Options = {}): Effect.Effect<Runtime, never, SqlClient.SqlClient | Scope.Scope> =>
+export const launch = (options: LaunchOptions = {}): Effect.Effect<Runtime, never, SqlClient.SqlClient | Scope.Scope> =>
   launchProbed(options)

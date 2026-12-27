@@ -90,7 +90,7 @@ analysis of a bug, from 2026-12-24 to 2026-12-26: the fix wrote in the contract 
 hunt then read one of them to the letter. So no cut would have made one of the 47 bugs impossible. The cuts narrow what
 a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 123 are done, the last on 2026-12-27. What comes next is the first release, by steps 124 to 129.
+Steps 110 to 124 are done, the last on 2026-12-27. What comes next is the first release, by steps 125 to 129.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
 the one of 2026-12-14, which was to release nothing until Effect marks that module stable. These facts are new:
@@ -113,15 +113,6 @@ and step 129 names it in what it asks the owner.
 No step publishes, since the owner does. A step that one of these plans stands before the next one here, and that next
 one then names it among those it depends on.
 
-- **Step 124. Settle the surface of the three entries.** (Opus 5.6 · xhigh) It depends on no step. After the release a
-  change of the surface costs each user an edit, so what is known to be wrong changes before it.
-  - It decides three questions of [`open-questions.md`](open-questions.md): a handle divided by who uses it, the
-    principles of an API, and a report of the API. A report by a tool is a new dependency, which the owner decides. A
-    test that lists the names that each entry exports is none.
-  - What it changes beyond names and types becomes a step of its own.
-  - It is done when the three questions have left that file or say what they still wait for, when a commit that adds
-    or removes an exported name fails a test until the list says so, when the design, the guide and the examples
-    follow what changed, and when `bun run typecheck`, `bun test`, `bun run links` and the build of the site pass.
 - **Step 125. Say what a release keeps of what an earlier one stored.** (Opus 5.6 · xhigh, a hard design) It depends
   on no step. A user's database outlives each release, so this promise is the hardest to take back. A builder of the
   trials of 2026-12-26 asked for it, and no document gives it.
@@ -134,8 +125,7 @@ one then names it among those it depends on.
   - It is done when the design states the promise with its reasons, when the question has left, and when what the
     promise asks of the code is a step of its own, or nothing. The skill `bug-hunt` cites the question, and changes
     with it.
-- **Step 126. Pack the library, and run it outside this repository.** (Opus 5.6 · high) It depends on steps 124 and
-  125.
+- **Step 126. Pack the library, and run it outside this repository.** (Opus 5.6 · high) It depends on step 125.
   - `exports` names the sources today, and Node refuses TypeScript under `node_modules`. A trial of 2026-12-27 built
     `src/` with `tsc` alone, by `--declaration` and `--rewriteRelativeImportExtensions`. The quick start then ran on
     Node 26.14 and on Bun, its rehearsal and its launch on SQLite. So the build needs no new dependency.
@@ -147,6 +137,8 @@ one then names it among those it depends on.
     refuses a range, as the skill `upgrade-effect` says under The packages. So the test and the skill change to ask
     for the peers a tilde of the version pinned. A version, which packing needs, joins them, and `private` stays until
     step 129.
+  - The test `each entry exports the names listed for it, and no other` of `src/form.test.ts` compares `exports` with
+    the files of `src/`, and fails once `exports` names what was built. The step changes the comparison, and keeps it.
   - It decides the question of `open-questions.md` on the tests on Node, and the lowest Node supported, which has
     `node:sqlite` without a flag.
   - It is done when a script packs the library, installs the archive in a project outside the repository, typechecks
@@ -157,7 +149,7 @@ one then names it among those it depends on.
   as the skill says) It depends on step 126. It reads what changed since the last reading, which the skill names. It
   is done when its report is committed, and the step that analyses the report is first here.
 - **Step 128. Hunt for bugs before the release, by the skill `bug-hunt`.** (Opus 5.6 · high) It depends on step 127.
-  - The areas are what changed in `src/` since the ninth hunt, at `b78f47b`: steps 121 to 123, and what steps 124 to
+  - The areas are what changed in `src/` since the ninth hunt, at `b78f47b`: steps 121 to 124, and what steps 125 to
     127 lead to.
   - The measure is the one of the hunts before: no bug above Low, and no regression.
   - It is done when its report is committed, and the step that analyses the report is first here.
@@ -165,9 +157,10 @@ one then names it among those it depends on.
   bug above Low being open.
   - The README says how to install the library. Its Status says that the library is published and experimental, that
     `effect/sql` and every driver of Effect are unstable, which range of Effect it takes, and that a new minor of
-    Effect waits for a release. It says too what a minor and a patch of the library may change before 1.0. The step
-    decides whether the README still says that the library is not for production, which it says today because of the
-    unstable modules. No page says any more that the package is not published, as the README and `AGENTS.md` do.
+    Effect waits for a release. It says too, for each of three things, whether a minor or a patch of the library may
+    change it before 1.0: the names of `surface` of `src/form.test.ts`, their types, and what the design promises. The
+    step decides whether the README still says that the library is not for production, which it says today because of
+    the unstable modules. No page says any more that the package is not published, as the README and `AGENTS.md` do.
   - `CONTRIBUTING.md` says how a release is made, with the commands that the owner runs, and a changelog begins.
     `AGENTS.md` and the skill `upgrade-effect` say what a move of Effect asks once users hold a version.
   - `private` leaves `package.json`, in the last commit of the step.

@@ -658,7 +658,7 @@ test('an id or a request id that is no such value is the caller’s defect', () 
       Effect.orDie(sql.withTransaction(runtime.deploy(toy(first), { keep: 'forever' })))))
     expect(yield* defect(relaunched)).toBe(within)
     expect(yield* defect(Effect.orDie(sql.withTransaction(handle.reindex)))).toBe(within)
-    expect(yield* defect(Effect.orDie(sql.withTransaction(handle.expire)))).toBe(within)
+    expect(yield* defect(Effect.orDie(sql.withTransaction(handle.sweep)))).toBe(within)
     expect(yield* Effect.orDie(sql.withTransaction(handle.read('e')))).toBeNull()
     yield* die
   })))
@@ -915,7 +915,7 @@ const repliesKept = (sql: SqlClient.SqlClient) =>
     Schema.decodeUnknownEffect(Replies),
   )).pipe(Effect.map((rows) => rows[0]?.kept ?? 0))
 
-test('a caller’s reply past its time is deleted by expire, and by the sweep at its interval, and by no step', () =>
+test('a caller’s reply past its time is deleted by a call of sweep, and by the sweep at its interval, and by no step', () =>
   onHostClock(Effect.provide(
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
@@ -932,7 +932,7 @@ test('a caller’s reply past its time is deleted by expire, and by the sweep at
       // A step deletes none, so where no sweep runs an operator chooses when the database does that work.
       yield* refused('r3')
       expect(yield* repliesKept(sql)).toBe(before + 1)
-      expect(yield* handle.expire).toBe(before)
+      expect(yield* handle.sweep).toBe(before)
       expect(yield* repliesKept(sql)).toBe(1)
       yield* TestClock.adjust(80)
       yield* quiet
@@ -942,8 +942,8 @@ test('a caller’s reply past its time is deleted by expire, and by the sweep at
     TestClock.layer(),
   )))
 
-// A page of `reindex` and a batch of `expire` are a transaction each.
-test('reindex and expire go past one page, and count every entity and every reply', () =>
+// A page of `reindex` and a batch of `sweep` are a transaction each.
+test('reindex and sweep go past one page, and count every entity and every reply', () =>
   Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const runtime = yield* launch({ sweep: 'none' })
     const handle = yield* runtime.deploy(counter(() => Effect.never), { keep: { millis: 10 } })
@@ -955,12 +955,12 @@ test('reindex and expire go past one page, and count every entity and every repl
     }
     expect(yield* handle.reindex).toEqual({ written: many, failed: [] })
     yield* TestClock.adjust(20)
-    expect(yield* handle.expire).toBe(many)
-    expect(yield* handle.expire).toBe(0)
+    expect(yield* handle.sweep).toBe(many)
+    expect(yield* handle.sweep).toBe(0)
   })).pipe(Effect.provide([clientOf('sqlite'), TestClock.layer()]))), 30_000)
 
 // PGlite holds no statistics, and its planner may then delete more than a batch in one statement.
-test('an expire that fails in the database keeps what its batches before deleted, since each is a transaction', () =>
+test('a sweep that fails in the database keeps what its batches before deleted, since each is a transaction', () =>
   onHostClock(Effect.provide(
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
@@ -975,8 +975,8 @@ test('an expire that fails in the database keeps what its batches before deleted
         statement.compile()[0].includes('DELETE FROM effecttea_replies') && ++deletions === 2
           ? Effect.die(failure)
           : Effect.succeed(statement)
-      const expired = yield* Effect.exit(Effect.provideService(handle.expire, Statement.CurrentTransformer, second))
-      expect(Exit.isFailure(expired)).toBe(true)
+      const swept = yield* Effect.exit(Effect.provideService(handle.sweep, Statement.CurrentTransformer, second))
+      expect(Exit.isFailure(swept)).toBe(true)
       expect(yield* repliesKept(sql)).toBe(kept - batch)
       yield* die
     }),
@@ -1104,7 +1104,7 @@ test('the request that created an entity is answered Created past every keep, an
       const { handle, die } = yield* processKeeping({ millis: 0 })
       expect(yield* handle.create('e', { requestId: 'creation' })).toEqual({ _tag: 'Created' })
       yield* TestClock.adjust({ hours: 1 })
-      yield* handle.expire
+      yield* handle.sweep
       expect(yield* handle.create('e', { requestId: 'creation' })).toEqual({ _tag: 'Created' })
       expect(yield* handle.create('e', { requestId: 'other' })).toEqual({ _tag: 'AlreadyExists' })
       yield* die
@@ -1300,7 +1300,7 @@ test('no table holds the flags of a creation, or an inbound message of a program
     yield* die
   })))
 
-test('a reply kept for ever outlives expire and the sweep, after a move of the clock by a thousand years', () =>
+test('a reply kept for ever outlives a call of sweep and the sweep at its interval, after a move of the clock by a thousand years', () =>
   onHostClock(Effect.provide(
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
@@ -1314,7 +1314,7 @@ test('a reply kept for ever outlives expire and the sweep, after a move of the c
       const kept = yield* repliesKept(sql)
       yield* TestClock.adjust(years)
       yield* quiet
-      expect(yield* handle.expire).toBe(0)
+      expect(yield* handle.sweep).toBe(0)
       expect(yield* repliesKept(sql)).toBe(kept)
       expect(yield* handle.send('e', { _tag: 'Start', key: 'b', nonce: 'n2' }, { requestId: 'r' })).toEqual(rejected)
       expect((yield* handle.read('e'))?.projection.applied).toEqual([])

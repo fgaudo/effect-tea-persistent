@@ -85,6 +85,11 @@ or fails its third review, or when no open step can be done without the owner.
   of the three passes `bun run mutations`, with a server in `POSTGRES_URL` for those it names as unchecked, and mends in the list a text it moved, as a test of `src/form.test.ts` checks.
 - **Removing comes first.** A change asks what it can take out before it asks what to add. An edge case is refused
   where it enters, before it is given a mechanism. One job has one mechanism.
+- **An export earns its place, and one in doubt stays out.** A name added after the release costs a user nothing, and one
+  renamed or taken out costs each user an edit. A value says what its user could not write as plainly without it, or is
+  the one place of a rule of the library. A type is exported where a user writes it, or needs its name to understand
+  what an export takes or gives. A helper that only computes a type stays inside. `surface` of `src/form.test.ts` lists
+  the names, and a commit that changes the list says why.
 - **Budgets.** The process with the runtime and the storage, this file, the design and the roadmap each stay under a
   number of lines, which `budgets` of `src/form.test.ts` holds. A change that does not fit first takes out what serves
   no more. It then raises the number, and never cuts an explanation that a reader needs only to fit. Its commit says in

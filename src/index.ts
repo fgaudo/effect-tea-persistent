@@ -12,8 +12,8 @@ export {
   type Inspected,
   type Keep,
   launch,
-  type Operated,
-  type Options,
+  type Resumption,
+  type LaunchOptions,
   type Runtime,
   Unavailable,
 } from './runtime.ts'
@@ -27,6 +27,5 @@ export {
   type Reading,
   type Reindexed,
   type Suspended,
-  type Suspension,
   type Waiting,
 } from './storage.ts'

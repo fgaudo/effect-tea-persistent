@@ -173,8 +173,9 @@ const Operation = Schema.TaggedUnion({
 
 A module that declares a program imports from `@fgaudo/effect-tea-persistent/program`, which declares a program
 and runs none. A browser imports no program, since a program's module brings its runners: it imports a module of
-schemas that the program imports too, and the schemas of an id, a request id and an answer from `./program`. The boundary imports `launch`, `Handle` and `TypesOf` from `@fgaudo/effect-tea-persistent`, and a test
-imports `rehearse`, `accepted`, `rejected` and `projectionViolations` from `@fgaudo/effect-tea-persistent/testing`.
+schemas that the program imports too, and the schemas of an id, a request id and an answer from `./program`. The
+boundary imports `launch`, `Handle` and `TypesOf` from `@fgaudo/effect-tea-persistent`, and a test imports `rehearse`
+and `projectionViolations` from `@fgaudo/effect-tea-persistent/testing`.
 Effect's SQL client and its schemas are `import { SqlClient, SqlSchema } from 'effect/sql'`.
 
 ## Messages, and who sends them
@@ -933,7 +934,7 @@ test('a cancellation is free for two minutes, and refused once the timer has fir
       })
       yield* rehearsal.advance({ minutes: 2 })
       expect(yield* rehearsal.projection).toMatchObject({ canCancel: false, cancellableUntil: null })
-      expect(yield* rehearsal.send({ _tag: 'CancelRequested' }, { sender: ann })).toMatchObject(rejected)
+      expect(yield* rehearsal.send({ _tag: 'CancelRequested' }, { sender: ann })).toMatchObject({ _tag: 'Rejected' })
     }),
   )))
 ```
@@ -961,9 +962,9 @@ request id is a retry, answered from the stored reply and not applied again:
 ```ts
 yield* rehearsal.answer('unlock', { _tag: 'Unlocked' })
 const end = { sender: ann, requestId: 'end-1' }
-expect(yield* rehearsal.send({ _tag: 'EndRequested' }, end)).toEqual(accepted)
+expect(yield* rehearsal.send({ _tag: 'EndRequested' }, end)).toEqual({ _tag: 'Accepted' })
 // The phone never got the answer, and sends the end again: the ride ended once, and is told so again.
-expect(yield* rehearsal.send({ _tag: 'EndRequested' }, end)).toEqual(accepted)
+expect(yield* rehearsal.send({ _tag: 'EndRequested' }, end)).toEqual({ _tag: 'Accepted' })
 ```
 
 Sent under a new request id, the same end is a new request, and the ride, docking already, rejects it. So a caller that
@@ -1009,15 +1010,15 @@ Here `rideOne` is `{ name: 'Ride', id: 'ride-1' }`. The bike's `update` finds it
 `send` gives a `Caller` there.
 
 **A defect fails the test with `EntitySuspended`**, of `./testing`, where the runtime would suspend the entity. The
-error holds the `entity`, and as its `reason` what the entity died of. That is the value a runner gave to `Effect.die`,
+error holds the `entity`, and as its `cause` what the entity died of. That is the value a runner gave to `Effect.die`,
 as the text here. A `defect('…')` of the program gives an `InvariantDefect`, whose own `reason` is the text. A later
-send to the suspended entity gives as `reason` the text that an operator reads. The error is a defect of the effect, so
+send to the suspended entity gives as `cause` the text that an operator reads. The error is a defect of the effect, so
 a test that expects one reads it off the exit:
 
 ```ts
 const reasonOf = (exit: Exit.Exit<unknown>) => {
   const failed = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
-  return failed instanceof EntitySuspended ? failed.reason : failed
+  return failed instanceof EntitySuspended ? failed.cause : failed
 }
 // …
 expect(reasonOf(exit)).toBe('the inventory did not accept the confirmation of its own hold')

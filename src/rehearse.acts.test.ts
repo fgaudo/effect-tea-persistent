@@ -29,7 +29,7 @@ import {
   timer,
   type TypesOf,
 } from './program.ts'
-import { accepted, EntitySuspended, type Member, rehearse, rejected, Unanswered, type Watch, watched, type World } from './rehearse.ts'
+import { EntitySuspended, type Member, rehearse, Unanswered, type Watch, watched, type World } from './rehearse.ts'
 import { failure, start, together } from './rehearse.test_shared.ts'
 import { batch } from './storage.ts'
 import { scheduled } from './runtime.test_scheduler.ts'
@@ -785,7 +785,7 @@ describe('a suspended entity', () => {
         }
         yield* world.deploy(boxed())
         expect(yield* receiver.resume).toEqual({ _tag: 'Resumed' })
-        expect(yield* receiver.sendFrom(put, from)).toEqual(accepted)
+        expect(yield* receiver.sendFrom(put, from)).toEqual({ _tag: 'Accepted' })
         expect(yield* receiver.projection).toBe(1)
       })
     ))
@@ -801,20 +801,20 @@ describe('a suspended entity', () => {
         expect(yield* sending).toEqual({ _tag: 'Suspended' })
         yield* world.deploy(boxed())
         yield* boxes.resume('b')
-        expect([yield* sending, yield* sending]).toEqual([accepted, accepted])
+        expect([yield* sending, yield* sending]).toEqual([{ _tag: 'Accepted' }, { _tag: 'Accepted' }])
         expect((yield* boxes.read('b'))?.projection).toBe(1)
       })
     ))
 
   // A `sendFrom` stands for a run that no entity holds, whose incarnation is below 1.
-  test('keeps no wait of a sendFrom past an expire', () =>
+  test('keeps no wait of a sendFrom past a sweep', () =>
     together((world) =>
       Effect.gen(function*() {
         const one = yield* world.create(box, 'b')
         const boxes = yield* world.handle(box, { keep: 'forever' })
         yield* world.deploy(boxed(true))
         yield* Effect.exit(one.sendFrom(put, { name: 'Elsewhere', id: 'e' }))
-        expect([yield* boxes.expire, yield* boxes.expire]).toEqual([1, 0])
+        expect([yield* boxes.sweep, yield* boxes.sweep]).toEqual([1, 0])
         expect((yield* boxes.suspended).map(({ id }) => id)).toEqual(['b'])
       })
     ))
@@ -850,7 +850,7 @@ describe('a rehearsal tells who asked', () => {
       Effect.gen(function*() {
         expect(yield* (yield* world.create(deed, 'd', { sender: 'ann' })).projection).toBe(ann)
         const deeds = yield* world.handle(deed, { keep: 'forever' })
-        expect(yield* deeds.create('e', { requestId: 'r', sender: 'mallory' })).toMatchObject(rejected)
+        expect(yield* deeds.create('e', { requestId: 'r', sender: 'mallory' })).toMatchObject({ _tag: 'Rejected' })
         yield* deeds.create('e', { requestId: 'r', sender: 'ann' })
         expect((yield* deeds.read('e'))?.projection).toBe(ann)
         const seen: Array<unknown> = []
@@ -927,7 +927,7 @@ describe('the member of an entity that exists', () => {
         const making = { ...asker(() => Effect.as(create(box, 'made', 'make'), 'made')), name: 'Maker' }
         yield* world.deploy(box)
         yield* (yield* world.create(making, 'm')).run('ask')
-        expect(yield* (yield* world.member(box, 'made')).send(put)).toEqual(accepted)
+        expect(yield* (yield* world.member(box, 'made')).send(put)).toEqual({ _tag: 'Accepted' })
       })))
 
   test('fails where none is stored, where the world runs another version, and within a transaction', () =>

@@ -39,7 +39,7 @@ import {
   type TypesOf,
 } from './program.ts'
 import { Unanswered } from './rehearse.ts'
-import { type Handle, type Operated, Replaced, type Runtime, Unavailable } from './runtime.ts'
+import { type Handle, type Resumption, Replaced, type Runtime, Unavailable } from './runtime.ts'
 
 /** The unit of a world's time. The times a world draws are whole ticks, and so is the runtime's retry. */
 export const tick = 1_000
@@ -309,7 +309,7 @@ export type Forked =
    */
   | Readonly<{ act: 'Release'; pick: number; then: Then; answered?: boolean }>
   | Readonly<{ act: 'Reindex'; program: Which }>
-  | Readonly<{ act: 'Expire'; program: Which }>
+  | Readonly<{ act: 'Sweep'; program: Which }>
   /** Messages sent one after another in one transaction of the caller's, which then commits, or `rolls` back. */
   | Readonly<{ act: 'Joined'; sends: ReadonlyArray<Readonly<{ to: Member; say: Said }>>; rolls: boolean }>
 
@@ -365,7 +365,7 @@ export const playedBy: Readonly<
   readAfter: 'Wait',
   query: 'each look',
   reindex: 'Reindex',
-  expire: 'Expire',
+  sweep: 'Sweep',
   suspended: 'each look',
   inspect: 'each look',
   resume: 'Resume',
@@ -440,7 +440,7 @@ const forked: fc.Arbitrary<Forked> = fc.oneof(
     }),
   },
   { weight: 1, arbitrary: fc.record({ act: fc.constant('Reindex' as const), program: which }) },
-  { weight: 1, arbitrary: fc.record({ act: fc.constant('Expire' as const), program: which }) },
+  { weight: 1, arbitrary: fc.record({ act: fc.constant('Sweep' as const), program: which }) },
   {
     weight: 5,
     arbitrary: fc.record({
@@ -518,7 +518,7 @@ export const drawn: fc.Arbitrary<World> = fc.array(
  * write its value, or both change its work, since the incarnations of its runs are drawn in their order.
  */
 const commute = (acts: ReadonlyArray<Forked>): boolean => {
-  const changing = acts.filter(({ act }) => act !== 'Wait' && act !== 'Reindex' && act !== 'Expire')
+  const changing = acts.filter(({ act }) => act !== 'Wait' && act !== 'Reindex' && act !== 'Sweep')
   if (changing.length < 2) return true
   const written = new Set<string>()
   for (const one of changing) {
@@ -762,7 +762,7 @@ export interface Host {
   /** Has each commit from here on answered `yields` yields after it. A rehearsal has no fiber beside its commits. */
   readonly slow: (yields: number) => Effect.Effect<void>
   /** An operator resumes the entity `on`, by its member where `own` says so and the host has one. */
-  readonly resume: (on: Member, own: boolean) => Effect.Effect<Operated, Unavailable>
+  readonly resume: (on: Member, own: boolean) => Effect.Effect<Resumption, Unavailable>
   /** Has the next commits given as failed, each once it did what it is told. A rehearsal loses none. */
   readonly losing: (commits: ReadonlyArray<Lost>) => Effect.Effect<void>
   /** Ends once every fiber waits for a run to be let past, for time, or for a step. */
@@ -1097,9 +1097,9 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
               reindexed.add(act.program)
               return 'reindexed'
             })
-          case 'Expire':
+          case 'Sweep':
             if (versions[act.program].unread) return Effect.succeed('unread')
-            return answered('an expiry', host.handle(act.program).expire, () => 'expired')
+            return answered('a sweep', host.handle(act.program).sweep, () => 'swept')
         }
       })
 

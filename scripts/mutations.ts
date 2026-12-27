@@ -1771,10 +1771,10 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: "  effecttea_waiting: { keys: ['id', ...sender, 'request'], decode: Rows.waiting, atEnd: false },\n",
     to: '',
     killedBy: [
-      ['src/storage.test.ts', 'expire deletes the waits of runs that ended, more than a batch, and keeps those of runs that hold'],
+      ['src/storage.test.ts', 'a sweep deletes the waits of runs that ended, more than a batch, and keeps those of runs that hold'],
       ['src/storage.test.ts', 'the sweep reads every table that holds a row for a run'],
       ['src/runtime.talk.test.ts', 'the waits of runs that ended leave the storage while their receiver is suspended'],
-      ['src/rehearse.acts.test.ts', 'a suspended entity > keeps no wait of a sendFrom past an expire'],
+      ['src/rehearse.acts.test.ts', 'a suspended entity > keeps no wait of a sendFrom past a sweep'],
     ],
   },
   {
@@ -1783,7 +1783,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: '    sender_incarnation: Integer,',
     to: '    sender_incarnation: Count,',
     killedBy: [
-      ['src/rehearse.acts.test.ts', 'a suspended entity > keeps no wait of a sendFrom past an expire'],
+      ['src/rehearse.acts.test.ts', 'a suspended entity > keeps no wait of a sendFrom past a sweep'],
     ],
   },
   {

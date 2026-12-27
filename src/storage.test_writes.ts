@@ -20,7 +20,7 @@ export const writable = <T extends Types>(
     write: (...given) => through((to) => to.write(...given)),
     indexed: through((to) => to.indexed),
     reindex: (ids) => through((to) => to.reindex(ids)),
-    expire: (at) => through((to) => to.expire(at)),
+    sweep: (at) => through((to) => to.sweep(at)),
   }
 }
 

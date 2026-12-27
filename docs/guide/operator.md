@@ -116,6 +116,10 @@ Here `server` is a client of the boundary's `HttpApi`, and the route `stuck` ans
 `check` is the exception. It is no call of a handle, and [reads the database by
 itself](#checking-a-fix-before-its-deploy).
 
+A boundary that serves callers alone takes a part of the handle, as
+`Pick<Handle<TypesOf<typeof hold>>, 'read' | 'readAfter' | 'send'>` in
+[`examples/seat`](../../examples/seat/boundary.ts). The compiler then refuses it the operator's calls.
+
 ## Finding the suspended entities
 
 ```ts
@@ -288,29 +292,29 @@ loses no request so, and leaves those operations not known.
 
 ## The calls that keep the database small
 
-The runtime sweeps each program at an interval, every five minutes by default: it runs `expire`. An operator runs
-these calls too, each from the handle of one program:
+The runtime sweeps each program at an interval, every five minutes by default. An operator has two calls for
+this upkeep, each of the handle of one program:
 
 | Call | What it does | Where it is explained |
 | --- | --- | --- |
-| `expire` | Deletes the callers' replies past the `keep` of the deploy, and what is left of operations that ended. Under `keep: 'forever'` it deletes no caller's reply. | [The first page](README.md) |
+| `sweep` | Deletes the callers' replies past the `keep` of the deploy, and what is left of operations that ended. Under `keep: 'forever'` it deletes no caller's reply. | [The first page](README.md) |
 | `reindex` | Writes the read model again, after a deploy that added or changed an index. | [Schemas that change](schemas.md#how-a-stored-row-is-read) |
 
-Nothing else deletes the callers' replies. The sweep is an option of `launch`. `sweep: { millis: 60_000 }` sweeps every
-minute, and `sweep: 'none'` runs no sweep. An operator who wants the sweep's load at a quiet hour launches so, and
-calls `expire` then, which gives how many rows it deleted:
+Nothing else deletes the callers' replies. The interval is an option of `launch`. `sweep: { millis: 60_000 }` sweeps every
+minute, and with `sweep: 'none'` the runtime never sweeps. An operator who wants the sweep's load at a quiet hour launches
+so, and calls the handle's `sweep` then, which gives how many rows it deleted:
 
 ```ts
 const runtime = yield* launch({ sweep: 'none' })
 const bikes = yield* runtime.deploy(bike, { keep: { millis: 60_000 } })
 // …
-expect(yield* bikes.expire).toBe(1)
+expect(yield* bikes.sweep).toBe(1)
 ```
 
-The option moves the sweep, and not every deletion. A step that ends an operation still deletes the replies kept for
-that operation's requests, which are few. A row says that an operation waits for a suspended entity. Such a row stays
-after the operation ends, until the entity is resumed or `expire` runs. So a runner that bounds its wait and tries again
-adds a row at each try, and an operator who sweeps by hand also sweeps during a long suspension.
+`sweep: 'none'` stops the runtime's sweep, and not every deletion. A step that ends an operation still deletes the replies
+kept for that operation's requests, which are few. A row says that an operation waits for a suspended entity. Such a row
+stays after the operation ends, until the entity is resumed or a sweep runs. So a runner that bounds its wait and tries
+again adds a row at each try, and an operator who sweeps by hand also sweeps during a long suspension.
 
 **No call deletes an entity, ended or not.** Its state, its projection and the id of the request that created it stay.
 On SQLite a seat of the quick start takes about 200 bytes once it is confirmed, and an entity with more to say takes
@@ -410,7 +414,7 @@ program, and the server starts again. The rows stored before a new index hold no
 5. **An operator reads `inspect` before deciding**, and it activates nothing.
 6. **A new program is checked before its deploy**, and the check writes nothing.
 7. **A fix is a deploy, and a resume follows it.** No call drops the message an entity died on.
-8. **The runtime sweeps.** The sweep runs `expire` at an interval.
+8. **The runtime sweeps at an interval**, and an operator at any time, by the handle's `sweep`.
 9. **A server that may not make tables runs on what its owner made**, the tables and the indexes, with
    `createTables`, at each release.
 10. **A deploy stops the old process with a drain**, and launches the new one after it, so that an at-most-once

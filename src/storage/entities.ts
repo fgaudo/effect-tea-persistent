@@ -14,27 +14,25 @@ import { rowOf } from './projections.ts'
 import { batch, type Guard, keyOfRow, keyRow, Rows, senderRow, suspendedOn, unguarded } from './rows.ts'
 
 /**
- * A suspended entity, as an operator sees it: what it died on, the cause as it was rendered when the entity
- * suspended, and since when, by the runtime's clock.
- */
-export type Suspension = Readonly<{
-  id: string
-  /** The mailbox's first message, which is an internal one, an operation, or the activation of the stored state. */
-  on: Machine.Suspension['on']
-  cause: string
-  since: DateTime.Utc
-}>
-
-/**
  * An operation of another entity whose `send` waits for the entity's resumption: its run, and the name it sent under.
  */
 export type Waiting = Readonly<{ entity: Address; key: Key; incarnation: number; name: string }>
 
-/**
- * A suspended entity, as `Handle.suspended` lists it: what the storage holds of the suspension, and the operations
- * stored as waiting for its resumption whose run still holds.
- */
-export type Suspended = Suspension & Readonly<{ waiting: ReadonlyArray<Waiting> }>
+/** A suspended entity, as `Handle.suspended` lists it. */
+export type Suspended = Readonly<{
+  id: string
+  /** What it died on: the mailbox's first message, which is an internal one, an operation, or its activation. */
+  on:
+    | Readonly<{ _tag: 'Message' }>
+    | Readonly<{ _tag: 'Operation'; key: Key; incarnation: number }>
+    | Readonly<{ _tag: 'Activation' }>
+  /** The cause as text, as it was rendered when the entity suspended. */
+  cause: string
+  /** When the entity suspended, by the runtime's clock. */
+  since: DateTime.Utc
+  /** The operations that wait for its resumption, and whose run still holds. */
+  waiting: ReadonlyArray<Waiting>
+}>
 
 export type Inspection<T extends Types> = Readonly<{ stored: Machine.Stored<T>; suspension: Suspended | null }>
 
@@ -82,7 +80,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
     Storage<T>,
     'load' | 'reply' | 'answer' | 'interrupted' | 'due' | 'suspended' | 'inspect' | 'examine' | 'entities'
   >
-  writes: Pick<Writer<T>, 'keepAnswer' | 'write' | 'expire'>
+  writes: Pick<Writer<T>, 'keepAnswer' | 'write' | 'sweep'>
 }> => {
   const { program, sql, name, version, upsert, rows, read, readWork, snapshot } = held
   const { lockingTheConditionSkipping } = held
@@ -332,7 +330,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
       // replies to its requests with it. A reply stored for work of another entity that already ended goes as it is
       // stored, since only the storage sees the asker's keys: an at-most-once operation that delivered `unknown` while
       // its request waited for the receiver's lock. No machine holds a reply, so none is told. On a pool the asker's
-      // step may run at once and miss the row, which `expire` then deletes.
+      // step may run at once and miss the row, which a sweep then deletes.
       for (const reply of written.replies) {
         const asking = reply.asked === null ? null : senderRow(reply.asked)
         yield* upsert('effecttea_replies', ['name', 'id', 'request'], {
@@ -385,7 +383,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
   // A batch is read in the order of the times, by the index of each table by program and time. It locks the rows it
   // selects and skips those a step holds, so that a reply a step wrote again with a new time is read again on the row
   // committed.
-  const expire = (at: number) =>
+  const sweep = (at: number) =>
     Effect.gen(function*() {
       const replies = yield* rows('effecttea_replies', Rows.id)(sql`
         DELETE FROM effecttea_replies
@@ -460,7 +458,7 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
       return { ready, next: earliest?.due ?? null } satisfies Due
     }).pipe(Effect.orDie)
 
-  const listedAs = (id: string, on: Machine.Suspension['on'], cause: string, at: number): Suspension =>
+  const listedAs = (id: string, on: Machine.Suspension['on'], cause: string, at: number): Omit<Suspended, 'waiting'> =>
     ({ id, on, cause, since: DateTime.makeUnsafe(at) })
 
   // A wait is listed while the run that sent holds: a row whose run ended or was restarted under another
@@ -508,6 +506,6 @@ export const entitiesOf = <T extends Types>(held: Held<T>, outbox: boolean): Rea
 
   return {
     reads: { load, reply, answer, interrupted, due, suspended: suspensions, inspect, examine, entities },
-    writes: { keepAnswer, write, expire },
+    writes: { keepAnswer, write, sweep },
   }
 }
