@@ -502,9 +502,9 @@ library is also for an application whose records and entities change together.
   migration reads. It is a savepoint, so a row that another fiber of `effect` wrote meanwhile is undone with it, and
   nothing would say so. A defect of the program on the message or the flags undoes no call. An `effect` that can go on
   without a call makes the call in a `transaction` within, which may fail alone. That too undoes what another fiber
-  wrote meanwhile, so an `effect` that does so writes from one fiber. All this holds of a reading, as of one that
-  `Effect.timeout` gives up, since the library cannot tell an `effect` of one fiber from one whose other fiber lost a
-  row.
+  wrote meanwhile, so an `effect` that does so writes from one fiber. A reading that dies or is given up, as by
+  `Effect.timeout`, fails the transaction too. It undid nothing, but PostgreSQL refuses the rest of a transaction whose
+  statement was given up, which a test on SQLite would not show.
 - **The work starts after the transaction.** A call within it activates the entity and stores its work, and starts no
   operation, since a rollback may follow. It gives `unknown` to none. Once the transaction has ended, the runtime steps
   each entity joined, which starts the operations. `settled` waits for these steps. The caller of `transaction` does
@@ -647,10 +647,10 @@ SQLite needs no server, and gives a rehearsal its own database in milliseconds. 
   at `READ COMMITTED`, so each statement after a lock reads what its last holder committed. A page of a query,
   `inspect`, `suspended` and each entity of `check` begin at `REPEATABLE READ`, so each reads one snapshot. Within a
   caller's open transaction they run at its level. A caller that needs one snapshot reads within the client's own
-  `withTransaction`, begun at `REPEATABLE READ`. Within a transaction that the client opened, a `query`, an `inspect`,
-  `suspended` or an entity of `check` is a savepoint, and one that dies or is given up may undo what another fiber wrote
-  meanwhile, though the transaction goes on. A `read` is no savepoint. On SQLite a write takes the one writer as it
-  begins, and a reading never takes it, so it waits for no write.
+  `withTransaction`, begun at `REPEATABLE READ`. A reading there opens no savepoint, so one that dies or is
+  given up undoes nothing. One given up while PostgreSQL runs it has the rest of that transaction refused, as any
+  statement given up. On SQLite a write takes the one writer as it begins, and a reading never takes it, so it waits for
+  no write.
 - **A `runtime.transaction` runs at `READ COMMITTED` alone.** At a higher level a step would miss what the last holder of
   its lock committed. So a transaction whose `effect` sets another level dies, at its next `create` or `send` or as it
   ends. One whose caller provides `SqlClient.BeginTransaction` dies before `effect` runs, whatever the statement and on

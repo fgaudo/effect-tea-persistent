@@ -339,13 +339,13 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
     return clauses
   }
 
-  // What the caller gave is checked as the query is made, and not as it runs: a query refused undid nothing, and so
-  // fails no transaction that it was made in.
+  // What the caller gave is checked as the query is made, and not as it runs, so that a query refused fails no
+  // transaction that it was made in.
   const query = ({ after, limit, order, where = [] }: Query<T>) => {
     const clauses = criteria(where)
     const ranges = parts(after, order)
     // The parts are read from one snapshot, so that a step between two of them moves no row into the page twice.
-    return snapshot(Effect.gen(function*() {
+    return snapshot(Effect.map(Effect.gen(function*() {
       const page = (clause: Statement.Fragment, by: Statement.Fragment, left: number) =>
         rows('effecttea_projections', Rows.projection)(sql`
           SELECT id, projection, indexes, version, step FROM effecttea_projections
@@ -365,7 +365,7 @@ export const projectionsOf = <T extends Types>(held: Held<T>): Readonly<{
         step: held.step,
         projection: read('projection', held.projection, held.version),
         indexes: storedIndexes(held.indexes),
-      })))
+      }))))
   }
 
   /**

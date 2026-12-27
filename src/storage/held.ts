@@ -4,6 +4,7 @@
  * makes one `Held` for each program, and gives it to each module's part of the storage.
  */
 import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 import type * as Schema from 'effect/Schema'
 import { SqlClient } from 'effect/sql'
 import { inTurn } from '../door.ts'
@@ -82,15 +83,14 @@ export const heldOf = <T extends Types>(program: Program<T>, given: SqlClient.Sq
   }
 
   /**
-   * Runs `effect` in one transaction, whose statements read one snapshot. Inside a transaction the caller left open,
-   * they read at the caller's level, in a savepoint. The rollback of that savepoint undoes what another fiber wrote
-   * meanwhile. So the savepoint is opened in its turn at the door of a `runtime.transaction`, and a reading that
-   * fails there fails the transaction. With no savepoint, PostgreSQL would refuse the rest of a client's transaction
-   * in which a reading is given up. `shown` makes the answer in the same turn, once the savepoint has ended, so that
-   * what it dies on undoes nothing.
+   * Runs `effect` in one transaction, whose statements read one snapshot. Within a transaction that is open they read at
+   * its level, in no savepoint, whose rollback would undo in silence what another fiber wrote meanwhile. So a reading
+   * that dies or is given up undoes nothing, whoever opened the transaction. One given up while PostgreSQL runs it has
+   * the rest of the transaction refused, as any statement given up.
    */
-  const snapshot = <A, E, B>(effect: Effect.Effect<A, E>, shown: (read: A) => B): Effect.Effect<B> =>
-    inTurn(sql, Effect.map(Effect.orDie(transaction(sql, effect, 'snapshot')), shown))
+  const snapshot = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A> =>
+    inTurn(sql, Effect.flatMap(Effect.serviceOption(sql.transactionService), (open) =>
+      Effect.orDie(Option.isSome(open) ? effect : transaction(sql, effect, 'snapshot'))))
 
   /**
    * The clause that locks the rows a statement reads its condition from, on PostgreSQL, and skips a row another

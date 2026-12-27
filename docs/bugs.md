@@ -24,19 +24,11 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 ## The list
 
-The ninth hunt, of 2026-12-27, found bugs 238 to 240 at `b78f47b`. The number of a bug stands above its test. The steps
+The ninth hunt, of 2026-12-27, found bugs 239 and 240 at `b78f47b`. The number of a bug stands above its test. The steps
 of the [roadmap](roadmap.md) that fix them say what their cause is.
 
 ### Low
 
-- **238. A reading that dies or is given up undoes a row that another fiber wrote, where no door leads to its
-  transaction.** An `inspect`, a `query`, `suspended` and an entity of `check` are each a savepoint within an open
-  transaction, by `snapshot` of `src/storage/held.ts`. Its rollback takes the row with it, and nobody is told. It is bugs
-  221 and 235 by a third way in, a savepoint that the client's `withTransaction` opened within a `runtime.transaction`.
-  In a transaction that the client opened it was held for no bug, as what a savepoint does. The analysis of the ninth
-  hunt reopened that: 12 rows of 24 were lost there where the reading was given up, and 24 where it died. It is Low, since
-  it takes two fibers and a reading that fails. Step 121 fixes it. The tests are four of
-  `src/runtime.transaction.test.ts`, whose names end with `undoes no row that another fiber wrote there`.
 - **239. A process that a newer launch replaced keeps some 300 bytes for each `runtime.transaction` that fails there.**
   The end of the transaction leaves its host a job, and the reader of the jobs has stopped. At 100 a second that is some
   100 MB an hour, until the old server is stopped. The process refuses a step once it has closed, and not once it is

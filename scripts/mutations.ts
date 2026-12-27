@@ -3439,23 +3439,36 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: 'Effect.onError(reading, (cause) => Effect.sync(() => void (door.undone ??= cause)))',
     to: 'reading',
     killedBy: [
-      ['src/runtime.transaction.test.ts', 'a reading that dies within a transaction undoes no row that another fiber of the body wrote, or fails it'],
-      ['src/runtime.transaction.test.ts', 'a reading that is given up within a transaction undoes no row that another fiber of the body wrote, or fails it'],
       ['src/runtime.transaction.test.ts', 'a transaction of which a reading was given up fails, as one of which a call was, and stores no row'],
+      ['src/runtime.transaction.test.ts', 'a reading that dies on a row that no migration reads fails its transaction, though the body handled the death'],
     ],
   },
   {
-    name: 'the savepoint of a reading is opened out of turn',
+    name: 'a reading of several statements takes no turn',
     file: held,
-    from: 'inTurn(sql, Effect.map(',
-    to: '((_: any, read: any) => read)(sql, Effect.map(',
+    from: 'inTurn(sql, Effect.flatMap(',
+    to: '((_: any, read: any) => read)(sql, Effect.flatMap(',
     killedBy: [
-      ['src/runtime.transaction.test.ts', 'a reading that dies within a transaction undoes no row that another fiber of the body wrote, or fails it'],
-      ['src/runtime.transaction.test.ts', 'a check that is given up within a transaction undoes no row that another fiber of the body wrote, or fails it'],
+      ['src/runtime.transaction.test.ts', 'a transaction of which a reading was given up fails, as one of which a call was, and stores no row'],
+      ['src/runtime.transaction.test.ts', 'a reading that dies on a row that no migration reads fails its transaction, though the body handled the death'],
     ],
   },
   {
-    name: 'a read, which opens no savepoint, takes no turn',
+    name: 'a reading opens a savepoint within a transaction',
+    file: held,
+    from: "Option.isSome(open) ? effect : transaction(sql, effect, 'snapshot')",
+    to: "transaction(sql, effect, 'snapshot')",
+    killedBy: [
+      ['src/runtime.transaction.test.ts', 'a reading that dies in a transaction that the client opened undoes no row that another fiber wrote there'],
+      ['src/runtime.transaction.test.ts', 'a reading that is given up in a transaction that the client opened undoes no row that another fiber wrote there'],
+      ['src/runtime.transaction.test.ts', 'a reading that dies in a savepoint of the client within a transaction undoes no row that another fiber wrote there'],
+      ['src/runtime.transaction.test.ts', 'a reading that is given up in a savepoint of the client within a transaction undoes no row that another fiber wrote there'],
+      ['src/runtime.transaction.test.ts', 'a query that dies on a row that no migration reads undoes nothing in a transaction that the client opened'],
+      ['src/runtime.transaction.pool.test.ts', 'a transaction of the client in which a reading was given up while the server ran it is refused the rest, and stores no row'],
+    ],
+  },
+  {
+    name: 'a read takes no turn',
     file: projections,
     from: 'inTurn(sql, Effect.gen(',
     to: '((_: any, read: any) => read)(sql, Effect.gen(',
@@ -3464,16 +3477,15 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'an entity that no migration reads rolls back the savepoint that check reads it in',
+    name: 'an entity that no migration reads fails the transaction that check reads it in',
     file: entities,
     from: `    }).pipe(
       Effect.map((found): Examined<T> | null => found === null ? null : { _tag: 'Read', stored: found.stored }),
-      // Caught within the savepoint, which then ends well and undoes nothing.
       Effect.catchDefect((defect) =>
         defect instanceof Unread ? Effect.succeed({ _tag: 'Unread', cause: defect.reason } as const) : Effect.die(defect)
       ),
-    ), identity)`,
-    to: `    }), identity).pipe(
+    ))`,
+    to: `    })).pipe(
       Effect.map((found): Examined<T> | null => found === null ? null : { _tag: 'Read', stored: found.stored }),
       Effect.catchDefect((defect) =>
         defect instanceof Unread ? Effect.succeed({ _tag: 'Unread', cause: defect.reason } as const) : Effect.die(defect)
@@ -3481,24 +3493,6 @@ export const mutations: ReadonlyArray<Mutation> = [
     )`,
     killedBy: [
       ['src/runtime.transaction.test.ts', 'a check that finds an entity that no migration reads tells of it within a transaction, which commits'],
-    ],
-  },
-  {
-    name: 'a reading makes its answer once its turn has ended',
-    file: held,
-    from: "inTurn(sql, Effect.map(Effect.orDie(transaction(sql, effect, 'snapshot')), shown))",
-    to: "Effect.map(inTurn(sql, Effect.orDie(transaction(sql, effect, 'snapshot'))), shown)",
-    killedBy: [
-      ['src/runtime.transaction.test.ts', 'a reading that dies on a row that no migration reads fails its transaction, though the body handled the death'],
-    ],
-  },
-  {
-    name: 'a reading makes its answer within its savepoint',
-    file: held,
-    from: "Effect.map(Effect.orDie(transaction(sql, effect, 'snapshot')), shown)",
-    to: "Effect.orDie(transaction(sql, Effect.map(effect, shown), 'snapshot'))",
-    killedBy: [
-      ['src/runtime.transaction.test.ts', 'a query that dies on a row that no migration reads undoes nothing in a transaction that the client opened'],
     ],
   },
   {

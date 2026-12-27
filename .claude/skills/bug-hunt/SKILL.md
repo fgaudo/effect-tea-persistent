@@ -98,8 +98,8 @@ It opens no bug, fixes none, and plans no step. It leaves the three lists below 
   transaction up.
 - A `check` within a `runtime.transaction` is served as any reading there, and no document says so, since a check comes
   before a deploy.
-- Within a transaction that the client opened, a `query` that dies on a row that no migration reads undoes nothing,
-  where an `inspect` that does undoes what another fiber wrote meanwhile. The design says that either may.
+- A reading given up while PostgreSQL runs it has the rest of a transaction that the client opened refused. A savepoint
+  for each reading would let it go on, and lost rows of another fiber in silence, as bugs 221, 235 and 238 showed.
 - What ends the process of a rehearsal tells the callers of the transactions it undid once the process has ended. A
   transaction asked for meanwhile waits for that end, the process ends though the caller gives the act up while it waits
   for its turn, and no process begins once the scenario has ended. None of it is promised. A run that the end of its

@@ -90,19 +90,9 @@ analysis of a bug, from 2026-12-24 to 2026-12-26: the fix wrote in the contract 
 hunt then read one of them to the letter. So no cut would have made one of the 47 bugs impossible. The cuts narrow what
 a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 120 are done, the last on 2026-12-27. After steps 121 to 123, which fix the bugs of the ninth hunt, comes a
-need that an application shows, or a piece of Parked whose wait has ended.
+Steps 110 to 121 are done, the last on 2026-12-27. After steps 122 and 123, which fix the bugs of the ninth hunt, comes
+a need that an application shows, or a piece of Parked whose wait has ended.
 
-- **Step 121. A reading opens no savepoint within a transaction.** (Opus 5.6 · xhigh) It fixes 238. Bugs 221, 235 and 238
-  come from that savepoint, and so did a loss that the review of step 109 found. A third bug of one cause takes the cause
-  out, so `snapshot` of `src/storage/held.ts` runs the statements of a reading as they are within an open transaction.
-  - It reopens a decision of the eighth hunt's analysis, which dropped this remedy: on PostgreSQL a reading given up
-    while the server runs it has the rest of the client's own transaction refused, which goes on today. The new facts are
-    three. The savepoint lost rows in silence in that very transaction, up to 24 of 24. `read`, which has none, already
-    has the rest refused. And beside a second fiber the savepoint saved nothing, since that fiber's statement was refused
-    before the rollback, 23 times in 24.
-  - The savepoint of a `create` and a `send` stays. It keeps a savepoint of another fiber, rolled back, from undoing a
-    call that was answered.
 - **Step 122. A process that has stopped begins nothing.** (Opus 5.6 · xhigh) It fixes 239. One function refuses a step, a
   call that joins and a transaction, in a process closed or replaced.
 - **Step 123. A run tells what its runner's acts suspended.** (Opus 5.6 · xhigh) It fixes 240. Who tells of a suspension

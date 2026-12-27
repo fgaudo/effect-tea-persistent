@@ -16,7 +16,7 @@ export type Door<J> = {
   readonly turn: Semaphore.Semaphore
   /** Dies once the body has failed, and so ends the call under way. */
   readonly cut: Deferred.Deferred<never>
-  /** Why a call was undone, or null. The rows that another fiber of the body wrote beside the call went with it. */
+  /** Why a call was undone or a reading failed, or null. The rows that another fiber wrote beside the call went with it. */
   undone: Cause.Cause<never> | null
   /** What the calls joined, as the process knows it. A transaction within another shares that of the outer one. */
   readonly joined: J
@@ -37,9 +37,8 @@ export const doorOf = <J>(sql: SqlClient.SqlClient): Effect.Effect<Door<J> | nul
 /**
  * Runs `reading` in its turn among the calls of the transaction that the caller runs within, so that it reads no call in
  * part, and as it is where no door leads to one. One that dies, that fails or that is given up fails the transaction, as
- * a call does. A savepoint rolled back undid what another fiber of the body wrote meanwhile. A `read` has no savepoint, but
- * PostgreSQL refuses the rest of a transaction whose statement was given up. So one rule holds for all, though a `query`
- * that dies on a row that no migration reads undid nothing.
+ * a call does. It undid nothing, but PostgreSQL refuses the rest of a transaction whose statement was given up. So one
+ * rule holds on both databases, and a rehearsal, which runs on SQLite, fails where the server would.
  */
 export const inTurn = <A>(sql: SqlClient.SqlClient, reading: Effect.Effect<A>): Effect.Effect<A> =>
   Effect.flatMap(Effect.serviceOption(sql.transactionService), (open) => {

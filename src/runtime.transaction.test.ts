@@ -1327,53 +1327,6 @@ test('a call joins the transaction of its own runtime, within one of a runtime o
     expect(yield* other.notes.read('kept')).toEqual({ step: 1, projection: 'a' })
   }))))
 
-/** The rows that a transaction which succeeded lost, in 30 tries, where another fiber of its body reads by `reading`. */
-const lostBeside = (reading: (notes: Handle<TypesOf<typeof note>>) => Effect.Effect<unknown, never, SqlClient.SqlClient>, before: (at: number) => Effect.Effect<unknown>) =>
-  Effect.gen(function*() {
-    const { sql, add, ids } = yield* orders
-    const runtime = yield* launch()
-    const notes = yield* runtime.deploy(note, { keep })
-    yield* notes.create('n', { requestId: 'c' })
-    // No migration reads the entity.
-    yield* sql`UPDATE effecttea_entities SET version = 9 WHERE id = 'n'`
-    const stored: Array<string> = []
-    for (let at = 10; at < 40; at++) {
-      const both = Effect.all([reading(notes), Effect.andThen(before(at), add(`o${at}`))], { concurrency: 2 })
-      if (Exit.isSuccess(yield* Effect.exit(runtime.transaction(both)))) stored.push(`o${at}`)
-    }
-    const kept = yield* ids
-    return stored.filter((id) => !kept.includes(id))
-  })
-
-test('a reading that dies within a transaction undoes no row that another fiber of the body wrote, or fails it', () =>
-  onHostClock(Effect.gen(function*() {
-    const yields = (at: number) => Effect.replicateEffect(Effect.yieldNow, at - 10, { discard: true })
-    expect(yield* lostBeside((notes) => Effect.exit(notes.inspect('n')), yields)).toEqual([])
-  })), 20_000)
-
-test('a reading that is given up within a transaction undoes no row that another fiber of the body wrote, or fails it', () =>
-  onHostClock(Effect.gen(function*() {
-    const slowly = Effect.provideService(Statement.CurrentTransformer, (statement) => Effect.as(Effect.sleep(50), statement))
-    expect(yield* lostBeside(
-      (notes) => Effect.orDie(Effect.timeoutOption(slowly(notes.query({ limit: 10 })), 20)),
-      () => Effect.sleep(10),
-    )).toEqual([])
-  })), 20_000)
-
-// Each statement of the check takes 8 ms, and the row is written at a moment that moves over the whole check. A
-// check that finds the row that no migration reads ends well, and nothing is given up.
-for (const how of ['finds an entity that no migration reads', 'is given up'] as const) {
-  test(`a check that ${how} within a transaction undoes no row that another fiber of the body wrote, or fails it`, () =>
-    onHostClock(Effect.gen(function*() {
-      const slowly = Effect.provideService(Statement.CurrentTransformer, (statement) => Effect.as(Effect.sleep(8), statement))
-      const checked = Effect.exit(slowly(check(note, { limit: 1 })))
-      expect(yield* lostBeside(
-        () => (how === 'is given up' ? Effect.timeoutOption(checked, 40) : checked),
-        (at) => Effect.sleep(at),
-      )).toEqual([])
-    })), 20_000)
-}
-
 test('a check that finds an entity that no migration reads tells of it within a transaction, which commits', () =>
   onHostClock(Effect.gen(function*() {
     const { sql, add, ids } = yield* orders
@@ -1386,8 +1339,7 @@ test('a check that finds an entity that no migration reads tells of it within a 
     expect(yield* ids).toEqual(['o'])
   })))
 
-// The client's transaction goes on after such a query, and has no door that would fail it. So the savepoint of the query
-// has ended before a row is read through the migrations. The row is written at a moment that moves over the whole query.
+// The client's transaction has no door that would fail it. The row is written at a moment that moves over the whole query.
 test('a query that dies on a row that no migration reads undoes nothing in a transaction that the client opened', () =>
   onHostClock(Effect.gen(function*() {
     const { sql, add, ids } = yield* orders
@@ -1407,11 +1359,11 @@ test('a query that dies on a row that no migration reads undoes nothing in a tra
     expect(yield* ids).toEqual(written)
   })), 20_000)
 
-// Bug 238. No door leads to either place, so nothing there would fail the transaction that lost a row. The row is written
-// as the reading stands between two of its statements.
+// Bug 238. No door leads to either place, so nothing there would fail a transaction that lost a row. The row is written as
+// the reading stands between two of its statements.
 for (const where of ['a transaction that the client opened', 'a savepoint of the client within a transaction'] as const) {
   for (const how of ['dies', 'is given up'] as const) {
-    test.failing(`a reading that ${how} in ${where} undoes no row that another fiber wrote there`, () =>
+    test(`a reading that ${how} in ${where} undoes no row that another fiber wrote there`, () =>
       onHostClock(Effect.gen(function*() {
         const { sql, add, ids } = yield* orders
         const runtime = yield* launch()
