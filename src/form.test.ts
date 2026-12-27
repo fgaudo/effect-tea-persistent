@@ -411,7 +411,7 @@ const surface: Readonly<Record<string, ReadonlyArray<string>>> = {
     'type ServicesOf', 'type Timer', 'type Types', 'type TypesOf', 'type Update', 'type Work',
   ],
   'index.testing.ts': [
-    'digestOf', 'EntitySuspended', 'migrationViolations', 'projectionViolations', 'rehearse',
+    'EntitySuspended', 'migrationViolations', 'projectionViolations', 'rehearse',
     'type Allows', 'type Candidate', 'type Member', 'type MigrationCase', 'type MigrationViolation', 'type Pending',
     'type ProjectionViolation', 'type Rehearsal', 'type World',
   ],
@@ -812,12 +812,12 @@ const outsideTheRuntime = new Set(
 const budgets: ReadonlyArray<Budget> = [
   {
     part: 'the process, the runtime and the storage',
-    under: 4_052,
+    under: 4_078,
     holds: (file) =>
       file.startsWith('src/') && !file.startsWith('src/fixtures/') && !outsideTheRuntime.has(file),
   },
   { part: 'AGENTS.md', under: 197, holds: (file) => file === 'AGENTS.md' },
-  { part: 'docs/design.md', under: 1_035, holds: (file) => file === 'docs/design.md' },
+  { part: 'docs/design.md', under: 1_049, holds: (file) => file === 'docs/design.md' },
   { part: 'docs/roadmap.md', under: 320, holds: (file) => file === 'docs/roadmap.md' },
 ]
 

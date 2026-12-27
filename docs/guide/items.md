@@ -200,9 +200,11 @@ The **idempotency key** holds the key's name and its parameter, so the reservati
 
 ```ts
 // The idempotency key holds the key's name and its parameter, so two lines never share one.
-expect<string>((yield* basket.pending('reserve', 'pen')).idempotencyKey)
-  .toBe('["Cart","cart-1",["reserve","pen"],2]')
+expect<string | null>((yield* basket.pending('reserve', 'pen')).idempotencyKey)
+  .toBe('["Cart","cart-1",["reserve","pen"],2,"in-rehearsal"]')
 ```
+
+The key ends with the id of the database. A rehearsal writes `in-rehearsal` in its place.
 
 An answer reaches `update` only while its pair is in `work(state)`, in the **incarnation** that sent it. So an
 answer for a line that holds no such work cannot arrive, and the cart answers it with a defect:

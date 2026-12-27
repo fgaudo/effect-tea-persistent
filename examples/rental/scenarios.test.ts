@@ -122,7 +122,7 @@ describe('ride', () => {
         const email = yield* rehearsal.pending('email')
         yield* rehearsal.send({ _tag: 'EndRequested' }, { sender: ann })
         yield* rehearsal.answer('dock', { _tag: 'Docked' })
-        expect((yield* rehearsal.pending('email')).idempotencyKey).toBe(email.idempotencyKey)
+        expect((yield* rehearsal.pending('email')).incarnation).toBe(email.incarnation)
         expect(yield* rehearsal.answer(email, { _tag: 'StartEmailed' })).toBe('Delivered')
         expect(yield* rehearsal.state).toMatchObject({ _tag: 'Ended', email: 'Sent' })
       }),
@@ -188,7 +188,7 @@ describe('ride', () => {
         expect(yield* rehearsal.answer('route', { _tag: 'RouteFound', minutes: 7 })).toBe('Delivered')
         expect((yield* rehearsal.projection).destination).toEqual({ station: 'station-3', minutes: 7 })
         yield* rehearsal.send(named, { sender: ann })
-        expect((yield* rehearsal.pending('route')).idempotencyKey).not.toBe(first.idempotencyKey)
+        expect((yield* rehearsal.pending('route')).incarnation).not.toBe(first.incarnation)
       }),
     )))
 

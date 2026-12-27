@@ -5,6 +5,7 @@
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import { Migrator, SqlClient, SqlError, type Statement } from 'effect/sql'
+import { randomBytes } from 'node:crypto'
 import { type Address, defect } from '../program.ts'
 import { Rows } from './rows.ts'
 
@@ -188,13 +189,13 @@ export const sealed = (sql: SqlClient.SqlClient, launch: number) =>
   }))
 
 /**
- * Raises the number of the newest launch, and gives it: what a launch holds the database by. It dies on the tables of
- * another release, which it asks here, where no migration can commit before the number is raised.
+ * Raises the number of the newest launch, and gives it, what a launch holds the database by, with the database's id. It
+ * dies on the tables of another release, which it asks here, where no migration can commit before the number is raised.
  */
-export const raise: Effect.Effect<number, never, SqlClient.SqlClient> = Effect.gen(function*() {
+export const raise: Effect.Effect<Readonly<{ newest: number; database: string }>, never, SqlClient.SqlClient> = Effect.gen(function*() {
   const sql = yield* client
-  const [{ newest }] = yield* transaction(sql, Effect.andThen(readable(sql), raised(sql)))
-  return newest
+  const [launched] = yield* transaction(sql, Effect.andThen(readable(sql), raised(sql)))
+  return launched
 }).pipe(Effect.orDie)
 
 /**
@@ -203,7 +204,7 @@ export const raise: Effect.Effect<number, never, SqlClient.SqlClient> = Effect.g
  * number moves, or reads the number moved.
  */
 const raised = (sql: SqlClient.SqlClient) => {
-  const next = Effect.flatMap(sql`UPDATE effecttea_launch SET newest = newest + 1 RETURNING newest`, Rows.launch)
+  const next = Effect.flatMap(sql`UPDATE effecttea_launch SET newest = newest + 1 RETURNING newest, database`, Rows.raised)
   const alone = sql`SELECT pg_advisory_xact_lock(${sql.literal(launchLock)})`
   return dialectOf(sql) === 'pg' ? Effect.andThen(alone, next) : next
 }
@@ -527,9 +528,12 @@ const tables = Effect.gen(function*() {
       PRIMARY KEY (name, id, sender_name, sender_id, sender_key, sender_parameter, sender_incarnation, request)
     )
   `
-  // The number of the newest launch, in one row. A launch raises it, and the gate reads it.
-  yield* sql`CREATE TABLE effecttea_launch (newest ${integer} NOT NULL)`
-  yield* sql`INSERT INTO effecttea_launch (newest) VALUES (0)`
+  // The number of the newest launch, in one row. A launch raises it, and the gate reads it. `database` is the id of the
+  // database, which ends each idempotency key, and which nothing changes. A copy of the database holds it too, so what is
+  // asked again after a copy is put back is asked under the key it had. It is not drawn by Effect's `Random`, which an
+  // application may seed: two databases would then have one id.
+  yield* sql`CREATE TABLE effecttea_launch (newest ${integer} NOT NULL, database ${text} NOT NULL)`
+  yield* sql`INSERT INTO effecttea_launch (newest, database) VALUES (0, ${randomBytes(9).toString('base64url')})`
 })
 
 /**

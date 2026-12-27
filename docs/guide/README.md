@@ -500,7 +500,8 @@ since no state holds both. So a program that sends each invoice of a list needs 
 `OperationOf` and `shortOutage` are the parcel's own: the type of one operation, and the few tries of a short outage.
 The runner does not use the library's key, so its delivery is `atLeastOnce`. The id alone is the key because a parcel
 buys one label, and the carrier hears from parcels alone. An entity that buys twice, or shares the service with another
-program, adds to the id a name for the purchase. A service that caps the length of a key needs an id that fits, which
+program, adds to the id a name for the purchase. An application that runs on several databases, as one for each customer,
+adds a name for the database too, since two of them may hold a parcel of one id. A service that caps the length of a key needs an id that fits, which
 the boundary derives from the caller's request id.
 
 **An attempt after an answer that was lost carries the key of the attempt before.** An attempt after a refusal is
@@ -947,7 +948,8 @@ end. An operation takes no time in a rehearsal, so a test of a timer due at the 
 it answers.
 
 `pending('email')` gives the work under way under a key, and fails the test when there is none. Its `work` is the
-operation or the timer, as the state holds it, and its `idempotencyKey` is the one that an idempotent runner is given.
+operation or the timer, as the state holds it. Its `idempotencyKey` is the one that an idempotent runner is given, and
+null for any other work. Its `incarnation` tells two runs of one key apart.
 `underWay('email')` gives null where there is none. `state` and `projection` are effects that read the entity, and
 `restart` is an effect that stands for the process dying: the email under way then delivers its `StartEmailUnsure`. A
 rehearsal starts from `start`, `{ flags, sender, at }`, the flags, the sender and the time of the creation, as
@@ -1110,17 +1112,21 @@ never ends, since nothing else runs between two readings. Where a test on PGlite
 `suspended`, each turn lets a moment of real time go by.
 
 A test on the runtime may check the idempotency key that a service was given. The key is JSON, as
-`["Order","o-1","charge",2]`. It holds the program's name, the entity's id, the key of the work, and the incarnation.
-The incarnation counts the pieces of work that the entity has held, timers too. An order first holds its deadline, so
-its charge is the second. A key with a parameter stands as a pair, as `["reserve","pen"]`. A runner declared with
-`operation.digest` is given the digest of that JSON, which `digestOf` of `./testing` gives. The test of
-[`examples/order`](../../examples/order/runtime.test.ts) records the keys in `charged`, by a payment provider of its
-own:
+`["Order","o-1","charge",2,"lu6xKovHDMBa"]`. It holds the program's name, the entity's id, the key of the work, the
+incarnation, and the id of the database. The incarnation counts the pieces of work that the entity has held, timers too.
+An order first holds its deadline, so its charge is the second. A key with a parameter stands as a pair, as
+`["reserve","pen"]`. The id is drawn at random as the tables are made, so that two databases never give one key. So a test
+writes no key out: it reads the key by `inspect`, while the operation is under way. A runner declared with
+`operation.digest` is given the digest of that JSON, and `inspect` gives the digest too. The test of
+[`examples/order`](../../examples/order/runtime.test.ts) has a payment provider of its own, which records the key in
+`charged` and never answers:
 
 ```ts
-// The program, the order, the key of the work, and how many pieces of work the order had held with this one.
-const readable = JSON.stringify(['Order', 'o-1', 'charge', 2]) as IdempotencyKey
-expect(charged).toEqual([digestOf(readable)])
+const given = yield* Deferred.await(charged)
+expect(given).toMatch(/^[A-Za-z0-9_-]{43}$/)
+// What an operator asks the provider by.
+const work = (yield* orders.inspect('o-1'))?.work
+expect(work).toMatchObject([{ key: { name: 'charge' }, idempotencyKey: given }])
 ```
 
 ## The rules, in one list

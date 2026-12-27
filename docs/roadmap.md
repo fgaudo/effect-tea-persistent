@@ -70,8 +70,8 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 125 and step 130 are done, the last on 2026-12-27. What comes next is the first release, by steps 131 and
-132 and then 126 to 129.
+Steps 110 to 125, 130 and 131 are done, the last on 2026-12-27. What comes next is the first release, by step 132 and
+then 126 to 129.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
 the one of 2026-12-14, which was to release nothing until Effect marks that module stable. These facts are new:
@@ -94,40 +94,14 @@ and step 129 names it in what it asks the owner.
 No step publishes, since the owner does. A step that one of these plans stands before the next one here, and that next
 one then names it among those it depends on.
 
-- **Step 131. End the idempotency key with the id of the database.** (Opus 5.6 · high) It depends on no step.
-  - A key is made of the entity's name and id, the key of the work and a count that begins at 1. So two databases that
-    hold an entity of one name and id give one key, as a file of SQLite for each customer, or a database made again. On
-    2026-12-27 the second of two such orders was not charged, and nobody was told.
-  - **Chosen: the tables are made with an id drawn at random, in a column of `effecttea_launch`, and the id ends every
-    key**, as in `["Order","o-1","charge",4,"lu6xKovHDMBa"]`. The digest is of the whole. It comes before 0.1.0, which
-    settles that table for ever. A rehearsal has a fixed id of the same length, so that a key has one shape everywhere.
-    [`131.patch`](../spikes/release/131.patch) is a prototype, of 41 lines in 6 files, on the prototype of step 130.
-    It applies no more as it stands, since `src/storage/tables.ts` moved. It has no test, and leaves with the step.
-  - **A copy of the database has the id of the original, and that is right.** A copy that is put back forgets the acts
-    since, and the entities make many of them again, by their timers and by the retries of callers. Each is asked under
-    the key that it had, so a service does not act twice, for as long as it keeps the key.
-  - Two other keys were tried on the same eight cases, of a copy put back, a second database, a crash and a failover, and
-    dropped. With a word drawn at random for each process, or for each run, a month that was billed since the copy was
-    billed again. With a digest of the operation it was billed again too, where the operation held the time of its step.
-    The chosen key does not tell apart another amount asked after a copy is put back. It leaves that to the service: one
-    that compares the requests, as Stripe does, refuses it, and one that does not answers as before.
-  - `inspect` gives the key of each idempotent run, so an operator can ask a service by it, and a test on the runtime
-    can read it. The guide and [`examples/order`](../examples/order) write a key out by its count alone, and change. So
-    do the glossary and the doc comment of `IdempotencyKey`.
-  - The operator's page says what a copy that is put back asks. Every process stops before. An act that comes again
-    without a key is made again, and so is one whose key the service has forgotten, as Stripe may after 24 hours. One
-    that comes otherwise is refused, or answered as before. The `step` of an entity counts on from the copy, so a store
-    that a reader of the outbox filled is made again. A file of SQLite that holds the tables is no template for another
-    customer's, since its id goes with it.
-  - It is done when a test puts a copy back under a timer that fired since, and one runs two databases beside one
-    service. `docs/design.md` says what the key holds and what a copy that is put back does, and `bun run typecheck`,
-    `bun test`, `bun run links`, `bun run mutations` and, on a server, `bun run test:postgres` pass.
-- **Step 132. Test each release on what the ones before it stored.** (Opus 5.6 · high) It depends on step 131. The rules
+- **Step 132. Test each release on what the ones before it stored.** (Opus 5.6 · high) It depends on no step. The rules
   that it holds are under What the storage writes in the design.
   - **A file for each change of what is stored holds a database of its release**: the statements that make the tables
     and the indexes of the programs on each database, and the rows, which are the same on both. It is text, so a review
     reads what changed, and the package leaves it out. A script plays one scenario on the runtime, by a clock and an id
-    of the test's, and writes the last file. A trial stored 28 rows, 8 KB, alike at each run and on both.
+    of the test's, and writes the last file. The first migration draws the id of the database at random, in
+    `src/storage/tables.ts`, so the script writes its own over it before the launch that plays the scenario. A trial
+    stored 28 rows, 8 KB, alike at each run and on both.
   - **The scenario stores every form that the runtime writes.** A test fails for a tag or a literal of the schemas of
     `src/storage/rows.ts` or of the machine's codecs that no row holds, and for a field or a column that is not held
     both with a value and with none. It writes out the values of the columns that no schema reads, as `kind` of the
@@ -152,7 +126,7 @@ one then names it among those it depends on.
   - A test of `src/form.test.ts` refuses a migration whose name holds a patch.
   - It is done when these tests are in `bun test`. A change of the digest, of a request's text, of a timer's JSON, of a
     column of the outbox, and a migration that leaves the old rows as they were, or that changes a value under its name,
-    each fails one of them. `docs/design.md` names the files, and steps 131 and 132 no more. `bun run typecheck`,
+    each fails one of them. `docs/design.md` names the files, and step 132 no more. `bun run typecheck`,
     `bun test` and `bun run links` pass.
 - **Step 126. Pack the library, and run it outside this repository.** (Opus 5.6 · high) It depends on step 132.
   - `exports` names the sources today, and Node refuses TypeScript under `node_modules`. A trial of 2026-12-27 built

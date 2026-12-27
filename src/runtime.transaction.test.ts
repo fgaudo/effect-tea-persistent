@@ -28,7 +28,7 @@ import { noWork, program, send, type TypesOf } from './program.ts'
 import * as Process from './process.ts'
 import { type Handle, launch, launchProbed, type Point, Replaced, type Runtime, Unavailable } from './runtime.ts'
 import { counted, counter } from './runtime.test_counter.ts'
-import { desk, World } from './runtime.test_desk.ts'
+import { charge, desk, World } from './runtime.test_desk.ts'
 import { first as note, note as versioned } from './runtime.test_note.ts'
 import { clientOf, dropped, onHostClock, onTestClock, quiet, quietBeside, unquiet, within } from './runtime.test_shared.ts'
 import { createTables } from './storage.ts'
@@ -93,7 +93,7 @@ test('the work a joined call starts begins after the commit, once, and never whe
     expect(acts).toEqual([])
     yield* charged('d', Effect.void)
     yield* runtime.settled
-    expect([...acts].sort()).toEqual(['charge ["Desk","d","charge",1]', 'mail'])
+    expect([...acts].sort()).toEqual([yield* charge('d', 1), 'mail'])
     expect((yield* desks.read('d'))?.projection).toMatchObject({ charge: 'Charged', mail: 'Sent' })
   })))
 

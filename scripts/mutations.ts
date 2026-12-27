@@ -803,7 +803,45 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: 'return readable',
     killedBy: [
       ['src/machine.test.ts', 'a new program > an operation declared with its digest is started with the digest of its idempotency key'],
-      ['src/rehearse.test.ts', 'a rehearsal > gives the digest its runner is given for operation.digest, and a timer\'s readable key'],
+      ['src/rehearse.test.ts', 'a rehearsal > gives the digest its runner is given for operation.digest, and no idempotency key for a timer'],
+    ],
+  },
+
+  {
+    name: 'an operation that no process started shows an idempotency key',
+    file: machine,
+    from: "incarnation === unstarted || (delivery !== 'Idempotent' && delivery !== 'IdempotentDigest')",
+    to: "delivery !== 'Idempotent' && delivery !== 'IdempotentDigest'",
+    killedBy: [
+      ['src/machine.test.ts', 'who a request belongs to > a run whose runner is given no idempotency key has none, and neither has an operation that no process started'],
+    ],
+  },
+  {
+    name: 'work whose runner is given no idempotency key shows one',
+    file: machine,
+    from: "incarnation === unstarted || (delivery !== 'Idempotent' && delivery !== 'IdempotentDigest')",
+    to: 'incarnation === unstarted',
+    killedBy: [
+      ['src/machine.test.ts', 'who a request belongs to > a run whose runner is given no idempotency key has none, and neither has an operation that no process started'],
+      ['src/runtime.test.ts', 'a runner is told the id of its entity, and the idempotency key where its delivery has one, which inspect gives too'],
+    ],
+  },
+  {
+    name: 'an idempotency key ends with no id of the database',
+    file: program,
+    from: '    incarnation,\n    database,\n',
+    to: '    incarnation,\n',
+    killedBy: [
+      ['src/runtime.database.test.ts', 'two databases that hold an entity of one name and id ask one service for two charges'],
+    ],
+  },
+  {
+    name: 'every launch draws an id of the database',
+    file: tables,
+    from: 'SET newest = newest + 1 RETURNING newest, database`',
+    to: 'SET newest = newest + 1, database = ${randomBytes(9).toString(\'base64url\')} RETURNING newest, database`',
+    killedBy: [
+      ['src/runtime.database.test.ts', 'a copy put back under a timer that fired since asks for its charge again under the key it had'],
     ],
   },
 
@@ -852,8 +890,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a launch raises no number',
     file: process,
-    from: '(launch) => ({\n',
-    to: '(_, launch = 0) => ({\n',
+    from: '  launch: newest,\n',
+    to: '  launch: 0,\n',
     killedBy: [
       ['src/runtime.launch.test.ts', 'a newer launch holds the database: the older process is refused at its next step and stops, and the newer is served'],
       ['src/runtime.processes.test.ts', 'a launch of a second process on one file holds the database: the first is refused, and the second is served'],
@@ -2821,8 +2859,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a runner that throws ends the hand',
     file: process,
-    from: "  const run = Effect.suspend(() =>\n    !holds(p, entity, held)\n      ? Effect.interrupt\n      : runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'\n      ? runner.run(operation, { id, idempotencyKey: started.idempotencyKey })\n      : runner.run(operation, { id })\n  )\n",
-    to: "  const run =\n    !holds(p, entity, held)\n      ? Effect.interrupt\n      : runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'\n      ? runner.run(operation, { id, idempotencyKey: started.idempotencyKey })\n      : runner.run(operation, { id })\n",
+    from: "  const run = Effect.suspend(() =>\n    !holds(p, entity, held)\n      ? Effect.interrupt\n      : runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'\n      ? runner.run(operation, { id, idempotencyKey: Machine.idempotencyKeyOf(p.database, entity, held)! })\n      : runner.run(operation, { id })\n  )\n",
+    to: "  const run =\n    !holds(p, entity, held)\n      ? Effect.interrupt\n      : runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'\n      ? runner.run(operation, { id, idempotencyKey: Machine.idempotencyKeyOf(p.database, entity, held)! })\n      : runner.run(operation, { id })\n",
     killedBy: [
       ['src/runtime.fibers.test.ts', 'a runner that throws, and gives no effect, suspends its entity, and the operations of others run on'],
     ],

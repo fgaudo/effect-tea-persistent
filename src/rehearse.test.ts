@@ -312,7 +312,7 @@ describe('a rehearsal', () => {
   })
 
   // Order's charge is declared with `operation.digest`, and its deadline is a timer, which no runner is given.
-  test("gives the digest its runner is given for operation.digest, and a timer's readable key", () => {
+  test('gives the digest its runner is given for operation.digest, and no idempotency key for a timer', () => {
     const given: Array<string> = []
     const payments = Layer.mock(Payments, {
       charge: ({ idempotencyKey }) => Effect.sync(() => (given.push(idempotencyKey), 'ch-1')),
@@ -322,13 +322,13 @@ describe('a rehearsal', () => {
       Effect.fnUntraced(function*(world) {
         const placed = yield* world.create(order, 'order-1', asked)
         const deadline = yield* placed.pending('payment-deadline')
-        expect(String(deadline.idempotencyKey)).toBe(`["Order","order-1","payment-deadline",${deadline.incarnation}]`)
+        expect(deadline.idempotencyKey).toBeNull()
         yield* placed.send({ _tag: 'PayRequested', payment: 'card-1' }, { sender: ada })
         const charge = yield* placed.pending('charge')
-        const readable = `["Order","order-1","charge",${charge.incarnation}]` as IdempotencyKey
+        const readable = `["Order","order-1","charge",${charge.incarnation},"in-rehearsal"]` as IdempotencyKey
         expect(charge.idempotencyKey).toBe(digestOf(readable))
         expect(yield* placed.run(charge)).toBe('Delivered')
-        expect(given).toEqual([charge.idempotencyKey])
+        expect(given).toEqual([digestOf(readable)])
       }),
     ).pipe(Effect.provide([payments, Layer.mock(Warehouse, {}), Layer.mock(Mailer, {})])))
   })
@@ -1098,13 +1098,13 @@ describe('a world', () => {
           yield* world.create(order, 'order-1', asked),
           yield* world.create(order, 'order-2', asked),
         ]
-        const before: Array<string> = []
+        const before: Array<string | null> = []
         for (const one of placed) {
           yield* one.send({ _tag: 'PayRequested', payment: 'card-1' }, { sender: ada })
           before.push((yield* one.pending('charge')).idempotencyKey)
         }
         yield* world.restart
-        const after: Array<string> = []
+        const after: Array<string | null> = []
         for (const one of placed) after.push((yield* one.pending('charge')).idempotencyKey)
         expect(after).toEqual(before)
         expect(new Set(after).size).toBe(2)
@@ -1337,7 +1337,7 @@ describe('a rehearsal of keys with a parameter', () => {
         const a = yield* rehearsal.pending('charge', 'a')
         expect(a.key).toEqual({ name: 'charge', parameter: 'a' })
         expect(a.work).toEqual({ _tag: 'Charge', line: 'a' })
-        expect(String(a.idempotencyKey)).toBe('["Lines","rehearsal",["charge","a"],1]')
+        expect(String(a.idempotencyKey)).toBe('["Lines","rehearsal",["charge","a"],1,"in-rehearsal"]')
         expect(yield* rehearsal.answer(a, 'charged a')).toBe('Delivered')
         expect(yield* rehearsal.state).toEqual({ lines: ['b'] })
         expect((yield* rehearsal.pending('charge', 'b')).incarnation).toBe(2)
@@ -1475,7 +1475,7 @@ describe('a rehearsal by a key', () => {
         expect(failure(yield* Effect.exit(held.fire('hold')))).toBe("the work under 'hold' is an operation: it is answered")
         const hold = yield* held.pending('hold')
         yield* held.run('hold', { crash: true })
-        expect((yield* held.pending('hold')).idempotencyKey).toBe(hold.idempotencyKey)
+        expect((yield* held.pending('hold')).incarnation).toBe(hold.incarnation)
         expect(yield* held.run('hold')).toBe('Delivered')
         expect((yield* held.state)._tag).toBe('Held')
       }),

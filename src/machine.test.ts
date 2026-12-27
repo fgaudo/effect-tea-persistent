@@ -544,6 +544,13 @@ const property = (check: (run: Run) => void, options?: fc.Parameters<[ReadonlyAr
     ...options,
   })
 
+/** The id of the database in these tests. */
+const database = 'in-the-tests'
+
+/** The idempotency key that the runner of the work stored under `key` is given. */
+const givenTo = <U extends Types>({ stored }: Machine.Machine<U>, key: Machine.Keyed<U>['key']) =>
+  Machine.idempotencyKeyOf(database, stored, stored.keys[Machine.keyText(key)]!)
+
 const kindOf = (work: unknown): Machine.Running['kind'] => (isTimer(work) ? 'Timer' : 'Operation')
 
 const queued = (machine: Toy, text: string, incarnation: number) =>
@@ -736,9 +743,9 @@ describe('the machine', () => {
   // At most once as the program that started it declared, whatever a later version says.
   test('an at-most-once operation is started once per incarnation, and a restarted one gets the same key', () =>
     property(({ trace }) => {
-      const started = new Map<string, IdempotencyKey>()
+      const started = new Map<string, IdempotencyKey | null>()
       const atMostOnce = new Set<string>()
-      for (const { program, outputs } of trace) {
+      for (const { program, after, outputs } of trace) {
         for (const output of outputs) {
           if (output._tag !== 'Started') continue
           const id = `${Machine.keyText(output.key)}@${output.incarnation}`
@@ -746,11 +753,13 @@ describe('the machine', () => {
           if (known === undefined && runnerOf(program, output.operation)?.delivery === 'AtMostOnce') {
             atMostOnce.add(id)
           } else expect(atMostOnce.has(id)).toBe(false)
-          if (known !== undefined) expect(output.idempotencyKey).toBe(known)
-          started.set(id, output.idempotencyKey)
+          const given = givenTo(after, output.key)
+          if (known !== undefined) expect(given).toBe(known)
+          started.set(id, given)
         }
       }
-      expect(new Set(started.values()).size).toBe(started.size)
+      const given = [...started.values()].filter((key) => key !== null)
+      expect(new Set(given).size).toBe(given.length)
     }))
 
   // So a payment provider, or another entity's stored reply, never answers one operation for another.
@@ -758,14 +767,16 @@ describe('the machine', () => {
     property(({ trace }) => {
       const started = new Map<IdempotencyKey, unknown>()
       const done = new Set<string>()
-      for (const { outputs } of trace) {
+      for (const { after, outputs } of trace) {
         for (const output of outputs) {
           if (output._tag === 'Delivered') done.add(`${Machine.keyText(output.key)}@${output.incarnation}`)
           if (output._tag !== 'Started') continue
           expect(done.has(`${Machine.keyText(output.key)}@${output.incarnation}`)).toBe(false)
-          const known = started.get(output.idempotencyKey)
+          const given = givenTo(after, output.key)
+          if (given === null) continue
+          const known = started.get(given)
           if (known !== undefined) expect(Equal.equals(known, output.operation)).toBe(true)
-          started.set(output.idempotencyKey, output.operation)
+          started.set(given, output.operation)
         }
       }
     }))
@@ -2395,14 +2406,13 @@ describe('a new program', () => {
     const program = { ...plain.program, operations: { Work: operation.digest(() => Effect.succeed('done')) } }
     const created = Machine.start(program, 'tiny', null, began, by('creation'))
     if (created._tag !== 'Created') throw created._tag === 'Defect' ? created.cause : created.reply
-    const digest = Machine.digestOf(idempotencyKey({ name: 'Tiny', id: 'tiny' }, { name: 'charge' }, 1))
-    const keysOf = (outputs: ReadonlyArray<Machine.Output<Tiny>>) =>
-      outputs.flatMap((output) => (output._tag === 'Started' ? [output.idempotencyKey] : []))
-    expect(keysOf(created.outputs)).toEqual([digest])
+    const digest = Machine.digestOf(idempotencyKey({ name: 'Tiny', id: 'tiny' }, { name: 'charge' }, 1, database))
+    expect(givenTo(created.machine, { name: 'charge' })).toBe(digest)
     // A restart starts the operation again under the same digest, as the stored delivery says.
     const machine: Entity = { ...created.machine, program, replies: new Map() }
-    expect(keysOf(stepped(machine, { _tag: 'Restart' }).outputs)).toEqual([digest])
-    expect(Machine.idempotencyKeyOf(machine, { name: 'charge' }, 1)).toBe(digest)
+    const restarted = stepped(machine, { _tag: 'Restart' })
+    expect(restarted.outputs).toMatchObject([{ _tag: 'Started', incarnation: 1 }])
+    expect(givenTo(restarted.machine, { name: 'charge' })).toBe(digest)
   })
 
   test('declaring the digest of an operation under way is a defect, as changing its delivery is', () => {
@@ -2670,20 +2680,23 @@ describe('who a request belongs to', () => {
     expect(caller.written?.replies.map((reply) => reply.asked)).toEqual([null])
   })
 
-  test('entities of two programs with the same id give their work different idempotency keys', () => {
-    const charging = (state: string) => (state === 'start' ? {} : { charge: 'operation' as const })
-    const started = (name: string) =>
-      handled(checked((message) => message, charging, undefined, name), {
-        _tag: 'Receive',
-        request: by('r'),
-        message: 'go',
-      }).outputs.find((output) => output._tag === 'Started')
-    const order = started('Order')
-    const booking = started('Booking')
-    expect(order?._tag === 'Started' && booking?._tag === 'Started').toBe(true)
-    if (order?._tag === 'Started' && booking?._tag === 'Started') {
-      expect(order.idempotencyKey).not.toBe(booking.idempotencyKey)
-    }
+  test('entities of two programs with the same id give their work different idempotency keys, and so do two databases', () => {
+    const run = { key: { name: 'charge' }, incarnation: 1, delivery: 'Idempotent' } as const
+    const given = [['Order', database], ['Booking', database], ['Order', 'another']].map(([name, database]) =>
+      Machine.idempotencyKeyOf(database!, { name: name!, id: 'o-1' }, run))
+    expect(given.map(String)).toEqual([
+      `["Order","o-1","charge",1,"${database}"]`,
+      `["Booking","o-1","charge",1,"${database}"]`,
+      '["Order","o-1","charge",1,"another"]',
+    ])
+  })
+
+  test('a run whose runner is given no idempotency key has none, and neither has an operation that no process started', () => {
+    const given = (delivery: Machine.Delivery | undefined, incarnation: number) =>
+      Machine.idempotencyKeyOf(database, { name: 'Order', id: 'o-1' }, { key: { name: 'charge' }, incarnation, delivery })
+    expect((['AtLeastOnce', 'AtMostOnce', 'Droppable', undefined] as const).map((delivery) => given(delivery, 1)))
+      .toEqual([null, null, null, null])
+    expect([given('Idempotent', 0), given('IdempotentDigest', 0)]).toEqual([null, null])
   })
 })
 
@@ -3066,8 +3079,8 @@ describe('keys with a parameter', () => {
       [{ name: 'ship', parameter: { box: 'one', line: 'b' } }, 4],
     ])
     // The key is JSON in the idempotency key, not a string of it, and a key without a parameter is its name.
-    expect(String(Machine.idempotencyKeyOf(machine, charge, 1))).toBe('["Lines","l",["charge","a"],1]')
-    expect(String(idempotencyKey({ name: 'Lines', id: 'l' }, fee, 5))).toBe('["Lines","l","fee",5]')
+    expect(String(givenTo(machine, charge))).toBe(`["Lines","l",["charge","a"],1,"${database}"]`)
+    expect(String(idempotencyKey({ name: 'Lines', id: 'l' }, fee, 5, database))).toBe(`["Lines","l","fee",5,"${database}"]`)
     expect(Machine.keyOf(lines, 'charge', 'a')).toEqual(charge)
     expect(Machine.keyOf(lines, 'fee')).toEqual(fee)
   })
@@ -3201,11 +3214,11 @@ describe('keys with a parameter', () => {
 // The digests were computed apart from this code, with Python's `hashlib` and `base64.urlsafe_b64encode`: a
 // digest that changed would run an operation under way again under a new key.
 test('the digest of an idempotency key is the SHA-256 of its JSON, in unpadded base64url', () => {
-  const of = (id: string): string => Machine.digestOf(idempotencyKey({ name: 'Order', id }, { name: 'charge' }, 1))
-  expect(of('42')).toBe('HCSqboASEfxZ9VbqnZMHHhT3RAKlBw43wTMZfFDyotw')
-  expect(of('caf\u00e9 \u2713')).toBe('3Hq7WV5mz3BQ1-DHpJ_MmRiZTcPfyVJqXEzyGfsxlhE')
+  const of = (id: string): string => Machine.digestOf(idempotencyKey({ name: 'Order', id }, { name: 'charge' }, 1, database))
+  expect(of('42')).toBe('R3SE5ENKfNKRRFrLBeA3oPAxMDwNmbYN6-DVeG2Nd78')
+  expect(of('caf\u00e9 \u2713')).toBe('soEV1mCBI7ZQA7saRtPV6_bZRfIMcE1v9QIxT49HUbo')
   // JSON escapes a lone surrogate, which UTF-8 would turn into U+FFFD: two such ids keep two digests.
-  expect(of('\ud800')).toBe('UShS5of2cuLYI16He18FfxZFLveZ8HXnS11ev3539r0')
+  expect(of('\ud800')).toBe('feG4zK6dU_DQ_lVaxJ9efuDSWXlXw-BHEJIANwPmMRU')
   expect(of('\udbff')).not.toBe(of('\ud800'))
   expect(of('x'.repeat(1000))).toMatch(/^[A-Za-z0-9_-]{43}$/)
 })
@@ -3240,7 +3253,7 @@ test('a key is one text for one parameter, whatever the order of its fields, and
       expect(text(left) === text(right)).toBe(alike)
       // JSON escapes a lone surrogate, so the key is text UTF-8 writes as it is, and its digest tells it apart.
       const keyed = (value: object) =>
-        idempotencyKey({ name: 'Slots', id }, Machine.keyOf(slots, 'slot', value), incarnation)
+        idempotencyKey({ name: 'Slots', id }, Machine.keyOf(slots, 'slot', value), incarnation, database)
       expect(keyed(left)).toMatch(/^[^\p{Cs}]*$/u)
       expect(Machine.digestOf(keyed(left)) === Machine.digestOf(keyed(right))).toBe(alike)
       expect(Machine.digestOf(keyed(left))).toMatch(/^[A-Za-z0-9_-]{43}$/)

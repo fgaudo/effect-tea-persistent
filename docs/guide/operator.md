@@ -27,6 +27,7 @@ behind each rule.
 - [How often a wait is tried again](#how-often-a-wait-is-tried-again)
 - [Tables made by their owner](#tables-made-by-their-owner)
 - [A new release of the library](#a-new-release-of-the-library)
+- [Putting a copy of the database back](#putting-a-copy-of-the-database-back)
 - [The rules, in one list](#the-rules-in-one-list)
 
 ## A defect on a caller's message fails its request
@@ -177,7 +178,8 @@ expect(inspected?.mailbox).toMatchObject([{ _tag: 'Internal', message: { _tag: '
 `inspect(id)` gives what is stored of one entity: its state, its mailbox with the next message first, the work the state
 holds with the oldest first, and last what [a process that stopped](#stopping-a-process-for-a-deploy) left to the next
 one, and its suspension as `suspended` lists it. The mailbox holds internal messages alone, since a caller's message is
-never queued. Here the ride has `Ended` with its email still `Sending`, and the email's completion is next. `inspect`
+never queued. An operation whose runner was given an idempotency key bears it as `idempotencyKey`, by which an operator
+asks the service whether it acted. Any other work bears null, and so does an operation that no process has started. Here the ride has `Ended` with its email still `Sending`, and the email's completion is next. `inspect`
 activates nothing, so it reads an entity of any process, and an entity that is not suspended too. It reads from one
 snapshot, through the migrations, so a step that commits meanwhile is read whole or not at all. Inside a transaction the
 operator left open, `inspect` reads at the transaction's level. On PostgreSQL at `READ COMMITTED` each of its statements
@@ -417,10 +419,12 @@ A release that migrates the tables is deployed so:
    a program could not be checked first. A `check` of the older release that the migration overtakes dies too, and names
    the newer one.
 2. **Try it on a copy of the database**: run `createTables` there, and then `check` with each program. Do not `launch` on
-   the copy, since that would run the operations it holds, as a payment, a second time.
+   the copy, since that would run the operations it holds beside those of the original, as [a section
+   below](#putting-a-copy-of-the-database-back) says.
 3. **Stop the server by its drain**, as [for any deploy](#stopping-a-process-for-a-deploy).
 4. **Copy the database.** Nothing undoes a migration, and a server of the older release dies on the tables from then on.
-   A fault found later is mended by a later release. The copy is the only way back, and it loses every step made since.
+   A fault found later is mended by a later release. The copy is the only way back, and it loses every step made since, as
+   [the next section](#putting-a-copy-of-the-database-back) says.
 5. **Run `createTables` with every program**, and grant the server's role the rows of every table again.
 6. **Start the new server.**
 
@@ -436,6 +440,47 @@ before `launch`. It then cannot go back to the older release.
 
 Two applications on one database of PostgreSQL take a schema each, named by the `search_path` of their roles. Each has
 tables of its own, and is moved to a new release by itself.
+
+## Putting a copy of the database back
+
+A copy of the database, as a backup, forgets every step made since it was taken. The world forgets nothing: the cards
+charged since stay charged. **Once the copy is put back, the entities make many of those acts again**, as a timer that
+fired since fires again, and a caller sends a message again. A message is lost where its caller was answered since, and
+sends it no more.
+
+**Stop every process before the copy is put back.** A process learns by a number in the database that a newer launch took
+its place. A copy holds an older number, so a process that goes on may never learn it.
+
+What an act that comes again does depends on its idempotency key. The key holds the incarnation, which counts the pieces of
+work that the entity has started, and the id of the database, which a copy shares with the original:
+
+- **An act under the key it had is not made twice**, for as long as the service keeps the key. An act has the key it had
+  where the entity starts its work in the same order again. A service may forget a key soon, as Stripe may after 24
+  hours, and then acts again.
+- **An act under a new key is made again.** The order may differ, as where two callers send again, and the second is now
+  the first. Each of their charges then has another incarnation than before, and so another key.
+- **An act without a key is made again**, as an email that was sent since. An email that was under way in the copy is not
+  sent again, and its entity is told that it is not known, as after a crash.
+- **An act may come under the key of another one made since**, as a charge of another amount. A service that compares the
+  requests, as Stripe does, refuses it. One that does not answers as it answered before, so the amount asked and the
+  amount charged differ.
+
+The acts that are due begin as the server starts. So an operator then compares what each service did since the copy with
+what the entities hold, and mends by hand what differs, as by a refund.
+
+**A key that the runner makes does not depend on the order.** It is made of the entity's id and of a name for the act, as
+[an attempt after a long outage](README.md#an-attempt-after-a-long-outage) makes one. An entity that acts many times holds
+the name in the operation, as the month that a charge is for. Such a key too protects only for as long as the service keeps
+it.
+
+The `step` of an entity counts on from the copy. A store that [a reader of the outbox](outbox.md) filled, and a page left
+open in a browser, hold later steps, and would pass over the new ones. So the operator empties the store and fills it
+again, and the page is loaded again.
+
+**A copy never runs beside the original, and is no template.** Both would give a service one key for two acts, and the
+second would not be made. So the database of another customer, or of a test, begins with no table of the runtime, and its
+own first launch, or its own `createTables`, makes them. That holds for a file of SQLite, and for `CREATE DATABASE …
+TEMPLATE` of PostgreSQL.
 
 ## The rules, in one list
 
@@ -458,3 +503,4 @@ tables of its own, and is moved to a new release by itself.
 11. **An operator's script asks the server**, and launches no runtime of its own, since a launch would stop the
     server. Only `check` reads the database by itself.
 12. **No call deletes an entity.** A message takes a person's data out of it, and no id or request id holds any.
+13. **A copy of the database is put back with every process stopped**, and never runs beside the original.

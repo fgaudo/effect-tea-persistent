@@ -329,23 +329,26 @@ export type Update<State, Message, Sender, Reason> = (
 ) => (state: State) => State | Rejected<Reason>
 
 /**
- * The entity's program and id, the work's key and its incarnation: the same when a crash restarts the work, and
- * different for every other piece of work of every entity. An idempotent runner passes it on to a service outside,
- * readable as JSON, or as its digest when the runner is declared with `operation.digest`. Nothing
- * of the library reads it back, and a request to another entity is a value of its own.
+ * The entity's program and id, the work's key and its incarnation, and the id of the database: the same when a crash
+ * restarts the work, and different for every other piece of work of every entity, in another database too. An idempotent
+ * runner passes it on to a service outside, readable as JSON, or as its digest when the runner is declared with
+ * `operation.digest`. `inspect` gives it while the work is under way. Nothing of the library reads it back, and a request
+ * to another entity is a value of its own.
  */
 export type IdempotencyKey = string & Brand.Brand<'IdempotencyKey'>
 
 /**
- * The idempotency key of the work under `key`. It holds the key's name, or for a key with a parameter the name and
- * the parameter's JSON, as JSON in place and not as a string of it: `["Order","o-1",["charge","line-7"],4]`.
+ * The idempotency key of the work under `key`, on the database of the id `database`. It holds the key's name, or for a
+ * key with a parameter the name and the parameter's JSON, as JSON in place and not as a string of it:
+ * `["Order","o-1",["charge","line-7"],4,"lu6xKovHDMBa"]`.
  */
-export const idempotencyKey = (entity: Address, key: Key, incarnation: number): IdempotencyKey =>
+export const idempotencyKey = (entity: Address, key: Key, incarnation: number, database: string): IdempotencyKey =>
   JSON.stringify([
     entity.name,
     entity.id,
     key.parameter === undefined ? key.name : [key.name, key.parameter],
     incarnation,
+    database,
   ]) as IdempotencyKey
 
 /** What a runner is told of an operation besides the operation itself: the id of its entity. */

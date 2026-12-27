@@ -42,6 +42,7 @@ import {
   type Program,
   type Request,
   requestIdFault,
+  runnerOf,
   type SenderOf,
   type ServicesOf,
   type Types,
@@ -82,10 +83,11 @@ export interface Pending<Work = unknown> {
   /** The incarnation of the run under way, which its answer carries. */
   readonly incarnation: number
   /**
-   * The idempotency key the operation's runner is given: its digest for a runner declared with `operation.digest`.
-   * A timer's is the readable one, which nothing is given.
+   * The idempotency key the operation's runner is given: its digest for a runner declared with `operation.digest`. It is
+   * null for a timer, and for an operation whose runner is given none, as in `Handle.inspect`. In a rehearsal the id of
+   * the database, which ends the key, is `in-rehearsal`.
    */
-  readonly idempotencyKey: IdempotencyKey
+  readonly idempotencyKey: IdempotencyKey | null
   /** The operation or the timer, as the stored state holds it: a test asserts it by value. */
   readonly work: Work
 }
@@ -316,6 +318,9 @@ const invariant = (reason: string) => Effect.die(new InvariantDefect({ reason })
 
 const millisOf = DateTime.toEpochMillis
 
+/** The id of the database in a rehearsal: the same in every one, and as long as one that is drawn. */
+const database = 'in-rehearsal'
+
 /** An act, or a run with its sends: whoever takes turns, and tells what fell in them. Once over, it tells nothing more. */
 type Teller = { over: boolean }
 
@@ -443,6 +448,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
   const making = () =>
     Process.make({
       sql,
+      database,
       retry: 1,
       now: Effect.sync(() => DateTime.makeUnsafe(now)),
       probe: watch.probe ?? (() => Effect.void),
@@ -451,8 +457,9 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
         for (const output of outputs) {
           if (output._tag === 'Suspended') fell(entity, Cause.die(new EntitySuspended(entity, output.cause)))
           else if (output._tag === 'Started') {
-            const { key, incarnation, idempotencyKey, operation } = output
-            watch.started?.(entity, { key, incarnation, idempotencyKey, work: operation })
+            const { key, incarnation, operation: work } = output
+            const run = { key, incarnation, delivery: runnerOf(program, work)?.delivery }
+            watch.started?.(entity, { key, incarnation, idempotencyKey: Machine.idempotencyKeyOf(database, entity, run), work })
           } else if (output._tag === 'Armed') armed = Math.min(armed, millisOf(output.timer.at))
         }
         const loop = strict.loop(entity, program, outputs)
@@ -716,12 +723,12 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
       Effect.map(machine, (held): PendingOf<T> | null => {
         const key = Machine.keyOf(program(), name, parameter)
         const running = held.running[Machine.keyText(key)]
-        const work = held.stored.keys[Machine.keyText(key)]?.work
-        return running === undefined || work === undefined ? null : {
+        const run = held.stored.keys[Machine.keyText(key)]
+        return running === undefined || run === undefined ? null : {
           key,
           incarnation: running.incarnation,
-          idempotencyKey: Machine.idempotencyKeyOf(held, key, running.incarnation),
-          work,
+          idempotencyKey: Machine.idempotencyKeyOf(database, address, run),
+          work: run.work,
         }
       })
 
@@ -802,8 +809,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
           return invariant(`no operation is running under '${Machine.shownKey(key)}' in incarnation ${incarnation}`)
         }
         const operation = held.stored.keys[Machine.keyText(key)]?.work as T['operation']
-        const idempotencyKey = Machine.idempotencyKeyOf(held, key, incarnation)
-        return Effect.succeed({ began: process, d: d(), run, work: { key, incarnation, operation, idempotencyKey } })
+        return Effect.succeed({ began: process, d: d(), run, work: { key, incarnation, operation } })
       })
 
     const run = (args: ReadonlyArray<unknown>) =>

@@ -46,6 +46,7 @@ import { type Handle, type Keep, launch, launchProbed, type Point } from './runt
 import { batch, createTables, dialectOf } from './storage.ts'
 import { onEach } from './storage.test_databases.ts'
 import { counted, counter } from './runtime.test_counter.ts'
+import { databaseId } from './runtime.test_desk.ts'
 import { clientOf, dialects, failure, onHostClock, quiet, quietBeside, quietly } from './runtime.test_shared.ts'
 
 /**
@@ -1811,12 +1812,12 @@ test('a message that does not encode is the caller’s defect of a suspended ent
   })))
 
 // The runners record all that they are told beside their operation, so that a key given to a delivery that asks for none
-// fails the test too.
-test('a runner is told the id of its entity, and the idempotency key where its delivery has one', () =>
+// fails the test too. They never end, so that `inspect` reads each run under way.
+test('a runner is told the id of its entity, and the idempotency key where its delivery has one, which inspect gives too', () =>
   onHostClock(Effect.gen(function*() {
     const told: Array<readonly [string, unknown]> = []
     const telling = (delivery: string) => (_: unknown, meta: RunnerMeta) =>
-      Effect.sync(() => (told.push([delivery, meta]), { _tag: 'Ran', delivery } as const))
+      Effect.andThen(Effect.sync(() => void told.push([delivery, meta])), Effect.never)
     const tag = (name: string) => ({ _tag: name }) as never
     const deliveries = program({
       state: Schema.Struct({ left: Schema.Array(Schema.String) }),
@@ -1841,16 +1842,24 @@ test('a runner is told the id of its entity, and the idempotency key where its d
       project: () => null,
     })
     const handle = yield* (yield* launch()).deploy(deliveries, { keep: 'forever' })
+    const database = yield* databaseId
     for (const id of ['e-1', 'e-2']) {
       yield* handle.create(id, { requestId: 'creation' })
       yield* quiet
-      const keyOf = (name: string, incarnation: number) => idempotencyKey({ name: 'Deliveries', id }, { name }, incarnation)
+      const keyOf = (name: string, incarnation: number) => idempotencyKey({ name: 'Deliveries', id }, { name }, incarnation, database)
       expect(told.splice(0)).toEqual([
         ['Idempotent', { id, idempotencyKey: keyOf('Idempotent', 1) }],
         ['Digest', { id, idempotencyKey: digestOf(keyOf('Digest', 2)) }],
         ['AtLeastOnce', { id }],
         ['AtMostOnce', { id }],
         ['Droppable', { id }],
+      ])
+      expect((yield* handle.inspect(id))?.work.map(({ key, idempotencyKey }) => [key.name, idempotencyKey])).toEqual([
+        ['Idempotent', keyOf('Idempotent', 1)],
+        ['Digest', digestOf(keyOf('Digest', 2))],
+        ['AtLeastOnce', null],
+        ['AtMostOnce', null],
+        ['Droppable', null],
       ])
     }
   })), 60_000)

@@ -158,8 +158,9 @@ export const Rows = {
   last: decoder(Schema.Struct({ seq: Schema.NullOr(Count) })),
   /** A migration that `Migrator` recorded. */
   migration: decoder(Schema.Struct({ migration_id: Count, name: Schema.String })),
-  /** The one row of `effecttea_launch`. */
+  /** What the gate reads of the one row of `effecttea_launch`, and what a launch reads as it raises the number. */
   launch: Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ newest: Count })])),
+  raised: Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ newest: Count, database: Schema.String })])),
 } as const
 
 /**

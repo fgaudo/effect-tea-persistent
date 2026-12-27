@@ -11,6 +11,7 @@ import * as SchemaTransformation from 'effect/SchemaTransformation'
 import { createHash } from 'node:crypto'
 import {
   type Admitted,
+  type Address,
   canonical,
   type Creation,
   type Piece,
@@ -400,13 +401,13 @@ export type Suspension = Readonly<{
 /** The replies stored under requests: never `NotFound`, which the runtime answers for no entity. */
 export type StoredReply<Reason> = Exclude<Reply<Reason>, Readonly<{ _tag: 'NotFound' }>>
 
-const Address = Schema.Struct({ name: Schema.String, id: Schema.String })
+const AddressCodec = Schema.Struct({ name: Schema.String, id: Schema.String })
 
 /** How a request is stored: a tagged value, and nothing of it is the program's, so no migration reads it. */
 export const RequestCodec = Schema.Union([
   Schema.TaggedStruct('Caller', { id: Schema.String }),
   Schema.TaggedStruct('Operation', {
-    entity: Address,
+    entity: AddressCodec,
     key: KeyCodec,
     incarnation: Schema.Int,
     name: Schema.String,
@@ -569,7 +570,6 @@ export type Output<T extends Types> =
     _tag: 'Started'
     key: Key
     incarnation: number
-    idempotencyKey: IdempotencyKey
     operation: T['operation']
   }>
   | Readonly<{ _tag: 'Armed'; key: Key; incarnation: number; timer: Timer<T['internal']> }>
@@ -702,17 +702,19 @@ export const digestOf = (key: IdempotencyKey): IdempotencyKey =>
   createHash('sha256').update(key, 'utf8').digest('base64url') as IdempotencyKey
 
 /**
- * The idempotency key a runner of `delivery` is given for the work under `key` in `incarnation`: the readable one,
- * or its digest. It is a pure function of what is stored, so a restart gives the same one.
+ * The idempotency key that the runner of a run of `entity` is given, as the stored delivery of the run says: the
+ * readable one, or its digest. It is null where the runner is given none, and for an operation that no process has
+ * started. It is a pure function of what `database` stores, its id included, so a restart gives the same one.
  */
-const givenKey = <T extends Types>(stored: Stored<T>, key: Key, incarnation: number, delivery?: Delivery) => {
-  const readable = idempotencyKey({ name: stored.name, id: stored.id }, key, incarnation)
+export const idempotencyKeyOf = (
+  database: string,
+  entity: Address,
+  { key, incarnation, delivery }: Pick<Run<Types>, 'key' | 'incarnation'> & Readonly<{ delivery?: Delivery | undefined }>,
+): IdempotencyKey | null => {
+  if (incarnation === unstarted || (delivery !== 'Idempotent' && delivery !== 'IdempotentDigest')) return null
+  const readable = idempotencyKey(entity, key, incarnation, database)
   return delivery === 'IdempotentDigest' ? digestOf(readable) : readable
 }
-
-/** The idempotency key the runner of the work under `key` is given, as its stored delivery says. */
-export const idempotencyKeyOf = <T extends Types>(machine: Machine<T>, key: Key, incarnation: number) =>
-  givenKey(machine.stored, key, incarnation, machine.stored.keys[keyText(key)]?.delivery)
 
 /** A piece of work a state holds, with the key it is held under. */
 export type Keyed<T extends Types> = Readonly<{ key: Key; work: Piece<T['operation'], T['internal']> }>
@@ -847,22 +849,15 @@ export const heldBy = <T extends Types>(stored: Stored<T>, runs: Runs, closing =
   return { stored, running, closing }
 }
 
-/** Starts the work under `key`, held in `stored` with how it is delivered. */
+/** Starts the work under `key`. */
 const startWork = <T extends Types>(
-  stored: Stored<T>,
   key: Key,
   incarnation: number,
   work: Piece<T['operation'], T['internal']>,
 ): Output<T> =>
   isTimer(work)
     ? { _tag: 'Armed', key, incarnation, timer: work }
-    : {
-      _tag: 'Started',
-      key,
-      incarnation,
-      idempotencyKey: givenKey(stored, key, incarnation, stored.keys[keyText(key)]?.delivery),
-      operation: work,
-    }
+    : { _tag: 'Started', key, incarnation, operation: work }
 
 /**
  * Refuses `next` in place of the work of `run`, where that is an operation before its completion that `next` drops or
@@ -943,7 +938,7 @@ const activate = <T extends Types>(
         outputs.push({ _tag: 'Recorded', key, incarnation, unknown: true })
       } else if (isTimer(work) || !machine.closing) {
         running[text] = { kind: kindOf(work), incarnation }
-        outputs.push(startWork(stored, key, incarnation, work))
+        outputs.push(startWork(key, incarnation, work))
       }
     }
     return { machine: { ...machine, stored: { ...stored, mailbox }, running }, outputs }
@@ -1194,7 +1189,7 @@ const take = <T extends Types>(
       const run = keys[text]!
       if (run.incarnation === unstarted) continue
       running[text] = { kind: kindOf(work), incarnation: run.incarnation }
-      outputs.push(startWork({ ...stored, keys, incarnations }, key, run.incarnation, run.work))
+      outputs.push(startWork(key, run.incarnation, run.work))
     }
     if (taken._tag === 'Inbound') {
       outputs.unshift({ _tag: 'Replied', request: taken.request, reply: { _tag: 'Accepted' } })

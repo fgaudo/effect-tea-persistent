@@ -69,7 +69,7 @@ describe('subscription', () => {
         expect(yield* rehearsal.fire(first)).toBe('Delivered')
         // The state stayed `Active`, with the same key: the timer fired, so the key is new work.
         const second = yield* rehearsal.pending('renewal')
-        expect(second.idempotencyKey).not.toBe(first.idempotencyKey)
+        expect(second.incarnation).not.toBe(first.incarnation)
         expect(yield* rehearsal.fire(first)).toBe('Dropped')
         expect(yield* rehearsal.projection).toMatchObject({ status: 'Active', creditInCents: 1_100 })
       }),
@@ -154,7 +154,7 @@ describe('subscription', () => {
         const before = yield* rehearsal.pending('renewal')
         yield* rehearsal.restart
         const after = yield* rehearsal.pending('renewal')
-        expect(after.idempotencyKey).toBe(before.idempotencyKey)
+        expect(after.incarnation).toBe(before.incarnation)
         expect(yield* rehearsal.fire(after)).toBe('Delivered')
       }),
     )))

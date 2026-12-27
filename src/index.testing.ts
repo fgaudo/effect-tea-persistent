@@ -1,10 +1,9 @@
 /**
- * The entry of a user's tests: a rehearsal of a program with no database to set up and no clock, the checks of its
- * projection and of its migrations, and the digest of a key, for a test that checks the key a service received. The rehearsal imports `@effect/sql-sqlite-node`, an optional peer dependency.
+ * The entry of a user's tests: a rehearsal of a program with no database to set up and no clock, and the checks of its
+ * projection and of its migrations. The rehearsal imports `@effect/sql-sqlite-node`, an optional peer dependency.
  *
  * @module @fgaudo/effect-tea-persistent/testing
  */
-export { digestOf } from './machine.ts'
 export {
   EntitySuspended,
   type Member,

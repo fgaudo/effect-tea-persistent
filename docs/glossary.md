@@ -48,8 +48,10 @@ so.
   `inspect`, `resume`, `reindex` and `sweep` for an operator.
 - **Host.** What runs a process: the runtime, or a rehearsal. A host decides only when a run of an operation lives,
   when a round is taken, when a send is tried, and how long one with no reply waits. The process is the same under both.
-- **Idempotency key.** The entity's program and id, the operation's key and its incarnation, given to an idempotent
-  operation, which passes it to the service it calls. A restarted operation gets the same one. Its *digest*, 43
+- **Id of the database.** Twelve characters, drawn at random as the tables are made, that end every idempotency key. A
+  copy of a database has the id of the original.
+- **Idempotency key.** The entity's program and id, the operation's key and its incarnation, and the id of the database,
+  given to an idempotent operation, which passes it to the service it calls. A restarted operation gets the same one. Its *digest*, 43
   characters whatever the id's length, is given instead to a runner declared with `operation.digest`.
 - **Incarnation.** The number of a run of a key's work, drawn from one counter of the entity each time work starts
   anew under any key, so it never goes back. An internal message carries the incarnation of the work that sent it,

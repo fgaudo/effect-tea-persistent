@@ -17,6 +17,7 @@ import { check } from './check.ts'
 import { create, type Entities, type IdempotencyKey, type Index, index, type Json, type Migration, noWork, operation, program, timer } from './program.ts'
 import { launch, launchProbed, type Point, type Runtime } from './runtime.ts'
 import { counted, counter } from './runtime.test_counter.ts'
+import { databaseId } from './runtime.test_desk.ts'
 import { onTestClock, quiet } from './runtime.test_shared.ts'
 import { batch } from './storage.ts'
 
@@ -310,7 +311,7 @@ test('a deploy that restarts an entity of a version the program does not have di
     yield* counters.send('c', { _tag: 'Go' }, { requestId: 'go' })
     yield* quiet
     expect((yield* counters.read('c'))?.projection).toBe(1)
-    expect(runs.at(-1)?.key).toBe('["Parcel","q","ship",1]' as IdempotencyKey)
+    expect(runs.at(-1)?.key).toBe(`["Parcel","q","ship",1,"${yield* databaseId}"]` as IdempotencyKey)
   })))
 
 test('an operation under way that the new schema refuses fails the check on Load, and its deploy dies, droppable or not', () =>

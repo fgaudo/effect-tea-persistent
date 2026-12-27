@@ -88,6 +88,9 @@ The library checks nothing of the rules below. A rule that no type and no defect
   whole, under the same request ids, and writes its own rows so that a second run changes nothing. One that failed by an
   `SqlError` of its own statement is run again alike, where that error `isRetryable`. An answer given within it is
   believed only once it has committed.
+- **A copy of the database never runs beside the original**, and none is put back under a process that runs. A copy has
+  the [id](#databases) of the original, so a service would answer the act of one by the act of the other. It holds an
+  older number of the launch too, so a process that goes on may not learn that a newer launch replaced it.
 - **A body with a `transaction` within writes its rows from one fiber.** The `transaction` within may fail alone, and
   then undoes what another fiber wrote meanwhile. The outer transaction commits without that row, and nobody is told.
 
@@ -154,7 +157,8 @@ ends with an internal message, and expected failures become messages.
   and for a key that outlives a run. The id never changes, so an operation under way needs no copy of it. No other
   function of a program is given it, since `read` and a query give it to a caller beside the projection.
 - **The runner says what a crash does.** An idempotent one is given an **idempotency key**, the entity's program and id,
-  the key and its incarnation, so a restart gets the same key and a later attempt another. One that may act twice runs
+  the key and its incarnation, and [the id of the database](#databases), so a restart gets the same key and a later
+  attempt another. `inspect` gives the key of a run under way, by which a service is asked of it. One that may act twice runs
   again. One that acts at most once is not run again, and delivers its `unknown` message. `operation.digest` gives the
   key's SHA-256 in 43 characters of base64url. A service holds the key, so a run keeps it through every deploy.
 - **An operation leaves the state only by its completion**, since an act in the world cannot be cut halfway. A step
@@ -188,7 +192,7 @@ it a list of pairs of a parameter and its work. A name listed twice is a defect.
 declaration without `as const` does not compile, since each name is a literal type. A key is a name and a parameter as
 its schema encodes it, so two parameters that encode alike are one key, and two pieces of work under one key are a
 defect, as is a parameter its schema refuses. Every row holds the name and the parameter apart. The idempotency key
-holds them in place: `["Order","o-1",["charge","line-7"],4]`.
+holds them in place: `["Order","o-1",["charge","line-7"],4,"lu6xKovHDMBa"]`.
 
 **An item inside an entity is a value of its state, with its work under a key with a parameter.** effect-tea's parent
 holds children, and a program here holds none. An item is inside an entity when a rule holds across it and the rest
@@ -651,6 +655,16 @@ the same rows on both, so a test on SQLite says what PostgreSQL will answer. The
 SQLite needs no server, and gives a rehearsal its own database in milliseconds. The storage runs without the
 `transformQueryNames` and the `transformResultNames` of its client, which would rename its own tables.
 
+- **An id.** A database is given one at random as its tables are made, and it ends every idempotency key. So two databases
+  that hold an entity of one name and id, as a file of SQLite for each customer, give a service two keys, and the act of
+  one is never answered by the act of the other. A copy has the id of the original, and that is right. One that is put
+  back has forgotten the acts since, and its entities make many of them again. An entity that starts its work in the
+  order it did asks for each act under the key it had, as a timer that charges each month does. A key with a word drawn
+  for each process or each run would have a service charge such a month twice, and so would the digest of an operation
+  that holds the time of its step. In another order the incarnations move, so an act may come under a new key, or under
+  the key of another act. A count for each key would not move so, but it would have to outlive its key, and the tables
+  would grow for ever. [The operator's page](guide/operator.md#putting-a-copy-of-the-database-back) says what each case
+  asks.
 - **Levels.** On PostgreSQL every transaction of the runtime states its level. A write, the migrations included, begins
   at `READ COMMITTED`, so each statement after a lock reads what its last holder committed. A page of a query,
   `inspect`, `suspended` and each entity of `check` begin at `REPEATABLE READ`, so each reads one snapshot. Within a
@@ -747,12 +761,12 @@ Three things stay as they are in every release:
   `effecttea_projections`, and [those of the outbox](#publishing-what-happened), keep their name, their type and their
   meaning, and each table keeps its key. No release makes either table anew. A release may add a column, and a `kind` of
   row that only a call new in it writes. No compiler tells an application that a column its SQL reads has moved.
-- **The idempotency key of a run, and its digest.** The service that was given one holds it, and would act again under
-  another.
+- **The idempotency key of a run, its digest, and the id of the database, which ends it.** The service that was given
+  one holds it, and would act again under another.
 - **The JSON of a program.** The schemas of the program alone say how it is written, and no migration of the tables
   changes it.
 
-The rest of the tables is the library's own, and a release may change it. [Steps 131 and 132](roadmap.md#next) build the
+The rest of the tables is the library's own, and a release may change it. [Step 132](roadmap.md#next) builds the
 rest of what this section says, before 0.1.0.
 
 ### The public surface
@@ -764,7 +778,7 @@ without notice. The package `@fgaudo/effect-tea-persistent` has three entries:
 - `./program`, [`src/index.program.ts`](../src/index.program.ts), gives what declares a program, the schemas a boundary
   and a browser share, and nothing that runs a program or reaches Node. A program's module imports from it;
 - `./testing`, [`src/index.testing.ts`](../src/index.testing.ts), gives `rehearse`, `EntitySuspended`,
-  `projectionViolations`, `migrationViolations` and `digestOf`, with their types.
+  `projectionViolations` and `migrationViolations`, with their types.
 
 A browser imports no program, since a program's module brings its runners and their services. It imports a module of the
 application's schemas, which imports `effect/Schema` alone and which the program imports too, and from `./program` the

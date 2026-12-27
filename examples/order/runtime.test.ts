@@ -6,6 +6,7 @@
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
@@ -13,7 +14,6 @@ import * as Schema from 'effect/Schema'
 import { SqlClient } from 'effect/sql'
 import { launch } from '@fgaudo/effect-tea-persistent'
 import type { IdempotencyKey } from '@fgaudo/effect-tea-persistent/program'
-import { digestOf } from '@fgaudo/effect-tea-persistent/testing'
 import { Mailer, order, Payments, Warehouse } from './order.ts'
 import { statusReport } from './report.ts'
 
@@ -92,11 +92,12 @@ test('a query finds the orders nobody paid, and leaves out the one that was', ()
 
 test("the payment provider is given the digest of the charge's key", () =>
   database(Effect.scoped(Effect.gen(function*() {
-    const charged: Array<IdempotencyKey> = []
+    const charged = yield* Deferred.make<IdempotencyKey>()
+    // It answers no charge, so the test reads the charge under way.
     const payments = Layer.succeed(
       Payments,
       Payments.of({
-        charge: ({ idempotencyKey }) => Effect.sync(() => (charged.push(idempotencyKey), 'ch_1')),
+        charge: ({ idempotencyKey }) => Effect.andThen(Deferred.succeed(charged, idempotencyKey), Effect.never),
         refund: () => Effect.void,
       }),
     )
@@ -104,10 +105,11 @@ test("the payment provider is given the digest of the charge's key", () =>
     const orders = yield* Effect.provide(runtime.deploy(order, { keep: 'forever' }), Layer.merge(world, payments))
     yield* orders.create('o-1', { flags: { totalInCents: 1_000 }, requestId: 'c-1', sender: ada })
     yield* orders.send('o-1', { _tag: 'PayRequested', payment: 'card-1' }, { requestId: 'p-1', sender: ada })
-    yield* runtime.settled
-    // The program, the order, the key of the work, and how many pieces of work the order had held with this one.
-    const readable = JSON.stringify(['Order', 'o-1', 'charge', 2]) as IdempotencyKey
-    expect(charged).toEqual([digestOf(readable)])
+    const given = yield* Deferred.await(charged)
+    expect(given).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    // What an operator asks the provider by.
+    const work = (yield* orders.inspect('o-1'))?.work
+    expect(work).toMatchObject([{ key: { name: 'charge' }, idempotencyKey: given }])
   }))))
 
 test('the warehouse is told which order it prepares, and reports the shipment to it', () =>

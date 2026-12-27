@@ -95,8 +95,8 @@ describe('booking', () => {
       Effect.fnUntraced(function*(rehearsal) {
         const before = yield* rehearsal.pending('hold')
         yield* rehearsal.restart
-        // The idempotency key is the request id: the inventory answers from its stored reply.
-        expect((yield* rehearsal.pending('hold')).idempotencyKey).toBe(before.idempotencyKey)
+        // The incarnation is in the request: the inventory answers from its stored reply.
+        expect((yield* rehearsal.pending('hold')).incarnation).toBe(before.incarnation)
       }),
     )))
 

@@ -16,7 +16,7 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TypesOf } from './index.program.ts'
-import { desk, World } from './runtime.test_desk.ts'
+import { charge, desk, World } from './runtime.test_desk.ts'
 import { type Handle, launch, type Runtime } from './runtime.ts'
 
 type Files = Readonly<{ database: string; world: string }>
@@ -80,6 +80,10 @@ const restarted = <A>(
     })).pipe(Effect.provide(SqliteClient.layer({ filename: database }))),
   )
 
+/** What the world is told of the first run of the desk's charge, by any process on the file. */
+const charged = ({ database }: Files) =>
+  Effect.runPromise(Effect.provide(charge('d', 1), SqliteClient.layer({ filename: database })))
+
 const retry = { requestId: 'act' } as const
 
 /** The desk once the new process has nothing left to do. */
@@ -116,7 +120,7 @@ test('after the commit, before the work it started: the work starts, or is not k
     await killedAt(files, 'charge', 'AfterCommit')
     expect(acts(files)).toEqual([])
     expect(await settled(files)).toMatchObject({ charge: 'Charged' })
-    expect(acts(files)).toEqual(['charge ["Desk","d","charge",1]'])
+    expect(acts(files)).toEqual([await charged(files)])
   }).then(() =>
     inDirectory(async (files) => {
       // The step that holds the mail committed, so the machine cannot tell that the mail never started.
@@ -130,7 +134,7 @@ test('while an operation runs, its effect done and not recorded: it runs again u
   inDirectory(async (files) => {
     await killedAt(files, 'charge', 'World')
     expect(await settled(files)).toMatchObject({ charge: 'Charged' })
-    const key = 'charge ["Desk","d","charge",1]'
+    const key = await charged(files)
     expect(acts(files)).toEqual([key, key])
   }).then(() =>
     inDirectory(async (files) => {
@@ -144,7 +148,7 @@ test('after a completion is recorded, before it is handled: neither is stored, a
   inDirectory(async (files) => {
     await killedAt(files, 'charge', 'Recorded')
     expect(await settled(files)).toMatchObject({ charge: 'Charged' })
-    const key = 'charge ["Desk","d","charge",1]'
+    const key = await charged(files)
     expect(acts(files)).toEqual([key, key])
   }).then(() =>
     inDirectory(async (files) => {

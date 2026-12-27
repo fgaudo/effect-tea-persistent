@@ -37,6 +37,7 @@ import {
   type Flagged,
   type FlagsOf,
   idFault,
+  type IdempotencyKey,
   isText,
   type Key,
   type Origin,
@@ -92,7 +93,13 @@ export type Inspected<T extends Types> = Readonly<{
    * the timer. The operations that a process stored as it closed come last, in no order. Each has an incarnation of 0
    * until the next process starts it.
    */
-  work: ReadonlyArray<Readonly<{ key: Key; incarnation: number; work: Piece<T['operation'], T['internal']> }>>
+  work: ReadonlyArray<Readonly<{
+    key: Key
+    incarnation: number
+    work: Piece<T['operation'], T['internal']>
+    /** The key that the operation's runner was given, by which a service is asked of it. It is null where none was. */
+    idempotencyKey: IdempotencyKey | null
+  }>>
   /** The suspension, as `suspended` lists it, or null for an entity that is not suspended. */
   suspension: Suspended | null
 }>
@@ -409,6 +416,8 @@ export interface Process {
   readonly sql: SqlClient.SqlClient
   /** The number the launch raised the database's to. A step that reads a higher one is a newer launch's to do. */
   readonly launch: number
+  /** The id of the database, which ends each idempotency key. */
+  readonly database: string
   readonly retry: number
   /** The time, as the host counts it. */
   readonly now: Effect.Effect<DateTime.Utc>
@@ -465,14 +474,20 @@ export const isStopped = ({ phase }: Process): boolean => phase === 'Closed' || 
 const refused = (p: Process, what: string): Effect.Effect<never> =>
   p.phase === 'Closed' ? defect(`the runtime has closed, and ${what}`) : Effect.die(new Replaced())
 
-/** A process with no deployment, which holds the database from then on: it takes the number of a launch. */
+/**
+ * A process with no deployment, which holds the database from then on: it takes the number of a launch. A rehearsal gives
+ * an id in place of the database's.
+ */
 export const make = (
-  given: Pick<Process, 'sql' | 'retry' | 'now' | 'probe' | 'perform' | 'stepped' | 'passed' | 'stop'>,
-): Effect.Effect<Process> => Effect.map(Effect.provideService(raise, SqlClient.SqlClient, given.sql), (launch) => ({
+  given:
+    & Pick<Process, 'sql' | 'retry' | 'now' | 'probe' | 'perform' | 'stepped' | 'passed' | 'stop'>
+    & Partial<Pick<Process, 'database'>>,
+): Effect.Effect<Process> => Effect.map(Effect.provideService(raise, SqlClient.SqlClient, given.sql), ({ newest, database }) => ({
+  database,
   ...given,
   // A client that renames what it reads would rename the columns of the storage. No statement of the process runs on it.
   sql: given.sql.withoutTransforms(),
-  launch,
+  launch: newest,
   deployments: new Map(),
   operations: new Map(),
   changes: 0,
@@ -1017,7 +1032,7 @@ export const ran = <T extends Types>(
     !holds(p, entity, held)
       ? Effect.interrupt
       : runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'
-      ? runner.run(operation, { id, idempotencyKey: started.idempotencyKey })
+      ? runner.run(operation, { id, idempotencyKey: Machine.idempotencyKeyOf(p.database, entity, held)! })
       : runner.run(operation, { id })
   )
   const entities = entitiesOf(p, entity, key, incarnation, runner.delivery === 'Droppable', sends)
@@ -1605,6 +1620,7 @@ const reindexing = <T extends Types>(p: Process, d: Deployment<T>): Effect.Effec
 
 /** What `inspect` gives of what the storage read: the work under way by incarnation, and last what has none yet. */
 const inspected = <T extends Types>(
+  p: Process,
   id: string,
   stored: Machine.Stored<T>,
   suspension: Suspended | null,
@@ -1613,7 +1629,12 @@ const inspected = <T extends Types>(
   state: stored.state,
   mailbox: stored.mailbox,
   work: Object.values(stored.keys)
-    .map(({ key, incarnation, work }) => ({ key, incarnation, work }))
+    .map((run) => ({
+      key: run.key,
+      incarnation: run.incarnation,
+      work: run.work,
+      idempotencyKey: Machine.idempotencyKeyOf(p.database, { name: stored.name, id }, run),
+    }))
     .sort((one, other) => (one.incarnation || Number.MAX_VALUE) - (other.incarnation || Number.MAX_VALUE)),
   suspension,
 })
@@ -1714,7 +1735,7 @@ export const handleOf = <T extends Types>(p: Process, d: Deployment<T>, keep: nu
         id,
         null,
         Effect.map(d.storage.inspect(id), (found) =>
-          found === null ? null : inspected(id, found.stored, found.suspension)),
+          found === null ? null : inspected(p, id, found.stored, found.suspension)),
       )),
     resume: (id) => answering(checked(id, null, resume(p, d, id))),
   }

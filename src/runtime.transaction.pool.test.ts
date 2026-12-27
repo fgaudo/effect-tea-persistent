@@ -18,7 +18,7 @@ import { index, noWork, program, type TypesOf } from './program.ts'
 import { type Handle, launch, launchProbed, type Point, Replaced, type Runtime, Unavailable } from './runtime.ts'
 import { clientOf, dropped, fixed, quietBeside, quietly } from './runtime.test_shared.ts'
 import { counted, counter } from './runtime.test_counter.ts'
-import { desk, World } from './runtime.test_desk.ts'
+import { charge, desk, World } from './runtime.test_desk.ts'
 import { first as note } from './runtime.test_note.ts'
 
 const onServer = test.skipIf(server === undefined)
@@ -112,7 +112,7 @@ for (const nested of [false, true]) onServer(`a transaction left open holds back
     const added = yield* Effect.forkChild(desks.send('a-held', { _tag: 'Added' }, { requestId: 'added' }))
     yield* desks.send('b-free', { _tag: 'ChargeRequested' }, { requestId: 'charge' })
     yield* Effect.sleep(200)
-    expect(acts).toEqual(['charge ["Desk","b-free","charge",2]'])
+    expect(acts).toEqual([yield* charge('b-free', 2)])
     yield* Deferred.succeed(open, undefined)
     yield* Fiber.join(fiber)
     yield* Fiber.join(added)
@@ -386,7 +386,7 @@ onServer('a deploy that restarts an entity waits for the transaction of the olde
     // The first try found the entity held, and the next one comes after the launch's `retry`.
     expect(Date.now() - begun).toBeGreaterThan(900)
     yield* newer.settled
-    expect(acts).toEqual(['charge ["Desk","d","charge",1]'])
+    expect(acts).toEqual([yield* charge('d', 1)])
     expect((yield* after.read('d'))?.projection).toMatchObject({ charge: 'Charged', count: 0 })
   })), 20_000)
 

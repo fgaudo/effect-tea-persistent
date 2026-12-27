@@ -7,6 +7,7 @@ import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
+import { SqlClient } from 'effect/sql'
 import { operation, program, reject, timer } from './index.program.ts'
 
 const State = Schema.Struct({
@@ -88,3 +89,13 @@ export const desk = program({
   },
   project: (state) => ({ ...state, alarm: state.alarm === null ? null : DateTime.toEpochMillis(state.alarm) }),
 })
+
+/** The id that the tables of the client's database were made with. */
+export const databaseId = Effect.gen(function*() {
+  const sql = yield* SqlClient.SqlClient
+  return (yield* sql<{ database: string }>`SELECT database FROM effecttea_launch`)[0]!.database
+})
+
+/** What the world is told of the charge of the desk `id`, by the incarnation of its run. */
+export const charge = (id: string, incarnation: number) =>
+  Effect.map(databaseId, (database) => `charge ["Desk","${id}","charge",${incarnation},"${database}"]`)

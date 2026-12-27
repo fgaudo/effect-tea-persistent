@@ -101,8 +101,8 @@ describe('cart', () => {
         yield* basket.send({ _tag: 'ItemAdded', sku: 'mug', quantity: 1 })
         yield* basket.send({ _tag: 'ItemAdded', sku: 'pen', quantity: 9 })
         // The idempotency key holds the key's name and its parameter, so two lines never share one.
-        expect<string>((yield* basket.pending('reserve', 'pen')).idempotencyKey)
-          .toBe('["Cart","cart-1",["reserve","pen"],2]')
+        expect<string | null>((yield* basket.pending('reserve', 'pen')).idempotencyKey)
+          .toBe('["Cart","cart-1",["reserve","pen"],2,"in-rehearsal"]')
         yield* basket.run('reserve', 'mug')
         yield* basket.run('reserve', 'pen')
         const { lines } = yield* basket.state
