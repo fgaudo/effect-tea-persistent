@@ -34,6 +34,7 @@ import {
   type Rejected,
   type RejectedWith,
   rejectWith,
+  type RunnerMeta,
   send,
   create,
   timer,
@@ -1028,8 +1029,7 @@ test("an update with no return type widens a case's tag to a string, and does no
   expect([typed, untyped]).toHaveLength(2)
 })
 
-// A runner that must tell a service which entity it acts for finds the id in the operation, which the state holds.
-test("a runner is given the operation and never the state, and no piece is given its entity's id", () => {
+test("a runner is given its entity's id and never the state, and no other piece is given the id", () => {
   const pieces = {
     name: 'Charges',
     keys: ['charge'],
@@ -1043,15 +1043,33 @@ test("a runner is given the operation and never the state, and no piece is given
   const idempotent = program(schemas)({
     ...pieces,
     operations: {
-      // @ts-expect-error an idempotent runner is given the operation and its idempotency key alone
-      Charge: operation((_charge, _key, _state: { charging: boolean }) => Effect.succeed('Charged' as const)),
+      // @ts-expect-error an idempotent runner is given the operation and its meta alone
+      Charge: operation((_charge, _meta, _state: { charging: boolean }) => Effect.succeed('Charged' as const)),
     },
   })
   const atLeastOnce = program(schemas)({
     ...pieces,
     operations: {
-      // @ts-expect-error a runner of any other delivery is given the operation alone
-      Charge: operation.atLeastOnce((_charge, _state: { charging: boolean }) => Effect.succeed('Charged' as const)),
+      // @ts-expect-error a runner of any other delivery is given the operation and its meta alone
+      Charge: operation.atLeastOnce((_charge, _meta, _state: { charging: boolean }) => Effect.succeed('Charged' as const)),
+    },
+  })
+  const byId = program(schemas)({
+    ...pieces,
+    operations: { Charge: operation.atLeastOnce((_charge, { id }) => Effect.as(Effect.log(id), 'Charged' as const)) },
+  })
+  const keyed = program(schemas)({
+    ...pieces,
+    operations: {
+      // @ts-expect-error a runner run again under no idempotency key is given none
+      Charge: operation.atLeastOnce((_charge, { idempotencyKey }) => Effect.as(Effect.log(idempotencyKey), 'Charged' as const)),
+    },
+  })
+  const unknownById = program(schemas)({
+    ...pieces,
+    operations: {
+      // @ts-expect-error `unknown` is given the operation alone
+      Charge: operation.atMostOnce(() => Effect.succeed('Charged' as const), (_charge, _meta: RunnerMeta) => 'Charged' as const),
     },
   })
   const initById = program(schemas)({
@@ -1069,7 +1087,7 @@ test("a runner is given the operation and never the state, and no piece is given
     // @ts-expect-error the meta says when and from whom, and holds no id of the entity
     update: (_message, meta) => () => ({ charging: meta.id === 'charge-1' }),
   })
-  expect([whole, idempotent, atLeastOnce, initById, updateById, metaById]).toHaveLength(6)
+  expect([whole, idempotent, atLeastOnce, byId, keyed, unknownById, initById, updateById, metaById]).toHaveLength(9)
 })
 
 test('update gives a state or a rejection, and never sends', () => {

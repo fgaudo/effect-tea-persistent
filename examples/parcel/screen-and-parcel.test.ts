@@ -17,7 +17,7 @@ import { makeWorld } from './services.test_doubles.ts'
 /** The customer's page and the parcel rehearsed together, through the boundary's own functions, with no HTTP. */
 
 const at = DateTime.makeUnsafe('2026-12-22T10:00:00Z')
-const flags = { id: 'p-1', weightInGrams: 1_000, address: '1 Old Road', depot: 'main' }
+const flags = { weightInGrams: 1_000, address: '1 Old Road', depot: 'main' }
 
 type Page = Rehearsal<StateOf<typeof screen>, Model, Message, unknown, never, ParcelClient>
 

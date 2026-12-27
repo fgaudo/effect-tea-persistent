@@ -57,6 +57,9 @@ test('the second version runs every parcel of the first, and lists the late ones
         cancelled: 'Cancelled',
         failed: 'Failed',
       })
+      // The label being bought is bought by the second version, under the parcel's id, which its operation no longer
+      // carries.
+      expect([...world.labels]).toEqual([['buying-label', 'label-1']])
       expect(world.bookings).toEqual(['label-1'])
       expect((yield* parcels.read('priced'))?.projection).toMatchObject({ weightInGrams: 1_235, depot: 'main' })
 

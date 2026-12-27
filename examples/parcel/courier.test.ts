@@ -6,7 +6,7 @@ import { depot } from './depot.ts'
 import { parcel } from './parcel.ts'
 import { makeWorld } from './services.test_doubles.ts'
 
-const flags = { id: 'p-1', weightInGrams: 1_000, address: '1 Old Road', depot: 'main' }
+const flags = { weightInGrams: 1_000, address: '1 Old Road', depot: 'main' }
 const accept = { _tag: 'PriceAccepted', address: '1 Old Road', priceInCents: 1_010, paymentToken: 'tok' } as const
 
 test('a parcel whose booking died of a defect books no second courier when it is resumed', () => {

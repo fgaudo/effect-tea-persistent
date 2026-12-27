@@ -46,10 +46,10 @@ runtime stores each next state in one transaction with the reply to the message.
 
 There are no commands. The work under way is derived from the state, by **`work`**, under keys the program names. A
 state `AwaitingPayment` holds a timer at its deadline, and a state `Charging` holds an **operation** `Charge`. An
-operation is data, which a runner of the program turns into an effect, given an idempotency key that is the same at
-every try. Once the state moves on, its timer is gone, and nothing has to cancel it. Each run of work under a key has
-an **incarnation**, a number that never goes back. The answer of a charge carries the incarnation of its run, and the
-runtime drops an answer whose run is no longer the current one.
+operation is data, which a runner of the program turns into an effect, given the entity's id and an idempotency key that
+is the same at every try. Once the state moves on, its timer is gone, and nothing has to cancel it. Each run of work
+under a key has an **incarnation**, a number that never goes back. The answer of a charge carries the incarnation of its
+run, and the runtime drops an answer whose run is no longer the current one.
 
 Callers read a **projection**, data made from the state, such as `{ status: 'Paid' }`. A caller that follows an entity
 waits for the reading past the one it holds, and makes no call while the projection stands. A query across entities

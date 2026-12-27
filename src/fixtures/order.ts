@@ -15,6 +15,7 @@ import * as Schema from 'effect/Schema'
 import {
   defect,
   type IdempotencyKey,
+  type IdempotentRunnerMeta,
   index,
   noWork,
   type Origin,
@@ -138,7 +139,7 @@ const Operation = Schema.TaggedUnion({
 type Operation = typeof Operation.Type
 
 const charge = Effect.fn('Charge')(
-  function*({ payment, totalInCents }: Extract<Operation, { _tag: 'Charge' }>, idempotencyKey: IdempotencyKey) {
+  function*({ payment, totalInCents }: Extract<Operation, { _tag: 'Charge' }>, { idempotencyKey }: IdempotentRunnerMeta) {
     const payments = yield* Payments
     return yield* payments.charge({ payment, totalInCents, idempotencyKey })
   },
@@ -149,7 +150,7 @@ const charge = Effect.fn('Charge')(
 )
 
 const tellWarehouse = Effect.fn('TellWarehouse')(
-  function*({ order }: Extract<Operation, { _tag: 'TellWarehouse' }>, idempotencyKey: IdempotencyKey) {
+  function*({ order }: Extract<Operation, { _tag: 'TellWarehouse' }>, { idempotencyKey }: IdempotentRunnerMeta) {
     const warehouse = yield* Warehouse
     yield* warehouse.prepare({ order, idempotencyKey })
     return { _tag: 'WarehouseTold' } satisfies Internal
@@ -165,7 +166,7 @@ const emailShipment = Effect.fn('EmailShipment')(
 )
 
 const refund = Effect.fn('Refund')(
-  function*({ charge }: Extract<Operation, { _tag: 'Refund' }>, idempotencyKey: IdempotencyKey) {
+  function*({ charge }: Extract<Operation, { _tag: 'Refund' }>, { idempotencyKey }: IdempotentRunnerMeta) {
     const payments = yield* Payments
     yield* payments.refund({ charge, idempotencyKey })
     return { _tag: 'RefundCompleted' } satisfies Internal

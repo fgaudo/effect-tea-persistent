@@ -6,8 +6,6 @@ import { Cents } from './schemas.ts'
  * stored, so that a rule made stricter leaves every stored parcel readable.
  */
 const Parcel = Schema.Struct({
-  // The entity's own id, which its operations give the carrier: no other piece of a program is told it.
-  id: Schema.String,
   weightInGrams: Schema.Int,
   address: Schema.String,
   depot: Schema.String,
@@ -62,7 +60,7 @@ export type Internal = typeof Internal.Type
 
 export const Operation = Schema.TaggedUnion({
   FindPrice: { weightInGrams: Schema.Int, address: Schema.String },
-  BuyLabel: { parcel: Schema.String, weightInGrams: Schema.Int, address: Schema.String },
+  BuyLabel: { weightInGrams: Schema.Int, address: Schema.String },
   TakePlace: { depot: Schema.String },
   BookCourier: { depot: Schema.String, label: Schema.String },
   GiveBackPlace: { depot: Schema.String },

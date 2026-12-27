@@ -3,6 +3,7 @@ import { type MigrationCase, migrationViolations } from '@fgaudo/effect-tea-pers
 import { parcel } from './parcel.ts'
 
 const old = { id: 'p-1', weightInKilograms: 1.2345, address: '1 Old Road' }
+// The id stays in the JSON, which the schemas of this version read without it.
 const now = { id: 'p-1', weightInGrams: 1_235, address: '1 Old Road', depot: 'main' }
 const payment = { priceInCents: 900, token: 'tok' }
 const shown = { status: 'Priced', address: '1 Old Road', priceInCents: 900, failure: null, lateSince: null, deliveredAt: null }

@@ -117,7 +117,7 @@ export const program: Program<T> = {
         : timer<Internal>(state.rings, { _tag: 'Rang', key: 't' }),
     ])),
   operations: {
-    A: operation((_operation, idempotencyKey) => acts('a', idempotencyKey)),
+    A: operation((_operation, { idempotencyKey }) => acts('a', idempotencyKey)),
     B: operation.atMostOnce(({ key }) => acts(key, null), ({ key }): Internal => ({ _tag: 'Unknown', key })),
     C: operation.atLeastOnce(({ key }) => acts(key, null)),
   },

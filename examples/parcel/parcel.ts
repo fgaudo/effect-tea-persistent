@@ -49,7 +49,7 @@ const statusOf = (state: State): Status => {
 /** A parcel, from its quote to its delivery. */
 export const parcel = program({
   state: State,
-  flags: Schema.Struct({ id: Schema.String, weightInGrams: Grams, address: Address, depot: Schema.String }),
+  flags: Schema.Struct({ weightInGrams: Grams, address: Address, depot: Schema.String }),
   inbound: Schema.Union([CustomerMessage, CourierMessage, StaffMessage]),
   internal: Internal,
   operation: Operation,
@@ -168,8 +168,8 @@ export const parcel = program({
       }),
       PricingDelayed: ({ until }) => ({ delay: timer(until, { _tag: 'DelayPassed' }) }),
       Priced: () => noWork,
-      BuyingLabel: ({ parcel: { id, weightInGrams, address } }) => ({
-        label: Operation.cases.BuyLabel.make({ parcel: id, weightInGrams, address }),
+      BuyingLabel: ({ parcel: { weightInGrams, address } }) => ({
+        label: Operation.cases.BuyLabel.make({ weightInGrams, address }),
       }),
       LabelDelayed: ({ until }) => ({ delay: timer(until, { _tag: 'DelayPassed' }) }),
       TakingPlace: ({ parcel: { depot } }) => ({ place: Operation.cases.TakePlace.make({ depot }) }),

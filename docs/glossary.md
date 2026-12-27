@@ -128,7 +128,8 @@ so.
   changes nothing.
 - **Round.** What the waker does at each waking: it takes a share of the steps owed, reads a page of the entities with a
   timer due, and fires one timer of each. A rehearsal takes a round where the test moves the time.
-- **Runner.** Of an operation: the function in `operations` that runs its kind.
+- **Runner.** Of an operation: the function in `operations` that runs its kind. It is given the operation, and beside it
+  the id of the entity, with the idempotency key where its delivery is idempotent. It is never given the state.
 - **Sweep.** What the runtime runs for each program at the interval `launch`'s `sweep` gives: `expire` alone, in
   batches.
 - **Sender.** Who sent an inbound message, or asked for a creation, as the program's schema types it, read in `update` or

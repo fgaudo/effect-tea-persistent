@@ -6,7 +6,7 @@ import { parcel, type Sender } from './parcel.ts'
 
 const at = DateTime.makeUnsafe('2026-12-22T10:00:00Z')
 const paid = {
-  parcel: { id: 'p-1', weightInGrams: 1_200, address: '1 Old Road', depot: 'main' },
+  parcel: { weightInGrams: 1_200, address: '1 Old Road', depot: 'main' },
   payment: { priceInCents: 900, token: 'tok' },
 }
 const labelled = { ...paid, label: 'l-1' }

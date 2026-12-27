@@ -973,10 +973,10 @@ export const visiting = <T extends Types>(p: Process, d: Deployment<T>, ids: Rea
 
 /**
  * The event one run of the operation `started` ends with: `Complete` with its message, or `Die` with its cause. The
- * runner is given the idempotency key its delivery asks for, and what it sends with, taken as `sends` says. A run
- * that ends interrupted by itself dies, since it neither completed nor died, and a run that ended with no event would be
- * held as running for ever. A runner is called only where the process still holds the run, with no yield between, and the
- * event of a run it no longer holds is recorded nowhere.
+ * runner is given the id of its entity, the idempotency key where its delivery asks for one, and what it sends with,
+ * taken as `sends` says. A run that ends interrupted by itself dies, since it neither completed nor died, and a run that
+ * ended with no event would be held as running for ever. A runner is called only where the process still holds the run,
+ * with no yield between, and the event of a run it no longer holds is recorded nowhere.
  */
 export const ran = <T extends Types>(
   p: Process,
@@ -995,8 +995,8 @@ export const ran = <T extends Types>(
     !holds(p, entity, held)
       ? Effect.interrupt
       : runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'
-      ? runner.run(operation, started.idempotencyKey)
-      : runner.run(operation)
+      ? runner.run(operation, { id, idempotencyKey: started.idempotencyKey })
+      : runner.run(operation, { id })
   )
   const entities = entitiesOf(p, entity, key, incarnation, runner.delivery === 'Droppable', sends)
   const sent = Effect.provideService(run, Entities, entities)

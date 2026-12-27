@@ -33,7 +33,7 @@ const scenario = (play: (rehearsal: World, outside: Outside) => Effect.Effect<vo
 }
 
 const accepting = Effect.fnUntraced(function*(rehearsal: World, id: string) {
-  const member = yield* rehearsal.create(parcel, id, { flags: { id, weightInGrams: 1_000, address, depot: 'main' }, ...customer })
+  const member = yield* rehearsal.create(parcel, id, { flags: { weightInGrams: 1_000, address, depot: 'main' }, ...customer })
   yield* member.run('price')
   yield* member.send({ _tag: 'PriceAccepted', address, priceInCents: 1_010, paymentToken: 'tok' }, customer)
   return member

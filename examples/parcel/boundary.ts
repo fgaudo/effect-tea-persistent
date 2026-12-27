@@ -18,7 +18,7 @@ type Inbound = Parameters<Parcels['send']>[1]
 export const open = (parcels: Parcels, depots: Depots) =>
   Effect.fn('open')(function*({ id, weightInGrams, address, depot }: Opening) {
     if ((yield* depots.read(depot)) === null) return 'NoSuchDepot'
-    yield* parcels.create(id, { flags: { id, weightInGrams, address, depot }, requestId: id, sender: 'Customer' })
+    yield* parcels.create(id, { flags: { weightInGrams, address, depot }, requestId: id, sender: 'Customer' })
     return 'Opened'
   })
 

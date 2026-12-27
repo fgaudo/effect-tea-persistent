@@ -224,7 +224,7 @@ type Runs = Array<Readonly<{ operation: Json; key: IdempotencyKey }>>
 
 /** A runner that records each run in `runs` and waits for ever, so that a run is under way when its process dies. */
 const recorded = (runs: Runs) =>
-  operation((ship: Json, key) => Effect.andThen(Effect.sync(() => runs.push({ operation: ship, key })), Effect.never))
+  operation((ship: Json, { idempotencyKey: key }) => Effect.andThen(Effect.sync(() => runs.push({ operation: ship, key })), Effect.never))
 
 /** A parcel shipped to the address its state holds, at its first version: the operation holds the address as `to`. */
 const parcel = (runs: Runs) =>

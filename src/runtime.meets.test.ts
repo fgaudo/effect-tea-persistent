@@ -213,7 +213,7 @@ const teller = (given: Array<IdempotencyKey>, open: boolean) =>
     update: (message) => ({ left }) => ({ left: left.filter(({ at }) => at !== message.at) }),
     work: ({ left }) => ({ tell: left.map(({ mark, at }) => [mark, { _tag: 'Tell', at }] as const) }),
     operations: {
-      Tell: operation(({ at }, idempotencyKey) =>
+      Tell: operation(({ at }, { idempotencyKey }) =>
         Effect.gen(function*() {
           given.push(idempotencyKey)
           yield* (yield* Entities).send(ear, 'e', { _tag: 'Hear' }, 'tell')

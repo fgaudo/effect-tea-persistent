@@ -18,7 +18,10 @@ const depot = 'main'
 
 const giveNothingBack = new Set<Json | undefined>(['PickedUp', 'Delivered', 'Cancelled', 'Failed'])
 
-/** Reads what the first version wrote, in kilograms and with no depot. */
+/**
+ * Reads what the first version wrote, in kilograms and with no depot. The first version also kept the parcel's own id in
+ * both the state and the operation, before a runner was given it. The schemas of this version leave the id out.
+ */
 export const fromFirstVersion = {
   state: (json: Json): Json => {
     const state = fieldsOf(json)

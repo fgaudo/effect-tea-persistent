@@ -20,11 +20,13 @@ import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { SqlClient, SqlError, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
+import { digestOf } from './machine.ts'
 import { first, type Operation, type Runner, type T, toy } from './machine.test_histories.ts'
 import {
   type Address,
   defect as dies,
   Id,
+  idempotencyKey,
   index,
   InvariantDefect,
   isTimer,
@@ -36,6 +38,7 @@ import {
   reject,
   RequestId,
   rejectWith,
+  type RunnerMeta,
   timer,
   type Types,
 } from './program.ts'
@@ -1806,6 +1809,51 @@ test('a message that does not encode is the caller’s defect of a suspended ent
     expect(Exit.isFailure(sent) && Cause.hasDies(sent.cause)).toBe(true)
     yield* die
   })))
+
+// The runners record all that they are told beside their operation, so that a key given to a delivery that asks for none
+// fails the test too.
+test('a runner is told the id of its entity, and the idempotency key where its delivery has one', () =>
+  onHostClock(Effect.gen(function*() {
+    const told: Array<readonly [string, unknown]> = []
+    const telling = (delivery: string) => (_: unknown, meta: RunnerMeta) =>
+      Effect.sync(() => (told.push([delivery, meta]), { _tag: 'Ran', delivery } as const))
+    const tag = (name: string) => ({ _tag: name }) as never
+    const deliveries = program({
+      state: Schema.Struct({ left: Schema.Array(Schema.String) }),
+      flags: Schema.Null,
+      inbound: Schema.Never,
+      internal: Schema.TaggedStruct('Ran', { delivery: Schema.String }),
+      operation: Schema.TaggedUnion({ Idempotent: {}, Digest: {}, AtLeastOnce: {}, AtMostOnce: {}, Droppable: {} }),
+      projection: Schema.Null,
+    })({
+      name: 'Deliveries',
+      keys: ['Idempotent', 'Digest', 'AtLeastOnce', 'AtMostOnce', 'Droppable'],
+      init: () => ({ left: ['Idempotent', 'Digest', 'AtLeastOnce', 'AtMostOnce', 'Droppable'] }),
+      update: ({ delivery }) => ({ left }) => ({ left: left.filter((one) => one !== delivery) }),
+      work: ({ left }) => Object.fromEntries(left.map((name) => [name, tag(name)])),
+      operations: {
+        Idempotent: operation(telling('Idempotent')),
+        Digest: operation.digest(telling('Digest')),
+        AtLeastOnce: operation.atLeastOnce(telling('AtLeastOnce')),
+        AtMostOnce: operation.atMostOnce(telling('AtMostOnce'), () => ({ _tag: 'Ran', delivery: 'AtMostOnce' })),
+        Droppable: operation.droppable(telling('Droppable')),
+      },
+      project: () => null,
+    })
+    const handle = yield* (yield* launch()).deploy(deliveries, { keep: 'forever' })
+    for (const id of ['e-1', 'e-2']) {
+      yield* handle.create(id, { requestId: 'creation' })
+      yield* quiet
+      const keyOf = (name: string, incarnation: number) => idempotencyKey({ name: 'Deliveries', id }, { name }, incarnation)
+      expect(told.splice(0)).toEqual([
+        ['Idempotent', { id, idempotencyKey: keyOf('Idempotent', 1) }],
+        ['Digest', { id, idempotencyKey: digestOf(keyOf('Digest', 2)) }],
+        ['AtLeastOnce', { id }],
+        ['AtMostOnce', { id }],
+        ['Droppable', { id }],
+      ])
+    }
+  })), 60_000)
 
 test('a runner’s own retry waits on the clock of the runtime, which a test moves', () =>
   onHostClock(Effect.provide(

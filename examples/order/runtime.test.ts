@@ -110,6 +110,24 @@ test("the payment provider is given the digest of the charge's key", () =>
     expect(charged).toEqual([digestOf(readable)])
   }))))
 
+test('the warehouse is told which order it prepares, and reports the shipment to it', () =>
+  database(Effect.scoped(Effect.gen(function*() {
+    const prepared: Array<string> = []
+    const warehouse = Layer.succeed(
+      Warehouse,
+      Warehouse.of({ prepare: ({ id }) => Effect.sync(() => void prepared.push(id)) }),
+    )
+    const runtime = yield* launch()
+    const orders = yield* Effect.provide(runtime.deploy(order, { keep: 'forever' }), Layer.merge(world, warehouse))
+    yield* orders.create('o-1', { flags: { totalInCents: 1_000 }, requestId: 'c-1', sender: ada })
+    yield* orders.send('o-1', { _tag: 'PayRequested', payment: 'card-1' }, { requestId: 'p-1', sender: ada })
+    yield* runtime.settled
+    expect(prepared).toEqual(['o-1'])
+    const shipped = { requestId: 's-1', sender: { _tag: 'Warehouse' } } as const
+    yield* orders.send(prepared[0]!, { _tag: 'ShipmentReported', tracking: 't-1' }, shipped)
+    expect((yield* orders.read('o-1'))?.projection.status).toBe('Shipped')
+  }))))
+
 test('what an order wrote to the outbox is what another system learns of it, step by step', () =>
   database(Effect.scoped(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient

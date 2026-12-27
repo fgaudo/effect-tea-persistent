@@ -1,8 +1,8 @@
 /**
  * What a program's schemas write, read back by another process: names that every object holds, values of types that JSON
- * lacks, classes, and an operation under way whose schema gained a field.
+ * lacks, classes, and an operation under way whose schema gained or lost a field.
  */
-import { expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
@@ -161,48 +161,62 @@ test('a program whose state, operation, message and reason are classes is given 
   ))
 })
 
-test('an operation under way whose schema gains a field with a default passes the check, and keeps its key at the deploy', () =>
-  onHostClock(Effect.gen(function*() {
-    const given: Array<IdempotencyKey> = []
-    const mails = <Mail extends { readonly _tag: 'Mail' }>(mail: Schema.Codec<Mail, Json>, made: Mail) =>
-      program({
-        state: Schema.Struct({ sent: Schema.Boolean }),
-        flags: Schema.Null,
-        inbound: Schema.Never,
-        internal: Schema.TaggedStruct('Sent', {}),
-        operation: mail,
-        projection: Schema.Boolean,
-      })({
-        name: 'Mails',
-        keys: ['mail'],
-        init: () => ({ sent: false }),
-        update: () => () => ({ sent: true }),
-        work: ({ sent }) => (sent ? noWork : { mail: made }),
-        operations: {
-          Mail: operation((_, key) => Effect.andThen(Effect.sync(() => given.push(key)), Effect.never)),
-        } as never,
-        project: ({ sent }) => sent,
-      })
-    const first = mails(Schema.TaggedStruct('Mail', { to: Schema.String }), { _tag: 'Mail', to: 'ann' })
-    const Subject = Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed('Hello')))
-    const Second = Schema.TaggedStruct('Mail', { to: Schema.String, subject: Subject })
-    const second = mails(Second, { _tag: 'Mail', to: 'ann', subject: 'Hello' })
-    const other = mails(Second, { _tag: 'Mail', to: 'ann', subject: 'Goodbye' })
-    yield* Effect.scoped(Effect.gen(function*() {
-      const handle = yield* (yield* launch()).deploy(first, { keep: 'forever' })
-      yield* handle.create('m', { requestId: 'c' })
-      yield* quiet
+/** A mail under way for ever, whose operation is `made` of the schema `mail`. Its runner records its key in `given`. */
+const mails = (given: Array<IdempotencyKey>, mail: Schema.Codec<any, Json>, made: Readonly<{ to: string; subject?: string }>) =>
+  program({
+    state: Schema.Struct({ sent: Schema.Boolean }),
+    flags: Schema.Null,
+    inbound: Schema.Never,
+    internal: Schema.TaggedStruct('Sent', {}),
+    operation: mail,
+    projection: Schema.Boolean,
+  })({
+    name: 'Mails',
+    keys: ['mail'],
+    init: () => ({ sent: false }),
+    update: () => () => ({ sent: true }),
+    work: ({ sent }) => (sent ? noWork : { mail: { _tag: 'Mail', ...made } }),
+    operations: {
+      Mail: operation((_: unknown, { idempotencyKey }) =>
+        Effect.andThen(Effect.sync(() => given.push(idempotencyKey)), Effect.never)),
+    },
+    project: ({ sent }) => sent,
+  })
+
+describe('an operation under way passes the check, and keeps its key at the deploy, with no migration', () => {
+  const Plain = Schema.TaggedStruct('Mail', { to: Schema.String })
+  const Subject = Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed('Hello')))
+  const WithSubject = Schema.TaggedStruct('Mail', { to: Schema.String, subject: Subject })
+
+  type Version = readonly [mail: Schema.Codec<any, Json>, made: Readonly<{ to: string; subject?: string }>]
+  /** Deploys `second` over a mail of `first`. A version that computes another mail, `other`, is refused by the check. */
+  const deployed = (first: Version, second: Version, other: Version) =>
+    onHostClock(Effect.gen(function*() {
+      const given: Array<IdempotencyKey> = []
+      yield* Effect.scoped(Effect.gen(function*() {
+        const handle = yield* (yield* launch()).deploy(mails(given, ...first), { keep: 'forever' })
+        yield* handle.create('m', { requestId: 'c' })
+        yield* quiet
+      }))
+      expect((yield* check(mails(given, ...second), { limit: 1 })).active).toEqual({ checked: 1, failing: 0, failed: [] })
+      expect((yield* check(mails(given, ...other), { limit: 0 })).active).toEqual({ checked: 1, failing: 1, failed: [] })
+      yield* Effect.scoped(Effect.gen(function*() {
+        const handle = yield* (yield* launch()).deploy(mails(given, ...second), { keep: 'forever' })
+        yield* quiet
+        expect(yield* handle.suspended).toEqual([])
+      }))
+      expect(given).toHaveLength(2)
+      expect(given[1]).toBe(given[0]!)
     }))
-    expect((yield* check(second, { limit: 1 })).active).toEqual({ checked: 1, failing: 0, failed: [] })
-    expect((yield* check(other, { limit: 0 })).active).toEqual({ checked: 1, failing: 1, failed: [] })
-    yield* Effect.scoped(Effect.gen(function*() {
-      const handle = yield* (yield* launch()).deploy(second, { keep: 'forever' })
-      yield* quiet
-      expect(yield* handle.suspended).toEqual([])
-    }))
-    expect(given).toHaveLength(2)
-    expect(given[1]).toBe(given[0]!)
-  })))
+
+  const plain: Version = [Plain, { to: 'ann' }]
+  const greeting: Version = [WithSubject, { to: 'ann', subject: 'Hello' }]
+
+  test('where its schema gains a field with a default', () =>
+    deployed(plain, greeting, [WithSubject, { to: 'ann', subject: 'Goodbye' }]))
+
+  test('where its schema loses a field', () => deployed(greeting, plain, [Plain, { to: 'bob' }]))
+})
 
 /** Rejects each message with a reason, which `migrations` read. */
 const refusing = (migrations: ReadonlyArray<Migration>) =>

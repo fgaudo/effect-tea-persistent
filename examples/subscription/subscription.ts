@@ -11,6 +11,7 @@ import * as Schema from 'effect/Schema'
 import {
   defect,
   type IdempotencyKey,
+  type IdempotentRunnerMeta,
   noWork,
   type Origin,
   operation,
@@ -129,7 +130,7 @@ const charging = (account: Account, attempt: number): State => ({
 })
 
 const charge = Effect.fn('Charge')(
-  function*({ payment, totalInCents }: Extract<Operation, { _tag: 'Charge' }>, idempotencyKey: IdempotencyKey) {
+  function*({ payment, totalInCents }: Extract<Operation, { _tag: 'Charge' }>, { idempotencyKey }: IdempotentRunnerMeta) {
     const payments = yield* Payments
     return yield* payments.charge({ payment, totalInCents, idempotencyKey })
   },

@@ -348,34 +348,40 @@ export const idempotencyKey = (entity: Address, key: Key, incarnation: number): 
     incarnation,
   ]) as IdempotencyKey
 
+/** What a runner is told of an operation besides the operation itself: the id of its entity. */
+export type RunnerMeta = Readonly<{ id: string }>
+
+/** What an idempotent runner is told besides the operation: the id of its entity, and the idempotency key of the run. */
+export type IdempotentRunnerMeta = RunnerMeta & Readonly<{ idempotencyKey: IdempotencyKey }>
+
 /**
- * How an operation runs, and what a crash does to it, declared for each kind of operation. It sees
- * the operation, never the state: what it uses is in the operation.
+ * How an operation runs, and what a crash does to it, declared for each kind of operation. It sees the operation and
+ * its meta, never the state: what else it uses is in the operation.
  */
 export type Runner<Operation, Message, R> =
   /** Runs again with the same idempotency key, which it passes on: the world recognises it. */
   | Readonly<{
     delivery: 'Idempotent'
     /** Runs the operation, and ends with the internal message its entity is delivered. */
-    run: (operation: Operation, key: IdempotencyKey) => Effect.Effect<Message, never, R>
+    run: (operation: Operation, meta: IdempotentRunnerMeta) => Effect.Effect<Message, never, R>
   }>
   /** Runs again as an idempotent one does, given the digest of its idempotency key. */
   | Readonly<{
     delivery: 'IdempotentDigest'
     /** Runs the operation, and ends with the internal message its entity is delivered. */
-    run: (operation: Operation, key: IdempotencyKey) => Effect.Effect<Message, never, R>
+    run: (operation: Operation, meta: IdempotentRunnerMeta) => Effect.Effect<Message, never, R>
   }>
   /** Runs again, and may act twice. */
   | Readonly<{
     delivery: 'AtLeastOnce'
     /** Runs the operation, and ends with the internal message its entity is delivered. */
-    run: (operation: Operation) => Effect.Effect<Message, never, R>
+    run: (operation: Operation, meta: RunnerMeta) => Effect.Effect<Message, never, R>
   }>
   /** Never runs again: where the process holds no run of it and it may have started, `unknown` is delivered. */
   | Readonly<{
     delivery: 'AtMostOnce'
     /** Runs the operation, and ends with the internal message its entity is delivered. */
-    run: (operation: Operation) => Effect.Effect<Message, never, R>
+    run: (operation: Operation, meta: RunnerMeta) => Effect.Effect<Message, never, R>
     /** The message delivered for an operation the process died during, whose outcome is not known. */
     unknown: (operation: Operation) => Message
   }>
@@ -386,7 +392,7 @@ export type Runner<Operation, Message, R> =
   | Readonly<{
     delivery: 'Droppable'
     /** Runs the operation, and ends with the internal message its entity is delivered. */
-    run: (operation: Operation) => Effect.Effect<Message, never, R>
+    run: (operation: Operation, meta: RunnerMeta) => Effect.Effect<Message, never, R>
   }>
 
 /** What a droppable runner's effect is checked against where its services `R` hold `Entities`. */
@@ -408,25 +414,25 @@ type WithoutEntities<R> = [Extract<R, Entities>] extends [never] ? R : SendsToNo
 export const operation: {
   /** An idempotent operation, which passes its idempotency key on. */
   <Operation, Message, R>(
-    run: (operation: Operation, key: IdempotencyKey) => Effect.Effect<Message, never, R>,
+    run: (operation: Operation, meta: IdempotentRunnerMeta) => Effect.Effect<Message, never, R>,
   ): Runner<Operation, Message, R>
   /** An idempotent operation given the digest of its idempotency key, for a service that caps a key's length. */
   readonly digest: <Operation, Message, R>(
-    run: (operation: Operation, key: IdempotencyKey) => Effect.Effect<Message, never, R>,
+    run: (operation: Operation, meta: IdempotentRunnerMeta) => Effect.Effect<Message, never, R>,
   ) => Runner<Operation, Message, R>
   /**
    * An operation run again after a crash, with no idempotency key: for an action that is the same however many
    * times it runs, as a request to another entity under a name.
    */
   readonly atLeastOnce: <Operation, Message, R>(
-    run: (operation: Operation) => Effect.Effect<Message, never, R>,
+    run: (operation: Operation, meta: RunnerMeta) => Effect.Effect<Message, never, R>,
   ) => Runner<Operation, Message, R>
   /**
    * An operation never run again after a crash, as an email a second copy of is worse than none. An operation the
    * process died during delivers the message that `unknown` gives instead, which says that its outcome is not known.
    */
   readonly atMostOnce: <Operation, Message, R>(
-    run: (operation: Operation) => Effect.Effect<Message, never, R>,
+    run: (operation: Operation, meta: RunnerMeta) => Effect.Effect<Message, never, R>,
     unknown: (operation: Operation) => Message,
   ) => Runner<Operation, Message, R>
   /**
@@ -434,29 +440,29 @@ export const operation: {
    * whose services hold `Entities` does not compile, since a droppable operation sends to no entity.
    */
   readonly droppable: <Operation, Message, R>(
-    run: (operation: Operation) => Effect.Effect<Message, never, WithoutEntities<R>>,
+    run: (operation: Operation, meta: RunnerMeta) => Effect.Effect<Message, never, WithoutEntities<R>>,
   ) => Runner<Operation, Message, R>
 } = Object.assign(
   <Operation, Message, R>(
-    run: (operation: Operation, key: IdempotencyKey) => Effect.Effect<Message, never, R>,
+    run: (operation: Operation, meta: IdempotentRunnerMeta) => Effect.Effect<Message, never, R>,
   ): Runner<Operation, Message, R> => ({ delivery: 'Idempotent', run }),
   {
     digest: <Operation, Message, R>(
-      run: (operation: Operation, key: IdempotencyKey) => Effect.Effect<Message, never, R>,
+      run: (operation: Operation, meta: IdempotentRunnerMeta) => Effect.Effect<Message, never, R>,
     ): Runner<Operation, Message, R> => ({ delivery: 'IdempotentDigest', run }),
     atLeastOnce: <Operation, Message, R>(
-      run: (operation: Operation) => Effect.Effect<Message, never, R>,
+      run: (operation: Operation, meta: RunnerMeta) => Effect.Effect<Message, never, R>,
     ): Runner<Operation, Message, R> => ({ delivery: 'AtLeastOnce', run }),
     atMostOnce: <Operation, Message, R>(
-      run: (operation: Operation) => Effect.Effect<Message, never, R>,
+      run: (operation: Operation, meta: RunnerMeta) => Effect.Effect<Message, never, R>,
       unknown: (operation: Operation) => Message,
     ): Runner<Operation, Message, R> => ({ delivery: 'AtMostOnce', run, unknown }),
     droppable: <Operation, Message, R>(
-      run: (operation: Operation) => Effect.Effect<Message, never, WithoutEntities<R>>,
+      run: (operation: Operation, meta: RunnerMeta) => Effect.Effect<Message, never, WithoutEntities<R>>,
     ): Runner<Operation, Message, R> => ({
       delivery: 'Droppable',
       // The runner that compiles needs `R`, since where `R` holds `Entities` no runner compiles.
-      run: run as (operation: Operation) => Effect.Effect<Message, never, R>,
+      run: run as (operation: Operation, meta: RunnerMeta) => Effect.Effect<Message, never, R>,
     }),
   },
 )

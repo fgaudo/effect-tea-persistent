@@ -2811,8 +2811,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a runner that throws ends the hand',
     file: process,
-    from: "  const run = Effect.suspend(() =>\n    !holds(p, entity, held)\n      ? Effect.interrupt\n      : runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'\n      ? runner.run(operation, started.idempotencyKey)\n      : runner.run(operation)\n  )\n",
-    to: "  const run =\n    !holds(p, entity, held)\n      ? Effect.interrupt\n      : runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'\n      ? runner.run(operation, started.idempotencyKey)\n      : runner.run(operation)\n",
+    from: "  const run = Effect.suspend(() =>\n    !holds(p, entity, held)\n      ? Effect.interrupt\n      : runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'\n      ? runner.run(operation, { id, idempotencyKey: started.idempotencyKey })\n      : runner.run(operation, { id })\n  )\n",
+    to: "  const run =\n    !holds(p, entity, held)\n      ? Effect.interrupt\n      : runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'\n      ? runner.run(operation, { id, idempotencyKey: started.idempotencyKey })\n      : runner.run(operation, { id })\n",
     killedBy: [
       ['src/runtime.fibers.test.ts', 'a runner that throws, and gives no effect, suspends its entity, and the operations of others run on'],
     ],

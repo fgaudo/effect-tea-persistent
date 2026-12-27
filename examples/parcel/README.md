@@ -3,7 +3,7 @@
 A customer opens a parcel, corrects its address while the carrier prices it, accepts the price, and follows it in the
 browser until it is delivered. The parcel is an entity, and so is the depot whose places the parcels share. The
 example shows what each outside service asks of a program. A price that a new address makes worthless is asked by a
-droppable operation. A label is bought once, under an idempotency key of the parcel's own, which an attempt after a
+droppable operation. A label is bought once, under the parcel's id as idempotency key, which an attempt after a
 long outage carries too. A courier is booked at most once, and a person checks the booking when nobody can tell. It
 also shows a deadline, finance's table filled from the outbox, a list read a page at a time, a second version that
 reads what the first one stored, and an operator who resumes a parcel after a fix. It was written from the README and

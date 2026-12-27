@@ -48,7 +48,11 @@ Some changes need none, since the old JSON still decodes:
 
 - a case added to a union, such as a state `Withdrawn` for a bike under repair;
 - a field made nullable, or optional;
+- a field taken out, which a struct leaves unread;
 - a check that accepts more values than before.
+
+A field taken out stays in the stored JSON until a step writes that JSON again. So a later version that gives its name
+to another field needs a migration that drops the old value, or it reads that value as its own.
 
 A check that accepts fewer values needs a migration, or an entity stored with a value it refuses can no longer be
 read. So a rule on what a caller may give, as the greatest length of an address, is a check of the `flags` and
@@ -118,7 +122,8 @@ operation under way, migrated, must be the one the new `work` computes from the 
 [droppable](README.md#an-operation-that-acts-on-nothing-may-be-dropped). A ride whose
 email is under way holds `EmailStart` under the key `email`. A version 2 that added a `subject` to `EmailStart`
 would migrate the stored operation to the same `subject` its `work` computes. A migration that gives anything
-else suspends the entity when it is activated, since the runtime would otherwise run a second, different email.
+else suspends the entity when it is activated, since the runtime would otherwise run a second, different email. A field
+taken out of `EmailStart` needs no migration, since the stored operation is compared as the new schema reads it.
 
 A timer has done nothing yet, and a droppable operation acts on nothing. So one that the new `work` computes differently
 is new work, which starts again, and one that the new `work` leaves out ends. Both are still read before they are
@@ -195,8 +200,9 @@ what version 2 wrote.
 
 ## The rules, in one list
 
-1. **A change needs a migration when the new schema cannot decode what the old one wrote.** A case added or a
-   field made optional needs none, and so does a change of the `inbound`, `flags` or `sender` schema.
+1. **A change needs a migration when the new schema cannot decode what the old one wrote.** A case added, or a field
+   made optional or taken out, needs none, and so does a change of the `inbound`, `flags` or `sender` schema. A later
+   version that uses the name of a field taken out needs one.
 2. **A migration is a function from the JSON a version wrote to the JSON the next version reads**, by kind, and a
    program's version is how many migrations it carries, plus one.
 3. **A migration gives only what the old version knew**, and the projection's migration gives what `project` gives

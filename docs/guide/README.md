@@ -314,19 +314,21 @@ operations: {
 },
 ```
 
-A runner is a function from the operation to an effect that ends with one of the program's internal messages. It
-asks for the services it needs, here a `Mailer` and the `Routes` of the city, each declared by the application with `Context.Service`. It sees the
-operation, never the state. No piece of a program is given its entity's id, apart from the idempotency key a runner
-passes on to a service: `init` gets the flags and the `meta` of the creation, `update` the message and its `meta`. A runner that must tell a service which entity it acts for finds the id in the
-operation, which the state holds, from flags that carry it.
+A runner is a function from the operation to an effect that ends with one of the program's internal messages. It asks
+for the services it needs, here a `Mailer` and the `Routes` of the city, each declared by the application with
+`Context.Service`. It sees the operation, never the state. Beside the operation, a runner is given a record with the
+`id` of its entity, for a service that must know which entity it acts for. So the order tells its warehouse which order
+to prepare. No other piece of a program is given the id: `init` gets the flags and the `meta` of the creation, and
+`update` the message and its `meta`. So a program carries the id in its flags only where `init`, `update` or `project`
+needs it, and never for a runner.
 
 The runner's declaration says what a crash does to it, its **delivery**. An operation the process died during
 runs again if it is declared `atLeastOnce`, or with `operation`, which gives the runner an **idempotency key** to
-pass to a service such as a payment provider. Such a runner takes the key after the operation:
+pass to a service such as a payment provider. Such a runner finds the key beside the id, in the same record:
 
 ```ts
 const charge = Effect.fn('Charge')(
-  function*({ payment, totalInCents }: Extract<Operation, { _tag: 'Charge' }>, idempotencyKey: IdempotencyKey) {
+  function*({ payment, totalInCents }: Extract<Operation, { _tag: 'Charge' }>, { idempotencyKey }: IdempotentRunnerMeta) {
     const payments = yield* Payments
     return yield* payments.charge({ payment, totalInCents, idempotencyKey })
   },
@@ -346,11 +348,13 @@ operations: {
 },
 ```
 
-This one is the order's, of [`examples/order`](../../examples/order/order.ts). The digest has 43 characters, whatever
-the length of the key. A failure the provider may recover from is retried inside the runner, with `Effect.retry` and a
-schedule that ends, under the same key. An expected failure, such as a declined card, becomes an internal message, and
-the state decides what follows. **The key is of one run.** An attempt that the state starts later is another run, with
-another key, and [a section below](#an-attempt-after-a-long-outage) says which key such an attempt gives the service.
+This one is the order's, of [`examples/order`](../../examples/order/order.ts). `IdempotentRunnerMeta` is the type of the
+record that such a runner is given, and `RunnerMeta` the type of the record with the id alone. The digest has 43
+characters, whatever the length of the key. A failure the provider may recover from is retried inside the runner, with
+`Effect.retry` and a schedule that ends, under the same key. An expected failure, such as a declined card, becomes an
+internal message, and the state decides what follows. **The key is of one run.** An attempt that the state starts later
+is another run, with another key, and [a section below](#an-attempt-after-a-long-outage) says which key such an attempt
+gives the service.
 
 An operation declared `atMostOnce` is not run again, and delivers the message given beside it
 instead. The requirement says that a second email is worse than none, so the email is at most once, and the state
@@ -477,9 +481,9 @@ attempt carries, its own id:
 
 ```ts
 const buyLabel = Effect.fn('BuyLabel')(
-  function*({ parcel, weightInGrams, address }: OperationOf<'BuyLabel'>) {
+  function*({ weightInGrams, address }: OperationOf<'BuyLabel'>, { id }: RunnerMeta) {
     const labels = yield* Labels
-    const label = yield* labels.buy({ weightInGrams, address, idempotencyKey: parcel }).pipe(Effect.retry(shortOutage))
+    const label = yield* labels.buy({ weightInGrams, address, idempotencyKey: id }).pipe(Effect.retry(shortOutage))
     return { _tag: 'LabelBought', label } satisfies Internal
   },
   // …
@@ -492,9 +496,10 @@ BuyLabel: operation.atLeastOnce(buyLabel),
 The parcel holds the attempt under the key `label` and the wait under the key `delay`. One key may hold the two in turn,
 since no state holds both. So a program that sends each invoice of a list needs one key with a parameter, and not two.
 
-The parcel's id reaches the operation from the flags, through the state. The runner does not use the library's key, so
-its delivery is `atLeastOnce`. A service that caps the length of a key needs an id that fits, which the boundary derives
-from the caller's request id.
+The runner does not use the library's key, so its delivery is `atLeastOnce`. The id alone is the key because a parcel
+buys one label, and the carrier hears from parcels alone. An entity that buys twice, or shares the service with another
+program, adds to the id a name for the purchase. A service that caps the length of a key needs an id that fits, which
+the boundary derives from the caller's request id.
 
 **An attempt after an answer that was lost carries the key of the attempt before.** An attempt after a refusal is
 another act, and needs another key. A card that was declined is charged again under the key the library gives the new
@@ -931,10 +936,10 @@ end. An operation takes no time in a rehearsal, so a test of a timer due at the 
 it answers.
 
 `pending('email')` gives the work under way under a key, and fails the test when there is none. Its `work` is the
-operation or the timer, as the state holds it, and its `idempotencyKey` is what the runner is given. `underWay('email')`
-gives null where there is none. `state` and `projection` are effects that read the entity, and `restart` is an effect
-that stands for the process dying: the email under way then delivers its `StartEmailUnsure`. A rehearsal starts from
-`start`, `{ flags, sender, at }`, the flags, the sender and the time of the creation, as
+operation or the timer, as the state holds it, and its `idempotencyKey` is the one that an idempotent runner is given.
+`underWay('email')` gives null where there is none. `state` and `projection` are effects that read the entity, and
+`restart` is an effect that stands for the process dying: the email under way then delivers its `StartEmailUnsure`. A
+rehearsal starts from `start`, `{ flags, sender, at }`, the flags, the sender and the time of the creation, as
 `examples/rental/scenarios.test.ts` declares it. It starts from a creation that `init` accepts, and dies on one it
 rejects. A test of a rejection calls `init` itself, `ride.init(flags, { at, from })`, or creates the entity on the
 runtime. An entity that only another entity may create is rehearsed in a world, by `world.createFrom`.
@@ -1118,8 +1123,8 @@ expect(charged).toEqual([digestOf(readable)])
 9. **A delivery is chosen by what a second run would do**: an idempotency key for a service that takes one, at
    least once for a request to another entity, at most once for what must not happen twice, with the state saying
    when it is not known, and droppable for a read or a computation, which a state may drop or change.
-10. **An attempt after an answer that was lost carries the key of the attempt before**, which the application makes of
-    the entity's own data.
+10. **An attempt after an answer that was lost carries the key of the attempt before**, which the runner makes of the
+    entity's id, and of a name for the act where the entity does more than one.
 11. **A value that changes while it is told is held twice**, as the value wanted and the value being told. The answer
     starts the next telling.
 12. **A caller that needs the outcome in one call reads until the status is final**, with a bound, and passing the bound

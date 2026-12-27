@@ -6,7 +6,7 @@ import { accepted, type Rehearsal, rehearse, rejected } from '@fgaudo/effect-tea
 import { parcel } from './parcel.ts'
 
 const at = DateTime.makeUnsafe('2026-12-22T10:00:00Z')
-const flags = { id: 'p-1', weightInGrams: 1_200, address: '1 Old Road', depot: 'main' }
+const flags = { weightInGrams: 1_200, address: '1 Old Road', depot: 'main' }
 
 const customer = { sender: 'Customer' } as const
 const courier = { sender: 'Courier' } as const

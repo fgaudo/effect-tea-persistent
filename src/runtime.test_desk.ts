@@ -83,7 +83,7 @@ export const desk = program({
   }),
   operations: {
     // The world is told the idempotency key, so that a test sees a second run act under the same one.
-    Charge: operation((_, key) => acting(`charge ${key}`, { _tag: 'Charged' })),
+    Charge: operation((_, { idempotencyKey }) => acting(`charge ${idempotencyKey}`, { _tag: 'Charged' })),
     Mail: operation.atMostOnce(() => acting('mail', { _tag: 'Mailed' }), (): Internal => ({ _tag: 'MailUnsure' })),
   },
   project: (state) => ({ ...state, alarm: state.alarm === null ? null : DateTime.toEpochMillis(state.alarm) }),

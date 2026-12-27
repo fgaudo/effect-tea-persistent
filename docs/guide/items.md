@@ -169,7 +169,8 @@ operation does, as the pair `[sku, timer(at, message)]`, and its message carries
 
 ## An answer names its line
 
-A runner sees its operation, and never the state or the key. So an operation carries the article:
+A runner sees its operation and the id of its entity, and never the state or the key its work is under. So an operation
+carries the article:
 
 ```ts
 // A runner sees its operation and never the state, so an operation carries the article its answer names.
@@ -183,7 +184,7 @@ The runner gives the article back in its answer, a refusal of the stock too:
 
 ```ts
 const reserve = Effect.fn('Reserve')(
-  function*({ sku, quantity }: Extract<Operation, { _tag: 'Reserve' }>, idempotencyKey: IdempotencyKey) {
+  function*({ sku, quantity }: Extract<Operation, { _tag: 'Reserve' }>, { idempotencyKey }: IdempotentRunnerMeta) {
     const stock = yield* Stock
     const reservation = yield* stock.reserve({ sku, quantity, idempotencyKey })
     return { _tag: 'StockReserved', sku, reservation } satisfies Internal
@@ -326,7 +327,7 @@ would hold by the thousand is an entity of its own.
    steps it, and rejects a message to an item that is not there.
 3. **The work of an item is under a key with a parameter**, the item's id, and `work` returns a pair for each item
    that holds some.
-4. **An operation carries the id of its item**, since its runner sees the operation alone, and its answer names
-   the item.
+4. **An operation carries the id of its item**, since its runner is not told the key its work is under, and its answer
+   names the item.
 5. **An item leaves the state once its operations have ended**, since an operation leaves the state only by its
    completion. Its timers and its droppable operations end with it.

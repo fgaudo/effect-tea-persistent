@@ -36,7 +36,7 @@ const CarelessLive = Layer.effect(
     const depots = yield* runtime.deploy(depot, { keep: 'forever' })
     const parcels = yield* runtime.deploy(careless, { keep: 'forever' })
     yield* parcels.create('p-1', {
-      flags: { id: 'p-1', weightInGrams: 1_000, address: '1 Old Road', depot: 'main' },
+      flags: { weightInGrams: 1_000, address: '1 Old Road', depot: 'main' },
       requestId: 'p-1',
       sender: 'Customer',
     })

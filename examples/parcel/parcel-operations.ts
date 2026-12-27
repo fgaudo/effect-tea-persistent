@@ -1,6 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Schedule from 'effect/Schedule'
-import { operation, send } from '@fgaudo/effect-tea-persistent/program'
+import { operation, type RunnerMeta, send } from '@fgaudo/effect-tea-persistent/program'
 import { depot } from './depot.ts'
 import type { Internal, OperationOf } from './parcel-state.ts'
 import { Couriers, Labels, type ServiceDown, Tariff } from './services.ts'
@@ -24,9 +24,9 @@ const findPrice = Effect.fn('FindPrice')(
 )
 
 const buyLabel = Effect.fn('BuyLabel')(
-  function*({ parcel, weightInGrams, address }: OperationOf<'BuyLabel'>) {
+  function*({ weightInGrams, address }: OperationOf<'BuyLabel'>, { id }: RunnerMeta) {
     const labels = yield* Labels
-    const label = yield* labels.buy({ weightInGrams, address, idempotencyKey: parcel }).pipe(Effect.retry(shortOutage))
+    const label = yield* labels.buy({ weightInGrams, address, idempotencyKey: id }).pipe(Effect.retry(shortOutage))
     return { _tag: 'LabelBought', label } satisfies Internal
   },
   Effect.catchTags({

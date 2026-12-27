@@ -7,7 +7,7 @@ import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Record from 'effect/Record'
 import * as Schema from 'effect/Schema'
-import { defect, type IdempotencyKey, key, operation, program, reject } from '@fgaudo/effect-tea-persistent/program'
+import { defect, type IdempotencyKey, type IdempotentRunnerMeta, key, operation, program, reject } from '@fgaudo/effect-tea-persistent/program'
 
 // How many units of the article: a line of none would reserve nothing, and a negative one would give stock back.
 const Quantity = Schema.Int.check(Schema.isGreaterThan(0))
@@ -72,7 +72,7 @@ export class Stock extends Context.Service<Stock, {
 }>()('Stock') {}
 
 const reserve = Effect.fn('Reserve')(
-  function*({ sku, quantity }: Extract<Operation, { _tag: 'Reserve' }>, idempotencyKey: IdempotencyKey) {
+  function*({ sku, quantity }: Extract<Operation, { _tag: 'Reserve' }>, { idempotencyKey }: IdempotentRunnerMeta) {
     const stock = yield* Stock
     const reservation = yield* stock.reserve({ sku, quantity, idempotencyKey })
     return { _tag: 'StockReserved', sku, reservation } satisfies Internal
@@ -81,7 +81,7 @@ const reserve = Effect.fn('Reserve')(
 )
 
 const release = Effect.fn('Release')(
-  function*({ sku, reservation }: Extract<Operation, { _tag: 'Release' }>, idempotencyKey: IdempotencyKey) {
+  function*({ sku, reservation }: Extract<Operation, { _tag: 'Release' }>, { idempotencyKey }: IdempotentRunnerMeta) {
     const stock = yield* Stock
     yield* stock.release({ reservation, idempotencyKey })
     return { _tag: 'StockReleased', sku } satisfies Internal

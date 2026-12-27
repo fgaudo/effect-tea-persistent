@@ -86,30 +86,11 @@ analysis of a bug, from 2026-12-24 to 2026-12-26: the fix wrote in the contract 
 hunt then read one of them to the letter. So no cut would have made one of the 47 bugs impossible. The cuts narrow what
 the next hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 116 are done, the last on 2026-12-27. After step 117 the next one is the hunt named above, which steps 115
-and 118 make due as they change the process. Then comes a need that an application shows, or a piece of Parked whose
-wait has ended.
+Steps 110 to 116 and 118 are done, the last on 2026-12-27. After step 117 the next one is the hunt named above, which
+steps 115 and 118 make due as they changed the process. Then comes a need that an application shows, or a piece of
+Parked whose wait has ended.
 
-- **Step 118. Give a runner the id of its entity.** (Opus 5.6 · high) It depends on no step.
-  - A service that must know the entity needs the id, and so does an idempotency key that outlives a run, as one for an
-    attempt after an outage. No piece of a program is given it. So the four applications of the trials, and
-    `examples/parcel`, carry the id in the flags, in the state and in the operation. The boundary gives it twice, and
-    nothing checks that the two are equal.
-  - Decision: the runner alone is given it, since `read` and a query give it to a caller beside the projection. The id
-    never changes, so no rule on an operation under way rests on it.
-  - Decision: every runner takes a record as its second argument, with `id`, and with `idempotencyKey` where its
-    delivery has one. A second argument that is the key for one delivery and the id for another would be one role in two
-    forms.
-  - `ran` of `src/process.ts` holds the address already. Ten runners change: the nine of the examples and of the
-    fixtures that take an idempotency key, and the parcel's that buys a label. The guide's section on an attempt after a
-    long outage then makes its key of the id.
-  - A program in use that takes the id out of an operation changes the JSON of one under way, which is a defect at its
-    deploy. So the parcel's flags, state and operation lose the id by a migration of `state` and of `operation`, which
-    `examples/parcel/deploy.test.ts` tries with a label being bought.
-  - It is done when no example carries an id in its flags for its runners alone, and the design, the glossary and the
-    guide say what a runner is given.
-- **Step 117. Teach an application to read its entities by its own SQL.** (Opus 5.6 · high) It depends on step 118,
-  since its reader checks the pages that step 118 changes, and those that step 116 changed.
+- **Step 117. Teach an application to read its entities by its own SQL.** (Opus 5.6 · high) It depends on no step.
   - Each step writes what callers read in `effecttea_projections`, in its own transaction, a timer's step too. The
     design lets an application read the tables, and no page names this one. So both builders copied their entities into
     rows, for lists, joins and reports. The copy is stale after a step that no caller made.
@@ -141,7 +122,8 @@ wait has ended.
     and `count`, `sum` and `countBy`, which then leave Parked.
   - It is done when a test of the lease finds the contracts that run after a timer ended one, on both dialects, and the
     design names the columns. A reader has then checked, by the skill `guide-reader`, the first page and those on rows,
-    on the outbox and for an operator, since step 114 added to each.
+    on the outbox and for an operator, since step 114 added to each. The reader checks too the pages on items and on
+    schemas, and the first page's sections on the work and on an attempt after a long outage, which step 118 changed.
 
 ## Later
 

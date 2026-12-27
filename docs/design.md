@@ -147,7 +147,11 @@ ends with an internal message, and expected failures become messages.
 - **Retries are the runner's and the state's.** A transient failure is retried inside the runner by a schedule that
   ends, under the same idempotency key. Then the runner delivers a message that says so, and the state decides: a new
   attempt behind a timer, counted in the state, or an end. The runtime counts no retries. An attempt after a lost answer
-  carries a key of the program's own, since the service may have acted.
+  carries a key that the runner makes of the entity's id, and of a name for the act where the entity does more than one,
+  since the service may have acted.
+- **A runner alone is given the id of its entity**, as `run(operation, { id })`, for a service that must know the entity
+  and for a key that outlives a run. The id never changes, so an operation under way needs no copy of it. No other
+  function of a program is given it, since `read` and a query give it to a caller beside the projection.
 - **The runner says what a crash does.** An idempotent one is given an **idempotency key**, the entity's program and id,
   the key and its incarnation, so a restart gets the same key and a later attempt another. One that may act twice runs
   again. One that acts at most once is not run again, and delivers its `unknown` message. `operation.digest` gives the
@@ -319,7 +323,8 @@ and ask the other entities again. A parameter whose type changes and whose JSON 
 an operation otherwise declares the new key beside the old one, and its state says which work is under which.
 
 **A stored value that still decodes is read as the new version reads it.** So a tag given another meaning needs a
-migration. A case of the table has a test, or holds by the reason its cell gives.
+migration. A field taken out needs none, until a later version uses its name again. A case of the table has a test, or
+holds by the reason its cell gives.
 
 ### Checking a program before its deploy
 
