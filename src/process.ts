@@ -156,9 +156,9 @@ export class Unavailable extends Data.TaggedError('Unavailable')<Readonly<{ caus
  * Each call fails with `Unavailable` where the database failed it for a reason that passes. Where a newer launch or a
  * migration of the tables took the database, a call that writes fails with `Unavailable` and stops the process, and
  * `readAfter` fails so from then on. The older process still serves the calls that only read what is stored, until one
- * reads what the migration changed, which fails and stops the process alike. A caller may give a call up, as by
- * `Effect.timeout`, while another step or a transaction holds the entity or the connection. A `create`, a `send` or a
- * `resume` given up has committed, or stores nothing.
+ * meets what the migration changed, or a row that the newer program wrote and the older one cannot read. That call fails
+ * and stops the process alike. A caller may give a call up, as by `Effect.timeout`, while another step or a transaction
+ * holds the entity or the connection. A `create`, a `send` or a `resume` given up has committed, or stores nothing.
  *
  * A request is its request id alone, among the requests to one entity. The boundary makes a request id unique among
  * the callers of an entity, as a UUID is, or as an id a caller chose is once the boundary puts the caller's identity
@@ -849,8 +849,8 @@ type Joined = {
   entities: Map<string, Readonly<{ d: Deployment<any>; id: string }>>
   /** What each call gave, in order, which the process tells once the transaction has committed. */
   gave: Array<Readonly<{ entity: Address; program: Program<any>; outputs: ReadonlyArray<Machine.Output<any>>; published: boolean }>>
-  /** Whether a call or a reading within it died, as one of tables that a newer release migrated may. */
-  died: boolean
+  /** Hears what a call or a reading that did not end well ended by. */
+  readonly fell: (cause: Cause.Cause<unknown>) => void
   ended: Deferred.Deferred<void>
 }
 
@@ -917,7 +917,15 @@ export const transaction = <A, E, R>(
     if (asked !== undefined) {
       return defect(`a transaction of the runtime begins by a statement of its own, and not by '${asked}'`)
     }
-    const joined: Joined = outer?.joined ?? { by: p, entities: new Map(), gave: [], died: false, ended: Deferred.makeUnsafe() }
+    // Whether a call or a reading within it, or within a transaction that it holds, died as `lasts` says.
+    let met = false
+    const joined: Joined = outer?.joined ?? {
+      by: p,
+      entities: new Map(),
+      gave: [],
+      fell: (cause) => void (met ||= lasts(cause)),
+      ended: Deferred.makeUnsafe(),
+    }
     let failed = false
     const own = Effect.onError(
       // A transaction that the body begins on another client begins as that client does, and not as this one.
@@ -973,7 +981,7 @@ export const transaction = <A, E, R>(
     const ended = Effect.onExit(opened(whole), () => left(false))
     // Asked once the transaction has ended, since nothing is asked within one.
     return yield* Effect.catchCause(ended, (cause) =>
-      Effect.andThen(joined.died && Cause.hasDies(cause) ? answering(standing(p)) : Effect.void, Effect.failCause(cause)))
+      Effect.andThen(met && Cause.hasDies(cause) ? answering(standing(p)) : Effect.void, Effect.failCause(cause)))
   })
 
 /**
@@ -1107,16 +1115,22 @@ const standing = (p: Process): Effect.Effect<void> =>
   })
 
 /**
+ * Whether `cause` holds a death that does not pass, which may be one of tables that a newer release migrated. After one
+ * that passes nothing is asked, since the question would wait as long again for a server that does not answer. A deadlock
+ * with the migration passes too, and the next reading of what the migration changed dies of the tables, and asks.
+ */
+const lasts = (cause: Cause.Cause<unknown>) => Cause.hasDies(cause) && !passes(Cause.squash(cause))
+
+/**
  * `store`, whose every reading asks `standing` where it dies. A reading passes no gate, and one that dies may have met
  * what a newer release changed: a statement that the database fails, or a row that the schema of its table refuses. The
  * process would else log such a death at each `retry` of its waker, for as long as nothing of it writes. One place asks
- * for all of them, whatever calls them. A failure that passes tells nothing of the tables, and behind a server that does
- * not answer the question would wait for a connection as long again. Within a `transaction` of the runtime, its end asks.
+ * for all of them, whatever calls them. Within a `transaction` of the runtime, its end asks.
  */
 const asking = <T extends Types>(p: Process, { writing, ...readings }: Storage<T>): Storage<T> => {
   const asks = <A>(reading: Effect.Effect<A>) =>
     Effect.catchCause(reading, (cause) =>
-      Effect.andThen(Cause.hasDies(cause) && !passes(Cause.squash(cause)) ? standing(p) : Effect.void, Effect.failCause(cause)))
+      Effect.andThen(lasts(cause) ? standing(p) : Effect.void, Effect.failCause(cause)))
   type Reads = Effect.Effect<unknown> | ((...given: ReadonlyArray<unknown>) => Effect.Effect<unknown>)
   const asked = Object.entries(readings as Readonly<Record<string, Reads>>).map(([name, reading]) =>
     [name, Effect.isEffect(reading) ? asks(reading) : (...given: ReadonlyArray<unknown>) => asks(reading(...given))])

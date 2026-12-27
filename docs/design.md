@@ -339,8 +339,9 @@ On SQLite its client may be opened `readonly`. Neither client waits for the old 
 It counts the entities checked and failed, suspended or not, and gives the first `limit` failures of each kind by id,
 with their cause: `Load`, where a migration or a schema dies on a row, or `Activation`, where the activation suspends.
 What the runtime throws fails the call. The check leaves out the read model. It reads by pages of ids, so it may miss an
-entity created meanwhile. It dies where `effecttea_migrations` does not record exactly this release's migrations, and
-refuses a program as a deploy does. `limit` is a non-negative integer under 2^53, and 0 gives the counts alone.
+entity created meanwhile. It dies where `effecttea_migrations` does not record exactly this release's migrations, as it
+begins or once it has read, and refuses a program as a deploy does. `limit` is a non-negative integer under 2^53, and 0
+gives the counts alone.
 
 ## Execution
 
@@ -630,10 +631,11 @@ older version would suspend an entity whose operation a newer one started. So a 
 keeps, and a process whose number is behind is refused at its next write: a step, the end of a `runtime.transaction`, a
 deploy, a `reindex`, or a sweep, which the runtime makes at its interval. From then on a call that writes or waits there
 fails with `Unavailable`, since the same request succeeds at the newer process, and a deploy dies. The process then
-stops as a closing with no drain stops it, since its work is the newer launch's. Until that write it stores and starts
-nothing, it still reads, its readings that wait go on waiting, and its operations run on, beside those the newer process
-ran again, which the idempotency key is for. So a launcher that wants no `unknown`, and no operation run twice at once,
-stops the old process first, by a [planned stop](#deployments).
+stops as a closing with no drain stops it, since its work is the newer launch's. A reading that dies stops it alike, and
+fails with `Unavailable`, as one of a row that the newer program wrote and the older one cannot read. Until then the
+process stores and starts nothing, it still reads, its readings that wait go on waiting, and its operations run on,
+beside those the newer process ran again, which the idempotency key is for. So a launcher that wants no `unknown`, and no
+operation run twice at once, stops the old process first, by a [planned stop](#deployments).
 
 A launch makes the tables where there are none, in one transaction, and
 [migrates none](#a-new-release-of-the-library). Where they are made it waits for no reader of the database, as a
@@ -814,18 +816,20 @@ that it had is no such migration, so a patch may mend one.
   as `Migrator` does. Two that took them in two orders would each wait for the other.
 
 **The list is read again wherever it may have moved**: in the transaction that raises the number, in the one that makes
-the tables, once `Migrator` holds the list, and in the one that makes the indexes of a `createTables`. A migration may
-commit between a look and the act. That a launch finds no tables is known under the lock of `Migrator` too, since an
-older launch may make them meanwhile.
+the tables, once `Migrator` holds the list, in the one that makes the indexes of a `createTables`, and once a `check` has
+read the entities, whose report would else blame the program for rows in a newer form. A migration may commit between a
+look and the act. That a launch finds no tables is known under the lock of `Migrator` too, since an older launch may
+make them meanwhile.
 
 **Each migration of the tables but the first raises the number of the launch**, in its own transaction. It takes the
 lock of the launch alone, so the writes under way have committed, and each write after it reads the number moved.
 
 **A reading passes no gate, so one that dies reads the number of the launch**, which says whether the process was
-replaced. It takes no lock for that, and waits for no write. It may have met what a newer release changed, as a column
-under another name or a value that the schema of its row refuses. All the readings of a deployment ask in one place,
-where it takes its storage. A `runtime.transaction` that such a death ended asks once it has ended, and one that its
-body's own defect ended does not.
+replaced. It takes no lock for that, and waits for no write. One that died of a failure that passes, as of a connection
+that dropped, asks nothing, since the question would wait for a connection too. A reading that asks may have met what a
+newer release changed, as a column under another name or a value that the schema of its row refuses. All the readings of
+a deployment ask in one place, where it takes its storage. A `runtime.transaction` that died asks once it has ended,
+where a call or a reading within it died so, and one that died of its body alone does not.
 
 **A call that joins a transaction passes the gate in two parts.** It takes the lock of its entity and reads the launch,
 as a savepoint of the transaction. On PostgreSQL it takes no share of the launch's lock, since a launch would wait for

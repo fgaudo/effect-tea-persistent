@@ -11,8 +11,8 @@ import * as Semaphore from 'effect/Semaphore'
 import type { SqlClient } from 'effect/sql'
 import { defect } from './program.ts'
 
-/** What the calls of a transaction joined. `died` is set where a call or a reading within it died. */
-type Joining = { died: boolean }
+/** What the calls of a transaction joined. `fell` hears what a call or a reading that did not end well ended by. */
+type Joining = { readonly fell: (cause: Cause.Cause<unknown>) => void }
 
 export type Door<J extends Joining> = {
   open: boolean
@@ -56,7 +56,7 @@ export const undoing = <A, E, R>(door: Door<any>, call: Effect.Effect<A, E, R>):
   Effect.onError(call, (cause) =>
     Effect.sync(() => {
       door.undone ??= cause as Cause.Cause<never>
-      if (Cause.hasDies(cause)) door.joined.died = true
+      door.joined.fell(cause)
     }))
 
 /** Runs `call` once its turn comes. It is refused once the door is shut, and given up once the body has failed. */

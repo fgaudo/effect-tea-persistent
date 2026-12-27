@@ -37,7 +37,7 @@ import {
 } from './runtime.ts'
 import { counted, counter } from './runtime.test_counter.ts'
 import { desk, World } from './runtime.test_desk.ts'
-import { first } from './runtime.test_note.ts'
+import { first, note } from './runtime.test_note.ts'
 import { clientOf, dialects, failure, onTestClock, quiet, quietBeside, quietly } from './runtime.test_shared.ts'
 import type { Dialect } from './storage.ts'
 import { client, database, onEach, pool, server } from './storage.test_databases.ts'
@@ -506,6 +506,21 @@ test('a newer launch during a drain gives unknown to the run the drain waits for
     yield* Deferred.succeed(answer, undefined)
     yield* quiet
     expect([closed.now, yield* seenBy(handle, 'e'), errors]).toEqual([true, ['Unknown'], [new Replaced().message]])
+  })))
+
+// The older process has written nothing since the launch. The row is of a version that its program does not have.
+test('a reading of a row that the program of a newer launch wrote fails with Unavailable, and stops the older process', () =>
+  run(Effect.gen(function*() {
+    const notes = yield* (yield* launch()).deploy(first, { keep: 'forever' })
+    yield* notes.create('n', { requestId: 'c' })
+    const next = note((last) => last, [{ projection: (json) => json }])
+    const newer = yield* (yield* launch()).deploy(next, { keep: 'forever' })
+    expect((yield* notes.read('n'))?.projection).toBe('a')
+    expect(errors).toEqual([])
+    yield* newer.send('n', { _tag: 'Set', value: 'b' }, { requestId: 's' })
+    const failed = yield* Effect.flip(notes.read('n'))
+    expect(failed instanceof Unavailable && failed.cause).toBeInstanceOf(Replaced)
+    expect(errors).toEqual([new Replaced().message])
   })))
 
 /** What `call` failed with, where a newer launch holds the database, or what it gave instead. */

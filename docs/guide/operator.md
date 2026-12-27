@@ -286,7 +286,8 @@ outside any transaction of the runtime's client. A closing within one waits for 
 
 **The new process launches once the old one has stopped.** A launch holds the database from then on, and a process
 launched beside the old one stops it as a crash does. The old process learns of it at its next write, its sweep
-included. A call that writes fails there with `Unavailable`, which its caller sends again and the new process serves.
+included, or as it reads a row that the new program wrote and the old one cannot read. The call fails there with
+`Unavailable`, which its caller sends again and the new process serves.
 The old process's operations stop there, and so does a `readAfter` that waits. The new process has given `unknown` to
 each operation that acts at most once and that the old one had started. A platform that starts the new process first
 loses no request so, and leaves those operations not known.
@@ -413,7 +414,8 @@ and undone as any version of a program.
 A release that migrates the tables is deployed so:
 
 1. **Deploy it with no change of a program.** Its `check` dies on tables that wait for the migration, so a new version of
-   a program could not be checked first.
+   a program could not be checked first. A `check` of the older release that the migration overtakes dies too, and names
+   the newer one.
 2. **Try it on a copy of the database**: run `createTables` there, and then `check` with each program. Do not `launch` on
    the copy, since that would run the operations it holds, as a payment, a second time.
 3. **Stop the server by its drain**, as [for any deploy](#stopping-a-process-for-a-deploy).

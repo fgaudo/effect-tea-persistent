@@ -64,6 +64,8 @@ const marked = await later('ALTER TABLE effecttea_projections ADD COLUMN late IN
 const run = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>) =>
   onHostClock(Effect.provide(body, Logger.layer([])))
 
+const on = <A, E, R>(sql: SqlClient.SqlClient, effect: Effect.Effect<A, E, R>) => Effect.provideService(effect, SqlClient.SqlClient, sql)
+
 /** `note`, with an index that a deploy makes. */
 const indexed = { ...note, indexes: { last: index.string((last: string) => last) } } as unknown as typeof note
 
@@ -162,6 +164,53 @@ describe('an older release on tables that a newer one migrated', () => {
     })))
 })
 
+describe('a check of the older release that a migration of the tables overtakes', () => {
+  // The migration commits after the check's look at the list, and before it reads an entity.
+  const migrations: Readonly<Record<string, string>> = {
+    'a column': 'ALTER TABLE effecttea_entity_keys RENAME COLUMN work TO renamed',
+    // The program's schema refuses the row, as it refuses one that the program itself cannot read.
+    'a field of a JSON': `UPDATE effecttea_entity_keys SET work = replace(work, '"operation"', '"renamed"')`,
+  }
+  for (const [name, statement] of Object.entries(migrations)) {
+    test(`names the newer release, and blames no entity on the program: ${name}`, async () => {
+      const newer = await later(statement)
+      await run(Effect.gen(function*() {
+        const sql = yield* SqlClient.SqlClient
+        const program = counter(() => Effect.never)
+        yield* Effect.scoped(Effect.gen(function*() {
+          const counts = yield* (yield* launch()).deploy(program, { keep })
+          yield* counts.create('c', { requestId: 'c' })
+          yield* counts.send('c', { _tag: 'Go' }, { requestId: 'go' })
+        }))
+        expect(yield* check(program, { limit: 1 })).toMatchObject({ active: { checked: 1, failing: 0 } })
+        const beside = before(sql, 1, on(sql, newer.createTables([])))
+        expect(yield* diesWith(on(beside, check(program, { limit: 1 })))).toBe(newerSays)
+      }))
+    })
+  }
+
+  // Nothing then says whether the report blames the program for rows in a newer form.
+  test('a check that read every entity, and whose second look loses its connection, gives no report', () =>
+    run(Effect.gen(function*() {
+      yield* createTables([])
+      let looks = 0
+      const dropping: Statement.Transformer = (statement) =>
+        statement.compile()[0].includes('FROM effecttea_migrations') && ++looks === 2 ? Effect.die(dropped()) : Effect.succeed(statement)
+      const exit = yield* Effect.exit(Effect.provideService(check(note, { limit: 1 }), Statement.CurrentTransformer, dropping))
+      expect([looks, Exit.isFailure(exit) && Cause.squash(exit.cause)]).toEqual([2, dropped()])
+    })))
+
+  // PostgreSQL refuses every statement after one that failed, the second look at the list too.
+  test('a check whose statement fails for another reason dies of it, within a transaction of the caller too', () =>
+    run(Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* createTables([])
+      yield* sql`ALTER TABLE effecttea_entities RENAME COLUMN suspended_on TO renamed`
+      const exit = yield* Effect.exit(sql.withTransaction(check(note, { limit: 1 })))
+      expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain('suspended_on')
+    })))
+})
+
 /** The errors and the warnings that the runtime logged, by their message. */
 const logged = { errors: [] as Array<string>, warnings: [] as Array<string> }
 const logs = Logger.layer([Logger.make(({ logLevel, message }) => {
@@ -242,6 +291,42 @@ describe('the process of an older release, once the tables are migrated', () => 
       expect(ran).toHaveLength(1)
     })))
 
+  test('a transaction whose body handles such a reading, and dies of the next, which lost its connection, fails with Unavailable', async () => {
+    const [migration, reading] = readings['read']!
+    const newer = await later(migration)
+    await runLogged(Effect.gen(function*() {
+      const runtime = yield* launch()
+      const counts = yield* runtime.deploy(counter(() => Effect.never), { keep })
+      yield* counts.create('c', { requestId: 'c' })
+      yield* newer.createTables([])
+      const dropping: Statement.Transformer = () => Effect.die(dropped())
+      const lost = Effect.orDie(Effect.provideService(counts.read('c'), Statement.CurrentTransformer, dropping))
+      expect(refused(yield* Effect.exit(runtime.transaction(Effect.andThen(Effect.exit(reading(counts)), lost))))).toBe(true)
+      expect(logged.errors).toEqual(stopped)
+    }))
+  })
+
+  const bodies: Readonly<Record<string, (reading: Effect.Effect<unknown, unknown>) => Effect.Effect<unknown>>> = {
+    'the failure itself': Effect.orDie,
+    'a defect of its own': Effect.catch(() => Effect.die(new Error('its own'))),
+  }
+  for (const [name, body] of Object.entries(bodies)) test(`nor does a transaction with such a reading, whose body dies of ${name}`, () =>
+    run(Effect.gen(function*() {
+      const runtime = yield* launch()
+      const notes = yield* runtime.deploy(note, { keep })
+      const asked: Array<string> = []
+      const dropping: Statement.Transformer = () => Effect.die(dropped())
+      const listening: Statement.Transformer = (statement) =>
+        Effect.sync(() => {
+          asked.push(statement.compile()[0])
+          return statement
+        })
+      const reading = body(Effect.provideService(notes.read('n'), Statement.CurrentTransformer, dropping))
+      const exit = yield* Effect.exit(Effect.provideService(runtime.transaction(reading), Statement.CurrentTransformer, listening))
+      expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause)).toBe(true)
+      expect(asked.filter((text) => text.includes('effecttea_launch'))).toEqual([])
+    })))
+
   test('a transaction of the runtime with such a reading fails with Unavailable, and one that dies by itself tells its defect', async () => {
     for (const name of ['read', 'inspect of a row that its schema refuses']) {
       const [migration, reading] = readings[name]!
@@ -279,8 +364,6 @@ describe('the process of an older release, once the tables are migrated', () => 
     }))
   })
 })
-
-const on = <A, E, R>(sql: SqlClient.SqlClient, effect: Effect.Effect<A, E, R>) => Effect.provideService(effect, SqlClient.SqlClient, sql)
 
 /** Runs `body` on a pool of the server. */
 const onServer = (name: string, body: Effect.Effect<unknown, unknown, SqlClient.SqlClient | Scope.Scope>) =>

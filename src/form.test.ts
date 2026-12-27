@@ -812,12 +812,12 @@ const outsideTheRuntime = new Set(
 const budgets: ReadonlyArray<Budget> = [
   {
     part: 'the process, the runtime and the storage',
-    under: 4_038,
+    under: 4_052,
     holds: (file) =>
       file.startsWith('src/') && !file.startsWith('src/fixtures/') && !outsideTheRuntime.has(file),
   },
   { part: 'AGENTS.md', under: 197, holds: (file) => file === 'AGENTS.md' },
-  { part: 'docs/design.md', under: 1_031, holds: (file) => file === 'docs/design.md' },
+  { part: 'docs/design.md', under: 1_035, holds: (file) => file === 'docs/design.md' },
   { part: 'docs/roadmap.md', under: 320, holds: (file) => file === 'docs/roadmap.md' },
 ]
 

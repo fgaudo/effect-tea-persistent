@@ -3,8 +3,10 @@
  * reads it, through the new program's migrations, and the activation is stepped by the machine, in memory. Nothing
  * is launched, held or written, so the check runs while another version holds the database.
  */
+import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { SqlClient } from 'effect/sql'
+import * as Exit from 'effect/Exit'
+import { SqlClient, SqlError } from 'effect/sql'
 import * as Machine from './machine.ts'
 import { checkProgram, InvariantDefect, type Program, type Types } from './program.ts'
 import { storage, tablesMade } from './storage.ts'
@@ -56,9 +58,9 @@ export type Checked = Readonly<{
  * may be missed, and an operation under way that ends before the deploy fails nothing then.
  *
  * `limit`, a non-negative integer under 2^53, is how many failures each kind gives at most. A program that cannot run as
- * written, a limit that is no non-negative integer under 2^53, and tables a migration of another release made are the caller's
- * defect, as is what the runtime throws, a corrupted row included. The program's functions run on live data, and
- * must be pure, as they must anyway.
+ * written, a limit that is no non-negative integer under 2^53, and tables a migration of another release made, before
+ * the check or while it runs, are the caller's defect, as is what the runtime throws, a corrupted row included. The
+ * program's functions run on live data, and must be pure, as they must anyway.
  */
 export const check = <T extends Types>(
   program: Program<T>,
@@ -72,8 +74,25 @@ export const check = <T extends Types>(
       const reason = `the check is given a limit of ${limit}, which is no non-negative integer under 2^53`
       return yield* Effect.die(new InvariantDefect({ reason }))
     }
-    // A migration that comes later makes a reading die of the statement that fails. The check run again names the release.
     yield* tablesMade
+    const read = yield* Effect.exit(readEach(program, limit))
+    // A newer release may have migrated the tables meanwhile. A statement then fails, or a row reads as one that the
+    // program refuses, and the report would blame the program. PostgreSQL refuses this look too after a statement that
+    // failed in the caller's transaction, and the check then dies of that statement.
+    yield* Effect.catchCauseIf(
+      tablesMade,
+      (cause) => Exit.isFailure(read) && SqlError.isSqlError(Cause.squash(cause)),
+      () => Effect.void,
+    )
+    return yield* read
+  })
+
+/** What `check` gives of the entities stored, of which it keeps `limit` failures of each kind. */
+const readEach = <T extends Types>(
+  program: Program<T>,
+  limit: number,
+): Effect.Effect<Checked, never, SqlClient.SqlClient> =>
+  Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const active = { checked: 0, failing: 0, failed: [] as Array<CheckFailure> }
     const suspended = { checked: 0, failing: 0, failed: [] as Array<CheckFailure> }

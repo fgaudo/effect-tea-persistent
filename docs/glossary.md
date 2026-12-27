@@ -63,11 +63,11 @@ so.
   *parameter* of a key declared with a schema for it. Two parameters are one when they encode alike. The names are
   finite, and one the program does not declare is a defect. A key is stored as its name and its parameter's JSON,
   which no migration reads.
-- **Launch, newest launch.** `launch(options)` starts a runtime on a database, and holds the database from then on:
-  it raises a number the database keeps, which every transaction that writes reads. The process of an older
-  launch is *replaced*: it is refused at its next write, its call fails with `Unavailable`, and it stops as a closing
-  with no drain stops it. For an entity a newer launch is a crash of the older process. A migration of the tables raises
-  the number too.
+- **Launch, newest launch.** `launch(options)` starts a runtime on a database, and holds the database from then on: it
+  raises a number the database keeps, which every transaction that writes reads. The process of an older launch is
+  *replaced*: it is refused at its next write, or found so by a reading that dies, its call fails with `Unavailable`,
+  and it stops as a closing with no drain stops it. For an entity a newer launch is a crash of the older process. A
+  migration of the tables raises the number too.
 - **Lock.** What a step's transaction takes of its entity first: an advisory lock of the transaction on PostgreSQL,
   and the one writer on SQLite. The process holds no lock of an entity of its own.
 - **Machine.** The runtime's semantics as a pure state machine, in [`src/machine.ts`](../src/machine.ts): from an event

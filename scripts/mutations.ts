@@ -3926,8 +3926,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a reading asks for a statement that failed alone',
     file: process,
-    from: 'Cause.hasDies(cause) && !passes(Cause.squash(cause)) ? standing(p)',
-    to: 'failedInDatabase(cause) && !passes(Cause.squash(cause)) ? standing(p)',
+    from: 'lasts(cause) ? standing(p)',
+    to: 'lasts(cause) && failedInDatabase(cause) ? standing(p)',
     killedBy: [
       ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a reading of what has changed fails with Unavailable, and stops the process: inspect of a row that its schema refuses'],
     ],
@@ -3944,7 +3944,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the end of a transaction asks for no reading within it',
     file: process,
-    from: 'joined.died && Cause.hasDies(cause) ? answering(standing(p)) : Effect.void',
+    from: 'met && Cause.hasDies(cause) ? answering(standing(p)) : Effect.void',
     to: 'Effect.void',
     killedBy: [
       ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a transaction of the runtime with such a reading fails with Unavailable, and one that dies by itself tells its defect'],
@@ -3953,7 +3953,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the end of a transaction asks for a defect of its body',
     file: process,
-    from: 'joined.died && Cause.hasDies(cause) ?',
+    from: 'met && Cause.hasDies(cause) ?',
     to: 'Cause.hasDies(cause) ?',
     killedBy: [
       ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a transaction of the runtime with such a reading fails with Unavailable, and one that dies by itself tells its defect'],
@@ -3998,10 +3998,57 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a reading whose connection drops asks for another',
     file: process,
-    from: 'Cause.hasDies(cause) && !passes(Cause.squash(cause)) ? standing(p)',
-    to: 'Cause.hasDies(cause) ? standing(p)',
+    from: '=> Cause.hasDies(cause) && !passes(Cause.squash(cause))',
+    to: '=> Cause.hasDies(cause)',
     killedBy: [
       ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a reading whose connection drops asks nothing more of the database'],
+    ],
+  },
+  {
+    name: 'a transaction whose reading lost its connection asks for another',
+    file: process,
+    from: 'void (met ||= lasts(cause))',
+    to: 'void (met ||= Cause.hasDies(cause))',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > nor does a transaction with such a reading, whose body dies of the failure itself'],
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > nor does a transaction with such a reading, whose body dies of a defect of its own'],
+    ],
+  },
+  {
+    name: 'the end of a transaction asks for the last failure within it alone',
+    file: process,
+    from: 'void (met ||= lasts(cause))',
+    to: 'void (met = lasts(cause))',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a transaction whose body handles such a reading, and dies of the next, which lost its connection, fails with Unavailable'],
+    ],
+  },
+  {
+    name: 'a check looks at the list once',
+    file: 'src/check.ts',
+    from: '    yield* Effect.catchCauseIf(\n      tablesMade,',
+    to: '    yield* Effect.catchCauseIf(\n      Effect.void as typeof tablesMade,',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'a check of the older release that a migration of the tables overtakes > names the newer release, and blames no entity on the program: a column'],
+      ['src/runtime.release.test.ts', 'a check of the older release that a migration of the tables overtakes > names the newer release, and blames no entity on the program: a field of a JSON'],
+    ],
+  },
+  {
+    name: 'a check gives its report where its second look fails',
+    file: 'src/check.ts',
+    from: 'Exit.isFailure(read) && ',
+    to: '',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'a check of the older release that a migration of the tables overtakes > a check that read every entity, and whose second look loses its connection, gives no report'],
+    ],
+  },
+  {
+    name: 'a check in a transaction that failed tells the refusal of its second look',
+    file: 'src/check.ts',
+    from: '(cause) => Exit.isFailure(read) && SqlError.isSqlError(Cause.squash(cause))',
+    to: '() => false',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'a check of the older release that a migration of the tables overtakes > a check whose statement fails for another reason dies of it, within a transaction of the caller too'],
     ],
   },
 ]
