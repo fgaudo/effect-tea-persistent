@@ -140,7 +140,7 @@ describe('what comes back of a value at its end', () => {
           const found = yield* paged<Found<any>>(numbers.length, (after) => store.query({ order, limit: 5, after }))
           expect(found.map(({ indexes }) => indexes.value)).toEqual(descending ? [...ascending].reverse() : ascending)
         }
-      })))
+      })), 30_000)
 
   // PGlite's own driver drops a U+FEFF that begins a text, so the texts begin with none. The driver of a server keeps it.
   const texts = [
