@@ -104,6 +104,24 @@ test('an operation whose runner reads by a handle is told nothing of what a depl
     expect((yield* one.state).charge).toBe('Charged')
   })).pipe(Effect.orDie)))
 
+// The runner was told, and the test was not.
+test('a run whose runner is answered StillSuspended fails with that suspension', () =>
+  Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
+    const notes = yield* world_.handle(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    const one = yield* world_.create(desk, 'd')
+    yield* one.send({ _tag: 'ChargeRequested' })
+    yield* world_.deploy({ ...note, work: () => { throw new Error('the new version dies') } })
+    // The test is told here, and the resumption by the runner suspends the entity again.
+    yield* Effect.exit(notes.send('n', { _tag: 'Touch' }, { requestId: 't' }))
+    const answers: Array<string> = []
+    const act = () => Effect.orDie(Effect.map(notes.resume('n'), ({ _tag }) => void answers.push(_tag)))
+    const exit = yield* Effect.exit(Effect.provideService(one.run('charge'), World, { act }))
+    expect(answers).toEqual(['StillSuspended'])
+    expect(String(exit)).toContain("Note 'n' is suspended")
+    expect((yield* one.state).charge).toBe('Charged')
+  })).pipe(Effect.orDie)))
+
 test('a scenario that a runner of another scenario runs fails with what fell in it', () =>
   Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(outer) {
     const one = yield* outer.create(desk, 'd')

@@ -950,7 +950,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
       expire: act(Effect.suspend(() => now().expire)),
       suspended: calling(Effect.suspend(() => now().suspended)),
       inspect: (id) => calling(Effect.suspend(() => now().inspect(id))),
-      // An operator's act, which drops the suspension of the entity it resumes, as a member's `resume` does.
+      // An operator's act, whose answer tells the test the suspension of the entity it resumes, as a member's `resume`.
       resume: (id) =>
         act(Effect.suspend(() => now().resume(id)), resuming({ name: program.name, id })),
     }

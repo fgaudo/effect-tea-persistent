@@ -1339,7 +1339,8 @@ test('a check that finds an entity that no migration reads tells of it within a 
     expect(yield* ids).toEqual(['o'])
   })))
 
-// PostgreSQL refuses every statement from the failure of one to the rollback of its savepoint, and a reading is one.
+// PostgreSQL refuses every statement from the failure of one to the rollback of its savepoint, and a reading is one. A
+// reading with a savepoint of its own would wait for that rollback, which waits here for the reading, and hang the test.
 test('a reading beside a savepoint of another fiber that has failed dies on PostgreSQL, and fails its transaction', () =>
   onHostClock(Effect.gen(function*() {
     const { sql, add, ids } = yield* orders

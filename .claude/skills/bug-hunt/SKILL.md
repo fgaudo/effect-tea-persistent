@@ -103,7 +103,7 @@ It opens no bug, fixes none, and plans no step. It leaves the three lists below 
   and is not rolled back yet, as a plain statement does. A savepoint for each reading would spare both, and lost rows of
   another fiber in silence, as bugs 221, 235 and 238 showed.
 - A runner that is answered `StillSuspended` has its run fail with the suspension, since the test was not told of it.
-- A runner that acts by a member of the world, and not by a handle, dies of the suspension that the act fails with.
+- A runner that sends to a suspended entity by a member of the world, and not by a handle, dies of `EntitySuspended`.
 - What ends the process of a rehearsal tells the callers of the transactions it undid once the process has ended. A
   transaction asked for meanwhile waits for that end, the process ends though the caller gives the act up while it waits
   for its turn, and no process begins once the scenario has ended. None of it is promised. A run that the end of its

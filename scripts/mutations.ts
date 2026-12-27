@@ -3378,6 +3378,17 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
+    name: 'a run leaves out what its runner was answered',
+    file: rehearse,
+    from: 'run !== null ? turns(run) :',
+    to: `run !== null ? Effect.tap(turns(run), (answer) => Effect.sync(() => {
+      fallen = fallen.filter((fall) => !(fall.by === run && says(answer, fall.entity)))
+    })) :`,
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a run whose runner is answered StillSuspended fails with that suspension'],
+    ],
+  },
+  {
     name: 'a runner is told what its own act suspended',
     file: rehearse,
     from: '(run) => run !== null ? turns(run) : Effect.uninterruptibleMask((restore) => {',
