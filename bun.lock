@@ -18,7 +18,8 @@
         "typescript": "^7.0.2",
       },
       "peerDependencies": {
-        "@effect/sql-sqlite-node": "4.2.2",
+        "@effect/sql-sqlite-node": "~4.2.2",
+        "effect": "~4.2.2",
       },
       "optionalPeers": [
         "@effect/sql-sqlite-node",

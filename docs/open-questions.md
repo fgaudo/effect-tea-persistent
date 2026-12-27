@@ -367,9 +367,3 @@ promises of the documents. The rest is not decided, and is listed here.
   The guide's third rule says only that an internal message that cannot arrive is a defect. It would be decided by:
   - a program whose `update` meets such a branch, as a completion that carries a value the program did not expect;
   - whether its state can hold the fact, as a status the projection shows or an operation that reports it.
-- **The tests on Node.** effect-tea runs its tests on Node too, through a shim of `bun:test`, since browsers run V8.
-  This repository tests on Bun alone. `./testing` imports `@effect/sql-sqlite-node`, an optional peer dependency, and
-  step 126 of the [roadmap](roadmap.md) runs a rehearsal and a launch on Node in a project outside this repository. It
-  would be decided by:
-  - whether a deployment runs the runtime on Node, or a browser loads more than a module of schemas;
-  - whether the release's run on Node is a job of the CI, or the tests of `src/` run on Node too.

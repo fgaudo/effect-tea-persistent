@@ -139,10 +139,13 @@ or fails its third review, or when no open step can be done without the owner.
 
 - The examples import the library as a user does, by the package's name and its entries:
   `@fgaudo/effect-tea-persistent`, `@fgaudo/effect-tea-persistent/program` and
-  `@fgaudo/effect-tea-persistent/testing`. The `exports` of `package.json` resolve each to its file of `src/`, so
-  the examples run on the sources with no build. A module that declares a program imports from
+  `@fgaudo/effect-tea-persistent/testing`. The `paths` of `tsconfig.json` resolve each to its file of `src/`, so
+  the examples run on the sources with no build. The `exports` of `package.json` resolve each to what `tsc` builds of
+  that file in `dist/`, which a user installs. A module that declares a program imports from
   `@fgaudo/effect-tea-persistent/program`, which reaches no module of Node. When the design changes, the code, its
   tests and the examples change with it, and `bun run typecheck`, `bun test` and `bun run links` pass.
+- `bun run test:package` packs the library, and installs and runs the archive outside this repository, on Node and on
+  Bun. A commit that changes `package.json`, a `tsconfig` or what an entry imports runs it.
 - The library's tests run on programs of [`src/fixtures/`](src/fixtures), copied from the examples once. They import
   no example, so that a change of an example breaks no test of the library, as a test of `src/form.test.ts` checks.
 - A file that only tests import is named `<module>.test_<role>.ts`, beside the module whose tests it serves, as
@@ -165,13 +168,19 @@ or fails its third review, or when no open step can be done without the owner.
 
 ## Pins and the CI
 
-- Bun is pinned by `packageManager` in `package.json`, as the workflow installs it. A move of Bun runs the spikes.
+- Bun is pinned by `packageManager` in `package.json`, and the workflow installs that version but in the job of the
+  package. A move of Bun runs the spikes.
+- The lowest Node is 22.19, the lowest that Effect's own package for Node takes. The lowest Bun is 1.4, the first that
+  has `node:sqlite`, which a rehearsal runs on. The tests of `src/` run on Bun alone, since of the platform `src/`
+  imports `node:crypto` and a client of Effect alone, and the package is tried on Node too. A bug that Node alone shows
+  would reopen this.
 - A move of Effect's version follows [`.claude/skills/upgrade-effect/SKILL.md`](.claude/skills/upgrade-effect/SKILL.md).
 - The workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the checks on Linux on every push and pull
   request: `bun audit`, `bun run typecheck`, `bun run links`, and the audit and the build of the site. It runs
-  `bun test` in four jobs, each with `--shard`, and jobs of their own run `bun run test:spikes`, `bun run test:orders`
-  and `bun run test:postgres` on a container of PostgreSQL, since PGlite hides what a pool does. Run by hand, it also
-  runs `bun run test:release`, and every case on the server. `src/form.test.ts` checks that every shard and script runs.
+  `bun test` in four jobs, each with `--shard`, and jobs of their own run `bun run test:package` on the lowest Node
+  and Bun, `bun run test:spikes`, `bun run test:orders` and `bun run test:postgres` on a container of PostgreSQL, since
+  PGlite hides what a pool does. Run by hand, it also runs `bun run test:release`, and every case on the server.
+  `src/form.test.ts` checks that every shard and script runs.
 - A change of the storage or of the runtime runs `bun run test:postgres`, or its report says that the job is owed at
   the push. The session after a push reads the jobs of `main` by `gh run list`, and first mends any that did not pass.
 

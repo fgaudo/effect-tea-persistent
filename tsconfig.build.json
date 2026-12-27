@@ -1,0 +1,16 @@
+// The build of the package: the three entries, and the modules of `src/` that they reach.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": "src",
+    "outDir": "dist",
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "rewriteRelativeImportExtensions": true,
+    // The library runs on Node too, so a global of Bun fails the build.
+    "types": ["node"]
+  },
+  "include": ["src/index*.ts"]
+}

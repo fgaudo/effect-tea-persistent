@@ -70,7 +70,7 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 125 and 130 to 132 are done, the last on 2026-12-27. What comes next is the first release, by steps 126 to
+Steps 110 to 126 and 130 to 132 are done, the last on 2026-12-27. What comes next is the first release, by steps 127 to
 129.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
@@ -94,32 +94,12 @@ and step 129 names it in what it asks the owner.
 No step publishes, since the owner does. A step that one of these plans stands before the next one here, and that next
 one then names it among those it depends on.
 
-- **Step 126. Pack the library, and run it outside this repository.** (Opus 5.6 · high) It depends on no step.
-  - `exports` names the sources today, and Node refuses TypeScript under `node_modules`. A trial of 2026-12-27 built
-    `src/` with `tsc` alone, by `--declaration` and `--rewriteRelativeImportExtensions`. The quick start then ran on
-    Node 26.14 and on Bun, its rehearsal and its launch on SQLite. So the build needs no new dependency.
-  - The examples go on running and typechecking on the sources with no build. effect-tea runs so by the condition `bun`
-    of its `exports`. That is not enough here: `tsc` reads the condition only where `customConditions` names it. And Bun
-    would load the sources from the archive too, so a run on Bun would never try what was built.
-  - `package.json` gains what npm shows and what the package holds, and the peers `effect` and `@effect/sql-sqlite-node`
-    at `~4.2.2`, the second still optional. `effectPackagesApart` of `src/form.test.ts` refuses a range, as the skill
-    `upgrade-effect` says under The packages. So the test and the skill change to ask for the peers a tilde of the
-    version pinned. A version, which packing needs, joins them, and `private` stays until step 129.
-  - The test `each entry exports the names listed for it, and no other` of `src/form.test.ts` compares `exports` with
-    the files of `src/`, and fails once `exports` names what was built. The step changes the comparison, and keeps it.
-  - The archive leaves out `stored/`, the databases that the tests of a release open.
-  - It decides the question of `open-questions.md` on the tests on Node, and the lowest Node supported, which has
-    `node:sqlite` without a flag.
-  - It is done when a script packs the library, installs the archive in a project outside the repository, typechecks it
-    there, and runs a rehearsal and a launch of what was built on Node and on Bun. A second project, without the
-    optional peer, typechecks and loads `.` and `./program`. A job of `ci.yml` runs the script, `AGENTS.md` says what
-    `exports` resolves to, and `bun run typecheck`, `bun test` and `bun run links` pass.
 - **Step 127. Read the promises against the tests, by the skill `promise-reading`.** (Opus 5.6 · high, and its readers
-  as the skill says) It depends on step 126. It reads what changed since the last reading, which the skill names. It is
+  as the skill says) It depends on no step. It reads what changed since the last reading, which the skill names. It is
   done when its report is committed, and the step that analyses the report is first here.
 - **Step 128. Hunt for bugs before the release, by the skill `bug-hunt`.** (Opus 5.6 · high) It depends on step 127.
   - The areas are what changed in `src/` since the ninth hunt, at `b78f47b`: steps 121 to 124, 130 to 132, and what
-    steps 126 and 127 lead to.
+    step 127 leads to. Step 126 changed no module of `src/`, its tests aside.
   - The measure is the one of the hunts before: no bug above Low, and no regression.
   - It is done when its report is committed, and the step that analyses the report is first here.
 - **Step 129. Make version 0.1.0 ready for the owner to publish.** (Opus 5.6 · high) It depends on step 128, and on no
@@ -133,18 +113,21 @@ one then names it among those it depends on.
     says. The step decides whether the README still says that the library is not for production, which it says today
     because of the unstable modules. No page says any more that the package is not published, as the README and
     `AGENTS.md` do.
-  - `CONTRIBUTING.md` says how a release is made, with the commands that the owner runs, and a changelog begins. It says
-    of each release whether it migrates the tables, with the time that it takes on 100,000 entities. A migration that
-    was published stays as it is, with its file of `stored/`, and only the highest release adds one. From the second
-    release on, the script of step 126 has the last one published open the file that the present code writes, where
-    their lists are the same, since a server must be able to go back. `AGENTS.md` and the skill `upgrade-effect` say
-    what a move of Effect asks once users hold a version.
+  - `CONTRIBUTING.md` says how a release is made, with the commands that the owner runs. The command that publishes
+    builds first whatever the owner's npm is set to: under `ignore-scripts` npm skips `prepack`, and would publish the
+    `dist/` of an earlier commit.
+  - A changelog begins. npm packs it once `files` of `package.json` names it, and `scripts/package.ts` refuses it until
+    its list of files names it too. It says of each release whether it migrates the tables, with the time that it takes
+    on 100,000 entities. A migration that was published stays as it is, with its file of `stored/`, and only the highest
+    release adds one.
+  - From the second release on, `bun run test:package` has the last one published open the file that the present code
+    writes, where their lists are the same, since a server must be able to go back. `AGENTS.md` and the skill
+    `upgrade-effect` say what a move of Effect asks once users hold a version.
   - The release has the tag `v0.1.0` once it is published, among the commands of the owner. `bun run stored` refuses to write
     again the file of a release that has its tag.
   - `private` leaves `package.json`, in the last commit of the step.
-  - It is done when the script of step 126 passes on the archive of that version, when `bun run test:release`,
-    `bun run test:spikes`, `bun run test:orders`, `bun run mutations` and, on a server, `bun run test:postgres` with
-    `SCHEDULES=all` pass, and when the push and the publication stand as one question under For the owner of
+  - It is done when `bun run test:package`, `bun run test:release`, `bun run test:spikes`, `bun run test:orders`,
+    `bun run mutations` and, on a server, `bun run test:postgres` with `SCHEDULES=all` pass, and when the push and the publication stand as one question under For the owner of
     `open-questions.md`. The question asks too for the run by hand of `ci.yml`, whose job `release-postgres` only the
     owner starts, and names the driver of `./testing`.
 

@@ -28,6 +28,22 @@ jobs:
       - run: bun run build
         working-directory: site
 
+  # The library packed as npm publishes it, installed in projects outside the repository, and run there on the lowest
+  # Node and the lowest Bun that `package.json` names.
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.19.0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.0
+      - run: bun install --frozen-lockfile
+      - run: bun run test:package
+
   # `bun test`, its files dealt among four jobs that run at once. Each job runs its files alone on its runner, as one
   # job ran them all.
   test:

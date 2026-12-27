@@ -48,6 +48,11 @@ A host with no container needs no rights to run a server: PostgreSQL's packages 
 run at once each take a server of their own. On a loaded host a test may pass its time and fail, so look at the load
 before the failure.
 
+`bun run test:package` packs the library as npm publishes it, with what [`tsconfig.build.json`](tsconfig.build.json)
+builds in `dist/`. It installs the archive in two projects outside the repository, one without the optional peer,
+typechecks them, and runs a rehearsal and a launch on the Node and the Bun of the host. It needs npm, and the network
+for the packages that npm has not cached.
+
 The site, with the guide, the examples and the API reference, is built into `site/dist/` by a package of its own:
 
 ```sh
@@ -75,7 +80,8 @@ bun run build
 - [`stored/`](stored): a database of each release that changed what is stored, as text, for the tests of the next one.
   `bun run stored 0.2.0` writes the file of that release, and refuses one that has its tag.
   [The design](docs/design.md#what-the-storage-writes) says when a change asks for another file.
-- [`scripts/`](scripts): the link checker, the runner of the mutations, and the tools of a move of Effect's version.
+- [`scripts/`](scripts): the link checker, the runner of the mutations, the trial of the package, and the tools of a move
+  of Effect's version.
 - [`site/`](site): the build of the site. The README is its home page, the guide, the concepts, the design and the
   glossary are its pages, each example is a page of its README and its files, and the reference is made of the doc comments of
   the three entries of `src/`.

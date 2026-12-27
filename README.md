@@ -88,10 +88,13 @@ bun install
 bun test examples/quick-start
 ```
 
-The examples import the library by its name, `@fgaudo/effect-tea-persistent`, which `package.json` resolves to `src/`,
-so they run on the sources with no build. The runtime runs on a `SqlClient` of Effect for SQLite or PostgreSQL that has
-transactions. The tests run it on Bun's SQLite, on PGlite, and on a server of PostgreSQL through `@effect/sql-pg`. A
-rehearsal runs on Node's SQLite. No test runs the runtime on another client.
+The examples import the library by its name, `@fgaudo/effect-tea-persistent`, which `tsconfig.json` resolves to `src/`,
+so they run on the sources with no build. The library runs on Bun from 1.4 on, and on Node from 22.19 on.
+
+The runtime runs on a `SqlClient` of Effect for SQLite or PostgreSQL that has transactions. The tests run it on Bun,
+with Bun's SQLite, PGlite, and a server of PostgreSQL through `@effect/sql-pg`. One more test launches the quick start's
+program on Node and on Bun, with `node:sqlite` through `@effect/sql-sqlite-node`. No test runs the runtime on another
+client. A rehearsal runs on `node:sqlite` too.
 
 ## Quick start
 
@@ -262,8 +265,8 @@ Each example is a program with its scenarios as tests. If an example reads badly
 ## Status
 
 The library is experimental, as long as it depends on Effect's unstable module `effect/sql`, whose API may change in a
-minor release. An API that changes under it costs an update of the runtime, never of the pure core or of a program. It
-pins Effect 4.2.2.
+minor release. An API that changes under it costs an update of the runtime, never of the pure core or of a program. The
+library takes Effect 4.2, from its patch 4.2.2 on.
 
 - **What runs:** a program and its rehearsals, and the runtime on SQLite or PostgreSQL.
 - **What does not yet:** a published package, and the entities assigned to several machines. [`docs/roadmap.md`](docs/roadmap.md) lists the steps in order.

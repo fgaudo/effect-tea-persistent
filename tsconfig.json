@@ -13,7 +13,15 @@
     "noImplicitReturns": true,
     "noFallthroughCasesInSwitch": true,
     "skipLibCheck": true,
-    "types": ["bun"]
+    "types": ["bun"],
+    // The examples and the scripts import the library by its name, and run on `src/` with no build. The compiler and
+    // Bun read these paths before the `exports` of `package.json`, which name what is built. A condition `bun` in
+    // `exports` would do the same for Bun, and would have a user's Bun load the sources from the package too.
+    "paths": {
+      "@fgaudo/effect-tea-persistent": ["./src/index.ts"],
+      "@fgaudo/effect-tea-persistent/program": ["./src/index.program.ts"],
+      "@fgaudo/effect-tea-persistent/testing": ["./src/index.testing.ts"]
+    }
   },
   "include": ["src", "examples", "spikes", "scripts"]
 }

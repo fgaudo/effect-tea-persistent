@@ -557,11 +557,18 @@ describe('the form of src', () => {
     expect(readFileSync(join(import.meta.dir, '../README.md'), 'utf8')).toContain("depends on Effect's unstable module `effect/sql`,")
   })
   test('each entry exports the names listed for it, and no other', async () => {
-    // The package may gain an entry, so its entries are read off `package.json`.
-    const manifest = JSON.parse(readFileSync(join(import.meta.dir, '..', 'package.json'), 'utf8')) as Readonly<{
-      exports: Readonly<Record<string, string>>
+    // The package may gain an entry, so its entries are read off `package.json`, which names what a user imports, and
+    // off `tsconfig.json`, which names what the examples import by the same names.
+    const read = (file: string) => readFileSync(join(import.meta.dir, '..', file), 'utf8')
+    const manifest = JSON.parse(read('package.json')) as Readonly<{ name: string; exports: Readonly<Record<string, string>> }>
+    const { compilerOptions: { paths } } = Bun.JSONC.parse(read('tsconfig.json')) as Readonly<{
+      compilerOptions: Readonly<{ paths: Readonly<Record<string, ReadonlyArray<string>>> }>
     }>
-    expect(Object.values(manifest.exports).sort()).toEqual(Object.keys(surface).map((entry) => `./src/${entry}`).sort())
+    expect(Object.values(paths).flat().sort()).toEqual(Object.keys(surface).map((entry) => `./src/${entry}`).sort())
+    const built = Object.entries(paths).map(([name, [file]]) =>
+      [name.replace(manifest.name, '.'), file!.replace(/^\.\/src\/(.*)\.ts$/, './dist/$1.js')] as const
+    )
+    expect(manifest.exports).toEqual(Object.fromEntries(built))
     // A name of the main entry would hide the same one of the entry of a program, a type's too.
     const named = ['index.ts', 'index.program.ts'].flatMap((entry) => surface[entry]!.map((name) => name.replace(/^type /, '')))
     expect(named.filter((name, at) => named.indexOf(name) !== at)).toEqual([])
@@ -690,7 +697,8 @@ type Workflow = Readonly<Record<string, unknown>>
  * pull request, and by hand. The jobs `test` and `release` run `bun test` and `bun run test:release`, each divided by
  * its matrix into every shard. The jobs `spikes` and `postgres` run `bun run test:spikes` and
  * `bun run test:postgres`, and the job `release-postgres` runs `bun run test:postgres` too. The job `orders` searches
- * the orders of the runtime's fibers. The job `check` runs no test.
+ * the orders of the runtime's fibers. The job `package` packs the library, and tries the archive. The job `check` runs
+ * no test.
  * Every key the workflow holds is one of `keysRead`, and a job's `if` is the one `conditions` gives it.
  */
 export const workflowRefused = (workflow: Workflow): ReadonlyArray<string> => {
@@ -720,7 +728,7 @@ export const workflowRefused = (workflow: Workflow): ReadonlyArray<string> => {
     keys(`${name}.strategy.matrix`, strategy['matrix'], keysRead.matrix)
     steps(name).forEach((step, at) => keys(`${name}.steps[${at}]`, step, keysRead.step))
   }
-  for (const name of [...Object.keys(conditions), 'test', 'check', 'spikes', 'orders', 'postgres']) {
+  for (const name of [...Object.keys(conditions), 'test', 'check', 'package', 'spikes', 'orders', 'postgres']) {
     if (!(name in jobs)) found.push(`${name}: missing`)
   }
   const divided = (name: string, command: string) => {
@@ -738,6 +746,7 @@ export const workflowRefused = (workflow: Workflow): ReadonlyArray<string> => {
   const ran = (name: string, commands: ReadonlyArray<string>) => {
     for (const command of commands) if (!runs(name).includes(command)) found.push(`${name}: does not run ${command}`)
   }
+  ran('package', ['bun run test:package'])
   ran('spikes', ['bun run test:spikes'])
   ran('orders', ['bun run test:orders --without=open'])
   ran('postgres', ['bun run test:postgres'])
@@ -746,20 +755,28 @@ export const workflowRefused = (workflow: Workflow): ReadonlyArray<string> => {
   return found
 }
 
-type Manifest = Readonly<Partial<Record<'dependencies' | 'devDependencies' | 'peerDependencies', Readonly<Record<string, string>>>>>
+type Manifest =
+  & Readonly<Partial<Record<'dependencies' | 'devDependencies' | 'peerDependencies', Readonly<Record<string, string>>>>>
+  & Readonly<{ peerDependenciesMeta?: Readonly<Record<string, Readonly<{ optional: boolean }>>> }>
 
 /**
- * The packages of Effect that a manifest gives at a version other than `effect`'s, as `name@range`. A move of Effect's
- * version moves `effect` and every `@effect/` package together, since a driver left behind keeps the premises of the
- * version the move leaves.
+ * The packages of Effect that a manifest gives apart from the version of `effect` it develops on, as `name@range`. A move
+ * of Effect's version moves `effect` and every `@effect/` package together, since a driver left behind keeps the
+ * premises of the version the move leaves. A peer takes the patches of that version too, by a tilde, and no minor: Effect
+ * may change an unstable module in a minor. None is a dependency, which would give a user a second copy of Effect.
  */
 export const effectPackagesApart = (manifest: Manifest): ReadonlyArray<string> => {
-  const all = [manifest.peerDependencies, manifest.dependencies, manifest.devDependencies]
-    .flatMap((section) => Object.entries(section ?? {}))
-  const version = all.find(([name]) => name === 'effect')?.[1]
+  const version = manifest.devDependencies?.['effect']
   if (version === undefined || !/^\d+\.\d+\.\d+$/.test(version)) return [`effect@${version}`]
-  return all.filter(([name, range]) => (name === 'effect' || name.startsWith('@effect/')) && range !== version)
-    .map(([name, range]) => `${name}@${range}`)
+  const apart = (section: Readonly<Record<string, string>> | undefined, wanted: string) =>
+    Object.entries(section ?? {})
+      .filter(([name, range]) => (name === 'effect' || name.startsWith('@effect/')) && range !== wanted)
+      .map(([name, range]) => `${name}@${range}`)
+  return [
+    ...apart(manifest.peerDependencies, `~${version}`),
+    ...apart(manifest.dependencies, 'none'),
+    ...apart(manifest.devDependencies, version),
+  ]
 }
 
 /**
@@ -817,7 +834,7 @@ const budgets: ReadonlyArray<Budget> = [
     holds: (file) =>
       file.startsWith('src/') && !file.startsWith('src/fixtures/') && !outsideTheRuntime.has(file),
   },
-  { part: 'AGENTS.md', under: 197, holds: (file) => file === 'AGENTS.md' },
+  { part: 'AGENTS.md', under: 206, holds: (file) => file === 'AGENTS.md' },
   { part: 'docs/design.md', under: 1_062, holds: (file) => file === 'docs/design.md' },
   { part: 'docs/roadmap.md', under: 320, holds: (file) => file === 'docs/roadmap.md' },
 ]
@@ -862,10 +879,26 @@ describe('the form of the workflow', () => {
     expect(postgresMissed(texts, scripts['test:postgres']!)).toEqual([])
   })
 
-  test('every package of Effect is pinned at the version of effect', () => {
+  test('every package of Effect is pinned at the version of effect, and every peer takes its patches', () => {
     const manifest = JSON.parse(readFileSync(join(import.meta.dir, '..', 'package.json'), 'utf8')) as Manifest
     expect(Object.keys(manifest.devDependencies ?? {})).toContain('@effect/sql-pg')
+    // `./testing` alone imports the driver, so a user who writes no rehearsal installs none.
+    expect(Object.keys(manifest.peerDependencies ?? {}).sort()).toEqual(['@effect/sql-sqlite-node', 'effect'])
+    expect(manifest.peerDependenciesMeta).toEqual({ '@effect/sql-sqlite-node': { optional: true } })
     expect(effectPackagesApart(manifest)).toEqual([])
+  })
+
+  // A newer version may hold what the lowest one lacks, so the job tries the package on the lowest ones it promises.
+  test('the job of the package runs the lowest Node and the lowest Bun that package.json names', () => {
+    const { engines } = JSON.parse(readFileSync(join(import.meta.dir, '..', 'package.json'), 'utf8')) as {
+      engines: Record<string, string>
+    }
+    const { jobs } = workflowOfTheRepository() as unknown as {
+      jobs: Record<string, { steps: ReadonlyArray<{ with?: Record<string, unknown> }> }>
+    }
+    const given = Object.assign({}, ...jobs['package']!.steps.map((step) => step.with)) as Record<string, unknown>
+    expect(given).toEqual({ 'node-version': engines['node']!.slice(2), 'bun-version': engines['bun']!.slice(2) })
+    expect(Object.values(engines).every((range) => /^>=\d+\.\d+\.\d+$/.test(range))).toBe(true)
   })
 
   // The job of PostgreSQL runs the sample of each sampled test, and the job `release` runs every case on PGlite alone.
@@ -1058,13 +1091,18 @@ describe('the check of the form', () => {
     expect(postgresMissed(texts, 'bun test src/a src/loop ./spikes/e.test.ts')).toEqual(['src/a.test.ts'])
   })
 
-  test('a package of Effect at a version other than effect’s is found, and effect at a range', () => {
+  test('a package of Effect at a version other than effect’s is found, effect at a range, a dependency, and a peer at any range but a tilde', () => {
     const devDependencies = { 'effect': '4.1.3', '@effect/sql-pg': '4.1.3', '@electric-sql/pglite': '0.5.15' }
     expect(effectPackagesApart({ devDependencies })).toEqual([])
+    expect(effectPackagesApart({ devDependencies, peerDependencies: { effect: '~4.1.3' } })).toEqual([])
+    expect(effectPackagesApart({ devDependencies, peerDependencies: { 'effect': '^4.1.3', '@effect/sql-pg': '4.1.3' } }))
+      .toEqual(['effect@^4.1.3', '@effect/sql-pg@4.1.3'])
+    expect(effectPackagesApart({ devDependencies: { ...devDependencies, '@effect/sql-pg': '~4.1.3' } }))
+      .toEqual(['@effect/sql-pg@~4.1.3'])
     expect(effectPackagesApart({ devDependencies: { ...devDependencies, '@effect/sql-pglite': '4.1.2' } }))
       .toEqual(['@effect/sql-pglite@4.1.2'])
-    expect(effectPackagesApart({ devDependencies, dependencies: { '@effect/sql-pg': '^4.1.3' } }))
-      .toEqual(['@effect/sql-pg@^4.1.3'])
+    expect(effectPackagesApart({ devDependencies, dependencies: { '@effect/sql-pg': '4.1.3' } }))
+      .toEqual(['@effect/sql-pg@4.1.3'])
     expect(effectPackagesApart({ devDependencies: { ...devDependencies, effect: '^4.1.3' } })).toEqual(['effect@^4.1.3'])
     expect(effectPackagesApart({})).toEqual(['effect@undefined'])
   })
@@ -1091,6 +1129,7 @@ describe('the check of the form', () => {
       .toEqual(['test: runs ["bun test --shard=${{ matrix.shard }}/3"]'])
     expect(changed((w) => w.jobs.spikes.steps.at(-1).run = 'bun run test:spikes || true'))
       .toEqual(['spikes: does not run bun run test:spikes'])
+    expect(changed((w) => delete w.jobs.package)).toEqual(['package: missing', 'package: does not run bun run test:package'])
     expect(changed((w) => delete w.jobs.spikes)).toEqual(['spikes: missing', 'spikes: does not run bun run test:spikes'])
     expect(changed((w) => w.jobs.check.steps.push({ run: 'bun test' }))).toEqual(['check: runs bun test'])
   })
