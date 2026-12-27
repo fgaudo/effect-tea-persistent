@@ -19,10 +19,16 @@ export type Release = Readonly<{
   launchProbed: typeof launchProbed
 }>
 
-/** The names of the migrations of this release, and of the one after it that `later` makes. */
-export const [first, second] = ['0001_0.1.0_tables', '0002_0.2.0_later'] as const
+const source = readFileSync(join(import.meta.dir, 'storage/tables.ts'), 'utf8')
+/** The list of the migrations as the sources write it, up to its closing brace. */
+const [list = ''] = /const migrations: [^=]*= \{[^}]*?(?=,?\s*\})/.exec(source) ?? []
 
-const list = `{ '${first}': tables }`
+/** The names of the migrations of this release, in their order. */
+export const present = [...list.matchAll(/'(\d{4}_[^']+)':/g)].map(([, name]) => name!)
+if (present.length === 0) throw new Error('the sources of the tables list no migration')
+
+/** The name of the migration that `later` adds. */
+export const added = `${String(present.length + 1).padStart(4, '0')}_99.0.0_later`
 
 /** The release after this one, whose migration runs `statements`, which both dialects take. */
 export const later = async (...statements: ReadonlyArray<string>): Promise<Release> => {
@@ -31,10 +37,8 @@ export const later = async (...statements: ReadonlyArray<string>): Promise<Relea
     cpSync(import.meta.dir, join(root, 'src'), { recursive: true, filter: (path) => !/\.test(_\w+)?\.ts$|fixtures/.test(path) })
     symlinkSync(resolve(import.meta.dir, '../node_modules'), join(root, 'node_modules'), 'junction')
     const path = join(root, 'src/storage/tables.ts')
-    const text = readFileSync(path, 'utf8')
-    if (text.split(list).length !== 2) throw new Error(`the sources do not list the migrations as ${list}`)
     const migration = `Effect.flatMap(SqlClient.SqlClient, (sql) => Effect.forEach(${JSON.stringify(statements)}, (one) => sql.unsafe(one)))`
-    writeFileSync(path, text.replace(list, () => `{ '${first}': tables, '${second}': ${migration} as unknown as typeof tables }`))
+    writeFileSync(path, source.replace(list, () => `${list}, '${added}': ${migration} as unknown as typeof tables`))
     const [checking, running, storing] = await Promise.all(
       ['check', 'runtime', 'storage'].map((module) => import(join(root, `src/${module}.ts`))),
     )

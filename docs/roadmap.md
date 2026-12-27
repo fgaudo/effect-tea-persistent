@@ -70,8 +70,8 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 125, 130 and 131 are done, the last on 2026-12-27. What comes next is the first release, by step 132 and
-then 126 to 129.
+Steps 110 to 125 and 130 to 132 are done, the last on 2026-12-27. What comes next is the first release, by steps 126 to
+129.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
 the one of 2026-12-14, which was to release nothing until Effect marks that module stable. These facts are new:
@@ -94,41 +94,7 @@ and step 129 names it in what it asks the owner.
 No step publishes, since the owner does. A step that one of these plans stands before the next one here, and that next
 one then names it among those it depends on.
 
-- **Step 132. Test each release on what the ones before it stored.** (Opus 5.6 · high) It depends on no step. The rules
-  that it holds are under What the storage writes in the design.
-  - **A file for each change of what is stored holds a database of its release**: the statements that make the tables
-    and the indexes of the programs on each database, and the rows, which are the same on both. It is text, so a review
-    reads what changed, and the package leaves it out. A script plays one scenario on the runtime, by a clock and an id
-    of the test's, and writes the last file. The first migration draws the id of the database at random, in
-    `src/storage/tables.ts`, so the script writes its own over it before the launch that plays the scenario. A trial
-    stored 28 rows, 8 KB, alike at each run and on both.
-  - **The scenario stores every form that the runtime writes.** A test fails for a tag or a literal of the schemas of
-    `src/storage/rows.ts` or of the machine's codecs that no row holds, and for a field or a column that is not held
-    both with a value and with none. It writes out the values of the columns that no schema reads, as `kind` of the
-    outbox, and which of `delivery` and `due` stand together. The scenario has fields declared out of their order, and a
-    parameter that is an object, since a trial without the two let a change of the idempotency key pass. Its texts hold
-    U+0000 and a lone surrogate, which no statement of PostgreSQL reads in a JSON, and an id that is not ASCII.
-  - **The present code stores what the last file holds.** A change of what is stored adds a file, and a migration too
-    where an older release would misread the rows. Until 0.1.0 is published the one file is written again instead.
-  - `later` of [`src/runtime.test_release.ts`](../src/runtime.test_release.ts) makes a later release of the sources, whose
-    migration a test writes.
-  - **An older file, once migrated, holds the rows of the last one**, for the entities that both hold. So a migration
-    that forgets the rows stored before it fails a test. Where a release mended a value with no migration, the test
-    writes out the rows that differ. One entity is first copied 300 times, past the batch of a migration that pages.
-  - **Each file is opened on both databases as a user would.** The view that the guide teaches is made first, and reads
-    the same rows after. The columns, the types and the keys of the two tables that an application reads are written out
-    in the test. The work under way runs again under keys and digests that the test writes out, a retry is given its
-    reply, a timer fires, a suspended entity is resumed, and a query finds each row. A deploy makes no index anew.
-  - **A migration leaves nothing for an older process to misread.** Each column that keeps its name keeps the value of
-    each row, save the number of the launch. A migration that changed the values of `indexes` in place let an older server
-    find 0 entities of 3, in silence. Each table of PostgreSQL that keeps its name keeps its `relfilenode`, so that none is written
-    anew. A spike shows why: a reading at `REPEATABLE READ` that waited for such a migration finds the table empty.
-  - A test of `src/form.test.ts` refuses a migration whose name holds a patch.
-  - It is done when these tests are in `bun test`. A change of the digest, of a request's text, of a timer's JSON, of a
-    column of the outbox, and a migration that leaves the old rows as they were, or that changes a value under its name,
-    each fails one of them. `docs/design.md` names the files, and step 132 no more. `bun run typecheck`,
-    `bun test` and `bun run links` pass.
-- **Step 126. Pack the library, and run it outside this repository.** (Opus 5.6 · high) It depends on step 132.
+- **Step 126. Pack the library, and run it outside this repository.** (Opus 5.6 · high) It depends on no step.
   - `exports` names the sources today, and Node refuses TypeScript under `node_modules`. A trial of 2026-12-27 built
     `src/` with `tsc` alone, by `--declaration` and `--rewriteRelativeImportExtensions`. The quick start then ran on
     Node 26.14 and on Bun, its rehearsal and its launch on SQLite. So the build needs no new dependency.
@@ -141,6 +107,7 @@ one then names it among those it depends on.
     version pinned. A version, which packing needs, joins them, and `private` stays until step 129.
   - The test `each entry exports the names listed for it, and no other` of `src/form.test.ts` compares `exports` with
     the files of `src/`, and fails once `exports` names what was built. The step changes the comparison, and keeps it.
+  - The archive leaves out `stored/`, the databases that the tests of a release open.
   - It decides the question of `open-questions.md` on the tests on Node, and the lowest Node supported, which has
     `node:sqlite` without a flag.
   - It is done when a script packs the library, installs the archive in a project outside the repository, typechecks it
@@ -168,10 +135,12 @@ one then names it among those it depends on.
     `AGENTS.md` do.
   - `CONTRIBUTING.md` says how a release is made, with the commands that the owner runs, and a changelog begins. It says
     of each release whether it migrates the tables, with the time that it takes on 100,000 entities. A migration that
-    was published stays as it is, with its file of step 132, and only the highest release adds one. From the second
+    was published stays as it is, with its file of `stored/`, and only the highest release adds one. From the second
     release on, the script of step 126 has the last one published open the file that the present code writes, where
     their lists are the same, since a server must be able to go back. `AGENTS.md` and the skill `upgrade-effect` say
     what a move of Effect asks once users hold a version.
+  - The release has the tag `v0.1.0` once it is published, among the commands of the owner. `bun run stored` refuses to write
+    again the file of a release that has its tag.
   - `private` leaves `package.json`, in the last commit of the step.
   - It is done when the script of step 126 passes on the archive of that version, when `bun run test:release`,
     `bun run test:spikes`, `bun run test:orders`, `bun run mutations` and, on a server, `bun run test:postgres` with

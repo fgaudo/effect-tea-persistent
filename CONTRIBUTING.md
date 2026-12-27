@@ -72,6 +72,9 @@ bun run build
 - [`docs/cluster.md`](docs/cluster.md): a study of Effect Cluster as the runtime meets it, at the last version of
   Effect it names.
 - [`spikes/`](spikes): tests of what a dependency does when it runs, at the version pinned.
+- [`stored/`](stored): a database of each release that changed what is stored, as text, for the tests of the next one.
+  `bun run stored 0.2.0` writes the file of that release, and refuses one that has its tag.
+  [The design](docs/design.md#what-the-storage-writes) says when a change asks for another file.
 - [`scripts/`](scripts): the link checker, the runner of the mutations, and the tools of a move of Effect's version.
 - [`site/`](site): the build of the site. The README is its home page, the guide, the concepts, the design and the
   glossary are its pages, each example is a page of its README and its files, and the reference is made of the doc comments of

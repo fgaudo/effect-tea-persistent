@@ -766,8 +766,8 @@ Three things stay as they are in every release:
 - **The JSON of a program.** The schemas of the program alone say how it is written, and no migration of the tables
   changes it.
 
-The rest of the tables is the library's own, and a release may change it. [Step 132](roadmap.md#next) builds the
-rest of what this section says, before 0.1.0.
+The rest of the tables is the library's own, and a release may change it. Each release is tested on
+[a database of each one before it](#what-the-storage-writes).
 
 ### The public surface
 
@@ -824,10 +824,23 @@ that it had is no such migration, so a patch may mend one.
   Its name holds its release, as `0002_0.2.0_shards`, which the refusal of an older release shows.
 - What takes another form takes another name, and the old one goes, so that an older process that still reads fails, and
   misreads nothing. So a column that keeps its name keeps the value of each row. No table is written anew under its name,
-  since a reading of PostgreSQL whose snapshot is older than the migration would find it empty.
+  since a reading of PostgreSQL whose snapshot is older than the migration would find it empty, as
+  `spikes/postgres-table-written-anew.test.ts` shows.
 - `effecttea_migrations` and `effecttea_launch` stay the tables that 0.1.0 makes, and the lock of the launch keeps its
   key, since every release learns by them that it is the older. Whoever takes the list and the lock takes the list first,
   as `Migrator` does. Two that took them in two orders would each wait for the other.
+
+**Each file of [`stored/`](../stored) is a database as a release left it**: the statements that made its tables on each
+dialect, and its rows, one at least in every form that the runtime writes. `bun run stored 0.1.0` plays the scenario of
+[`src/runtime.test_scenario.ts`](../src/runtime.test_scenario.ts), and writes one.
+[`src/runtime.stored.test.ts`](../src/runtime.stored.test.ts) fails where the present code stores anything else than the last
+file holds, where a migration leaves an older file with other rows than the last, or with what an older process would
+misread, and where a user who opens a file does not find its work, its replies and its timers.
+
+- A release that changes what is stored adds a file, with a migration or not, and never changes the file of one that was
+  published. Until 0.1.0 is published, its file is written again.
+- A value that a release mended with no migration, or that no older row could give, stays otherwise in the rows of an older
+  file. The test writes out the rows of such a table.
 
 **The list is read again wherever it may have moved**: in the transaction that raises the number, in the one that makes
 the tables, once `Migrator` holds the list, in the one that makes the indexes of a `createTables`, and once a `check` has

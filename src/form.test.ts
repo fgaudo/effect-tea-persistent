@@ -765,9 +765,9 @@ export const effectPackagesApart = (manifest: Manifest): ReadonlyArray<string> =
 /**
  * The files of the tests that reach `src/storage.test_databases.ts` through their imports and that `command`, a run
  * of `bun test`, does not run, given the text of each file by its path from the root. Such a file runs on PostgreSQL
- * on the CI's server only if the job of PostgreSQL runs it. A filter of `bun test` runs every file
- * whose path holds it, and one that starts with `./` the file it names, as Bun's documentation says in
- * `node_modules/bun-types/docs/test/discovery.mdx`.
+ * on the CI's server only if the job of PostgreSQL runs it. A filter of `bun test` runs every file whose path holds it.
+ * Where one filter starts with `./`, Bun 1.4 takes each of them for the path of a file or of a folder, and passes over in
+ * silence one that is neither.
  */
 export const postgresMissed = (texts: ReadonlyMap<string, string>, command: string): ReadonlyArray<string> => {
   const reaches = new Map<string, boolean>()
@@ -784,8 +784,9 @@ export const postgresMissed = (texts: ReadonlyMap<string, string>, command: stri
   }
   const filters = command.split(/\s+/).map((word) => word.replace(/^'|'$/g, '')).slice(2)
     .filter((word) => word !== '' && !word.startsWith('-'))
+  const paths = filters.some((filter) => filter.startsWith('./'))
   const runs = (file: string) =>
-    filters.some((filter) => filter.startsWith('./') ? posix.normalize(filter) === file : file.includes(filter))
+    filters.some((filter) => paths ? `${file}/`.startsWith(posix.normalize(`${filter}/`)) : file.includes(filter))
   return [...texts.keys()].filter((file) => runByBunTest(file) && reached(file) && !runs(file)).sort()
 }
 
@@ -817,7 +818,7 @@ const budgets: ReadonlyArray<Budget> = [
       file.startsWith('src/') && !file.startsWith('src/fixtures/') && !outsideTheRuntime.has(file),
   },
   { part: 'AGENTS.md', under: 197, holds: (file) => file === 'AGENTS.md' },
-  { part: 'docs/design.md', under: 1_049, holds: (file) => file === 'docs/design.md' },
+  { part: 'docs/design.md', under: 1_062, holds: (file) => file === 'docs/design.md' },
   { part: 'docs/roadmap.md', under: 320, holds: (file) => file === 'docs/roadmap.md' },
 ]
 
@@ -1054,6 +1055,7 @@ describe('the check of the form', () => {
       'src/loop/d.test.ts',
     ])
     expect(postgresMissed(texts, 'bun test ./src/a src/loop spikes')).toEqual(['src/a.test.ts'])
+    expect(postgresMissed(texts, 'bun test src/a src/loop ./spikes/e.test.ts')).toEqual(['src/a.test.ts'])
   })
 
   test('a package of Effect at a version other than effect’s is found, and effect at a range', () => {

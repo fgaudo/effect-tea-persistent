@@ -1,0 +1,1510 @@
+{
+  "statements": {
+    "sqlite": [
+      [
+        "CREATE TABLE IF NOT EXISTS \"effecttea_migrations\" (",
+        "migration_id integer PRIMARY KEY NOT NULL,",
+        "created_at datetime NOT NULL DEFAULT current_timestamp,",
+        "name VARCHAR(255) NOT NULL",
+        ")"
+      ],
+      [
+        "CREATE TABLE effecttea_entities (",
+        "name TEXT NOT NULL,",
+        "id TEXT NOT NULL,",
+        "state TEXT NOT NULL,",
+        "version INTEGER NOT NULL,",
+        "creation TEXT NOT NULL,",
+        "incarnations INTEGER NOT NULL,",
+        "suspended_on TEXT,",
+        "suspended_cause TEXT,",
+        "suspended_at INTEGER,",
+        "steps INTEGER NOT NULL DEFAULT 0,",
+        "PRIMARY KEY (name, id)",
+        ")"
+      ],
+      [
+        "CREATE INDEX effecttea_entities_suspended ON effecttea_entities (name, suspended_at, id) WHERE suspended_on IS NOT NULL"
+      ],
+      [
+        "CREATE TABLE effecttea_entity_keys (",
+        "name TEXT NOT NULL,",
+        "id TEXT NOT NULL,",
+        "key TEXT NOT NULL,",
+        "parameter TEXT NOT NULL,",
+        "incarnation INTEGER NOT NULL,",
+        "version INTEGER NOT NULL,",
+        "work TEXT NOT NULL,",
+        "delivery TEXT,",
+        "due INTEGER CHECK (due IS NULL OR (typeof(due) = 'integer' AND due BETWEEN -9007199254740991 AND 9007199254740991)),",
+        "PRIMARY KEY (name, id, key, parameter)",
+        ")"
+      ],
+      [
+        "CREATE INDEX effecttea_entity_keys_due ON effecttea_entity_keys (name, due, id)"
+      ],
+      [
+        "CREATE TABLE effecttea_mailbox (",
+        "name TEXT NOT NULL,",
+        "id TEXT NOT NULL,",
+        "seq INTEGER NOT NULL,",
+        "version INTEGER NOT NULL,",
+        "message TEXT NOT NULL,",
+        "key TEXT NOT NULL,",
+        "parameter TEXT NOT NULL,",
+        "incarnation INTEGER NOT NULL,",
+        "PRIMARY KEY (name, id, seq)",
+        ")"
+      ],
+      [
+        "CREATE TABLE effecttea_projections (",
+        "name TEXT NOT NULL,",
+        "id TEXT NOT NULL,",
+        "projection TEXT NOT NULL,",
+        "indexes TEXT NOT NULL,",
+        "version INTEGER NOT NULL,",
+        "step INTEGER NOT NULL,",
+        "PRIMARY KEY (name, id)",
+        ")"
+      ],
+      [
+        "CREATE TABLE effecttea_outbox (",
+        "name TEXT NOT NULL,",
+        "id TEXT NOT NULL,",
+        "step INTEGER NOT NULL,",
+        "kind TEXT NOT NULL,",
+        "version INTEGER NOT NULL,",
+        "written_at INTEGER NOT NULL,",
+        "message TEXT,",
+        "projection TEXT NOT NULL,",
+        "PRIMARY KEY (name, id, step)",
+        ")"
+      ],
+      [
+        "CREATE TABLE effecttea_replies (",
+        "name TEXT NOT NULL,",
+        "id TEXT NOT NULL,",
+        "request TEXT NOT NULL,",
+        "tag TEXT NOT NULL,",
+        "version INTEGER NOT NULL,",
+        "reason TEXT,",
+        "until INTEGER,",
+        "sender_name TEXT,",
+        "sender_id TEXT,",
+        "sender_key TEXT,",
+        "sender_parameter TEXT,",
+        "sender_incarnation INTEGER,",
+        "PRIMARY KEY (name, id, request)",
+        ")"
+      ],
+      [
+        "CREATE INDEX effecttea_replies_sender ON effecttea_replies (sender_name, sender_id) WHERE sender_name IS NOT NULL"
+      ],
+      [
+        "CREATE INDEX effecttea_replies_asked ON effecttea_replies (name, id, request) WHERE sender_name IS NOT NULL"
+      ],
+      [
+        "CREATE INDEX effecttea_replies_until ON effecttea_replies (name, until) WHERE until IS NOT NULL"
+      ],
+      [
+        "CREATE TABLE effecttea_answers (",
+        "name TEXT NOT NULL,",
+        "id TEXT NOT NULL,",
+        "request TEXT NOT NULL,",
+        "kind TEXT NOT NULL,",
+        "tag TEXT NOT NULL,",
+        "version INTEGER NOT NULL,",
+        "reason TEXT,",
+        "sender_name TEXT NOT NULL,",
+        "sender_id TEXT NOT NULL,",
+        "sender_key TEXT NOT NULL,",
+        "sender_parameter TEXT NOT NULL,",
+        "sender_incarnation INTEGER NOT NULL,",
+        "PRIMARY KEY (name, id, request, kind)",
+        ")"
+      ],
+      [
+        "CREATE INDEX effecttea_answers_sender ON effecttea_answers (sender_name, sender_id)"
+      ],
+      [
+        "CREATE TABLE effecttea_waiting (",
+        "name TEXT NOT NULL,",
+        "id TEXT NOT NULL,",
+        "sender_name TEXT NOT NULL,",
+        "sender_id TEXT NOT NULL,",
+        "sender_key TEXT NOT NULL,",
+        "sender_parameter TEXT NOT NULL,",
+        "sender_incarnation INTEGER NOT NULL,",
+        "request TEXT NOT NULL,",
+        "PRIMARY KEY (name, id, sender_name, sender_id, sender_key, sender_parameter, sender_incarnation, request)",
+        ")"
+      ],
+      [
+        "CREATE TABLE effecttea_launch (newest INTEGER NOT NULL, database TEXT NOT NULL)"
+      ],
+      [
+        "CREATE INDEX IF NOT EXISTS \"effecttea_projections Worker text string by id 2e1b137c7227\" ON effecttea_projections (name, json_extract(indexes, '$.text.string'), id)"
+      ],
+      [
+        "CREATE INDEX IF NOT EXISTS \"effecttea_projections Worker jobs number by id c315b1ed3fc0\" ON effecttea_projections (name, json_extract(indexes, '$.jobs.number'), id)"
+      ],
+      [
+        "CREATE INDEX IF NOT EXISTS \"effecttea_projections Worker alarmed boolean by id db52e73121ee\" ON effecttea_projections (name, json_extract(indexes, '$.alarmed.boolean'), id)"
+      ]
+    ],
+    "pg": [
+      [
+        "CREATE TABLE \"effecttea_migrations\" (",
+        "migration_id integer primary key,",
+        "created_at timestamp with time zone not null default now(),",
+        "name text not null",
+        ")"
+      ],
+      [
+        "CREATE TABLE effecttea_entities (",
+        "name TEXT COLLATE \"C\" NOT NULL,",
+        "id TEXT COLLATE \"C\" NOT NULL,",
+        "state TEXT COLLATE \"C\" NOT NULL,",
+        "version BIGINT NOT NULL,",
+        "creation TEXT COLLATE \"C\" NOT NULL,",
+        "incarnations BIGINT NOT NULL,",
+        "suspended_on TEXT COLLATE \"C\",",
+        "suspended_cause TEXT COLLATE \"C\",",
+        "suspended_at BIGINT,",
+        "steps BIGINT NOT NULL DEFAULT 0,",
+        "PRIMARY KEY (name, id)",
+        ")"
+      ],
+      [
+        "CREATE INDEX effecttea_entities_suspended ON effecttea_entities (name, suspended_at, id) WHERE suspended_on IS NOT NULL"
+      ],
+      [
+        "CREATE TABLE effecttea_entity_keys (",
+        "name TEXT COLLATE \"C\" NOT NULL,",
+        "id TEXT COLLATE \"C\" NOT NULL,",
+        "key TEXT COLLATE \"C\" NOT NULL,",
+        "parameter TEXT COLLATE \"C\" NOT NULL,",
+        "incarnation BIGINT NOT NULL,",
+        "version BIGINT NOT NULL,",
+        "work TEXT COLLATE \"C\" NOT NULL,",
+        "delivery TEXT COLLATE \"C\",",
+        "due BIGINT CHECK (due BETWEEN -9007199254740991 AND 9007199254740991),",
+        "PRIMARY KEY (name, id, key, parameter)",
+        ")"
+      ],
+      [
+        "CREATE INDEX effecttea_entity_keys_due ON effecttea_entity_keys (name, due, id)"
+      ],
+      [
+        "CREATE TABLE effecttea_mailbox (",
+        "name TEXT COLLATE \"C\" NOT NULL,",
+        "id TEXT COLLATE \"C\" NOT NULL,",
+        "seq BIGINT NOT NULL,",
+        "version BIGINT NOT NULL,",
+        "message TEXT COLLATE \"C\" NOT NULL,",
+        "key TEXT COLLATE \"C\" NOT NULL,",
+        "parameter TEXT COLLATE \"C\" NOT NULL,",
+        "incarnation BIGINT NOT NULL,",
+        "PRIMARY KEY (name, id, seq)",
+        ")"
+      ],
+      [
+        "CREATE TABLE effecttea_projections (",
+        "name TEXT COLLATE \"C\" NOT NULL,",
+        "id TEXT COLLATE \"C\" NOT NULL,",
+        "projection TEXT COLLATE \"C\" NOT NULL,",
+        "indexes TEXT COLLATE \"C\" NOT NULL,",
+        "version BIGINT NOT NULL,",
+        "step BIGINT NOT NULL,",
+        "PRIMARY KEY (name, id)",
+        ")"
+      ],
+      [
+        "CREATE TABLE effecttea_outbox (",
+        "name TEXT COLLATE \"C\" NOT NULL,",
+        "id TEXT COLLATE \"C\" NOT NULL,",
+        "step BIGINT NOT NULL,",
+        "kind TEXT COLLATE \"C\" NOT NULL,",
+        "version BIGINT NOT NULL,",
+        "written_at BIGINT NOT NULL,",
+        "message TEXT COLLATE \"C\",",
+        "projection TEXT COLLATE \"C\" NOT NULL,",
+        "PRIMARY KEY (name, id, step)",
+        ")"
+      ],
+      [
+        "CREATE TABLE effecttea_replies (",
+        "name TEXT COLLATE \"C\" NOT NULL,",
+        "id TEXT COLLATE \"C\" NOT NULL,",
+        "request TEXT COLLATE \"C\" NOT NULL,",
+        "tag TEXT COLLATE \"C\" NOT NULL,",
+        "version BIGINT NOT NULL,",
+        "reason TEXT COLLATE \"C\",",
+        "until BIGINT,",
+        "sender_name TEXT COLLATE \"C\",",
+        "sender_id TEXT COLLATE \"C\",",
+        "sender_key TEXT COLLATE \"C\",",
+        "sender_parameter TEXT COLLATE \"C\",",
+        "sender_incarnation BIGINT,",
+        "PRIMARY KEY (name, id, request)",
+        ")"
+      ],
+      [
+        "CREATE INDEX effecttea_replies_sender ON effecttea_replies (sender_name, sender_id) WHERE sender_name IS NOT NULL"
+      ],
+      [
+        "CREATE INDEX effecttea_replies_asked ON effecttea_replies (name, id, request) WHERE sender_name IS NOT NULL"
+      ],
+      [
+        "CREATE INDEX effecttea_replies_until ON effecttea_replies (name, until) WHERE until IS NOT NULL"
+      ],
+      [
+        "CREATE TABLE effecttea_answers (",
+        "name TEXT COLLATE \"C\" NOT NULL,",
+        "id TEXT COLLATE \"C\" NOT NULL,",
+        "request TEXT COLLATE \"C\" NOT NULL,",
+        "kind TEXT COLLATE \"C\" NOT NULL,",
+        "tag TEXT COLLATE \"C\" NOT NULL,",
+        "version BIGINT NOT NULL,",
+        "reason TEXT COLLATE \"C\",",
+        "sender_name TEXT COLLATE \"C\" NOT NULL,",
+        "sender_id TEXT COLLATE \"C\" NOT NULL,",
+        "sender_key TEXT COLLATE \"C\" NOT NULL,",
+        "sender_parameter TEXT COLLATE \"C\" NOT NULL,",
+        "sender_incarnation BIGINT NOT NULL,",
+        "PRIMARY KEY (name, id, request, kind)",
+        ")"
+      ],
+      [
+        "CREATE INDEX effecttea_answers_sender ON effecttea_answers (sender_name, sender_id)"
+      ],
+      [
+        "CREATE TABLE effecttea_waiting (",
+        "name TEXT COLLATE \"C\" NOT NULL,",
+        "id TEXT COLLATE \"C\" NOT NULL,",
+        "sender_name TEXT COLLATE \"C\" NOT NULL,",
+        "sender_id TEXT COLLATE \"C\" NOT NULL,",
+        "sender_key TEXT COLLATE \"C\" NOT NULL,",
+        "sender_parameter TEXT COLLATE \"C\" NOT NULL,",
+        "sender_incarnation BIGINT NOT NULL,",
+        "request TEXT COLLATE \"C\" NOT NULL,",
+        "PRIMARY KEY (name, id, sender_name, sender_id, sender_key, sender_parameter, sender_incarnation, request)",
+        ")"
+      ],
+      [
+        "CREATE TABLE effecttea_launch (newest BIGINT NOT NULL, database TEXT COLLATE \"C\" NOT NULL)"
+      ],
+      [
+        "CREATE INDEX IF NOT EXISTS \"effecttea_projections Worker text string by id 2e1b137c7227\" ON effecttea_projections (name, (((indexes::jsonb) #>> '{\"text\",string}') COLLATE \"C\") NULLS FIRST, id)"
+      ],
+      [
+        "CREATE INDEX IF NOT EXISTS \"effecttea_projections Worker jobs number by id c315b1ed3fc0\" ON effecttea_projections (name, (CAST(((indexes::jsonb) #>> '{\"jobs\",number}') AS NUMERIC)) NULLS FIRST, id)"
+      ],
+      [
+        "CREATE INDEX IF NOT EXISTS \"effecttea_projections Worker alarmed boolean by id db52e73121ee\" ON effecttea_projections (name, (CAST(((indexes::jsonb) #>> '{\"alarmed\",boolean}') AS BOOLEAN)) NULLS FIRST, id)"
+      ]
+    ]
+  },
+  "rows": {
+    "effecttea_answers": [
+      {
+        "name": "Worker",
+        "id": "nobody",
+        "request": "{\"_tag\":\"Operation\",\"entity\":{\"id\":\"teller\",\"name\":\"Worker\"},\"incarnation\":1,\"key\":{\"name\":\"job\"},\"name\":\"tell lost\"}",
+        "kind": "Message",
+        "tag": "NotFound",
+        "version": 2,
+        "reason": null,
+        "sender_name": "Worker",
+        "sender_id": "teller",
+        "sender_key": "job",
+        "sender_parameter": "",
+        "sender_incarnation": 1
+      },
+      {
+        "name": "Worker",
+        "id": "nobody",
+        "request": "{\"_tag\":\"Operation\",\"entity\":{\"id\":\"teller\",\"name\":\"Worker\"},\"incarnation\":2,\"key\":{\"name\":\"line\",\"parameter\":{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}},\"name\":\"tell of a line lost\"}",
+        "kind": "Message",
+        "tag": "NotFound",
+        "version": 2,
+        "reason": null,
+        "sender_name": "Worker",
+        "sender_id": "teller",
+        "sender_key": "line",
+        "sender_parameter": "{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}",
+        "sender_incarnation": 2
+      },
+      {
+        "name": "Worker",
+        "id": "unmade",
+        "request": "{\"_tag\":\"Operation\",\"entity\":{\"id\":\"teller\",\"name\":\"Worker\"},\"incarnation\":1,\"key\":{\"name\":\"job\"},\"name\":\"tell refuse why\"}",
+        "kind": "Create",
+        "tag": "Rejected",
+        "version": 2,
+        "reason": "{\"why\":\"a\\u0000b\\ud800c\",\"code\":7}",
+        "sender_name": "Worker",
+        "sender_id": "teller",
+        "sender_key": "job",
+        "sender_parameter": "",
+        "sender_incarnation": 1
+      },
+      {
+        "name": "Worker",
+        "id": "unmade",
+        "request": "{\"_tag\":\"Operation\",\"entity\":{\"id\":\"teller\",\"name\":\"Worker\"},\"incarnation\":1,\"key\":{\"name\":\"job\"},\"name\":\"tell refuse\"}",
+        "kind": "Create",
+        "tag": "Rejected",
+        "version": 2,
+        "reason": null,
+        "sender_name": "Worker",
+        "sender_id": "teller",
+        "sender_key": "job",
+        "sender_parameter": "",
+        "sender_incarnation": 1
+      },
+      {
+        "name": "Worker",
+        "id": "unmade",
+        "request": "{\"_tag\":\"Operation\",\"entity\":{\"id\":\"teller\",\"name\":\"Worker\"},\"incarnation\":2,\"key\":{\"name\":\"line\",\"parameter\":{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}},\"name\":\"tell of a line refuse why\"}",
+        "kind": "Create",
+        "tag": "Rejected",
+        "version": 2,
+        "reason": "{\"why\":\"a\\u0000b\\ud800c\",\"code\":7}",
+        "sender_name": "Worker",
+        "sender_id": "teller",
+        "sender_key": "line",
+        "sender_parameter": "{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}",
+        "sender_incarnation": 2
+      },
+      {
+        "name": "Worker",
+        "id": "unmade",
+        "request": "{\"_tag\":\"Operation\",\"entity\":{\"id\":\"teller\",\"name\":\"Worker\"},\"incarnation\":2,\"key\":{\"name\":\"line\",\"parameter\":{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}},\"name\":\"tell of a line refuse\"}",
+        "kind": "Create",
+        "tag": "Rejected",
+        "version": 2,
+        "reason": null,
+        "sender_name": "Worker",
+        "sender_id": "teller",
+        "sender_key": "line",
+        "sender_parameter": "{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}",
+        "sender_incarnation": 2
+      }
+    ],
+    "effecttea_entities": [
+      {
+        "name": "Worker",
+        "id": "busy",
+        "state": "{\"text\":\"made\",\"jobs\":[{\"under\":null,\"does\":{\"_tag\":\"Charge\",\"text\":\"charge\"}},{\"under\":{\"row\":1,\"name\":\"a\\u0000b\\ud800c\"},\"does\":{\"_tag\":\"Charge\",\"text\":\"charge of a line\"}},{\"under\":{\"row\":2,\"name\":\"a\\u0000b\\ud800c\"},\"does\":{\"_tag\":\"Stamp\",\"text\":\"stamp\"}},{\"under\":{\"row\":3,\"name\":\"a\\u0000b\\ud800c\"},\"does\":{\"_tag\":\"Mail\",\"text\":\"mail\"}},{\"under\":{\"row\":4,\"name\":\"a\\u0000b\\ud800c\"},\"does\":{\"_tag\":\"Look\",\"text\":\"look\"}}],\"alarm\":null,\"moved\":true}",
+        "version": 2,
+        "creation": "{\"_tag\":\"Caller\",\"id\":\"made\"}",
+        "incarnations": 5,
+        "suspended_on": null,
+        "suspended_cause": null,
+        "suspended_at": null,
+        "steps": 6
+      },
+      {
+        "name": "Worker",
+        "id": "died line",
+        "state": "{\"text\":\"made\",\"jobs\":[{\"under\":{\"row\":1,\"name\":\"a\\u0000b\\ud800c\"},\"does\":{\"_tag\":\"Charge\",\"text\":\"died line\"}}],\"alarm\":null,\"moved\":true}",
+        "version": 2,
+        "creation": "{\"_tag\":\"Caller\",\"id\":\"made\"}",
+        "incarnations": 1,
+        "suspended_on": "{\"_tag\":\"Operation\",\"key\":{\"name\":\"line\",\"parameter\":{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}},\"incarnation\":1}",
+        "suspended_cause": "Error: a\\u0000b\\ud800c",
+        "suspended_at": 1800000027000,
+        "steps": 3
+      },
+      {
+        "name": "Worker",
+        "id": "died",
+        "state": "{\"text\":\"made\",\"jobs\":[{\"under\":null,\"does\":{\"_tag\":\"Charge\",\"text\":\"died\"}}],\"alarm\":null,\"moved\":true}",
+        "version": 2,
+        "creation": "{\"_tag\":\"Caller\",\"id\":\"made\"}",
+        "incarnations": 1,
+        "suspended_on": "{\"_tag\":\"Operation\",\"key\":{\"name\":\"job\"},\"incarnation\":1}",
+        "suspended_cause": "Error: a\\u0000b\\ud800c",
+        "suspended_at": 1800000024000,
+        "steps": 3
+      },
+      {
+        "name": "Worker",
+        "id": "late",
+        "state": "{\"text\":\"done\",\"jobs\":[{\"under\":null,\"does\":{\"_tag\":\"Charge\",\"text\":\"unstarted\"}}],\"alarm\":null,\"moved\":true}",
+        "version": 2,
+        "creation": "{\"_tag\":\"Caller\",\"id\":\"made\"}",
+        "incarnations": 1,
+        "suspended_on": null,
+        "suspended_cause": null,
+        "suspended_at": null,
+        "steps": 5
+      },
+      {
+        "name": "Worker",
+        "id": "made by tell of a line",
+        "state": "{\"text\":\"made\",\"jobs\":[],\"alarm\":null,\"moved\":true}",
+        "version": 2,
+        "creation": "{\"_tag\":\"Operation\",\"entity\":{\"name\":\"Worker\",\"id\":\"teller\"},\"key\":{\"name\":\"line\",\"parameter\":{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}},\"incarnation\":2,\"name\":\"tell of a line made\"}",
+        "incarnations": 0,
+        "suspended_on": null,
+        "suspended_cause": null,
+        "suspended_at": null,
+        "steps": 1
+      },
+      {
+        "name": "Worker",
+        "id": "made by tell",
+        "state": "{\"text\":\"made\",\"jobs\":[],\"alarm\":null,\"moved\":true}",
+        "version": 2,
+        "creation": "{\"_tag\":\"Operation\",\"entity\":{\"name\":\"Worker\",\"id\":\"teller\"},\"key\":{\"name\":\"job\"},\"incarnation\":1,\"name\":\"tell made\"}",
+        "incarnations": 0,
+        "suspended_on": null,
+        "suspended_cause": null,
+        "suspended_at": null,
+        "steps": 1
+      },
+      {
+        "name": "Worker",
+        "id": "stale",
+        "state": "{\"text\":\"stale\",\"jobs\":[{\"under\":null,\"does\":{\"_tag\":\"Charge\",\"text\":\"stale charge\"}}],\"alarm\":null}",
+        "version": 1,
+        "creation": "{\"_tag\":\"Caller\",\"id\":\"made\"}",
+        "incarnations": 1,
+        "suspended_on": "{\"_tag\":\"Activation\"}",
+        "suspended_cause": "InvariantDefect: the state is stale",
+        "suspended_at": 1800000010000,
+        "steps": 4
+      },
+      {
+        "name": "Worker",
+        "id": "stuck",
+        "state": "{\"text\":\"made\",\"jobs\":[{\"under\":null,\"does\":{\"_tag\":\"Charge\",\"text\":\"stuck\"}},{\"under\":{\"row\":1,\"name\":\"a\\u0000b\\ud800c\"},\"does\":{\"_tag\":\"Charge\",\"text\":\"stuck line\"}}],\"alarm\":null,\"moved\":true}",
+        "version": 2,
+        "creation": "{\"_tag\":\"Caller\",\"id\":\"made\"}",
+        "incarnations": 2,
+        "suspended_on": "{\"_tag\":\"Message\"}",
+        "suspended_cause": "InvariantDefect: stuck ended with a\\u0000b\\ud800c",
+        "suspended_at": 1800000020000,
+        "steps": 8
+      },
+      {
+        "name": "Worker",
+        "id": "teller",
+        "state": "{\"text\":\"made\",\"jobs\":[{\"under\":null,\"does\":{\"_tag\":\"Tell\",\"text\":\"tell\"}},{\"under\":{\"row\":1,\"name\":\"a\\u0000b\\ud800c\"},\"does\":{\"_tag\":\"Tell\",\"text\":\"tell of a line\"}}],\"alarm\":null,\"moved\":true}",
+        "version": 2,
+        "creation": "{\"_tag\":\"Caller\",\"id\":\"made\"}",
+        "incarnations": 2,
+        "suspended_on": null,
+        "suspended_cause": null,
+        "suspended_at": null,
+        "steps": 3
+      },
+      {
+        "name": "Worker",
+        "id": "timed",
+        "state": "{\"text\":\"a\\u0000b\\ud800c\",\"jobs\":[],\"alarm\":1800001000000}",
+        "version": 1,
+        "creation": "{\"_tag\":\"Caller\",\"id\":\"made\"}",
+        "incarnations": 1,
+        "suspended_on": null,
+        "suspended_cause": null,
+        "suspended_at": null,
+        "steps": 3
+      },
+      {
+        "name": "Worker",
+        "id": "è🚲",
+        "state": "{\"text\":\"said by an operation\",\"jobs\":[],\"alarm\":null,\"moved\":false}",
+        "version": 2,
+        "creation": "{\"_tag\":\"Caller\",\"id\":\"made\"}",
+        "incarnations": 0,
+        "suspended_on": null,
+        "suspended_cause": null,
+        "suspended_at": null,
+        "steps": 10
+      }
+    ],
+    "effecttea_entity_keys": [
+      {
+        "name": "Worker",
+        "id": "busy",
+        "key": "job",
+        "parameter": "",
+        "incarnation": 1,
+        "version": 2,
+        "work": "{\"_tag\":\"Operation\",\"operation\":{\"_tag\":\"Charge\",\"text\":\"charge\"}}",
+        "delivery": "Idempotent",
+        "due": null
+      },
+      {
+        "name": "Worker",
+        "id": "busy",
+        "key": "line",
+        "parameter": "{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}",
+        "incarnation": 2,
+        "version": 2,
+        "work": "{\"_tag\":\"Operation\",\"operation\":{\"_tag\":\"Charge\",\"text\":\"charge of a line\"}}",
+        "delivery": "Idempotent",
+        "due": null
+      },
+      {
+        "name": "Worker",
+        "id": "busy",
+        "key": "line",
+        "parameter": "{\"name\":\"a\\u0000b\\ud800c\",\"row\":2}",
+        "incarnation": 3,
+        "version": 2,
+        "work": "{\"_tag\":\"Operation\",\"operation\":{\"_tag\":\"Stamp\",\"text\":\"stamp\"}}",
+        "delivery": "IdempotentDigest",
+        "due": null
+      },
+      {
+        "name": "Worker",
+        "id": "busy",
+        "key": "line",
+        "parameter": "{\"name\":\"a\\u0000b\\ud800c\",\"row\":3}",
+        "incarnation": 4,
+        "version": 2,
+        "work": "{\"_tag\":\"Operation\",\"operation\":{\"_tag\":\"Mail\",\"text\":\"mail\"}}",
+        "delivery": "AtMostOnce",
+        "due": null
+      },
+      {
+        "name": "Worker",
+        "id": "busy",
+        "key": "line",
+        "parameter": "{\"name\":\"a\\u0000b\\ud800c\",\"row\":4}",
+        "incarnation": 5,
+        "version": 2,
+        "work": "{\"_tag\":\"Operation\",\"operation\":{\"_tag\":\"Look\",\"text\":\"look\"}}",
+        "delivery": "Droppable",
+        "due": null
+      },
+      {
+        "name": "Worker",
+        "id": "died line",
+        "key": "line",
+        "parameter": "{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}",
+        "incarnation": 1,
+        "version": 2,
+        "work": "{\"_tag\":\"Operation\",\"operation\":{\"_tag\":\"Charge\",\"text\":\"died line\"}}",
+        "delivery": "Idempotent",
+        "due": null
+      },
+      {
+        "name": "Worker",
+        "id": "died",
+        "key": "job",
+        "parameter": "",
+        "incarnation": 1,
+        "version": 2,
+        "work": "{\"_tag\":\"Operation\",\"operation\":{\"_tag\":\"Charge\",\"text\":\"died\"}}",
+        "delivery": "Idempotent",
+        "due": null
+      },
+      {
+        "name": "Worker",
+        "id": "late",
+        "key": "job",
+        "parameter": "",
+        "incarnation": 0,
+        "version": 2,
+        "work": "{\"_tag\":\"Operation\",\"operation\":{\"_tag\":\"Charge\",\"text\":\"unstarted\"}}",
+        "delivery": "Idempotent",
+        "due": null
+      },
+      {
+        "name": "Worker",
+        "id": "stale",
+        "key": "job",
+        "parameter": "",
+        "incarnation": 1,
+        "version": 1,
+        "work": "{\"_tag\":\"Operation\",\"operation\":{\"_tag\":\"Charge\",\"text\":\"stale charge\"}}",
+        "delivery": "Idempotent",
+        "due": null
+      },
+      {
+        "name": "Worker",
+        "id": "stuck",
+        "key": "job",
+        "parameter": "",
+        "incarnation": 1,
+        "version": 2,
+        "work": "{\"_tag\":\"Operation\",\"operation\":{\"_tag\":\"Charge\",\"text\":\"stuck\"}}",
+        "delivery": "Idempotent",
+        "due": null
+      },
+      {
+        "name": "Worker",
+        "id": "stuck",
+        "key": "line",
+        "parameter": "{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}",
+        "incarnation": 2,
+        "version": 2,
+        "work": "{\"_tag\":\"Operation\",\"operation\":{\"_tag\":\"Charge\",\"text\":\"stuck line\"}}",
+        "delivery": "Idempotent",
+        "due": null
+      },
+      {
+        "name": "Worker",
+        "id": "teller",
+        "key": "job",
+        "parameter": "",
+        "incarnation": 1,
+        "version": 2,
+        "work": "{\"_tag\":\"Operation\",\"operation\":{\"_tag\":\"Tell\",\"text\":\"tell\"}}",
+        "delivery": "AtLeastOnce",
+        "due": null
+      },
+      {
+        "name": "Worker",
+        "id": "teller",
+        "key": "line",
+        "parameter": "{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}",
+        "incarnation": 2,
+        "version": 2,
+        "work": "{\"_tag\":\"Operation\",\"operation\":{\"_tag\":\"Tell\",\"text\":\"tell of a line\"}}",
+        "delivery": "AtLeastOnce",
+        "due": null
+      },
+      {
+        "name": "Worker",
+        "id": "timed",
+        "key": "alarm",
+        "parameter": "",
+        "incarnation": 1,
+        "version": 1,
+        "work": "{\"_tag\":\"Timer\",\"at\":1800001000000,\"message\":{\"_tag\":\"Rang\",\"text\":\"rang a\\u0000b\\ud800c\"}}",
+        "delivery": null,
+        "due": 1800001000000
+      }
+    ],
+    "effecttea_launch": [
+      {
+        "newest": 2,
+        "database": "aBcDeFgHiJkL"
+      }
+    ],
+    "effecttea_mailbox": [
+      {
+        "name": "Worker",
+        "id": "stuck",
+        "seq": 0,
+        "version": 2,
+        "message": "{\"_tag\":\"Done\",\"text\":\"bad\",\"does\":\"stuck\"}",
+        "key": "job",
+        "parameter": "",
+        "incarnation": 1
+      },
+      {
+        "name": "Worker",
+        "id": "stuck",
+        "seq": 1,
+        "version": 2,
+        "message": "{\"_tag\":\"Done\",\"text\":\"a\\u0000b\\ud800c\",\"does\":\"stuck line\"}",
+        "key": "line",
+        "parameter": "{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}",
+        "incarnation": 2
+      }
+    ],
+    "effecttea_migrations": [
+      {
+        "migration_id": 1,
+        "name": "0.1.0_tables"
+      }
+    ],
+    "effecttea_outbox": [
+      {
+        "name": "Worker",
+        "id": "busy",
+        "step": 1,
+        "kind": "Creation",
+        "version": 2,
+        "written_at": 1800000011000,
+        "message": null,
+        "projection": "{\"text\":\"made\",\"jobs\":0,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "busy",
+        "step": 2,
+        "kind": "Inbound",
+        "version": 2,
+        "written_at": 1800000012000,
+        "message": "{\"_tag\":\"Given\",\"under\":null,\"does\":{\"_tag\":\"Charge\",\"text\":\"charge\"}}",
+        "projection": "{\"text\":\"made\",\"jobs\":1,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "busy",
+        "step": 3,
+        "kind": "Inbound",
+        "version": 2,
+        "written_at": 1800000013000,
+        "message": "{\"_tag\":\"Given\",\"under\":{\"row\":1,\"name\":\"a\\u0000b\\ud800c\"},\"does\":{\"_tag\":\"Charge\",\"text\":\"charge of a line\"}}",
+        "projection": "{\"text\":\"made\",\"jobs\":2,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "busy",
+        "step": 4,
+        "kind": "Inbound",
+        "version": 2,
+        "written_at": 1800000014000,
+        "message": "{\"_tag\":\"Given\",\"under\":{\"row\":2,\"name\":\"a\\u0000b\\ud800c\"},\"does\":{\"_tag\":\"Stamp\",\"text\":\"stamp\"}}",
+        "projection": "{\"text\":\"made\",\"jobs\":3,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "busy",
+        "step": 5,
+        "kind": "Inbound",
+        "version": 2,
+        "written_at": 1800000015000,
+        "message": "{\"_tag\":\"Given\",\"under\":{\"row\":3,\"name\":\"a\\u0000b\\ud800c\"},\"does\":{\"_tag\":\"Mail\",\"text\":\"mail\"}}",
+        "projection": "{\"text\":\"made\",\"jobs\":4,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "busy",
+        "step": 6,
+        "kind": "Inbound",
+        "version": 2,
+        "written_at": 1800000016000,
+        "message": "{\"_tag\":\"Given\",\"under\":{\"row\":4,\"name\":\"a\\u0000b\\ud800c\"},\"does\":{\"_tag\":\"Look\",\"text\":\"look\"}}",
+        "projection": "{\"text\":\"made\",\"jobs\":5,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "died line",
+        "step": 1,
+        "kind": "Creation",
+        "version": 2,
+        "written_at": 1800000025000,
+        "message": null,
+        "projection": "{\"text\":\"made\",\"jobs\":0,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "died line",
+        "step": 2,
+        "kind": "Inbound",
+        "version": 2,
+        "written_at": 1800000026000,
+        "message": "{\"_tag\":\"Given\",\"under\":{\"row\":1,\"name\":\"a\\u0000b\\ud800c\"},\"does\":{\"_tag\":\"Charge\",\"text\":\"died line\"}}",
+        "projection": "{\"text\":\"made\",\"jobs\":1,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "died",
+        "step": 1,
+        "kind": "Creation",
+        "version": 2,
+        "written_at": 1800000022000,
+        "message": null,
+        "projection": "{\"text\":\"made\",\"jobs\":0,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "died",
+        "step": 2,
+        "kind": "Inbound",
+        "version": 2,
+        "written_at": 1800000023000,
+        "message": "{\"_tag\":\"Given\",\"under\":null,\"does\":{\"_tag\":\"Charge\",\"text\":\"died\"}}",
+        "projection": "{\"text\":\"made\",\"jobs\":1,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "late",
+        "step": 1,
+        "kind": "Creation",
+        "version": 2,
+        "written_at": 1800000031000,
+        "message": null,
+        "projection": "{\"text\":\"made\",\"jobs\":0,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "late",
+        "step": 2,
+        "kind": "Inbound",
+        "version": 2,
+        "written_at": 1800000032000,
+        "message": "{\"_tag\":\"Given\",\"under\":null,\"does\":{\"_tag\":\"Charge\",\"text\":\"done\"}}",
+        "projection": "{\"text\":\"made\",\"jobs\":1,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "late",
+        "step": 4,
+        "kind": "Internal",
+        "version": 2,
+        "written_at": 1800000033000,
+        "message": "{\"_tag\":\"Done\",\"text\":\"done\",\"does\":\"done\"}",
+        "projection": "{\"text\":\"done\",\"jobs\":0,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "late",
+        "step": 5,
+        "kind": "Inbound",
+        "version": 2,
+        "written_at": 1800000201000,
+        "message": "{\"_tag\":\"Given\",\"under\":null,\"does\":{\"_tag\":\"Charge\",\"text\":\"unstarted\"}}",
+        "projection": "{\"text\":\"done\",\"jobs\":1,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "made by tell of a line",
+        "step": 1,
+        "kind": "Creation",
+        "version": 2,
+        "written_at": 1800000030000,
+        "message": null,
+        "projection": "{\"text\":\"made\",\"jobs\":0,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "made by tell",
+        "step": 1,
+        "kind": "Creation",
+        "version": 2,
+        "written_at": 1800000029000,
+        "message": null,
+        "projection": "{\"text\":\"made\",\"jobs\":0,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "stale",
+        "step": 1,
+        "kind": "Creation",
+        "version": 1,
+        "written_at": 1800000008000,
+        "message": null,
+        "projection": "{\"text\":\"made\",\"jobs\":0,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "stale",
+        "step": 2,
+        "kind": "Inbound",
+        "version": 1,
+        "written_at": 1800000009000,
+        "message": "{\"_tag\":\"Given\",\"under\":null,\"does\":{\"_tag\":\"Charge\",\"text\":\"stale charge\"}}",
+        "projection": "{\"text\":\"made\",\"jobs\":1,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "stale",
+        "step": 3,
+        "kind": "Inbound",
+        "version": 1,
+        "written_at": 1800000010000,
+        "message": "{\"_tag\":\"Said\",\"text\":\"stale\"}",
+        "projection": "{\"text\":\"stale\",\"jobs\":1,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "stuck",
+        "step": 1,
+        "kind": "Creation",
+        "version": 2,
+        "written_at": 1800000017000,
+        "message": null,
+        "projection": "{\"text\":\"made\",\"jobs\":0,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "stuck",
+        "step": 2,
+        "kind": "Inbound",
+        "version": 2,
+        "written_at": 1800000018000,
+        "message": "{\"_tag\":\"Given\",\"under\":null,\"does\":{\"_tag\":\"Charge\",\"text\":\"stuck\"}}",
+        "projection": "{\"text\":\"made\",\"jobs\":1,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "stuck",
+        "step": 3,
+        "kind": "Inbound",
+        "version": 2,
+        "written_at": 1800000019000,
+        "message": "{\"_tag\":\"Given\",\"under\":{\"row\":1,\"name\":\"a\\u0000b\\ud800c\"},\"does\":{\"_tag\":\"Charge\",\"text\":\"stuck line\"}}",
+        "projection": "{\"text\":\"made\",\"jobs\":2,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "teller",
+        "step": 1,
+        "kind": "Creation",
+        "version": 2,
+        "written_at": 1800000028000,
+        "message": null,
+        "projection": "{\"text\":\"made\",\"jobs\":0,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "teller",
+        "step": 2,
+        "kind": "Inbound",
+        "version": 2,
+        "written_at": 1800000029000,
+        "message": "{\"_tag\":\"Given\",\"under\":null,\"does\":{\"_tag\":\"Tell\",\"text\":\"tell\"}}",
+        "projection": "{\"text\":\"made\",\"jobs\":1,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "teller",
+        "step": 3,
+        "kind": "Inbound",
+        "version": 2,
+        "written_at": 1800000030000,
+        "message": "{\"_tag\":\"Given\",\"under\":{\"row\":1,\"name\":\"a\\u0000b\\ud800c\"},\"does\":{\"_tag\":\"Tell\",\"text\":\"tell of a line\"}}",
+        "projection": "{\"text\":\"made\",\"jobs\":2,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "timed",
+        "step": 1,
+        "kind": "Creation",
+        "version": 1,
+        "written_at": 1800000005000,
+        "message": null,
+        "projection": "{\"text\":\"made\",\"jobs\":0,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "timed",
+        "step": 2,
+        "kind": "Inbound",
+        "version": 1,
+        "written_at": 1800000006000,
+        "message": "{\"_tag\":\"AlarmSet\",\"at\":1800001000000}",
+        "projection": "{\"text\":\"made\",\"jobs\":0,\"alarmed\":true}"
+      },
+      {
+        "name": "Worker",
+        "id": "timed",
+        "step": 3,
+        "kind": "Inbound",
+        "version": 1,
+        "written_at": 1800000007000,
+        "message": "{\"_tag\":\"Said\",\"text\":\"a\\u0000b\\ud800c\"}",
+        "projection": "{\"text\":\"a\\u0000b\\ud800c\",\"jobs\":0,\"alarmed\":true}"
+      },
+      {
+        "name": "Worker",
+        "id": "è🚲",
+        "step": 1,
+        "kind": "Creation",
+        "version": 1,
+        "written_at": 1800000001000,
+        "message": null,
+        "projection": "{\"text\":\"made\",\"jobs\":0,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "è🚲",
+        "step": 2,
+        "kind": "Inbound",
+        "version": 1,
+        "written_at": 1800000002000,
+        "message": "{\"_tag\":\"Said\",\"text\":\"a\\u0000b\\ud800c\"}",
+        "projection": "{\"text\":\"a\\u0000b\\ud800c\",\"jobs\":0,\"alarmed\":false}"
+      },
+      {
+        "name": "Worker",
+        "id": "è🚲",
+        "step": 5,
+        "kind": "Inbound",
+        "version": 2,
+        "written_at": 1800000029000,
+        "message": "{\"_tag\":\"Said\",\"text\":\"said by an operation\"}",
+        "projection": "{\"text\":\"said by an operation\",\"jobs\":0,\"alarmed\":false}"
+      }
+    ],
+    "effecttea_projections": [
+      {
+        "name": "Worker",
+        "id": "busy",
+        "projection": "{\"text\":\"made\",\"jobs\":5,\"alarmed\":false}",
+        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":5},\"alarmed\":{\"boolean\":false}}",
+        "version": 2,
+        "step": 6
+      },
+      {
+        "name": "Worker",
+        "id": "died line",
+        "projection": "{\"text\":\"made\",\"jobs\":1,\"alarmed\":false}",
+        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":1},\"alarmed\":{\"boolean\":false}}",
+        "version": 2,
+        "step": 2
+      },
+      {
+        "name": "Worker",
+        "id": "died",
+        "projection": "{\"text\":\"made\",\"jobs\":1,\"alarmed\":false}",
+        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":1},\"alarmed\":{\"boolean\":false}}",
+        "version": 2,
+        "step": 2
+      },
+      {
+        "name": "Worker",
+        "id": "late",
+        "projection": "{\"text\":\"done\",\"jobs\":1,\"alarmed\":false}",
+        "indexes": "{\"text\":{\"string\":\"done\"},\"jobs\":{\"number\":1},\"alarmed\":{\"boolean\":false}}",
+        "version": 2,
+        "step": 5
+      },
+      {
+        "name": "Worker",
+        "id": "made by tell of a line",
+        "projection": "{\"text\":\"made\",\"jobs\":0,\"alarmed\":false}",
+        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":0},\"alarmed\":{\"boolean\":false}}",
+        "version": 2,
+        "step": 1
+      },
+      {
+        "name": "Worker",
+        "id": "made by tell",
+        "projection": "{\"text\":\"made\",\"jobs\":0,\"alarmed\":false}",
+        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":0},\"alarmed\":{\"boolean\":false}}",
+        "version": 2,
+        "step": 1
+      },
+      {
+        "name": "Worker",
+        "id": "stale",
+        "projection": "{\"text\":\"stale\",\"jobs\":1,\"alarmed\":false}",
+        "indexes": "{\"text\":{\"string\":\"stale\"},\"jobs\":{\"number\":1},\"alarmed\":{\"boolean\":false}}",
+        "version": 1,
+        "step": 3
+      },
+      {
+        "name": "Worker",
+        "id": "stuck",
+        "projection": "{\"text\":\"made\",\"jobs\":2,\"alarmed\":false}",
+        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":2},\"alarmed\":{\"boolean\":false}}",
+        "version": 2,
+        "step": 3
+      },
+      {
+        "name": "Worker",
+        "id": "teller",
+        "projection": "{\"text\":\"made\",\"jobs\":2,\"alarmed\":false}",
+        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":2},\"alarmed\":{\"boolean\":false}}",
+        "version": 2,
+        "step": 3
+      },
+      {
+        "name": "Worker",
+        "id": "timed",
+        "projection": "{\"text\":\"a\\u0000b\\ud800c\",\"jobs\":0,\"alarmed\":true}",
+        "indexes": "{\"text\":{\"string\":null},\"jobs\":{\"number\":0},\"alarmed\":{\"boolean\":true}}",
+        "version": 1,
+        "step": 3
+      },
+      {
+        "name": "Worker",
+        "id": "è🚲",
+        "projection": "{\"text\":\"said by an operation\",\"jobs\":0,\"alarmed\":false}",
+        "indexes": "{\"text\":{\"string\":\"said by an operation\"},\"jobs\":{\"number\":0},\"alarmed\":{\"boolean\":false}}",
+        "version": 2,
+        "step": 5
+      }
+    ],
+    "effecttea_replies": [
+      {
+        "name": "Worker",
+        "id": "busy",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"given charge of a line\"}",
+        "tag": "Accepted",
+        "version": 2,
+        "reason": null,
+        "until": 1800010013000,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "busy",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"given charge\"}",
+        "tag": "Accepted",
+        "version": 2,
+        "reason": null,
+        "until": 1800010012000,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "busy",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"given look\"}",
+        "tag": "Accepted",
+        "version": 2,
+        "reason": null,
+        "until": 1800010016000,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "busy",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"given mail\"}",
+        "tag": "Accepted",
+        "version": 2,
+        "reason": null,
+        "until": 1800010015000,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "busy",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"given stamp\"}",
+        "tag": "Accepted",
+        "version": 2,
+        "reason": null,
+        "until": 1800010014000,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "died line",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"given died line\"}",
+        "tag": "Accepted",
+        "version": 2,
+        "reason": null,
+        "until": 1800010026000,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "died",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"given died\"}",
+        "tag": "Accepted",
+        "version": 2,
+        "reason": null,
+        "until": 1800010023000,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "late",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"given done\"}",
+        "tag": "Accepted",
+        "version": 2,
+        "reason": null,
+        "until": 1800010032000,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "late",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"given unstarted\"}",
+        "tag": "Accepted",
+        "version": 2,
+        "reason": null,
+        "until": 1800010201000,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "stale",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"given stale charge\"}",
+        "tag": "Accepted",
+        "version": 1,
+        "reason": null,
+        "until": null,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "stale",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"stale\"}",
+        "tag": "Accepted",
+        "version": 1,
+        "reason": null,
+        "until": null,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "stuck",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"given stuck line\"}",
+        "tag": "Accepted",
+        "version": 2,
+        "reason": null,
+        "until": 1800010019000,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "stuck",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"given stuck\"}",
+        "tag": "Accepted",
+        "version": 2,
+        "reason": null,
+        "until": 1800010018000,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "teller",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"given tell of a line\"}",
+        "tag": "Accepted",
+        "version": 2,
+        "reason": null,
+        "until": 1800010030000,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "teller",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"given tell\"}",
+        "tag": "Accepted",
+        "version": 2,
+        "reason": null,
+        "until": 1800010029000,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "timed",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"alarm\"}",
+        "tag": "Accepted",
+        "version": 1,
+        "reason": null,
+        "until": null,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "timed",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"odd\"}",
+        "tag": "Accepted",
+        "version": 1,
+        "reason": null,
+        "until": null,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "è🚲",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"refused why\"}",
+        "tag": "Rejected",
+        "version": 1,
+        "reason": "{\"why\":\"a\\u0000b\\ud800c\",\"code\":7}",
+        "until": null,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "è🚲",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"refused\"}",
+        "tag": "Rejected",
+        "version": 1,
+        "reason": null,
+        "until": null,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "è🚲",
+        "request": "{\"_tag\":\"Caller\",\"id\":\"said\"}",
+        "tag": "Accepted",
+        "version": 1,
+        "reason": null,
+        "until": null,
+        "sender_name": null,
+        "sender_id": null,
+        "sender_key": null,
+        "sender_parameter": null,
+        "sender_incarnation": null
+      },
+      {
+        "name": "Worker",
+        "id": "è🚲",
+        "request": "{\"_tag\":\"Operation\",\"entity\":{\"id\":\"teller\",\"name\":\"Worker\"},\"incarnation\":1,\"key\":{\"name\":\"job\"},\"name\":\"tell refuse why\"}",
+        "tag": "Rejected",
+        "version": 2,
+        "reason": "{\"why\":\"a\\u0000b\\ud800c\",\"code\":7}",
+        "until": null,
+        "sender_name": "Worker",
+        "sender_id": "teller",
+        "sender_key": "job",
+        "sender_parameter": "",
+        "sender_incarnation": 1
+      },
+      {
+        "name": "Worker",
+        "id": "è🚲",
+        "request": "{\"_tag\":\"Operation\",\"entity\":{\"id\":\"teller\",\"name\":\"Worker\"},\"incarnation\":1,\"key\":{\"name\":\"job\"},\"name\":\"tell refuse\"}",
+        "tag": "Rejected",
+        "version": 2,
+        "reason": null,
+        "until": null,
+        "sender_name": "Worker",
+        "sender_id": "teller",
+        "sender_key": "job",
+        "sender_parameter": "",
+        "sender_incarnation": 1
+      },
+      {
+        "name": "Worker",
+        "id": "è🚲",
+        "request": "{\"_tag\":\"Operation\",\"entity\":{\"id\":\"teller\",\"name\":\"Worker\"},\"incarnation\":1,\"key\":{\"name\":\"job\"},\"name\":\"tell said by an operation\"}",
+        "tag": "Accepted",
+        "version": 2,
+        "reason": null,
+        "until": null,
+        "sender_name": "Worker",
+        "sender_id": "teller",
+        "sender_key": "job",
+        "sender_parameter": "",
+        "sender_incarnation": 1
+      },
+      {
+        "name": "Worker",
+        "id": "è🚲",
+        "request": "{\"_tag\":\"Operation\",\"entity\":{\"id\":\"teller\",\"name\":\"Worker\"},\"incarnation\":2,\"key\":{\"name\":\"line\",\"parameter\":{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}},\"name\":\"tell of a line refuse why\"}",
+        "tag": "Rejected",
+        "version": 2,
+        "reason": "{\"why\":\"a\\u0000b\\ud800c\",\"code\":7}",
+        "until": null,
+        "sender_name": "Worker",
+        "sender_id": "teller",
+        "sender_key": "line",
+        "sender_parameter": "{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}",
+        "sender_incarnation": 2
+      },
+      {
+        "name": "Worker",
+        "id": "è🚲",
+        "request": "{\"_tag\":\"Operation\",\"entity\":{\"id\":\"teller\",\"name\":\"Worker\"},\"incarnation\":2,\"key\":{\"name\":\"line\",\"parameter\":{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}},\"name\":\"tell of a line refuse\"}",
+        "tag": "Rejected",
+        "version": 2,
+        "reason": null,
+        "until": null,
+        "sender_name": "Worker",
+        "sender_id": "teller",
+        "sender_key": "line",
+        "sender_parameter": "{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}",
+        "sender_incarnation": 2
+      },
+      {
+        "name": "Worker",
+        "id": "è🚲",
+        "request": "{\"_tag\":\"Operation\",\"entity\":{\"id\":\"teller\",\"name\":\"Worker\"},\"incarnation\":2,\"key\":{\"name\":\"line\",\"parameter\":{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}},\"name\":\"tell of a line said by an operation\"}",
+        "tag": "Accepted",
+        "version": 2,
+        "reason": null,
+        "until": null,
+        "sender_name": "Worker",
+        "sender_id": "teller",
+        "sender_key": "line",
+        "sender_parameter": "{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}",
+        "sender_incarnation": 2
+      }
+    ],
+    "effecttea_waiting": [
+      {
+        "name": "Worker",
+        "id": "stuck",
+        "sender_name": "Worker",
+        "sender_id": "teller",
+        "sender_key": "job",
+        "sender_parameter": "",
+        "sender_incarnation": 1,
+        "request": "tell waits"
+      },
+      {
+        "name": "Worker",
+        "id": "stuck",
+        "sender_name": "Worker",
+        "sender_id": "teller",
+        "sender_key": "line",
+        "sender_parameter": "{\"name\":\"a\\u0000b\\ud800c\",\"row\":1}",
+        "sender_incarnation": 2,
+        "request": "tell of a line waits"
+      }
+    ]
+  }
+}

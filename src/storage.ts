@@ -20,7 +20,7 @@ import { type Found, type Page, projectionsOf, type Query, type Reading } from '
 import { type Entrance, gate, makeTables, migrate, outside, type Replaced } from './storage/tables.ts'
 
 export { keptForRuns, type Suspended, type Waiting } from './storage/entities.ts'
-export { batch } from './storage/rows.ts'
+export { batch, Rows, SuspendedOn } from './storage/rows.ts'
 export {
   type After,
   type Comparison,

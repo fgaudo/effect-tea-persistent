@@ -14,13 +14,13 @@ export type Guard = <A>(read: () => A) => A
 export const unguarded: Guard = (read) => read()
 
 /** A suspension's `on`: which event the defect happened on. Its cause is rendered, not stored as a value. */
-const Suspended = Schema.Union([
+export const SuspendedOn = Schema.Union([
   Schema.TaggedStruct('Message', {}),
   Schema.TaggedStruct('Operation', { key: KeyCodec, incarnation: Schema.Int }),
   Schema.TaggedStruct('Activation', {}),
 ]) as unknown as Schema.Codec<Machine.Suspension['on'], Json>
 
-export const suspendedOn = (text: string) => decode(Suspended, JSON.parse(text))
+export const suspendedOn = (text: string) => decode(SuspendedOn, JSON.parse(text))
 
 const safest = BigInt(Number.MAX_SAFE_INTEGER)
 
@@ -68,9 +68,9 @@ export const senderRow = ({ name, id, key, incarnation }: Machine.Asker) => ({
   sender_incarnation: incarnation,
 })
 
-/** The rows a reading gives, decoded by the schema of one: built once, for every reading of its kind. */
+/** The rows a reading gives, decoded by the schema of one, `row`: built once, for every reading of its kind. */
 const decoder = <S extends Schema.Top & { readonly DecodingServices: never }>(row: S) =>
-  Schema.decodeUnknownEffect(Schema.Array(row))
+  Object.assign(Schema.decodeUnknownEffect(Schema.Array(row)), { row })
 
 /** The columns of an entity's row that a suspension leaves as they are. */
 const entityRow = {

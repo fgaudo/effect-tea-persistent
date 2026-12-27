@@ -25,15 +25,15 @@ import { type Handle, launch, Replaced, Unavailable } from './runtime.ts'
 import { counter } from './runtime.test_counter.ts'
 import { desk, World } from './runtime.test_desk.ts'
 import { first as note } from './runtime.test_note.ts'
-import { before, first, later, second } from './runtime.test_release.ts'
+import { added, before, later, present } from './runtime.test_release.ts'
 import { dropped, onHostClock, onTestClock, quiet } from './runtime.test_shared.ts'
 import { createTables } from './storage.ts'
 import { database, pool, server } from './storage.test_databases.ts'
 
 const keep = 'forever' as const
-const newerSays = `a newer release of the library migrated the tables, by ${second}, and would misread what this release ` +
+const newerSays = `a newer release of the library migrated the tables, by ${added}, and would misread what this release ` +
   `writes: run that release or a later one`
-const olderSays = `the tables are of an older release of the library, and lack ${second}: createTables migrates them, ` +
+const olderSays = `the tables are of an older release of the library, and lack ${added}: createTables migrates them, ` +
   `which stops the servers of the older release, and nothing undoes it`
 
 /** What `effect` dies of, by its message, or null where it does not die. */
@@ -56,7 +56,10 @@ const recorded = Effect.gen(function*() {
   const [launched] = yield* sql<{ newest: number | bigint }>`SELECT newest FROM effecttea_launch`
   return [...rows.map(({ name }) => name), Number(launched!.newest)]
 })
-const names = [first, second].map((name) => name.slice('0001_'.length))
+const names = [...present, added].map((name) => name.slice('0001_'.length))
+const older = names.slice(0, -1)
+/** The number after `launches`, with one for each migration past the first, which raises it as a launch does. */
+const raised = (launches: number) => older.length - 1 + launches
 
 /** A release that adds a column, whose default no write of the older release changes. */
 const marked = await later('ALTER TABLE effecttea_projections ADD COLUMN late INTEGER NOT NULL DEFAULT 0', 'UPDATE effecttea_projections SET late = 1')
@@ -85,11 +88,11 @@ describe('who migrates the tables', () => {
       yield* notes.create('n', { requestId: 'c' })
       expect(yield* diesWith(Effect.scoped(marked.launch()))).toBe(olderSays)
       expect(yield* diesWith(marked.check(note, { limit: 1 }))).toBe(olderSays)
-      expect(yield* recorded).toEqual([names[0]!, 1])
+      expect(yield* recorded).toEqual([...older, raised(1)])
       // The older server goes on.
       expect(yield* notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 's' })).toEqual({ _tag: 'Accepted' })
       yield* marked.createTables([])
-      expect(yield* recorded).toEqual([...names, 2])
+      expect(yield* recorded).toEqual([...names, raised(2)])
       const newer = yield* (yield* marked.launch()).deploy(note, { keep })
       expect((yield* newer.read('n'))?.projection).toBe('b')
       expect(yield* newer.send('n', { _tag: 'Set', value: 'c' }, { requestId: 't' })).toEqual({ _tag: 'Accepted' })
@@ -98,7 +101,7 @@ describe('who migrates the tables', () => {
   test('a launch on a database with no tables runs every migration of its release', () =>
     run(Effect.gen(function*() {
       const notes = yield* (yield* marked.launch()).deploy(note, { keep })
-      expect(yield* recorded).toEqual([...names, 2])
+      expect(yield* recorded).toEqual([...names, raised(2)])
       expect(yield* notes.create('n', { requestId: 'c' })).toEqual({ _tag: 'Created' })
       expect(yield* marked.check(note, { limit: 1 })).toMatchObject({ active: { checked: 1, failing: 0 } })
     })))
@@ -109,7 +112,7 @@ describe('who migrates the tables', () => {
       const beside = before(sql, 2, Effect.provideService(createTables([]), SqlClient.SqlClient, sql))
       const launched = Effect.provideService(Effect.scoped(marked.launch()), SqlClient.SqlClient, beside)
       expect(yield* diesWith(launched)).toBe(olderSays)
-      expect(yield* recorded).toEqual([names[0]!, 0])
+      expect(yield* recorded).toEqual([...older, raised(0)])
     })))
 
   // PGlite holds one session, whose role a `SET ROLE` changes for every statement after it.
@@ -122,7 +125,7 @@ describe('who migrates the tables', () => {
         "the tables are of an older release of the library, and the client's role may not migrate them: the owner of the " +
           'tables migrates them with createTables',
       )
-      expect(yield* recorded).toEqual([names[0]!, 0])
+      expect(yield* recorded).toEqual([...older, raised(0)])
     }), ['pg']))
 })
 
@@ -159,7 +162,7 @@ describe('an older release on tables that a newer one migrated', () => {
       if (made) yield* createTables([])
       const beside = before(sql, 2, Effect.provideService(marked.createTables([]), SqlClient.SqlClient, sql))
       expect(yield* diesWith(Effect.provideService(act, SqlClient.SqlClient, beside))).toBe(newerSays)
-      expect(yield* recorded).toEqual([...names, 1])
+      expect(yield* recorded).toEqual([...names, raised(1)])
       expect(yield* indexes).toEqual([])
     })))
 })
