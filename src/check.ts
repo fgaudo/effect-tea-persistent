@@ -72,6 +72,7 @@ export const check = <T extends Types>(
       const reason = `the check is given a limit of ${limit}, which is no non-negative integer under 2^53`
       return yield* Effect.die(new InvariantDefect({ reason }))
     }
+    // A migration that comes later makes a reading die of the statement that fails. The check run again names the release.
     yield* tablesMade
     const sql = yield* SqlClient.SqlClient
     const active = { checked: 0, failing: 0, failed: [] as Array<CheckFailure> }

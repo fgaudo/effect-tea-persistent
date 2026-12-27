@@ -435,7 +435,7 @@ const lockedBeside = (name: string, id: string) =>
     const sql = yield* SqlClient.SqlClient
     const [locked, end] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
     const other = yield* Effect.forkScoped(Effect.exit(sql.withTransaction(Effect.gen(function*() {
-      yield* sql`SELECT pg_advisory_xact_lock(hashtext(${name}), hashtext(${id}))`
+      yield* sql`SELECT pg_advisory_xact_lock('effecttea_entities'::regclass::oid::int # hashtext(${name}), hashtext(${id}))`
       yield* Deferred.succeed(locked, undefined)
       yield* Deferred.await(end)
     }))))
@@ -464,10 +464,9 @@ for (const by of ['a transaction', 'another process'] as const) {
     })), 20_000)
 }
 
-// The deploy shares the launch's lock and waits for the table, the launch waits for the deploy, and the end of the
-// transaction asks for the share behind the launch. The server sees the ring after `deadlock_timeout`, and lets the share
-// pass before the launch.
-onServer('a launch behind a deploy that waits for a transaction to make an index ends, and the transaction commits', () =>
+// The deploy shares the launch's lock and waits for the table, and the launch waits for the deploy. An end that waited
+// for the share behind the launch closed a ring, which the server broke after `deadlock_timeout`.
+onServer('a launch behind a deploy that waits for a transaction to make an index ends, and the transaction is unavailable', () =>
   run(Effect.gen(function*() {
     const older = yield* launch()
     const notes = yield* older.deploy(note, { keep })
@@ -478,12 +477,11 @@ onServer('a launch behind a deploy that waits for a transaction to make an index
     const launching = yield* Effect.forkChild(launch())
     yield* Effect.sleep(200)
     expect([deploying.pollUnsafe(), launching.pollUnsafe()]).toEqual([undefined, undefined])
-    const begun = Date.now()
-    expect(Exit.isSuccess(yield* end)).toBe(true)
+    const exit = yield* end
+    expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBeInstanceOf(Unavailable)
     const newer = yield* Fiber.join(launching)
-    expect(Date.now() - begun).toBeLessThan(5_000)
     yield* Fiber.join(deploying)
-    expect((yield* (yield* newer.deploy(note, { keep })).read('n'))?.projection).toBe('b')
+    expect((yield* (yield* newer.deploy(note, { keep })).read('n'))?.projection).toBe('a')
   })), 20_000)
 
 onServer('a reindex writes an entity that another process holds once it is let go, from the state that the other stored', () =>
@@ -633,7 +631,7 @@ for (const waits of [false, true]) onServer(`an entity that another process hold
     yield* alarmed(desks, 'free', 800)
     const [locked, end] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
     const other = yield* Effect.forkScoped(sql.withTransaction(Effect.gen(function*() {
-      yield* sql`SELECT pg_advisory_xact_lock(hashtext('Desk'), hashtext('held'))`
+      yield* sql`SELECT pg_advisory_xact_lock('effecttea_entities'::regclass::oid::int # hashtext('Desk'), hashtext('held'))`
       yield* Deferred.succeed(locked, undefined)
       yield* Deferred.await(end)
     })))

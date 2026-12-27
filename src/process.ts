@@ -23,7 +23,7 @@ import * as Option from 'effect/Option'
 import * as Semaphore from 'effect/Semaphore'
 import { SqlClient, SqlError } from 'effect/sql'
 import * as TxRef from 'effect/TxRef'
-import { behind, doorOf, passing } from './door.ts'
+import { behind, doorOf, passing, undoing } from './door.ts'
 import * as Machine from './machine.ts'
 import {
   type Address,
@@ -55,6 +55,7 @@ import {
   batch,
   type Entrance,
   type Found,
+  newestIs,
   outside,
   passes,
   type Query,
@@ -132,9 +133,9 @@ const share = 16
 /**
  * The error of a call of a handle that failed for a reason that passes. The database failed it, as by a connection
  * that dropped, a server that restarts or a deadlock, and any other failure of the database is a defect. Or a newer
- * launch holds the database, and the call succeeds at its process. The call may have been applied, since the answer to
- * its commit may be what was lost. So `create` and `send` are called again under the same request id, which applies
- * them once while the reply is kept. A call that failed so within a `Runtime.transaction` fails that transaction, which
+ * launch holds the database, or a newer release migrated its tables, and the call succeeds at the newer process. The
+ * call may have been applied, since the answer to its commit may be what was lost. So `create` and `send` are called
+ * again under the same request id, which applies them once while the reply is kept. A call that failed so within a `Runtime.transaction` fails that transaction, which
  * its caller runs again whole. Within any other transaction the caller left open, the caller runs that one again.
  */
 export class Unavailable extends Data.TaggedError('Unavailable')<Readonly<{ cause: unknown }>> {
@@ -152,9 +153,10 @@ export class Unavailable extends Data.TaggedError('Unavailable')<Readonly<{ caus
  * call stores is started by the next process. Once the scope has closed, `create`, `send` and `resume` are the
  * caller's defect.
  *
- * Each call fails with `Unavailable` where the database failed it for a reason that passes. Where a newer launch holds
- * the database, a call that writes fails with `Unavailable` and stops the process, and `readAfter` fails so from then
- * on. The older process still serves the calls that only read what is stored. A caller may give a call up, as by
+ * Each call fails with `Unavailable` where the database failed it for a reason that passes. Where a newer launch or a
+ * migration of the tables took the database, a call that writes fails with `Unavailable` and stops the process, and
+ * `readAfter` fails so from then on. The older process still serves the calls that only read what is stored, until one
+ * reads what the migration changed, which fails and stops the process alike. A caller may give a call up, as by
  * `Effect.timeout`, while another step or a transaction holds the entity or the connection. A `create`, a `send` or a
  * `resume` given up has committed, or stores nothing.
  *
@@ -841,14 +843,16 @@ const ringing = <T extends Types>(tx: Transaction<T>): Effect.Effect<void> =>
   })
 
 /** What the calls of a transaction joined: the entities they stepped, or tried to, and what waits for its end. */
-type Joined = Readonly<{
+type Joined = {
   /** The process whose `transaction` opened it. */
   by: Process
   entities: Map<string, Readonly<{ d: Deployment<any>; id: string }>>
   /** What each call gave, in order, which the process tells once the transaction has committed. */
   gave: Array<Readonly<{ entity: Address; program: Program<any>; outputs: ReadonlyArray<Machine.Output<any>>; published: boolean }>>
+  /** Whether a call or a reading within it died, as one of tables that a newer release migrated may. */
+  died: boolean
   ended: Deferred.Deferred<void>
-}>
+}
 
 /**
  * The door of the transaction of the client that the caller runs within, or null. Another runtime on the same client may
@@ -885,7 +889,7 @@ const called = <T extends Types, A>(
       if (isStopped(p)) return refused(p, 'steps no entity')
       entities.set(address, { d, id })
       p.joined.set(address, (p.joined.get(address) ?? new Set()).add(ended))
-      return Effect.onError(writing(p, d, id, visited, 'joins'), (cause) => Effect.sync(() => void (door.undone ??= cause)))
+      return undoing(door, writing(p, d, id, visited, 'joins'))
     }))
   })
 
@@ -913,7 +917,7 @@ export const transaction = <A, E, R>(
     if (asked !== undefined) {
       return defect(`a transaction of the runtime begins by a statement of its own, and not by '${asked}'`)
     }
-    const joined: Joined = outer?.joined ?? { by: p, entities: new Map(), gave: [], ended: Deferred.makeUnsafe() }
+    const joined: Joined = outer?.joined ?? { by: p, entities: new Map(), gave: [], died: false, ended: Deferred.makeUnsafe() }
     let failed = false
     const own = Effect.onError(
       // A transaction that the body begins on another client begins as that client does, and not as this one.
@@ -966,7 +970,10 @@ export const transaction = <A, E, R>(
       p.sql.afterCommit(left(true)),
       Effect.tap(Effect.ensuring(body, owed), () => sealed(p.sql, p.launch)),
     )
-    return yield* Effect.onExit(opened(whole), () => left(false))
+    const ended = Effect.onExit(opened(whole), () => left(false))
+    // Asked once the transaction has ended, since nothing is asked within one.
+    return yield* Effect.catchCause(ended, (cause) =>
+      Effect.andThen(joined.died && Cause.hasDies(cause) ? answering(standing(p)) : Effect.void, Effect.failCause(cause)))
   })
 
 /**
@@ -1086,6 +1093,35 @@ const answering = <A>(call: Effect.Effect<A>): Effect.Effect<A, Unavailable> =>
 /** Logs a transaction, or another reading, that failed in the database and is tried again, with its cause. */
 const retried = (cause: Cause.Cause<never>, what = 'a transaction') =>
   Effect.logWarning(`${what} failed in the database; it is tried again after the retry`, cause)
+
+/**
+ * Dies of `Replaced` where the process was replaced, and stops it. It takes no lock, and so waits for no write: a reading
+ * that died of a migration read what is committed, and the number raised with it. It asks nothing within a transaction of
+ * the client, and a question that itself fails tells nothing.
+ */
+const standing = (p: Process): Effect.Effect<void> =>
+  Effect.suspend(() => {
+    if (isStopped(p)) return p.phase === 'Replaced' ? Effect.die(new Replaced()) : Effect.void
+    return Effect.catchCause(outside(p.sql, newestIs(p.sql, p.launch)), (cause) =>
+      Cause.squash(cause) instanceof Replaced ? replaced(p) : Effect.void)
+  })
+
+/**
+ * `store`, whose every reading asks `standing` where it dies. A reading passes no gate, and one that dies may have met
+ * what a newer release changed: a statement that the database fails, or a row that the schema of its table refuses. The
+ * process would else log such a death at each `retry` of its waker, for as long as nothing of it writes. One place asks
+ * for all of them, whatever calls them. A failure that passes tells nothing of the tables, and behind a server that does
+ * not answer the question would wait for a connection as long again. Within a `transaction` of the runtime, its end asks.
+ */
+const asking = <T extends Types>(p: Process, { writing, ...readings }: Storage<T>): Storage<T> => {
+  const asks = <A>(reading: Effect.Effect<A>) =>
+    Effect.catchCause(reading, (cause) =>
+      Effect.andThen(Cause.hasDies(cause) && !passes(Cause.squash(cause)) ? standing(p) : Effect.void, Effect.failCause(cause)))
+  type Reads = Effect.Effect<unknown> | ((...given: ReadonlyArray<unknown>) => Effect.Effect<unknown>)
+  const asked = Object.entries(readings as Readonly<Record<string, Reads>>).map(([name, reading]) =>
+    [name, Effect.isEffect(reading) ? asks(reading) : (...given: ReadonlyArray<unknown>) => asks(reading(...given))])
+  return { writing, ...Object.fromEntries(asked) } as Storage<T>
+}
 
 /** What `effect` gives, or null where it fails in the database, which is logged as `retried` says. */
 const orRetried = <A>(effect: Effect.Effect<A>, what?: string): Effect.Effect<A | null> =>
@@ -1613,7 +1649,7 @@ export const deployed = <T extends Types>(
     yield* Effect.sync(() => checkProgram(program))
     const d: Deployment<T> = {
       program,
-      storage: storage(program, p.sql, outbox),
+      storage: asking(p, storage(program, p.sql, outbox)),
       poked: signal(),
       next: null,
       cursor: '',

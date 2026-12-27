@@ -66,7 +66,8 @@ so.
 - **Launch, newest launch.** `launch(options)` starts a runtime on a database, and holds the database from then on:
   it raises a number the database keeps, which every transaction that writes reads. The process of an older
   launch is *replaced*: it is refused at its next write, its call fails with `Unavailable`, and it stops as a closing
-  with no drain stops it. For an entity a newer launch is a crash of the older process.
+  with no drain stops it. For an entity a newer launch is a crash of the older process. A migration of the tables raises
+  the number too.
 - **Lock.** What a step's transaction takes of its entity first: an advisory lock of the transaction on PostgreSQL,
   and the one writer on SQLite. The process holds no lock of an entity of its own.
 - **Machine.** The runtime's semantics as a pure state machine, in [`src/machine.ts`](../src/machine.ts): from an event
@@ -80,7 +81,8 @@ so.
   stored value: `state`, `operation`, `internal`, `rejection` and `projection`. A program carries every migration it
   ever had, in order.
 - **Migration of the tables.** What a release of the library changes, once on each database, of the tables and of what
-  the runtime wrote in them. A migration alone is a program's. `effecttea_migrations` lists those of the tables that ran.
+  the runtime wrote in them, by `createTables`. A migration alone is a program's. `effecttea_migrations` lists those of
+  the tables that ran.
 - **Migration case.** A JSON value a version wrote of one kind, and the JSON value the next version reads of it,
   recorded by a test when the migration is written. `migrationViolations` checks a program against its cases.
 - **Name.** What the runtime stores a program's entities under, and what other entities address them by. A process
@@ -169,9 +171,10 @@ so.
   parameters, reasons, sender, projection, indexes and services, which `Program`, `Handle` and `Rehearsal` take.
   `TypesOf<typeof p>` gives them, of a program or of a reference to it.
 - **Unavailable.** The error of a call of a handle that failed for a reason that passes: the database failed it, as
-  by a connection that dropped, a server that restarts or a deadlock, or a newer launch holds the database. The same
-  call may succeed later, at the newer process in the second case. It may have been applied, so a `create` or a `send`
-  is called again under the same request id. Any other failure of the database is a defect.
+  by a connection that dropped, a server that restarts or a deadlock, or a newer launch holds the database, or a
+  migration of the tables took it. The same call may succeed later, at the newer process where one took the database. It may
+  have been applied, so a `create` or a `send` is called again under the same request id. Any other failure of the
+  database is a defect.
 - **Version.** Of a program: how many migrations it carries, plus one. Every row carries the version that wrote it,
   and is read by migrating its JSON to the program's.
 - **Waker.** The fiber of a deployment that takes its rounds. Between two rounds it sleeps until the earliest time

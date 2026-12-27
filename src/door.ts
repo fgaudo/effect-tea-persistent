@@ -11,7 +11,10 @@ import * as Semaphore from 'effect/Semaphore'
 import type { SqlClient } from 'effect/sql'
 import { defect } from './program.ts'
 
-export type Door<J> = {
+/** What the calls of a transaction joined. `died` is set where a call or a reading within it died. */
+type Joining = { died: boolean }
+
+export type Door<J extends Joining> = {
   open: boolean
   readonly turn: Semaphore.Semaphore
   /** Dies once the body has failed, and so ends the call under way. */
@@ -29,7 +32,7 @@ const doors = new WeakMap<object, Door<any>>()
  * The door of the transaction of `sql` that the caller runs within, or null where it runs within none. One that the
  * client's `withTransaction` opened has no door, so a call within it is its caller's defect.
  */
-export const doorOf = <J>(sql: SqlClient.SqlClient): Effect.Effect<Door<J> | null> =>
+export const doorOf = <J extends Joining>(sql: SqlClient.SqlClient): Effect.Effect<Door<J> | null> =>
   Effect.map(Effect.serviceOption(sql.transactionService), (open) =>
     Option.isNone(open) ? null : doors.get(open.value) ??
       defect(`the call runs within a transaction of the client that the runtime's 'transaction' did not open`))
@@ -45,8 +48,16 @@ export const inTurn = <A>(sql: SqlClient.SqlClient, reading: Effect.Effect<A>): 
     const door = Option.isSome(open) ? doors.get(open.value) : undefined
     return door === undefined
       ? reading
-      : passing(door, Effect.onError(reading, (cause) => Effect.sync(() => void (door.undone ??= cause))))
+      : passing(door, undoing(door, reading))
   })
+
+/** `call`, a call or a reading behind `door`, which fails the transaction where it does not end well. */
+export const undoing = <A, E, R>(door: Door<any>, call: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  Effect.onError(call, (cause) =>
+    Effect.sync(() => {
+      door.undone ??= cause as Cause.Cause<never>
+      if (Cause.hasDies(cause)) door.joined.died = true
+    }))
 
 /** Runs `call` once its turn comes. It is refused once the door is shut, and given up once the body has failed. */
 export const passing = <A, E, R>(door: Door<any>, call: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
@@ -60,7 +71,7 @@ export const passing = <A, E, R>(door: Door<any>, call: Effect.Effect<A, E, R>):
  * call is under way and none begins. A body that gave a value waits for the call under way, and its caller may give that
  * wait up. One that failed gives the call up. A body of which a call was undone fails too, though it handled the failure.
  */
-export const behind = <J, A, E, R>(sql: SqlClient.SqlClient, joined: J, body: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+export const behind = <J extends Joining, A, E, R>(sql: SqlClient.SqlClient, joined: J, body: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.flatMap(Effect.serviceOption(sql.transactionService), (level) => {
     const door: Door<J> = { open: true, turn: Semaphore.makeUnsafe(1), cut: Deferred.makeUnsafe(), undone: null, joined }
     doors.set(Option.getOrThrow(level), door)

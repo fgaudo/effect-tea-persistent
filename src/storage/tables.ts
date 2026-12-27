@@ -60,15 +60,16 @@ export const transaction = <A, E, R>(
 }
 
 /**
- * The key of the advisory lock of PostgreSQL that holds the database: the id of the table of the launch, one key of
- * eight bytes, held apart from the two keys of four bytes that hold an entity. The gate shares it, and a launch takes
- * it alone.
+ * The key of the advisory lock of PostgreSQL that holds the database: one of eight bytes, held apart from the two of
+ * four bytes that hold an entity. The gate shares it, and a launch or a migration of the tables takes it alone. It is a
+ * hash, since the id of a table is a small number, by which an application may lock rows of its own. The id is in it, so
+ * that two schemas do not share it. Two releases take it against each other, so it never changes.
  */
-const launchLock = `'effecttea_launch'::regclass::oid::bigint`
+const launchLock = `hashtextextended('effecttea_launch', 'effecttea_launch'::regclass::oid::bigint)`
 
-/** What the gate refuses a process with: a newer launch holds the database, and its process does the work. */
+/** What the gate refuses a process with: a newer launch or a migration of the tables raised the number it holds. */
 export class Replaced extends Error {
-  override readonly message = 'a newer launch holds the database, and this runtime has stopped'
+  override readonly message = 'a newer launch or a migration of the tables took the database, and this runtime has stopped'
 }
 
 /** What the gate gives a transaction that only tries an entity, whose lock another transaction holds. */
@@ -87,7 +88,8 @@ export type Entrance = 'waits' | 'tries' | 'joins'
  * The gate: every transaction that writes a row or an index of a program is one of these. It fails with `Replaced`, with
  * nothing written, where a launch newer than `launch` holds the database. It runs outside any transaction of its caller,
  * save one that `joins`. Only `Migrator`, which makes the table the gate reads, and `raise`, which moves its number,
- * write past it.
+ * write past it. A `launch` of null is the owner's, which no launch replaces, and which dies on the tables of another
+ * release. It reads the list of the migrations before it shares the lock of the database, as whoever takes both does.
  *
  * Where `entity` is given, the transaction first takes its lock until it ends, whether the entity is stored or not. On
  * PostgreSQL that is an advisory lock, so that two creations of one id wait for each other. The transaction shares the
@@ -100,12 +102,13 @@ export type Entrance = 'waits' | 'tries' | 'joins'
  */
 export const gate = <A, R>(
   sql: SqlClient.SqlClient,
-  launch: number,
+  launch: number | null,
   entity: Address | null,
   effect: Effect.Effect<A, never, R>,
   how: Entrance = 'waits',
 ): Effect.Effect<A, Replaced, R> => {
   const gated = transaction(sql, Effect.gen(function*() {
+    if (launch === null) yield* readable(sql)
     if (dialectOf(sql) === 'pg') {
       const share = sql`pg_advisory_xact_lock_shared(${sql.literal(launchLock)})`
       const lock = entity === null ? sql`` : entityLock(sql, entity.name, entity.id)
@@ -123,16 +126,16 @@ export const gate = <A, R>(
         return defect(`the call joins a transaction at the level '${row.level}', and a step reads what is committed`)
       }
     }
-    yield* newestIs(sql, launch)
+    if (launch !== null) yield* newestIs(sql, launch)
     return yield* effect
   }))
   return Effect.catch(how === 'joins' ? gated : outside(sql, gated), (error) =>
     error instanceof Replaced ? Effect.fail(error) : Effect.die(error))
 }
 
-/** The key of the advisory lock that holds an entity on PostgreSQL. */
+/** The key of the advisory lock that holds an entity on PostgreSQL. The id of the table is in it, as in `launchLock`. */
 const entityLock = (sql: SqlClient.SqlClient, name: Statement.Fragment | string, id: Statement.Fragment | string) =>
-  sql`(hashtext(${name}), hashtext(${id}))`
+  sql`('effecttea_entities'::regclass::oid::int # hashtext(${name}), hashtext(${id}))`
 
 /**
  * Takes the locks of the entities `ids` of `name` that no other transaction holds, until its transaction ends, and gives
@@ -146,8 +149,11 @@ export const taking = (sql: SqlClient.SqlClient, name: string, ids: ReadonlyArra
     (rows) => rows.flatMap(({ id, free }) => free ? [id] : []),
   )
 
-/** Fails with `Replaced` where a launch newer than `launch` holds the database. */
-const newestIs = (sql: SqlClient.SqlClient, launch: number) =>
+/**
+ * Fails with `Replaced` where a launch newer than `launch` holds the database. It takes no lock, so what it reads may
+ * change at once, save within a transaction that shares the lock of the database.
+ */
+export const newestIs = (sql: SqlClient.SqlClient, launch: number) =>
   Effect.flatMap(Effect.flatMap(sql`SELECT newest FROM effecttea_launch`, Rows.launch), ([{ newest }]) =>
     newest > launch ? Effect.fail(new Replaced()) : Effect.void)
 
@@ -155,6 +161,9 @@ const newestIs = (sql: SqlClient.SqlClient, launch: number) =>
  * The end of a `runtime.transaction`, even of one that joined no call: it shares the lock of the database until the
  * commit, and reads the number again. So a launch that raised it while the transaction was open undoes what the calls
  * stored, which the newer process may have looked for already.
+ *
+ * It fails, as by a lock waited for too long, where a launch or a migration has that lock or waits for it. A migration
+ * that has it may wait for a table that the transaction wrote, so an end that waited would close a ring.
  *
  * It refuses another level than `READ COMMITTED`, which the caller may have set by its first statement. The number and
  * the steps would then be read from a snapshot older than their locks.
@@ -165,28 +174,39 @@ const newestIs = (sql: SqlClient.SqlClient, launch: number) =>
 export const sealed = (sql: SqlClient.SqlClient, launch: number) =>
   sql.withTransaction(Effect.gen(function*() {
     if (dialectOf(sql) === 'pg') {
-      const [row] = yield* sql<{ level: string }>`
-        SELECT pg_advisory_xact_lock_shared(${sql.literal(launchLock)}), current_setting('transaction_isolation') AS level`
+      const [row] = yield* sql<{ free: boolean; level: string }>`
+        SELECT pg_try_advisory_xact_lock_shared(${sql.literal(launchLock)}) AS free, current_setting('transaction_isolation') AS level`
       if (row!.level !== 'read committed') {
         return defect(`the transaction runs at the level '${row!.level}', and its end reads what is committed`)
+      }
+      if (!row!.free) {
+        const message = 'a launch or a migration of the tables is taking the database'
+        return yield* new SqlError.SqlError({ reason: new SqlError.LockTimeoutError({ cause: null, message }) })
       }
     }
     yield* newestIs(sql, launch)
   }))
 
 /**
- * Raises the number of the newest launch, and gives it: what a launch holds the database by. On PostgreSQL it waits
- * for the writes under way, which share the lock it takes alone, as the one writer of SQLite makes it wait. So a write
- * of an older launch has committed before the number moves, or reads the number moved.
+ * Raises the number of the newest launch, and gives it: what a launch holds the database by. It dies on the tables of
+ * another release, which it asks here, where no migration can commit before the number is raised.
  */
 export const raise: Effect.Effect<number, never, SqlClient.SqlClient> = Effect.gen(function*() {
   const sql = yield* client
-  const raised = sql`UPDATE effecttea_launch SET newest = newest + 1 RETURNING newest`
-  const alone = sql`SELECT pg_advisory_xact_lock(${sql.literal(launchLock)})`
-  const held = transaction(sql, dialectOf(sql) === 'pg' ? Effect.andThen(alone, raised) : raised)
-  const [launch] = yield* Effect.flatMap(held, Rows.launch)
-  return launch.newest
+  const [{ newest }] = yield* transaction(sql, Effect.andThen(readable(sql), raised(sql)))
+  return newest
 }).pipe(Effect.orDie)
+
+/**
+ * Raises the number in the transaction that is open. On PostgreSQL it waits for the writes under way, which share the
+ * lock it takes alone, as the one writer of SQLite makes it wait. So a write of an older launch has committed before the
+ * number moves, or reads the number moved.
+ */
+const raised = (sql: SqlClient.SqlClient) => {
+  const next = Effect.flatMap(sql`UPDATE effecttea_launch SET newest = newest + 1 RETURNING newest`, Rows.launch)
+  const alone = sql`SELECT pg_advisory_xact_lock(${sql.literal(launchLock)})`
+  return dialectOf(sql) === 'pg' ? Effect.andThen(alone, next) : next
+}
 
 /**
  * The codes of the failures of PostgreSQL that pass and that Effect's driver gives as unknown, for no retry: a server
@@ -205,11 +225,12 @@ export const passes = (thrown: unknown): boolean =>
   (thrown.isRetryable || passing.has((thrown.reason.cause as { code?: unknown } | null | undefined)?.code))
 
 /**
- * The tables, made by the migrations not yet recorded in `effecttea_migrations`. Every entity of every program sits in
- * them: the name of the program and the id are the entity's address. Every table, index, trigger and function the
- * runtime makes is named with `effecttea_`, so that the tables of an application in the same database are never taken
- * for its own. The first migration creates each object without `IF NOT EXISTS`, so that a launch on a database that
- * already holds an object under one of those names dies.
+ * Makes the tables, and brings those of an older release to this one, by the migrations not yet recorded in
+ * `effecttea_migrations`: what `createTables` runs. Every entity of every program sits in them: the name of the program
+ * and the id are the entity's address. Every table, index, trigger and function the runtime makes is named with
+ * `effecttea_`, so that the tables of an application in the same database are never taken for its own. The first migration
+ * creates each object without `IF NOT EXISTS`, so that a launch on a database that already holds an object under one of
+ * those names dies.
  *
  * `Migrator` runs only where a migration is not recorded. On PostgreSQL it locks its table against every reader before
  * it looks for a migration to run, as https://github.com/Effect-TS/effect/issues/11110 says, so a launch would wait for
@@ -223,31 +244,55 @@ export const passes = (thrown: unknown): boolean =>
  *
  * `createTables` runs it outside a transaction, and only a test within one, which holds each connection of a pool.
  */
-export const migrate: Effect.Effect<void, never, SqlClient.SqlClient> = Effect.gen(function*() {
+export const migrate: Effect.Effect<void, never, SqlClient.SqlClient> = Effect.suspend(() => migrating(true))
+
+/**
+ * Makes the tables where there are none, and migrates none: what a launch runs. A server that a rolling deploy starts
+ * would else migrate them, and die of a fault of its own where the older one could start no more.
+ */
+export const makeTables: Effect.Effect<void, never, SqlClient.SqlClient> = Effect.suspend(() => migrating(false))
+
+/** What `migrate` runs, and `makeTables` where `upgrades` is false. Both die on tables that a newer release migrated. */
+const migrating = (upgrades: boolean): Effect.Effect<void, never, SqlClient.SqlClient> => Effect.gen(function*() {
   const sql = yield* client
   const held = yield* transaction(sql, recorded(sql), 'snapshot')
-  if (Object.keys(migrations).every((name) => held.includes(name))) return
+  const { lacking } = told(held)
+  if (lacking.length === 0) return
+  // Told before `Migrator` asks for its lock, behind which each launch of the older release would wait too.
+  if (held.length > 0 && !upgrades) behind(lacking)
+  // Whether this transaction made the tables. Another launch may have made them since the look, as an older release
+  // does, so it is known under the lock of `Migrator` alone.
+  let made = false
+  const loader = Migrator.fromRecord(Object.fromEntries(names.map((name, at) => {
+    const run = migrations[name]!
+    if (at === 0) return [name, Effect.andThen(run, Effect.sync(() => void (made = true)))]
+    // The tables it changes may have a process of an older release, whose writes end first, and which writes none after.
+    return [name, Effect.suspend(() => upgrades || made ? Effect.andThen(raised(sql), run) : behind(names.slice(at)))]
+  })))
   // `Migrator` looks for its table again once the server refused to make it, since another launch may have made it. In a
   // transaction that has failed, that look would fail too, and hide the server's reason. So each write of `Migrator` is a
   // savepoint, which fails alone.
   const transformWrites = <A, E, R>(write: Effect.Effect<A, E, R>) => sql.withTransaction(write) as Effect.Effect<A, E, R>
-  const migrated = Migrator.make({ transformWrites })({
-    loader: Migrator.fromRecord(migrations),
-    table: 'effecttea_migrations',
-  })
+  const migrated = Migrator.make({ transformWrites })({ loader, table: 'effecttea_migrations' })
   const making = transaction(sql, Effect.gen(function*() {
     // `Migrator` looks for its table in every schema of the `search_path`, on this connection of the pool. So the guard
     // stands here too. A name with the schema would be split at its dots.
     yield* historyMade(sql)
     yield* Effect.provideService(migrated, SqlClient.SqlClient, sql)
+    // A newer release may have made or migrated the tables since the look, and `Migrator` then runs nothing.
+    yield* readable(sql)
   }))
   // Told once `Migrator` has given up, since it goes on where another launch made the table meanwhile. The refusal of a
   // migration's own statement is the cause of its error. A role that may not read the tables died at the look.
   yield* Effect.mapError(making, (error) => {
     const cause = error._tag === 'MigrationError' ? error.cause : error
-    return !SqlError.isSqlError(cause) || cause.reason._tag !== 'AuthorizationError' ? error : defect(
-      `the tables are not made, and the client's role may not make them: the owner of the schema makes them with ` +
-        `createTables`,
+    if (!SqlError.isSqlError(cause) || cause.reason._tag !== 'AuthorizationError') return error
+    return defect(
+      held.length === 0
+        ? `the tables are not made, and the client's role may not make them: the owner of the schema makes them with ` +
+          `createTables`
+        : `the tables are of an older release of the library, and the client's role may not migrate them: the owner of ` +
+          `the tables migrates them with createTables`,
     )
   })
 }).pipe(Effect.orDie)
@@ -285,17 +330,33 @@ const recorded = (sql: SqlClient.SqlClient) =>
   })
 
 /**
- * Dies unless the tables were made by the migrations `createTables` runs, every one and no other: `check` reads the
- * tables a launch of this release would read, and makes none.
+ * The migrations of this release that `held`, the list of a database, lacks. It dies where the list holds one that this
+ * release has not. The words of a refusal are those of this release for ever, since a newer release cannot change them.
  */
-export const tablesMade: Effect.Effect<void, never, SqlClient.SqlClient> = Effect.gen(function*() {
-  const held = yield* Effect.flatMap(client, recorded)
-  const made = Object.keys(migrations)
-  if (held.join(',') !== made.join(',')) {
-    const read = made.join(', ')
-    defect(`the tables are made by the migrations [${held.join(', ')}], and this release reads those of [${read}]`)
+const told = (held: ReadonlyArray<string>) => {
+  const newer = held.filter((name) => !names.includes(name))
+  if (newer.length > 0) {
+    defect(`a newer release of the library migrated the tables, by ${newer.join(', ')}, and would misread what this ` +
+      `release writes: run that release or a later one`)
   }
-}).pipe(Effect.orDie)
+  return { lacking: names.filter((name) => !held.includes(name)) }
+}
+
+/** Dies on tables that wait for the migrations `lacking` of this release. */
+const behind = (lacking: ReadonlyArray<string>): never =>
+  defect(`the tables are of an older release of the library, and lack ${lacking.join(', ')}: createTables migrates ` +
+    `them, which stops the servers of the older release, and nothing undoes it`)
+
+/** Dies unless the tables were made by the migrations of this release, every one and no other. */
+const readable = (sql: SqlClient.SqlClient): Effect.Effect<void> =>
+  Effect.orDie(Effect.map(recorded(sql), (held) => {
+    if (held.length === 0) defect('the tables are not made: a launch makes them, and so does createTables')
+    const { lacking } = told(held)
+    if (lacking.length > 0) behind(lacking)
+  }))
+
+/** `readable`, for `check`, which reads the tables that a launch of this release would read, and makes none. */
+export const tablesMade: Effect.Effect<void, never, SqlClient.SqlClient> = Effect.flatMap(client, readable)
 
 // The schema of the first release. A later change of a table is a migration of its own, after this one.
 const tables = Effect.gen(function*() {
@@ -471,5 +532,16 @@ const tables = Effect.gen(function*() {
   yield* sql`INSERT INTO effecttea_launch (newest) VALUES (0)`
 })
 
-/** The migrations that make the tables, each by the name `Migrator` records it under. */
-const migrations = { '0001_tables': tables }
+/**
+ * The migrations of the tables, in their order, each by the name `Migrator` records it under, which holds the release that
+ * added it. What each one keeps is under What the storage writes in `docs/design.md`.
+ *
+ * One that changes a table waits for each transaction that holds it, with the lock of the launch. On PostgreSQL such a
+ * transaction may wait for the migration in turn: a reading that asks for another table that the migration changed, or a
+ * `runtime.transaction` that asks for an entity whose step waits for the lock of the launch. The server then fails one of
+ * them. A `createTables` that dies so changed nothing, and is run again.
+ */
+const migrations: Readonly<Record<string, typeof tables>> = { '0001_0.1.0_tables': tables }
+
+/** The names of `migrations`. */
+const names = Object.keys(migrations)

@@ -192,7 +192,7 @@ describe('the level of a step’s transaction', () => {
         Effect.gen(function*() {
           const locked = yield* Deferred.make<void>()
           const release = yield* Deferred.make<void>()
-          const first = yield* Effect.forkChild(store.writing(Infinity, id, (to) =>
+          const first = yield* Effect.forkChild(store.writing(null, id, (to) =>
             Effect.gen(function*() {
               yield* to.write(id, handled('one'), 0)
               yield* Deferred.succeed(locked, undefined)
@@ -207,13 +207,13 @@ describe('the level of a step’s transaction', () => {
         })
       // A transaction begun at the role's default fails as it writes the row the first step committed.
       const failed = yield* race('a', serializable.withTransaction(Effect.andThen(
-        serializable`SELECT pg_advisory_xact_lock(hashtext('Ranked'), hashtext('a'))`,
+        serializable`SELECT pg_advisory_xact_lock('effecttea_entities'::regclass::oid::int # hashtext('Ranked'), hashtext('a'))`,
         serializable`UPDATE effecttea_entities SET steps = steps + 1 WHERE name = 'Ranked' AND id = 'a'`,
       )))
       expect(sqlReasonOf(failed)).toBe('SerializationError')
       expect((yield* store.load('a'))?.state).toEqual({ last: 'one' })
       // The runtime's begins at `READ COMMITTED`, where each statement after the lock reads what the first committed.
-      const committed = yield* race('b', store.writing(Infinity, 'b', (to) => to.write('b', handled('two'), 0)))
+      const committed = yield* race('b', store.writing(null, 'b', (to) => to.write('b', handled('two'), 0)))
       expect(Exit.isSuccess(committed)).toBe(true)
       expect((yield* store.load('b'))?.state).toEqual({ last: 'two' })
     }))
@@ -240,7 +240,7 @@ describe('a step that meets a deadlock', () => {
         yield* Deferred.await(gate)
       })))
       yield* Deferred.await(gated)
-      const step = yield* Effect.forkChild(Effect.exit(store.writing(Infinity, 'b', (to) =>
+      const step = yield* Effect.forkChild(Effect.exit(store.writing(null, 'b', (to) =>
         Effect.andThen(Effect.orDie(sql`SET LOCAL deadlock_timeout = '100ms'`), to.write('b', handled('one'), 0)))))
       yield* waitingOnLocks(sql, 1)
       const keyHeld = yield* Deferred.make<void>()
@@ -704,7 +704,7 @@ describe('a reply to work that ends while its receiver stores it', () => {
         /** A step of `program` on `client`, whose transaction stays open after its write until `last` ends. */
         const stepOf = (program: Program<T>, id: string, write: (to: Writer<T>) => Effect.Effect<void>) =>
         (client: SqlClient.SqlClient, last: Effect.Effect<unknown> = Effect.void) =>
-          storage(program, client).writing(Infinity, id, (to) => Effect.andThen(write(to), last))
+          storage(program, client).writing(null, id, (to) => Effect.andThen(write(to), last))
         const receiving = stepOf(receiver, 'r', (to) =>
           kept === 'a reply'
             ? to.write('r', written({

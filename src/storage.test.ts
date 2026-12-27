@@ -778,7 +778,7 @@ test('createTables dies within a transaction of its client and makes nothing, an
           ? yield* sql`SELECT name FROM sqlite_master WHERE name LIKE 'effecttea%'`
           : yield* sql`SELECT relname FROM pg_class WHERE relname LIKE 'effecttea%'`
         expect(made).toEqual([])
-        expect(yield* diesWith(tablesMade)).toContain('the tables are made by the migrations []')
+        expect(yield* diesWith(tablesMade)).toBe('the tables are not made: a launch makes them, and so does createTables')
         yield* createTables([])
         yield* tablesMade
       }).pipe(Effect.provide(client(dialect)), Effect.orDie),
@@ -1019,7 +1019,7 @@ test('on SQLite a write takes the one writer as it begins, however its caller be
     yield* one`CREATE TABLE beside (name TEXT)`
     const beside = Effect.exit(other`INSERT INTO beside (name) VALUES ('other')`)
     // The gate of a write only reads before it runs the body, so the writer is held by the beginning alone.
-    const written = storage(receiver, one).writing(Infinity, null, () => beside)
+    const written = storage(receiver, one).writing(null, null, () => beside)
     const refused = yield* Effect.provideService(written, SqlClient.BeginTransaction, 'BEGIN')
     expect(Exit.isFailure(refused)).toBe(true)
     expect(Exit.isSuccess(yield* beside)).toBe(true)
@@ -1234,7 +1234,7 @@ test('a step that comes between the reading of reindex and its writes waits for 
       // A step holds the lock of its entity.
       const step = yield* Effect.forkChild(Effect.andThen(
         Deferred.await(read),
-        Effect.orDie(store.writing(Infinity, 'b', (to) => to.write('b', written({
+        Effect.orDie(store.writing(null, 'b', (to) => to.write('b', written({
           entity: { state: { last: 'y' }, creation },
           shown: { projection: 'y', indexes: {} },
           published: { kind: 'Inbound', message: 'y', projection: 'y' },

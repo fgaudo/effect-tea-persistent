@@ -1656,7 +1656,7 @@ test('a step is at the time its transaction holds the lock of its entity, after 
       const armed = { now: false }
       const waiting: Statement.Transformer = (statement) =>
         Effect.suspend(() => {
-          if (!armed.now || !statement.compile()[0].includes('hashtext')) return Effect.succeed(statement)
+          if (!armed.now || !statement.compile()[0].includes('# hashtext(')) return Effect.succeed(statement)
           armed.now = false
           return Effect.as(TestClock.adjust(10), statement)
         })

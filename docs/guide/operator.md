@@ -26,6 +26,7 @@ behind each rule.
 - [After a move of SQLite](#after-a-move-of-sqlite)
 - [How often a wait is tried again](#how-often-a-wait-is-tried-again)
 - [Tables made by their owner](#tables-made-by-their-owner)
+- [A new release of the library](#a-new-release-of-the-library)
 - [The rules, in one list](#the-rules-in-one-list)
 
 ## A defect on a caller's message fails its request
@@ -362,7 +363,7 @@ has nothing to do with a runner's own retries of a service, which `Effect.retry`
 
 ## Tables made by their owner
 
-`launch` makes the runtime's tables, and runs the migrations of a new release of the library. A deploy makes an index
+`launch` makes the runtime's tables where there are none. A deploy makes an index
 of the database for each of its program's `indexes`. So by default the server logs in to the database as the role that
 owns the tables. Where the server's role may only read and write rows, the owner of the database makes both first.
 **`createTables(programs)` makes the runtime's tables and the indexes of the programs, and is what the owner runs
@@ -390,8 +391,9 @@ const byOwner = Effect.gen(function*() {
 ```
 
 The server then calls `launch` and `deploy` as always, which find everything made, and make nothing. Run again,
-`createTables` makes only what is missing: what a new release of the library adds, and the indexes a new version of a
-program adds. So it may run beside a server, or twice at once. A view of the application over the runtime's tables is
+`createTables` makes only what is missing: the indexes a new version of a program adds, and what [a new release of the
+library](#a-new-release-of-the-library) changes. So it may run twice at once, and beside a server of the same release.
+One that brings the tables to a new release stops the servers of the older one. A view of the application over the runtime's tables is
 made after it, as [the page on rows](rows.md#what-such-a-query-must-know) says. It runs outside any transaction of its
 client, and dies within one. The test takes the server's role with `SET ROLE` on `@effect/sql-pglite`, a PostgreSQL in
 memory with one session.
@@ -400,6 +402,38 @@ Under such a role, a launch before the owner has made the tables dies, and names
 the owner has not made**, with a defect that names the index and the program. The owner runs `createTables` with the
 program, and the server starts again. The rows stored before a new index hold no value for it until
 [`reindex`](schemas.md#how-a-stored-row-is-read) runs, which the server's role may do.
+
+## A new release of the library
+
+A release of the library may change the runtime's tables, and its changelog says so. **`createTables` alone migrates
+them**, in one transaction. A `launch` of the new release dies on tables that wait for it, and names `createTables`, so
+no server migrates a database by being started. A patch, as 0.1.3 after 0.1.1, never migrates the tables, and is deployed
+and undone as any version of a program.
+
+A release that migrates the tables is deployed so:
+
+1. **Deploy it with no change of a program.** Its `check` dies on tables that wait for the migration, so a new version of
+   a program could not be checked first.
+2. **Try it on a copy of the database**: run `createTables` there, and then `check` with each program. Do not `launch` on
+   the copy, since that would run the operations it holds, as a payment, a second time.
+3. **Stop the server by its drain**, as [for any deploy](#stopping-a-process-for-a-deploy).
+4. **Copy the database.** Nothing undoes a migration, and a server of the older release dies on the tables from then on.
+   A fault found later is mended by a later release. The copy is the only way back, and it loses every step made since.
+5. **Run `createTables` with every program**, and grant the server's role the rows of every table again.
+6. **Start the new server.**
+
+A server of the older release that still runs is stopped by the migration, as by a newer launch. Its next write fails with
+`Unavailable`, or its next reading of what has changed, and it logs that a migration of the tables took the database. On
+PostgreSQL the migration waits for its transactions under way. One that the server fails with a deadlock has changed
+nothing, and is run again. On SQLite a migration beside a
+busy server may wait for the one writer in vain, and dies after 5 s with `database is locked`. So the server is stopped
+first.
+
+A server that may migrate the tables by itself, as one alone on its file of SQLite, calls `createTables` with its programs
+before `launch`. It then cannot go back to the older release.
+
+Two applications on one database of PostgreSQL take a schema each, named by the `search_path` of their roles. Each has
+tables of its own, and is moved to a new release by itself.
 
 ## The rules, in one list
 
@@ -415,7 +449,8 @@ program, and the server starts again. The rows stored before a new index hold no
 7. **A fix is a deploy, and a resume follows it.** No call drops the message an entity died on.
 8. **The runtime sweeps at an interval**, and an operator at any time, by the handle's `sweep`.
 9. **A server that may not make tables runs on what its owner made**, the tables and the indexes, with
-   `createTables`, before each deploy.
+   `createTables`, before each deploy. `createTables` alone brings the tables to a new release of the library, and
+   nothing undoes it.
 10. **A deploy stops the old process with a drain**, and launches the new one after it, so that an at-most-once
     operation that ends within the drain is known.
 11. **An operator's script asks the server**, and launches no runtime of its own, since a launch would stop the

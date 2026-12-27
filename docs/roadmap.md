@@ -70,8 +70,8 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 125 are done, the last on 2026-12-27. What comes next is the first release, by steps 130 to 132 and then
-126 to 129.
+Steps 110 to 125 and step 130 are done, the last on 2026-12-27. What comes next is the first release, by steps 131 and
+132 and then 126 to 129.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
 the one of 2026-12-14, which was to release nothing until Effect marks that module stable. These facts are new:
@@ -94,67 +94,15 @@ and step 129 names it in what it asks the owner.
 No step publishes, since the owner does. A step that one of these plans stands before the next one here, and that next
 one then names it among those it depends on.
 
-- **Step 130. Keep an older release off tables that a newer one migrated.** (Opus 5.6 · high) It depends on no step. The
-  design promises it under [A new release of the library](design.md#a-new-release-of-the-library), and the code does not
-  hold it. The release that must stop is the older one, so 0.1.0 settles for ever what it does. Opus and Fable read the
-  design on 2026-12-27, and the rules below answer what they found. [`130.patch`](../spikes/release/130.patch) is a
-  prototype of the rules, with no test of its own, and leaves with the step.
-  - The fault shows on SQLite and on PostgreSQL 18, with a second migration of the tables added in a copy. After the
-    `createTables` of the newer release a server of the older one goes on writing, and the older one launches again.
-    Both are silent, and the newer one takes the default of its new column for a value.
-  - **`createTables` alone migrates the tables**, and `launch` only makes them where the list is empty. A server that a
-    rolling deploy starts would else migrate, and die of a fault of its own where the older one could start no more.
-    That the list is empty is decided under the lock of `Migrator`: a look before it let a launch migrate the tables
-    that an older one had just made, in 4 rounds of 40.
-  - **`tablesMade` is asked wherever the list may have moved**: in the transaction that raises the number, at each end
-    of `createTables`, and in the transaction that makes its indexes. An older launch, and an older `createTables`, went
-    on past a migration that came between a look and the act.
-  - **Each migration of the tables but the first waits for the writes under way and raises the number**, as a launch
-    does, in its own transaction. So no older process writes after it.
-  - **Whoever takes the list and the lock of the launch takes the list first**, as `Migrator` does. An index made under
-    the lock before the list was read deadlocked with a migration 4 times in 80 rounds.
-  - **The end of a `runtime.transaction` tries the lock of the launch, and does not wait for it.** It fails with
-    `Unavailable` where a launch or a migration has the lock or waits for it. An end that waited closed a ring with a
-    migration that waited for its tables, and the migration failed 10 times in 40 rounds. The ring behind a deploy that
-    makes an index, which the design describes, then ends at once, and its test expects the failure.
-  - **The locks take keys that nothing else of the database takes**, since the advisory locks of PostgreSQL are one
-    space for all its sessions. The key of the launch was the id of its table, a small number as 16522, and an
-    application that locks its own rows by their numbers held up every write of the runtime. Two releases take this lock
-    against each other, so its key is settled by 0.1.0. The key of an entity was its name and id alone, so two
-    applications in two schemas held up each other's entities.
-  - **A reading that dies asks the gate whether the process was replaced**, and then fails with `Unavailable`. It dies
-    of a statement that the database fails, or of a row that its schema refuses, as one that holds a new `delivery`. The
-    readings of a deployment ask in one place, where it takes its storage, since a first prototype that asked call by
-    call left out `readAfter`. The end of a `runtime.transaction` asks for the readings within it. An older waker whose
-    column was renamed logged 20 warnings a second, for the five minutes of a sweep, and for ever under `sweep: 'none'`.
-  - **The words of a refusal are those of 0.1.0 for ever.** Tables that are newer and tables that wait for
-    `createTables` are told apart, each with what to do. The name of a migration holds its release, the first too, as
-    `0001_0.1.0_tables`, so tables that the sources made before 0.1.0 are refused. A process that stops says that a
-    newer launch or a migration of the tables took the database.
-  - Launches, `createTables` and transactions of both releases were raced with their statements slowed. In 200 rounds on
-    PostgreSQL and 30 on SQLite no row of the older release followed the migration, and none failed. With no remedy such
-    rows came in 27 rounds of 40, and in 10 of 12.
-  - One ring stays. A migration of several tables may wait for a transaction that has one of them and asks for another.
-    The server fails one of the two, and a `createTables` that dies so is run again. A comment beside `migrations` says
-    so, with the rules for whoever writes one, which the design has under What the storage writes.
-  - The operator's page gains a section on a new release: stop the old server by its drain, copy the database, run
-    `createTables` and the grants, start the new server. On SQLite a migration beside a busy server dies after 5 s with
-    `database is locked`. A release that migrates is deployed with no change of a program, since its `check` reads no
-    tables that wait for it. On a copy, `createTables` and `check` try both, and a launch would run the operations of
-    the copy. A server that may migrate by itself calls `createTables` before `launch`. Two applications on one database
-    of PostgreSQL take a schema each. The page's "it may run beside a server" changes, and so does what it says of
-    `launch`, with "A launch runs the tables' migrations" under Where it runs in the design.
-  - It is done when each rule has a test on both databases that fails without it, by a later release that the test
-    makes, and a mutation. `docs/design.md` says how the runtime keeps them, and `bun run typecheck`, `bun test`,
-    `bun run links`, `bun run mutations` and, on a server, `bun run test:postgres` pass.
-- **Step 131. End the idempotency key with the id of the database.** (Opus 5.6 · high) It depends on step 130.
+- **Step 131. End the idempotency key with the id of the database.** (Opus 5.6 · high) It depends on no step.
   - A key is made of the entity's name and id, the key of the work and a count that begins at 1. So two databases that
     hold an entity of one name and id give one key, as a file of SQLite for each customer, or a database made again. On
     2026-12-27 the second of two such orders was not charged, and nobody was told.
   - **Chosen: the tables are made with an id drawn at random, in a column of `effecttea_launch`, and the id ends every
     key**, as in `["Order","o-1","charge",4,"lu6xKovHDMBa"]`. The digest is of the whole. It comes before 0.1.0, which
     settles that table for ever. A rehearsal has a fixed id of the same length, so that a key has one shape everywhere.
-    [`131.patch`](../spikes/release/131.patch) is a prototype, of 41 lines in 6 files, on the one of step 130.
+    [`131.patch`](../spikes/release/131.patch) is a prototype, of 41 lines in 6 files, on the prototype of step 130.
+    It applies no more as it stands, since `src/storage/tables.ts` moved. It has no test, and leaves with the step.
   - **A copy of the database has the id of the original, and that is right.** A copy that is put back forgets the acts
     since, and the entities make many of them again, by their timers and by the retries of callers. Each is asked under
     the key that it had, so a service does not act twice, for as long as it keeps the key.
@@ -172,8 +120,8 @@ one then names it among those it depends on.
     that a reader of the outbox filled is made again. A file of SQLite that holds the tables is no template for another
     customer's, since its id goes with it.
   - It is done when a test puts a copy back under a timer that fired since, and one runs two databases beside one
-    service. `docs/design.md` says what the key holds and what a copy that is put back does. The checks of step 130
-    pass.
+    service. `docs/design.md` says what the key holds and what a copy that is put back does, and `bun run typecheck`,
+    `bun test`, `bun run links`, `bun run mutations` and, on a server, `bun run test:postgres` pass.
 - **Step 132. Test each release on what the ones before it stored.** (Opus 5.6 · high) It depends on step 131. The rules
   that it holds are under What the storage writes in the design.
   - **A file for each change of what is stored holds a database of its release**: the statements that make the tables
@@ -188,6 +136,8 @@ one then names it among those it depends on.
     U+0000 and a lone surrogate, which no statement of PostgreSQL reads in a JSON, and an id that is not ASCII.
   - **The present code stores what the last file holds.** A change of what is stored adds a file, and a migration too
     where an older release would misread the rows. Until 0.1.0 is published the one file is written again instead.
+  - `later` of [`src/runtime.test_release.ts`](../src/runtime.test_release.ts) makes a later release of the sources, whose
+    migration a test writes.
   - **An older file, once migrated, holds the rows of the last one**, for the entities that both hold. So a migration
     that forgets the rows stored before it fails a test. Where a release mended a value with no migration, the test
     writes out the rows that differ. One entity is first copied 300 times, past the batch of a migration that pages.
@@ -202,7 +152,7 @@ one then names it among those it depends on.
   - A test of `src/form.test.ts` refuses a migration whose name holds a patch.
   - It is done when these tests are in `bun test`. A change of the digest, of a request's text, of a timer's JSON, of a
     column of the outbox, and a migration that leaves the old rows as they were, or that changes a value under its name,
-    each fails one of them. `docs/design.md` names the files, and steps 130 to 132 no more. `bun run typecheck`,
+    each fails one of them. `docs/design.md` names the files, and steps 131 and 132 no more. `bun run typecheck`,
     `bun test` and `bun run links` pass.
 - **Step 126. Pack the library, and run it outside this repository.** (Opus 5.6 · high) It depends on step 132.
   - `exports` names the sources today, and Node refuses TypeScript under `node_modules`. A trial of 2026-12-27 built

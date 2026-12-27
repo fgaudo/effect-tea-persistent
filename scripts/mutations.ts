@@ -862,7 +862,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the gate reads no number of a newer launch',
     file: tables,
-    from: `    yield* newestIs(sql, launch)
+    from: `    if (launch !== null) yield* newestIs(sql, launch)
     return yield* effect
 `,
     to: `    return yield* effect
@@ -1731,8 +1731,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a role that may make no table is told nothing of createTables',
     file: tables,
-    from: "!SqlError.isSqlError(cause) || cause.reason._tag !== 'AuthorizationError' ? error",
-    to: 'true ? error',
+    from: "if (!SqlError.isSqlError(cause) || cause.reason._tag !== 'AuthorizationError') return error",
+    to: 'if (error !== null) return error',
     killedBy: [
       ['src/runtime.postgres.test.ts', 'on PostgreSQL a launch by a role that may not run a migration still to run names createTables'],
       ['src/runtime.postgres.test.ts', 'on PostgreSQL a launch by a role that may make no table names createTables, where the tables are not made'],
@@ -1741,7 +1741,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a launch asks Migrator though every migration is recorded',
     file: tables,
-    from: 'if (Object.keys(migrations).every((name) => held.includes(name))) return',
+    from: 'if (lacking.length === 0) return',
     to: '',
     killedBy: [
       ['src/storage.test.ts', 'createTables on tables and indexes that are made takes no lock and makes nothing'],
@@ -3450,9 +3450,9 @@ export const mutations: ReadonlyArray<Mutation> = [
   },
   {
     name: 'a call that dies as it reads its entity undoes nothing',
-    file: process,
-    from: 'Effect.sync(() => void (door.undone ??= cause))',
-    to: 'Effect.sync(() => void (Cause.hasInterruptsOnly(cause) && (door.undone ??= cause)))',
+    file: door,
+    from: 'door.undone ??= cause as Cause.Cause<never>',
+    to: 'if (Cause.hasInterruptsOnly(cause)) door.undone ??= cause as Cause.Cause<never>',
     killedBy: [
       ['src/runtime.transaction.test.ts', 'a call that dies as it reads its entity fails the transaction, though its body handled the death'],
     ],
@@ -3469,8 +3469,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a reading takes no turn',
     file: door,
-    from: 'passing(door, Effect.onError(reading,',
-    to: '((_: any, read: Effect.Effect<any>) => read)(door, Effect.onError(reading,',
+    from: 'passing(door, undoing(door, reading))',
+    to: 'undoing(door, reading)',
     killedBy: [
       ['src/runtime.transaction.test.ts', 'a reading within a transaction waits for the call that another fiber of the body makes, and reads what it wrote'],
     ],
@@ -3478,8 +3478,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a reading undone leaves the transaction to its body',
     file: door,
-    from: 'Effect.onError(reading, (cause) => Effect.sync(() => void (door.undone ??= cause)))',
-    to: 'reading',
+    from: 'passing(door, undoing(door, reading))',
+    to: 'passing(door, reading)',
     killedBy: [
       ['src/runtime.transaction.test.ts', 'a transaction of which a reading was given up fails, as one of which a call was, and stores no row'],
       ['src/runtime.transaction.test.ts', 'a reading that dies on a row that no migration reads fails its transaction, though the body handled the death'],
@@ -3748,8 +3748,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the end of a transaction shares no lock of the launch',
     file: tables,
-    from: 'SELECT pg_advisory_xact_lock_shared(${sql.literal(launchLock)}), current_setting',
-    to: 'SELECT current_setting',
+    from: 'SELECT pg_try_advisory_xact_lock_shared(${sql.literal(launchLock)}) AS free, current_setting',
+    to: 'SELECT true AS free, current_setting',
     killedBy: [
       ['src/runtime.transaction.pool.test.ts', 'a launch waits for a transaction that is about to commit, and reads what it stored'],
     ],
@@ -3757,8 +3757,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a joined call reads no launch',
     file: tables,
-    from: '    yield* newestIs(sql, launch)\n    return yield* effect',
-    to: '    if (how !== \'joins\') yield* newestIs(sql, launch)\n    return yield* effect',
+    from: '    if (launch !== null) yield* newestIs(sql, launch)\n    return yield* effect',
+    to: '    if (launch !== null && how !== \'joins\') yield* newestIs(sql, launch)\n    return yield* effect',
     killedBy: [
       ['src/runtime.transaction.test.ts', 'a call within a transaction of a replaced process is unavailable, though a newer version wrote its entity'],
     ],
@@ -3779,6 +3779,229 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: 'if (false) return void',
     killedBy: [
       ['src/runtime.worlds.test.ts', 'a world where a process drains with a timer due beside an operation that waits for the next process'],
+    ],
+  },
+  // What a release does beside another one.
+  {
+    name: 'a launch migrates the tables of an older release',
+    file: tables,
+    from: 'upgrades || made ?',
+    to: 'true ?',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'who migrates the tables > a launch that finds no tables migrates none that an older release makes before it does'],
+    ],
+  },
+  {
+    name: 'a launch that makes the tables leaves out the migrations after the first',
+    file: tables,
+    from: 'upgrades || made ?',
+    to: 'upgrades ?',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'who migrates the tables > a launch on a database with no tables runs every migration of its release'],
+    ],
+  },
+  {
+    name: 'a release runs on the tables that a newer one migrated',
+    file: tables,
+    from: 'if (newer.length > 0) {',
+    to: 'if (false) {',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'an older release on tables that a newer one migrated > its launch, its createTables and its check die, name the newer release, and change nothing'],
+    ],
+  },
+  {
+    name: 'a launch looks at the tables no more as it raises its number',
+    file: tables,
+    from: 'Effect.andThen(readable(sql), raised(sql))',
+    to: 'raised(sql)',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'an older release on tables that a newer one migrated > a launch raises no number, where the migration comes after its look at the tables'],
+    ],
+  },
+  {
+    name: 'a launch takes the lock before the list',
+    file: tables,
+    from: 'Effect.andThen(readable(sql), raised(sql))',
+    to: 'Effect.tap(raised(sql), () => readable(sql))',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'a release beside another on a pool > a launch of the older release and a migration of the tables close no ring'],
+    ],
+  },
+  {
+    name: 'a createTables looks at the tables no more once it holds their list',
+    file: tables,
+    from: '    yield* readable(sql)\n  }))',
+    to: '  }))',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'an older release on tables that a newer one migrated > a createTables that would make the tables says so, where the migration comes after its look at the tables'],
+    ],
+  },
+  {
+    name: 'a createTables looks at the tables no more as it makes an index',
+    file: tables,
+    from: '    if (launch === null) yield* readable(sql)\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'an older release on tables that a newer one migrated > a createTables makes no index, where the migration comes after its look at the tables'],
+    ],
+  },
+  {
+    name: 'a createTables shares the lock before it reads the list',
+    file: tables,
+    from: 'if (launch === null) yield* readable(sql)',
+    to: 'if (launch === null) yield* Effect.andThen(sql`SELECT pg_advisory_xact_lock_shared(${sql.literal(launchLock)})`, readable(sql))',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'a release beside another on a pool > a createTables that makes an index of the older release and a migration of the tables close no ring'],
+    ],
+  },
+  {
+    name: 'a migration of the tables raises no number',
+    file: tables,
+    from: 'Effect.andThen(raised(sql), run)',
+    to: 'run',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > its next write is refused and stores nothing, and the process stops'],
+    ],
+  },
+  {
+    name: 'the number is raised beside a write under way',
+    file: tables,
+    from: '=== \'pg\' ? Effect.andThen(alone, next) : next',
+    to: '=== null ? Effect.andThen(alone, next) : next',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'a release beside another on a pool > a migration of the tables waits for the writes under way, and none follows it'],
+    ],
+  },
+  {
+    name: 'the end of a transaction waits for the lock of a migration',
+    file: tables,
+    from: 'SELECT pg_try_advisory_xact_lock_shared(${sql.literal(launchLock)}) AS free',
+    to: 'SELECT pg_advisory_xact_lock_shared(${sql.literal(launchLock)}) IS NOT NULL AS free',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'a release beside another on a pool > a transaction that ends while a migration waits for its tables fails with Unavailable, and the migration ends'],
+    ],
+  },
+  {
+    name: 'the lock of a launch is the id of its table',
+    file: tables,
+    from: 'hashtextextended(\'effecttea_launch\', \'effecttea_launch\'::regclass::oid::bigint)',
+    to: '\'effecttea_launch\'::regclass::oid::bigint',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'a release beside another on a pool > an advisory lock that an application takes by the id of a table holds up no write and no launch'],
+    ],
+  },
+  {
+    name: 'two schemas share the lock of a launch',
+    file: tables,
+    from: 'hashtextextended(\'effecttea_launch\', \'effecttea_launch\'::regclass::oid::bigint)',
+    to: 'hashtextextended(\'effecttea_launch\', 0)',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'two applications in two schemas of one database hold up neither an entity nor a launch of each other'],
+    ],
+  },
+  {
+    name: 'two schemas share the lock of an entity',
+    file: tables,
+    from: '(\'effecttea_entities\'::regclass::oid::int # hashtext(${name}), ',
+    to: '(hashtext(${name}), ',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'two applications in two schemas of one database hold up neither an entity nor a launch of each other'],
+    ],
+  },
+  {
+    name: 'a reading that dies asks nothing',
+    file: process,
+    from: 'storage: asking(p, storage(program, p.sql, outbox))',
+    to: 'storage: storage(program, p.sql, outbox)',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a reading of what has changed fails with Unavailable, and stops the process: read'],
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a reading of what has changed fails with Unavailable, and stops the process: readAfter'],
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a reading of what has changed fails with Unavailable, and stops the process: query'],
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a reading of what has changed fails with Unavailable, and stops the process: suspended'],
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a reading of what has changed fails with Unavailable, and stops the process: reindex'],
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a reading of what has changed fails with Unavailable, and stops the process: inspect'],
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > its waker, which reads what has changed, stops the process'],
+    ],
+  },
+  {
+    name: 'a reading asks for a statement that failed alone',
+    file: process,
+    from: 'Cause.hasDies(cause) && !passes(Cause.squash(cause)) ? standing(p)',
+    to: 'failedInDatabase(cause) && !passes(Cause.squash(cause)) ? standing(p)',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a reading of what has changed fails with Unavailable, and stops the process: inspect of a row that its schema refuses'],
+    ],
+  },
+  {
+    name: 'a reading of a process replaced tells what it died of',
+    file: process,
+    from: 'return p.phase === \'Replaced\' ? Effect.die(new Replaced()) : Effect.void',
+    to: 'return Effect.void',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a reading of what has changed fails with Unavailable, and stops the process: read'],
+    ],
+  },
+  {
+    name: 'the end of a transaction asks for no reading within it',
+    file: process,
+    from: 'joined.died && Cause.hasDies(cause) ? answering(standing(p)) : Effect.void',
+    to: 'Effect.void',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a transaction of the runtime with such a reading fails with Unavailable, and one that dies by itself tells its defect'],
+    ],
+  },
+  {
+    name: 'the end of a transaction asks for a defect of its body',
+    file: process,
+    from: 'joined.died && Cause.hasDies(cause) ?',
+    to: 'Cause.hasDies(cause) ?',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a transaction of the runtime with such a reading fails with Unavailable, and one that dies by itself tells its defect'],
+    ],
+  },
+  {
+    name: 'a launch asks for the lock of the list though the tables are of an older release',
+    file: tables,
+    from: 'if (held.length > 0 && !upgrades) behind(lacking)',
+    to: '',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'a release beside another on a pool > a launch on the tables of an older release dies at once beside a reader of the database, as pg_dump, and holds up no older launch'],
+    ],
+  },
+  {
+    name: 'a role that may not migrate the tables is told that they are not made',
+    file: tables,
+    from: '      held.length === 0\n',
+    to: '      true\n',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'who migrates the tables > on PostgreSQL a role that may only read and write rows is told who migrates the tables'],
+    ],
+  },
+  {
+    name: 'a joined call that dies asks nothing at the end',
+    file: process,
+    from: 'return undoing(door, writing(p, d, id, visited, \'joins\'))',
+    to: 'return Effect.onError(writing(p, d, id, visited, \'joins\'), (cause) => Effect.sync(() => void (door.undone ??= cause)))',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'a release beside another on a pool > a call that joined a transaction, and that a migration passed as it read its entity, fails with Unavailable'],
+    ],
+  },
+  {
+    name: 'a reading that dies waits for the writers',
+    file: process,
+    from: 'outside(p.sql, newestIs(p.sql, p.launch))',
+    to: 'transacting(p.sql, newestIs(p.sql, p.launch))',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'a reading that dies beside a client that holds the writer of SQLite waits for nothing'],
+    ],
+  },
+  {
+    name: 'a reading whose connection drops asks for another',
+    file: process,
+    from: 'Cause.hasDies(cause) && !passes(Cause.squash(cause)) ? standing(p)',
+    to: 'Cause.hasDies(cause) ? standing(p)',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a reading whose connection drops asks nothing more of the database'],
     ],
   },
 ]

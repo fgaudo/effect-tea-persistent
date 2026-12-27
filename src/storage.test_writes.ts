@@ -13,7 +13,7 @@ export const writable = <T extends Types>(
   outbox: boolean = false,
 ): Storage<T> & Writer<T> => {
   const store = storage(program, sql, outbox)
-  const through = <A>(write: (to: Writer<T>) => Effect.Effect<A>) => Effect.orDie(store.writing(Infinity, null, write))
+  const through = <A>(write: (to: Writer<T>) => Effect.Effect<A>) => Effect.orDie(store.writing(null, null, write))
   return {
     ...store,
     keepAnswer: (...given) => through((to) => to.keepAnswer(...given)),

@@ -17,7 +17,7 @@ import { checkProgram, type Program, type Request, type Types } from './program.
 import { type Due, entitiesOf, type Examined, type Inspection, type Suspended } from './storage/entities.ts'
 import { heldOf } from './storage/held.ts'
 import { type Found, type Page, projectionsOf, type Query, type Reading } from './storage/projections.ts'
-import { type Entrance, gate, migrate, outside, type Replaced } from './storage/tables.ts'
+import { type Entrance, gate, makeTables, migrate, outside, type Replaced } from './storage/tables.ts'
 
 export { keptForRuns, type Suspended, type Waiting } from './storage/entities.ts'
 export { batch } from './storage/rows.ts'
@@ -35,6 +35,7 @@ export {
   dialectOf,
   type Entrance,
   migrate,
+  newestIs,
   outside,
   passes,
   raise,
@@ -48,11 +49,12 @@ export {
 export interface Storage<T extends Types> {
   /**
    * Runs `body` in one transaction, through the gate of [`tables.ts`](storage/tables.ts), which alone gives a `Writer`:
-   * so no entrance writes with a guard left out. It fails where a launch newer than `launch` holds the database. It
-   * holds the lock of the entity `id` until it ends, or of none for null. `how` says how it passes the gate.
+   * so no entrance writes with a guard left out. It fails where a launch newer than `launch` holds the database, and a
+   * `launch` of null is the owner's, which none replaces. It holds the lock of the entity `id` until it ends, or of none
+   * for null. `how` says how it passes the gate.
    */
   readonly writing: <A, R>(
-    launch: number,
+    launch: number | null,
     id: string | null,
     body: (to: Writer<T>) => Effect.Effect<A, never, R>,
     how?: Entrance,
@@ -172,6 +174,9 @@ export const storage = <T extends Types>(
  * of the programs make, with nothing of the programs run. The owner of a database runs it before each deploy, with every
  * program the server deploys, where the server's role may only read and write rows. It refuses a program as a deploy
  * does, before it makes anything, and dies within a transaction of its client.
+ *
+ * It alone migrates the tables that an older release of the library made, in one transaction. That stops the servers of
+ * the older release, and nothing undoes it. It dies on tables that a newer release migrated.
  */
 export const createTables = (programs: ReadonlyArray<Program<any>>): Effect.Effect<void, never, SqlClient.SqlClient> =>
   // Within a transaction, that of the migrations would be a savepoint, which begins after the caller's snapshot and
@@ -179,6 +184,9 @@ export const createTables = (programs: ReadonlyArray<Program<any>>): Effect.Effe
   Effect.flatMap(SqlClient.SqlClient, (sql) => outside(sql, Effect.gen(function*() {
     for (const program of programs) checkProgram(program)
     yield* migrate
-    // The owner is no process, so no launch replaces it.
-    for (const program of programs) yield* Effect.orDie(storage(program, sql).writing(Infinity, null, (to) => to.indexed))
+    for (const program of programs) yield* Effect.orDie(storage(program, sql).writing(null, null, (to) => to.indexed))
   })))
+
+/** What a launch does of the tables, outside any transaction of its client, as `createTables`. */
+export const tablesForLaunch: Effect.Effect<void, never, SqlClient.SqlClient> =
+  Effect.flatMap(SqlClient.SqlClient, (sql) => outside(sql, makeTables))

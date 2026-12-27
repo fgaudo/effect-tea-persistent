@@ -13,7 +13,7 @@ import * as Queue from 'effect/Queue'
 import * as Scope from 'effect/Scope'
 import { SqlClient } from 'effect/sql'
 import type { Address, Program, ServicesOf, Types } from './program.ts'
-import { createTables } from './storage.ts'
+import { tablesForLaunch } from './storage.ts'
 import * as Process from './process.ts'
 import { type Handle, type Keep, keptFor, type Point, type Unavailable } from './process.ts'
 
@@ -65,7 +65,7 @@ export interface Runtime {
    * program's timers fire from the start of the restarts, and a restart that fails in the database is tried again
    * after the launch's retry, so a deploy that ends leaves no entity it did not restart. A deploy is the deployer's
    * defect once the scope the runtime was launched in has begun to close, since no timer of the program would fire.
-   * It dies where a newer launch holds the database.
+   * It dies where a newer launch or a migration of the tables took the database.
    *
    * `keep` is the time the callers' protocol retries for, counted to the last retry's step: the reply to each `send`
    * of the handle is kept for `keep.millis` from the step that answers. A `keep.millis` of 0 says the protocol sends
@@ -88,7 +88,8 @@ export interface Runtime {
    * It gives what `effect` gives, and fails as `effect` fails, with the `SqlError` of a statement of `effect` that the
    * database failed. It fails with `Unavailable` where the database failed a call within it, its beginning or its
    * commit for a reason that passes. It may then have committed, so its caller runs it again whole, under the same
-   * request ids. It fails so too where a newer launch holds the database, and stores nothing. It fails too where a call
+   * request ids. It fails so too where a newer launch or a migration of the tables holds the database, or is taking it as
+   * the transaction ends, and stores nothing. It fails too where a call
    * or a reading within it was given up, or the database failed it, though `effect` handled the failure.
    * One that `effect` may go on without is made in a `transaction` within, which is undone alone. That `transaction`
    * undoes in silence what another fiber wrote meanwhile, so such an `effect` writes from one fiber.
@@ -163,7 +164,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
     const sweep = options.sweep === 'none' ? 'none' : Process.given('sweep', options.sweep, 1, 300_000)
     const drain = Process.given('drain', options.drain, 0, 0)
     const sql = yield* SqlClient.SqlClient
-    yield* createTables([])
+    yield* tablesForLaunch
     // The fibers live in two sets, each in a scope of the runtime's own: the wakers and the sweeps, and the operations.
     const clocks = yield* Scope.make()
     const work = yield* Scope.make()
@@ -260,9 +261,11 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
   })
 
 /**
- * Launches the runtime on the client. It creates the tables of the storage, and holds the database from then on: it
- * waits for the steps under way of an older launch, whose process then steps nothing more. A retry or a sweep that is
- * no positive integer of milliseconds is the launcher's defect, and so is a drain that is no non-negative one.
+ * Launches the runtime on the client. It creates the tables of the storage where there are none, and holds the database
+ * from then on: it waits for the steps under way of an older launch, whose process then steps nothing more. It dies on
+ * tables of another release of the library. `createTables` migrates those of an older one, and a launch never does. A
+ * retry or a sweep that is no positive integer of milliseconds is the launcher's defect, and so is a drain that is no
+ * non-negative one.
  */
 export const launch = (options: LaunchOptions = {}): Effect.Effect<Runtime, never, SqlClient.SqlClient | Scope.Scope> =>
   launchProbed(options)

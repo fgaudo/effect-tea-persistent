@@ -798,8 +798,12 @@ test('a call within a transaction of a replaced process is unavailable, though a
     yield* older.create('n', { requestId: 'c' })
     const newer = yield* (yield* launch()).deploy(versioned((last) => last, [{}]), { keep })
     yield* newer.send('n', { _tag: 'Set', value: 'newer' }, { requestId: 'newer' })
-    const error = yield* Effect.flip(runtime.transaction(older.send('n', { _tag: 'Touch' }, { requestId: 'older' })))
-    expect((error as Unavailable).cause).toBeInstanceOf(Replaced)
+    // The call itself says so to the body, and the transaction after it.
+    const told: Array<unknown> = []
+    const call = Effect.tapCause(older.send('n', { _tag: 'Touch' }, { requestId: 'older' }), (cause) =>
+      Effect.sync(() => told.push(Cause.squash(cause))))
+    told.push(yield* Effect.flip(runtime.transaction(call)))
+    expect(told.map((error) => error instanceof Unavailable && error.cause instanceof Replaced)).toEqual([true, true])
     expect((yield* newer.read('n'))?.projection).toBe('newer')
   })))
 

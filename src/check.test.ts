@@ -430,7 +430,7 @@ describe('the check of a program', () => {
       const sql = yield* SqlClient.SqlClient
       yield* sql`INSERT INTO effecttea_migrations (migration_id, name) VALUES (2, 'later')`
       expect(yield* diesWith(check(program, { limit: all })))
-        .toBe('the tables are made by the migrations [0001_tables, 0002_later], and this release reads those of [0001_tables]')
+        .toContain('a newer release of the library migrated the tables, by 0002_later')
       yield* sql`DELETE FROM effecttea_migrations WHERE migration_id = 2`
       yield* sql`UPDATE effecttea_entities SET state = '{' WHERE id = 't-2'`
       const exit = yield* Effect.exit(check(program, { limit: all }))

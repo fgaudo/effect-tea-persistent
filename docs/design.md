@@ -491,7 +491,8 @@ library is also for an application whose records and entities change together.
   from a fiber that outlives it, whose call would be stored in part. They are a defect within a transaction of another
   runtime on the client too, which would start none of the work that they store.
 - **It fails as `effect` fails, or with `Unavailable`**, after which it may have committed. It fails with `Unavailable`
-  too, and stores nothing, where a newer launch took the database before its end. A statement that the database fails is
+  too, and stores nothing, where a newer launch or a migration of the tables took the database before its end, or waits
+  to take it as the transaction ends. A statement that the database fails is
   a failure of `effect`, by its own `SqlError`. An `effect` that handles it goes on and commits on SQLite. PostgreSQL
   refuses the rest, so the transaction dies of the error. So a statement that may fail is written not to, as by
   `ON CONFLICT DO NOTHING`, or runs in a `transaction` within. A function with its own `transaction` may run in one.
@@ -634,11 +635,12 @@ nothing, it still reads, its readings that wait go on waiting, and its operation
 ran again, which the idempotency key is for. So a launcher that wants no `unknown`, and no operation run twice at once,
 stops the old process first, by a [planned stop](#deployments).
 
-A launch runs the tables' migrations not yet recorded in `effecttea_migrations`, in one transaction. Where every one is
-recorded it waits for no reader of the database, as a `pg_dump`. A deploy makes the indexes of its program that are
-missing. Of two that make one table or index at once, the second waits and finds it made. `createTables(programs)` makes
-both, for an owner whose server's role only reads and writes rows. Under such a role the tables missing are the launch's
-defect, and an index missing the deploy's, since a query by it would be slow in silence.
+A launch makes the tables where there are none, in one transaction, and
+[migrates none](#a-new-release-of-the-library). Where they are made it waits for no reader of the database, as a
+`pg_dump`. A deploy makes the indexes of its program that are missing. Of two that make one table or index at once, the
+second waits and finds it made. `createTables(programs)` makes both, for an owner whose server's role only reads and
+writes rows. Under such a role the tables missing are the launch's defect, and an index missing the deploy's, since a
+query by it would be slow in silence.
 
 ### Databases
 
@@ -734,8 +736,8 @@ release may be passed over.
 - **A migration of the tables stops the processes of an older release**, as a newer launch does, so that none writes
   beside it. It waits for their transactions. A `runtime.transaction` that ends meanwhile fails with `Unavailable`, and
   stores nothing. Such a process learns of it at its next write, or at a reading of what has changed, and either fails
-  with `Unavailable`. A reading within a transaction that the client opened dies instead. Until then the process still
-  reads, and its operations run on.
+  with `Unavailable`. A reading within a transaction that the client's own `withTransaction` opened may die instead,
+  since the process asks nothing there. Until then the process still reads, and its operations run on.
 
 Three things stay as they are in every release:
 
@@ -748,8 +750,8 @@ Three things stay as they are in every release:
 - **The JSON of a program.** The schemas of the program alone say how it is written, and no migration of the tables
   changes it.
 
-The rest of the tables is the library's own, and a release may change it. [Steps 130 to 132](roadmap.md#next) build what
-this section says, before 0.1.0.
+The rest of the tables is the library's own, and a release may change it. [Steps 131 and 132](roadmap.md#next) build the
+rest of what this section says, before 0.1.0.
 
 ### The public surface
 
@@ -793,7 +795,8 @@ request's text, which no version writes, so it outlives a deploy, and its `versi
 **Every transaction that writes passes one gate**, `gate` of [`src/storage/tables.ts`](../src/storage/tables.ts), but
 the migrations and a launch, which make and move what it reads. It refuses a transaction of the client, takes the
 entity's lock where it has one, and reads the launch. A process takes its launch's number as it is made, a rehearsal's
-too, so none writes without one. The gate alone gives what writes, so no entrance leaves a guard out.
+too, so none writes without one. A `createTables` has no number, and reads the list of the migrations in its place. The
+gate alone gives what writes, so no entrance leaves a guard out.
 
 **The list of `effecttea_migrations` says in which form the storage is.** A change of what the runtime writes that an
 older release would misread, or refuse, is a migration of the tables after the last: a table, a field of a JSON, or one
@@ -807,17 +810,33 @@ that it had is no such migration, so a patch may mend one.
   misreads nothing. So a column that keeps its name keeps the value of each row. No table is written anew under its name,
   since a reading of PostgreSQL whose snapshot is older than the migration would find it empty.
 - `effecttea_migrations` and `effecttea_launch` stay the tables that 0.1.0 makes, and the lock of the launch keeps its
-  key, since every release learns by them that it is the older. Whoever takes the list and the lock takes the list first.
+  key, since every release learns by them that it is the older. Whoever takes the list and the lock takes the list first,
+  as `Migrator` does. Two that took them in two orders would each wait for the other.
+
+**The list is read again wherever it may have moved**: in the transaction that raises the number, in the one that makes
+the tables, once `Migrator` holds the list, and in the one that makes the indexes of a `createTables`. A migration may
+commit between a look and the act. That a launch finds no tables is known under the lock of `Migrator` too, since an
+older launch may make them meanwhile.
+
+**Each migration of the tables but the first raises the number of the launch**, in its own transaction. It takes the
+lock of the launch alone, so the writes under way have committed, and each write after it reads the number moved.
+
+**A reading passes no gate, so one that dies reads the number of the launch**, which says whether the process was
+replaced. It takes no lock for that, and waits for no write. It may have met what a newer release changed, as a column
+under another name or a value that the schema of its row refuses. All the readings of a deployment ask in one place,
+where it takes its storage. A `runtime.transaction` that such a death ended asks once it has ended, and one that its
+body's own defect ended does not.
 
 **A call that joins a transaction passes the gate in two parts.** It takes the lock of its entity and reads the launch,
 as a savepoint of the transaction. On PostgreSQL it takes no share of the launch's lock, since a launch would wait for
 the caller. The end of the transaction takes the share, holds it until the commit, and reads the launch again. It does
 so in a savepoint of its own, which waits for one that a fiber has open. That one, rolled back later, would let go of
 the share. So a launch waits for no open transaction, and what a replaced process stored meanwhile is undone, which the
-newer process may have looked for already. It waits for one only behind a deploy or a `createTables` that makes an
-index, which shares the launch's lock and waits for each transaction that wrote a projection. The end of that
-transaction then waits for the launch, and the server breaks the ring after a second. The call and the end refuse a
-level other than `READ COMMITTED`, which the caller may have set, since each would read a snapshot older than its lock.
+newer process may have looked for already. The end only tries the share, and fails where a launch or a migration of the
+tables has the lock or waits for it. A migration waits for each transaction that wrote a table it changes, and so does a
+launch behind a deploy or a `createTables` that makes an index. An end that waited for either would close a ring. The
+call and the end refuse a level other than `READ COMMITTED`, which the caller may have set, since each would read a
+snapshot older than its lock.
 
 **What another entity was given** is deleted in the transaction that ends the work that asked, or in the one that stores
 it if that work has ended, since only the storage sees another entity's keys. An answer no entity stores lies in
@@ -886,10 +905,14 @@ that waited would each wait for another.
 
 **The database's lock holds off another process**: `pg_advisory_xact_lock` of the name and the id on PostgreSQL, so two
 creations of one id wait for each other, and `BEGIN IMMEDIATE` on SQLite. On PostgreSQL the gate then shares an advisory
-lock keyed by the table `effecttea_launch`, which a launch takes alone to raise its number, as SQLite's one writer
-orders them. So a write has committed before a launch, or reads its number, and stores no operation after the newer
-deploy read what to restart. A process replaced ends its readings, forgets its runs and interrupts its fibers, waiting
-for none, since the step may be a fiber's own. It acts on no commit from then on.
+lock, which a launch or a migration of the tables takes alone to raise the number, as SQLite's one writer orders them.
+So a write has committed before a launch, or reads its number, and stores no operation after the newer deploy read what
+to restart. A process replaced ends its readings, forgets its runs and interrupts its fibers, waiting for none, since
+the step may be a fiber's own. It acts on no commit from then on.
+
+**The advisory locks of a database are one space for all its sessions**, and an application may lock its rows by their
+numbers. So each key of the runtime is a hash that holds the id of one of its tables. Another schema has other tables,
+so two applications hold up nothing of each other.
 
 **A process holds facts, and the machine decides from them.** The facts are the runs the process started, each with the
 event it ended with, the entities it activated, and whether it closes. A transaction gives them to the machine's `meet`
