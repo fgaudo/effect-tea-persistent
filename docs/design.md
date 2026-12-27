@@ -560,11 +560,11 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
 - **A request** with a request id keeps its reply for ever, so a retry gets it across restarts.
 - **A suspension** fails the act or the run that caused it with `EntitySuspended`, and so does a send to a suspended
   entity. An `answer` or a `run` whose end the suspension keeps fails alike, as does a `resume` whose message suspends
-  again. `StillSuspended` is an answer, which tells the suspension to its caller. A runner is answered as on the runtime,
-  and its run alone fails with what the runner's calls suspended. An act that fails by itself too gives both causes. An
-  act or a run that ends by an interruption alone, as one given up or cut, tells none, since its caller may drop its
-  exit. The next act, or the scenario's end, then tells it. A suspension is told once, so a caller that drops the answer
-  or the failure it was given hides the suspension.
+  again. `StillSuspended` is an answer, which tells the suspension to its caller. What a runner's call of a handle or
+  `world.transaction` suspends fails its run alone. The runner is answered as on the runtime, by `StillSuspended` too.
+  An act that fails by itself too gives both causes. An act or a run that ends by an interruption alone, as one given up
+  or cut, tells none, since its caller may drop its exit. The next act, or the scenario's end, then tells it. A
+  suspension is told once, so a caller that drops the answer or the failure it was given hides the suspension.
 - **The programs** a world runs are those its test names, as by `create` or `handle`, since the runtime deploys
   nothing by itself. A run that sends to any other program has no reply, as one that sends to a suspended entity. The
   run then fails, its runner is told nothing, and its operation stays under way, where the runtime would send again.
@@ -580,8 +580,8 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
   handle's `read` already tells whether one is.
 - **A transaction of a world**, `world.transaction`, is the runtime's, on the world's database, which `world.sql` gives.
   It is one act, with the steps after it, and the test may give it up. Any other act within it is a defect, save a call
-  of a handle that joins it or that reads. One whose call suspended an entity fails once it has committed. The rehearsal
-  of one program has neither, since a boundary that writes rows and entities is rehearsed in a world, as
+  of a handle that joins it or that reads. One of the test whose call suspended an entity fails once it has committed.
+  The rehearsal of one program has neither, since a boundary that writes rows and entities is rehearsed in a world, as
   [`examples/booking`](../examples/booking/scenarios.test.ts) does.
   - What `effect` left to the client's `afterCommit` runs after the act, or its calls would wait for the act for ever.
   - What ends the process undoes the transactions asked for before, so a test shows what a crash between two writes
@@ -649,8 +649,10 @@ SQLite needs no server, and gives a rehearsal its own database in milliseconds. 
   `inspect`, `suspended` and each entity of `check` begin at `REPEATABLE READ`, so each reads one snapshot. Within a
   caller's open transaction they run at its level. A caller that needs one snapshot reads within the client's own
   `withTransaction`, begun at `REPEATABLE READ`. A reading there opens no savepoint, so one that dies or is given up
-  undoes nothing. One given up while PostgreSQL runs it has the rest of that transaction refused, as any statement given
-  up. On SQLite a write takes the one writer as it begins, and a reading never takes it, so it waits for no write.
+  undoes nothing. On PostgreSQL it is a statement as any other. One that the database fails, or that is given up while
+  the server runs it, has the rest of that transaction refused. And one dies where a statement of another fiber's
+  savepoint has failed, until that savepoint is rolled back. On SQLite a write takes the one writer as it begins, and a
+  reading never takes it, so it waits for no write.
 - **A `runtime.transaction` runs at `READ COMMITTED` alone.** At a higher level a step would miss what the last holder of
   its lock committed. So a transaction whose `effect` sets another level dies, at its next `create` or `send` or as it
   ends. One whose caller provides `SqlClient.BeginTransaction` dies before `effect` runs, whatever the statement and on

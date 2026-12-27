@@ -85,8 +85,8 @@ export const heldOf = <T extends Types>(program: Program<T>, given: SqlClient.Sq
   /**
    * Runs `effect` in one transaction, whose statements read one snapshot. Within a transaction that is open they read at
    * its level, in no savepoint, whose rollback would undo in silence what another fiber wrote meanwhile. So a reading
-   * that dies or is given up undoes nothing, whoever opened the transaction. One given up while PostgreSQL runs it has
-   * the rest of the transaction refused, as any statement given up.
+   * that dies or is given up undoes nothing, whoever opened the transaction. One that PostgreSQL fails, or that is given up
+   * while the server runs it, has the rest of the transaction refused, as any statement.
    */
   const snapshot = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A> =>
     inTurn(sql, Effect.flatMap(Effect.serviceOption(sql.transactionService), (open) =>

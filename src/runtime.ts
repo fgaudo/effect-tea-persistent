@@ -89,7 +89,7 @@ export interface Runtime {
    * database failed. It fails with `Unavailable` where the database failed a call within it, its beginning or its
    * commit for a reason that passes. It may then have committed, so its caller runs it again whole, under the same
    * request ids. It fails so too where a newer launch holds the database, and stores nothing. It fails too where a call
-   * or a reading within it was undone, as one given up or one the database failed, though `effect` handled the failure.
+   * or a reading within it was given up, or the database failed it, though `effect` handled the failure.
    * One that `effect` may go on without is made in a `transaction` within, which is undone alone. That `transaction`
    * undoes in silence what another fiber wrote meanwhile, so such an `effect` writes from one fiber.
    *

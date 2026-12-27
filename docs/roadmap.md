@@ -31,9 +31,9 @@ The ninth, of 2026-12-27, read what steps 115 and 118 changed, at `b78f47b`, and
 All are Low, and none is a regression, so the hunt met its measure, which was the same. The three share one class: a
 rule stood in each way in, and one lacked it. So each fix puts the rule in one place, or takes out what it guarded.
 
-No tenth hunt follows, though steps 121 and 122 change what the runtime does. Of the last seven bugs five are what an
-earlier fix left: 233 and 236 are regressions of the fix of 227, 234 stood in the same lines, and 235 and 238 are 221
-by another way in. A reviewer searches each fix, and the next hunt comes before the release.
+No tenth hunt follows, though steps 121 and 122 change what the runtime does. Of the seven bugs of the last two hunts
+five are what an earlier fix left: 233 and 236 are regressions of the fix of 227, 234 stood in the same lines, and 235
+and 238 are 221 by another way in. A reviewer searches each fix, and the next hunt comes before the release.
 
 | Class | Before | Ninth hunt | What let the ninth through |
 | ----- | ------ | ---------- | -------------------------- |

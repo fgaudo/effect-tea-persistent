@@ -1048,25 +1048,30 @@ onServer('a transaction of which a reading was given up while the server ran it 
     yield* Fiber.join(locking)
   })), 20_000)
 
-// No savepoint of the reading undoes in silence what another fiber wrote, so the server refuses the rest aloud.
-onServer('a transaction of the client in which a reading was given up while the server ran it is refused the rest, and stores no row', () =>
-  run(Effect.gen(function*() {
-    const sql = yield* SqlClient.SqlClient
-    yield* sql`CREATE TABLE reports (id TEXT PRIMARY KEY)`
-    const runtime = yield* launch()
-    const notes = yield* runtime.deploy(note, { keep })
-    const locked = yield* Deferred.make<void>()
-    const locking = yield* Effect.forkScoped(sql.withTransaction(Effect.andThen(
-      sql`LOCK TABLE effecttea_projections IN ACCESS EXCLUSIVE MODE`,
-      Effect.andThen(Deferred.succeed(locked, undefined), Effect.sleep(400)),
-    )))
-    yield* Deferred.await(locked)
-    const add = (id: string) => sql`INSERT INTO reports (id) VALUES (${id})`
-    const exit = yield* Effect.exit(sql.withTransaction(Effect.andThen(
-      add('before'),
-      Effect.andThen(Effect.timeoutOption(notes.query({ limit: 1 }), 100), add('after')),
-    )))
-    expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({ reason: { cause: { code: '25P02' } } })
-    yield* Fiber.join(locking)
-    expect(yield* sql`SELECT id FROM reports`).toEqual([])
-  })), 20_000)
+// No savepoint of the reading undoes in silence what another fiber wrote, so the server refuses the rest aloud. With no
+// statement after the reading, it is the commit that is refused.
+for (const [how, then] of [['given up', 'a row'], ['given up', 'nothing'], ['failed by its lock timeout', 'a row']] as const) {
+  onServer(`a transaction of the client in which a reading was ${how} as the server ran it, with ${then} after it, stores no row and says so`, () =>
+    run(Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`CREATE TABLE reports (id TEXT PRIMARY KEY)`
+      const runtime = yield* launch()
+      const notes = yield* runtime.deploy(note, { keep })
+      const locked = yield* Deferred.make<void>()
+      const locking = yield* Effect.forkScoped(sql.withTransaction(Effect.andThen(
+        sql`LOCK TABLE effecttea_projections IN ACCESS EXCLUSIVE MODE`,
+        Effect.andThen(Deferred.succeed(locked, undefined), Effect.sleep(400)),
+      )))
+      yield* Deferred.await(locked)
+      const add = (id: string) => sql`INSERT INTO reports (id) VALUES (${id})`
+      const exit = yield* Effect.exit(sql.withTransaction(Effect.gen(function*() {
+        yield* add('before')
+        if (how !== 'given up') yield* sql`SET LOCAL lock_timeout = '50ms'`
+        yield* Effect.exit(Effect.timeoutOption(notes.query({ limit: 1 }), how === 'given up' ? 100 : 5_000))
+        if (then === 'a row') yield* add('after')
+      })))
+      expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain(then === 'a row' ? 'current transaction is aborted' : 'COMMIT rolled back')
+      yield* Fiber.join(locking)
+      expect(yield* sql`SELECT id FROM reports`).toEqual([])
+    })), 20_000)
+}

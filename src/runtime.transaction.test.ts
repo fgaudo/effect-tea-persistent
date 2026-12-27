@@ -1339,6 +1339,24 @@ test('a check that finds an entity that no migration reads tells of it within a 
     expect(yield* ids).toEqual(['o'])
   })))
 
+// PostgreSQL refuses every statement from the failure of one to the rollback of its savepoint, and a reading is one.
+test('a reading beside a savepoint of another fiber that has failed dies on PostgreSQL, and fails its transaction', () =>
+  onHostClock(Effect.gen(function*() {
+    const { sql, add, ids } = yield* orders
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    yield* add('taken')
+    const failed = yield* Deferred.make<void>()
+    const goes = yield* Deferred.make<void>()
+    const told = Effect.andThen(Deferred.succeed(failed, undefined), Deferred.await(goes))
+    const fails = Effect.exit(sql.withTransaction(Effect.tapError(add('taken'), () => told)))
+    const reads = Effect.andThen(Deferred.await(failed), Effect.ensuring(Effect.exit(notes.inspect('n')), Deferred.succeed(goes, undefined)))
+    const exit = yield* Effect.exit(runtime.transaction(Effect.andThen(add('o'), Effect.all([fails, reads], { concurrency: 2 }))))
+    expect(Exit.isFailure(exit)).toBe(true)
+    expect(yield* ids).toEqual(['taken'])
+  }), ['pg']), 20_000)
+
 // The client's transaction has no door that would fail it. The row is written at a moment that moves over the whole query.
 test('a query that dies on a row that no migration reads undoes nothing in a transaction that the client opened', () =>
   onHostClock(Effect.gen(function*() {

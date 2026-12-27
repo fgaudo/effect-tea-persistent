@@ -272,11 +272,12 @@ export interface World {
   /**
    * The handle of `program`, as the runtime's `deploy` gives it, for a boundary the test runs against the world. The
    * reply to each `send` of the handle is kept for `keep`, on the world's time, as the `keep` of a deploy says. It
-   * fails the test when the world runs another program under that name. Each call is an act of the test, at the
-   * world's time, answered as the runtime answers it: a send to a suspended entity is answered `Suspended`. Where a
-   * runner makes it, the run fails with what the call suspended, and not the call. A call reaches the version of the
-   * program the world runs when it is made, so a handle taken before a deploy reaches the new version. A `readAfter` is no act: a test forks it, and the act that changes the projection answers it.
-   * A restart or a deploy interrupts one that still waits, as the death of the process does.
+   * fails the test when the world runs another program under that name. Each call is an act of the test, at the world's
+   * time, answered as the runtime answers it: a send to a suspended entity is answered `Suspended`. Where a runner
+   * makes it, the run fails with what the call suspended, and not the call. A call reaches the version of the program
+   * the world runs when it is made, so a handle taken before a deploy reaches the new version. A `readAfter` is no act:
+   * a test forks it, and the act that changes the projection answers it. A restart or a deploy interrupts one that
+   * still waits, as the death of the process does.
    */
   readonly handle: <T extends Types>(program: Program<T>, options: Readonly<{ keep: Keep }>) => Effect.Effect<Handle<T>>
   /**
@@ -295,13 +296,13 @@ export interface World {
   /** Time passes by `duration` for every entity of the world, as `Rehearsal.advance` says. */
   readonly advance: (duration: Duration.Input) => Effect.Effect<void>
   /**
-   * The runtime's `transaction` on the world's database, `sql`, for a boundary the test runs against the world. It is one
-   * act of the test, and the work it started is under way as it ends. Any other act within it is a defect, save a call of
-   * a handle that joins it or that only reads. It fails once it has committed where a call suspended an entity. A
-   * transaction under way that the test interrupts is undone. So is one asked for before a `restart`, before a `deploy` of
-   * a new version, and before the end of the scenario. It then ends interrupted, as one that the test interrupts does, and
-   * either may have committed just before. What `effect` leaves to the client's `afterCommit` runs after the act, and its
-   * calls are acts of their own.
+   * The runtime's `transaction` on the world's database, `sql`, for a boundary the test runs against the world. It is
+   * one act of the test, and the work it started is under way as it ends. Any other act within it is a defect, save a
+   * call of a handle that joins it or that only reads. It fails once it has committed where a call suspended an entity,
+   * save one that a runner makes, whose run fails in its place. A transaction under way that the test interrupts is
+   * undone. So is one asked for before a `restart`, before a `deploy` of a new version, and before the end of the
+   * scenario. It then ends interrupted, as one that the test interrupts does, and either may have committed just
+   * before. What `effect` leaves to the client's `afterCommit` runs after the act, and its calls are acts of their own.
    */
   readonly transaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | Unavailable, R>
   /** The world's database, a SQLite in memory, for the application's own tables and for a boundary that writes them. */
@@ -503,8 +504,8 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
    * falls, so no interruption comes between the two. A failure is given one operation later, and an interruption there
    * joins it. A caller that gave up before leaves the falls to the next act.
    *
-   * What a runner asks for is a part of its run, which tells the test what falls in it. So the runner is answered as on the
-   * runtime, and its own entity does not fall for another's.
+   * An act of a runner is a part of its run, which tells the test what falls in it, whatever the runner was answered. So a
+   * call of a handle or a transaction is answered as on the runtime, and the runner's own entity does not fall for another.
    */
   const telling = <A, E, R>(
     turns: (mine: Teller) => Effect.Effect<A, E, R>,
@@ -1042,7 +1043,8 @@ const inWorld = <A, E, R>(
   watch: Watch,
   body: (world: Made) => Effect.Effect<A, E, R>,
 ) =>
-  Effect.andThen(
+  // A scenario that a runner of another world runs tells its own test what falls in it.
+  Effect.provideService(Effect.andThen(
     startsAt(at),
     Effect.acquireUseRelease(
       Scope.make(),
@@ -1058,7 +1060,7 @@ const inWorld = <A, E, R>(
         }),
       (scope, exit) => Scope.close(scope, exit),
     ),
-  )
+  ), Running, null)
 
 /**
  * Runs a scenario of one entity, with no database to set up and no clock. Nothing happens by itself: the test

@@ -456,7 +456,7 @@ export interface Process {
 /** Whether the process has stopped, closed or replaced: it holds no run, acts on no commit and forks no fiber. */
 export const isStopped = ({ phase }: Process): boolean => phase === 'Closed' || phase === 'Replaced'
 
-/** The refusal of what would begin in a process that has stopped: it stores nothing more, and its host takes no job. */
+/** The refusal of a step, a transaction or a restart in a process that has stopped, whose host takes no job of it. */
 const refused = (p: Process, what: string): Effect.Effect<never> =>
   p.phase === 'Closed' ? defect(`the runtime has closed, and ${what}`) : Effect.die(new Replaced())
 

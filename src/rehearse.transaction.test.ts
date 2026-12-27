@@ -104,6 +104,22 @@ test('an operation whose runner reads by a handle is told nothing of what a depl
     expect((yield* one.state).charge).toBe('Charged')
   })).pipe(Effect.orDie)))
 
+test('a scenario that a runner of another scenario runs fails with what fell in it', () =>
+  Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(outer) {
+    const one = yield* outer.create(desk, 'd')
+    yield* one.send({ _tag: 'ChargeRequested' })
+    const told: Array<string> = []
+    const inner = rehearse.together(at, Effect.fnUntraced(function*(world_) {
+      const notes = yield* world_.handle(note, { keep })
+      yield* notes.create('n', { requestId: 'c' })
+      yield* world_.deploy({ ...note, work: () => { throw new Error('the new version dies') } })
+      yield* Effect.orDie(notes.send('n', { _tag: 'Touch' }, { requestId: 't' }))
+    }, Effect.orDie))
+    const act = () => Effect.map(Effect.exit(inner), (exit) => void told.push(String(exit)))
+    expect(yield* Effect.provideService(one.run('charge'), World, { act })).toBe('Delivered')
+    expect(told).toEqual([expect.stringContaining("Note 'n' is suspended")])
+  })).pipe(Effect.orDie)))
+
 // The act that waits reads nothing of the database, whose one connection would order it after the steps by itself. Each
 // step yields, or the steps would be taken before any other fiber runs.
 test('a transaction gives its turn to the next act once the steps after it are taken', () => {
@@ -581,25 +597,29 @@ test('a restart that fails is told, and holds back no later act nor the end of t
   expect(await Promise.all([after(true), after(false)])).toEqual([String(Exit.void), String(Exit.void)])
 })
 
-// The deploy is given up, so its caller tells nobody what it suspended. The run that it cuts is slow to be told.
-test('a run that a deploy given up cuts in its transaction leaves the suspensions of the deploy to the next act', () =>
-  Effect.runPromise(Effect.forEach([0, 1, 5, 20, 60], (yields) =>
-    rehearse.together(at, Effect.fnUntraced(function*(world_) {
-      const [one, other] = [yield* world_.create(desk, 'd'), yield* world_.create(desk, 'e')]
-      for (const each of [one, other]) yield* each.send({ _tag: 'ChargeRequested' })
-      const open = Deferred.makeUnsafe<void>()
-      const act = () => Effect.orDie(world_.transaction(Effect.andThen(Deferred.succeed(open, undefined), Effect.never)))
-      const running = yield* Effect.forkChild(slowly(Effect.provideService(one.run('charge'), World, { act })))
-      yield* Deferred.await(open)
-      const broken = world_.deploy({ ...desk, work: () => { throw new Error('the new version dies') } })
-      const deploying = yield* Effect.forkChild(broken, { startImmediately: true })
-      yield* Effect.replicateEffect(Effect.yieldNow, yields, { discard: true })
-      yield* Fiber.interrupt(deploying)
-      const exit = yield* Fiber.await(deploying)
-      yield* Fiber.await(running)
-      const next = yield* Effect.exit(other.suspension)
-      expect([String(exit), String(next)].filter((told) => told.includes("Desk 'e' is suspended"))).toHaveLength(1)
-    })).pipe(Effect.orDie), { discard: true })))
+// The deploy is given up, so its caller tells nobody what it suspended. What it cuts is slow to be told, and tells it to no
+// one either, since its caller may drop its exit.
+for (const who of ['a run', 'a transaction of the test'] as const) {
+  test(`${who} that a deploy given up cuts in its transaction leaves the suspensions of the deploy to the next act`, () =>
+    Effect.runPromise(Effect.forEach([0, 1, 5, 20, 60], (yields) =>
+      rehearse.together(at, Effect.fnUntraced(function*(world_) {
+        const [one, other] = [yield* world_.create(desk, 'd'), yield* world_.create(desk, 'e')]
+        for (const each of [one, other]) yield* each.send({ _tag: 'ChargeRequested' })
+        const open = Deferred.makeUnsafe<void>()
+        const act = () => Effect.orDie(world_.transaction(Effect.andThen(Deferred.succeed(open, undefined), Effect.never)))
+        const cut = who === 'a run' ? Effect.provideService(one.run('charge'), World, { act }) : act()
+        const running = yield* Effect.forkChild(slowly(Effect.asVoid(cut)))
+        yield* Deferred.await(open)
+        const broken = world_.deploy({ ...desk, work: () => { throw new Error('the new version dies') } })
+        const deploying = yield* Effect.forkChild(broken, { startImmediately: true })
+        yield* Effect.replicateEffect(Effect.yieldNow, yields, { discard: true })
+        yield* Fiber.interrupt(deploying)
+        const exit = yield* Fiber.await(deploying)
+        yield* Fiber.await(running)
+        const next = yield* Effect.exit(other.suspension)
+        expect([String(exit), String(next)].filter((told) => told.includes("Desk 'e' is suspended"))).toHaveLength(1)
+      })).pipe(Effect.orDie), { discard: true })))
+}
 
 test('no process begins once the scenario has ended, though a fiber asks for one as the end waits for its turn', async () => {
   const asked: Array<Exit.Exit<void>> = []

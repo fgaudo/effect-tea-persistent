@@ -3309,7 +3309,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: 'if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return left\n',
     to: '\n',
     killedBy: [
-      ['src/rehearse.transaction.test.ts', 'a run that a deploy given up cuts in its transaction leaves the suspensions of the deploy to the next act'],
+      ['src/rehearse.transaction.test.ts', 'a transaction of the test that a deploy given up cuts in its transaction leaves the suspensions of the deploy to the next act'],
     ],
   },
   {
@@ -3366,6 +3366,15 @@ export const mutations: ReadonlyArray<Mutation> = [
     killedBy: [
       ['src/rehearse.transaction.test.ts', 'a scenario goes on after its own transaction, which a restart of another fiber undid'],
       ['src/rehearse.transaction.test.ts', 'a restart undoes a transaction left open, and so does the end of the scenario'],
+    ],
+  },
+  {
+    name: 'a scenario within a run of another tells that run what falls in it',
+    file: rehearse,
+    from: '), Running, null)',
+    to: '), Context.Reference<null>(\'none\', { defaultValue: () => null }), null)',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a scenario that a runner of another scenario runs fails with what fell in it'],
     ],
   },
   {
@@ -3486,7 +3495,7 @@ export const mutations: ReadonlyArray<Mutation> = [
       ['src/runtime.transaction.test.ts', 'a reading that dies in a savepoint of the client within a transaction undoes no row that another fiber wrote there'],
       ['src/runtime.transaction.test.ts', 'a reading that is given up in a savepoint of the client within a transaction undoes no row that another fiber wrote there'],
       ['src/runtime.transaction.test.ts', 'a query that dies on a row that no migration reads undoes nothing in a transaction that the client opened'],
-      ['src/runtime.transaction.pool.test.ts', 'a transaction of the client in which a reading was given up while the server ran it is refused the rest, and stores no row'],
+      ['src/runtime.transaction.pool.test.ts', 'a transaction of the client in which a reading was given up as the server ran it, with a row after it, stores no row and says so'],
     ],
   },
   {
