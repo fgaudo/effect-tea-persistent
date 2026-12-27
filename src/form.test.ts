@@ -31,6 +31,7 @@ import { describe, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, posix, relative, sep } from 'node:path'
+import { docsOf, stabilityOf } from '../scripts/jsdoc.ts'
 import { refusals } from '../scripts/mutate.ts'
 import { mutations } from '../scripts/mutations.ts'
 import type { Returned } from './index.program.ts'
@@ -263,6 +264,46 @@ export const importsOf = (text: string): ReadonlyArray<string> => {
 }
 
 /**
+ * What `text` uses of the package effect that Effect does not mark stable. A module is given as its specifier, and a
+ * member of a stable module as `specifier.member`, since a stable module may hold members that a minor release changes.
+ * `sourceOf` gives the source of a module, and `undefined` for one it does not find.
+ *
+ * A member is a name imported, or one read from a module imported whole. A use whose tag the check does not find is
+ * given too, so that a person looks at it. Such a use is a member whose comment `docsOf` does not find, a module used
+ * whole as a value, given as `specifier.*`, or an import of another form that `importsOf` finds. A member that shares its
+ * name with an unstable declaration of its module is given as well.
+ *
+ * The check does not see a property of a value or of an object of options, as `supervisor` of a fiber, whose type alone
+ * says where it comes from.
+ */
+export const unstableUses = (
+  text: string,
+  sourceOf: (specifier: string) => string | undefined,
+): ReadonlyArray<string> => {
+  const code = codeOf(text)
+  const clauses = [
+    ...text.matchAll(/\b(?:import\s+(?:type\s+)?\*\s*as\s+(\w+)|(?:import|export)\s+(?:type\s+)?\{([^}]*)\})\s*from\s*(['"])([^'"\n]+)\3/g),
+  ].filter((match) => code[match.index] !== ' ')
+  const specifiers = importsOf(text).filter((specifier) => /^effect(\/|$)/.test(specifier))
+  return [...new Set(specifiers)].flatMap((specifier) => {
+    const source = sourceOf(specifier)
+    if (source === undefined || stabilityOf(source, []) !== 'stable') return [specifier]
+    const read = clauses.filter((match) => match[4] === specifier)
+    if (read.length < specifiers.filter((other) => other === specifier).length) return [`${specifier}: not read`]
+    const members = read.flatMap(([, whole, named]) =>
+      whole === undefined
+        ? named!.split(',').map((name) => name.trim().replace(/^type\s+/, '').split(/\s/)[0]!).filter((name) => name !== '')
+        // The first is the name in the import itself. A dot before the name makes it another's property, and three dots spread it.
+        : [...code.matchAll(new RegExp(`(?<![\\w$]|(?<!\\.\\.)\\.)${whole}\\b(?:\\s*\\.\\s*(\\w+))?`, 'g'))].slice(1).map((match) => match[1] ?? '*')
+    )
+    return [...new Set(members)].filter((member) => {
+      const docs = docsOf(source, member)
+      return docs.length === 0 || docs.some((doc) => stabilityOf(source, doc) !== 'stable')
+    }).map((member) => `${specifier}.${member}`)
+  })
+}
+
+/**
  * Each module of Node or of Bun that `entry` reaches through what it imports, as `file: specifier`. A specifier
  * that `resolve` does not turn into the path of a file is a module built into the platform, such as `crypto`.
  */
@@ -450,18 +491,17 @@ describe('the form of src', () => {
     expect(found.filter((line) => !/: (node|bun)(:|$)/.test(line)).map((line) => relative(import.meta.dir, line)))
       .toEqual([])
   })
-  // The README tells a user which modules of Effect may change in a minor release, and that the pure core uses none.
-  test('src imports one unstable module of the package effect, the one the README names, and the pure core imports none', () => {
+  // The README tells a user what of Effect may change in a minor release, and that the pure core uses none of it.
+  test('src uses one unstable module of the package effect, the one the README names, no unstable member of a stable one, and the pure core uses neither', () => {
     const sources = join(import.meta.dir, '..', 'node_modules', 'effect', 'src')
-    const isUnstable = (specifier: string) => {
+    const sourceOf = (specifier: string) => {
       const path = join(sources, specifier.slice('effect/'.length))
       const file = [`${path}.ts`, join(path, 'index.ts')].find((candidate) => existsSync(candidate))
-      return !file || /@stability (\w+)/.exec(readFileSync(file, 'utf8'))?.[1] !== 'stable'
+      return file === undefined ? undefined : readFileSync(file, 'utf8')
     }
     const found = modules.map((module) => ({
       module,
-      unstable: importsOf(readFileSync(join(import.meta.dir, module), 'utf8'))
-        .filter((specifier) => specifier.startsWith('effect/') && isUnstable(specifier)),
+      unstable: unstableUses(readFileSync(join(import.meta.dir, module), 'utf8'), sourceOf),
     }))
     expect([...new Set(found.flatMap(({ unstable }) => unstable))]).toEqual(['effect/sql'])
     expect(found.filter(({ module }) => module === 'machine.ts' || module === 'program.ts')).toEqual([
@@ -849,6 +889,36 @@ describe('the check of the form', () => {
       '/c.ts: crypto',
       '/c.ts: bun:test',
     ])
+  })
+
+  test('a use of what Effect does not mark stable is found, a member of a stable module too, and a stable one passes', () => {
+    const sources: Record<string, string> = {
+      'effect/Kept': [
+        '/**\n * @stability stable\n */\nimport * as Other from "./Other.ts"',
+        '/**\n * @stability stable\n */\nexport const kept = 1',
+        '/** With no tag of its own. */\nexport const untagged = 1',
+        '/**\n * @stability unstable\n */\nexport const moving = 1',
+        'export const mixed: {\n  /**\n   * @stability stable\n   */\n  (): void\n}',
+        '/**\n * @stability stable\n */\nexport function twice(): void\n/**\n * @stability experimental\n */\nexport function twice(a: 1): void',
+        'export {\n  /**\n   * @stability unstable\n   */\n  _await as await\n}',
+      ].join('\n'),
+      'effect/moving': '/**\n * @stability unstable\n */\n/**\n * @stability stable\n */\nexport const kept = 1',
+    }
+    const uses = (...lines: ReadonlyArray<string>) => unstableUses(lines.join('\n'), (specifier) => sources[specifier])
+    const whole = "import * as Kept from 'effect/Kept'"
+    expect(uses(whole, '// Kept.moving', "const a = [Kept.kept, Kept.untagged, x.Kept.moving, 'Kept.moving']")).toEqual([])
+    expect(uses("import { kept, type untagged as other } from 'effect/Kept'", "import { b } from './b.ts'")).toEqual([])
+    expect(uses("import type * as K from 'effect/Kept'", 'type A = K.moving | K', '  .twice | K.await | K.kept'))
+      .toEqual(['effect/Kept.moving', 'effect/Kept.twice', 'effect/Kept.await'])
+    expect(uses("import { kept, type moving as kept2 } from 'effect/Kept'")).toEqual(['effect/Kept.moving'])
+    expect(uses("export { moving } from 'effect/Kept'")).toEqual(['effect/Kept.moving'])
+    expect(uses(whole, 'Kept.mixed()', 'Kept.gone')).toEqual(['effect/Kept.mixed', 'effect/Kept.gone'])
+    expect(uses(whole, 'const { kept } = Kept')).toEqual(['effect/Kept.*'])
+    expect(uses(whole, 'f(...Kept.moving, { ...Kept })')).toEqual(['effect/Kept.moving', 'effect/Kept.*'])
+    expect(uses(whole, "type A = import('effect/Kept').moving")).toEqual(['effect/Kept: not read'])
+    expect(uses("export * as Kept from 'effect/Kept'")).toEqual(['effect/Kept: not read'])
+    expect(uses("import { kept } from 'effect/moving'", "import { Kept } from 'effect'", "import 'effect/gone'"))
+      .toEqual(['effect/moving', 'effect', 'effect/gone'])
   })
 
   test('an import of a group from outside it is found, and the entry, the folder and a folder with no entry pass', () => {
