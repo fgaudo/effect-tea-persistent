@@ -560,10 +560,11 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
 - **A request** with a request id keeps its reply for ever, so a retry gets it across restarts.
 - **A suspension** fails the act or the run that caused it with `EntitySuspended`, and so does a send to a suspended
   entity. An `answer` or a `run` whose end the suspension keeps fails alike, as does a `resume` whose message suspends
-  again. `StillSuspended` is an answer, which tells the suspension to its caller. An act that fails by itself too gives
-  both causes. An act or a run that ends by an interruption alone, as one given up or cut, tells none, since its caller
-  may drop its exit. The next act, or the scenario's end, then tells it. A suspension is told once, so a caller that
-  drops the answer or the failure it was given hides the suspension.
+  again. `StillSuspended` is an answer, which tells the suspension to its caller. A runner is answered as on the runtime,
+  and its run alone fails with what the runner's calls suspended. An act that fails by itself too gives both causes. An
+  act or a run that ends by an interruption alone, as one given up or cut, tells none, since its caller may drop its
+  exit. The next act, or the scenario's end, then tells it. A suspension is told once, so a caller that drops the answer
+  or the failure it was given hides the suspension.
 - **The programs** a world runs are those its test names, as by `create` or `handle`, since the runtime deploys
   nothing by itself. A run that sends to any other program has no reply, as one that sends to a suspended entity. The
   run then fails, its runner is told nothing, and its operation stays under way, where the runtime would send again.
@@ -647,10 +648,9 @@ SQLite needs no server, and gives a rehearsal its own database in milliseconds. 
   at `READ COMMITTED`, so each statement after a lock reads what its last holder committed. A page of a query,
   `inspect`, `suspended` and each entity of `check` begin at `REPEATABLE READ`, so each reads one snapshot. Within a
   caller's open transaction they run at its level. A caller that needs one snapshot reads within the client's own
-  `withTransaction`, begun at `REPEATABLE READ`. A reading there opens no savepoint, so one that dies or is
-  given up undoes nothing. One given up while PostgreSQL runs it has the rest of that transaction refused, as any
-  statement given up. On SQLite a write takes the one writer as it begins, and a reading never takes it, so it waits for
-  no write.
+  `withTransaction`, begun at `REPEATABLE READ`. A reading there opens no savepoint, so one that dies or is given up
+  undoes nothing. One given up while PostgreSQL runs it has the rest of that transaction refused, as any statement given
+  up. On SQLite a write takes the one writer as it begins, and a reading never takes it, so it waits for no write.
 - **A `runtime.transaction` runs at `READ COMMITTED` alone.** At a higher level a step would miss what the last holder of
   its lock committed. So a transaction whose `effect` sets another level dies, at its next `create` or `send` or as it
   ends. One whose caller provides `SqlClient.BeginTransaction` dies before `effect` runs, whatever the statement and on

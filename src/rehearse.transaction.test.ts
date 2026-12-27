@@ -68,7 +68,7 @@ test('a transaction whose call suspends an entity fails once it has committed, a
 
 // Bug 240. The runner is a caller as any other, and is answered as on the runtime. Its run tells the test what fell.
 for (const how of ['a call of a handle', 'a transaction'] as const) {
-  test.failing(`an operation whose runner suspends another entity by ${how} completes, and its run alone tells of it`, () =>
+  test(`an operation whose runner suspends another entity by ${how} completes, and its run alone tells of it`, () =>
     Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
       const notes = yield* world_.handle(note, { keep })
       yield* notes.create('n', { requestId: 'c' })
@@ -88,7 +88,7 @@ for (const how of ['a call of a handle', 'a transaction'] as const) {
 }
 
 // Bug 240. Nobody was told what the deploy suspended, since its caller gave it up.
-test.failing('an operation whose runner reads by a handle is told nothing of what a deploy given up suspended', () =>
+test('an operation whose runner reads by a handle is told nothing of what a deploy given up suspended', () =>
   Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
     const [one, other] = [yield* world_.create(desk, 'd'), yield* world_.create({ ...desk, name: 'Other' }, 'e')]
     for (const each of [one, other]) yield* each.send({ _tag: 'ChargeRequested' })

@@ -273,9 +273,9 @@ export interface World {
    * The handle of `program`, as the runtime's `deploy` gives it, for a boundary the test runs against the world. The
    * reply to each `send` of the handle is kept for `keep`, on the world's time, as the `keep` of a deploy says. It
    * fails the test when the world runs another program under that name. Each call is an act of the test, at the
-   * world's time, answered as the runtime answers it: a send to a suspended entity is answered `Suspended`. A call
-   * reaches the version of the program the world runs when it is made, so a handle taken before a deploy reaches the
-   * new version. A `readAfter` is no act: a test forks it, and the act that changes the projection answers it.
+   * world's time, answered as the runtime answers it: a send to a suspended entity is answered `Suspended`. Where a
+   * runner makes it, the run fails with what the call suspended, and not the call. A call reaches the version of the
+   * program the world runs when it is made, so a handle taken before a deploy reaches the new version. A `readAfter` is no act: a test forks it, and the act that changes the projection answers it.
    * A restart or a deploy interrupts one that still waits, as the death of the process does.
    */
   readonly handle: <T extends Types>(program: Program<T>, options: Readonly<{ keep: Keep }>) => Effect.Effect<Handle<T>>
@@ -328,6 +328,9 @@ const millisOf = DateTime.toEpochMillis
 
 /** An act, or a run with its sends: whoever takes turns, and tells what fell in them. Once over, it tells nothing more. */
 type Teller = { over: boolean }
+
+/** The run that an act is made in, by its runner or by a fiber that the runner left, or null for an act of the test. */
+const Running = Context.Reference<Teller | null>('effecttea/rehearse/Running', { defaultValue: () => null })
 
 /** An entity that fell in a turn of `by`: a step suspended it, a round passed it over, or it `loops`. */
 type Fall = Readonly<{ entity: Address; cause: Cause.Cause<never>; loops: boolean; by: Teller }>
@@ -499,13 +502,16 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
    * A fall leaves the list once the exit that tells it is the caller's. An answer is given by the operation that takes the
    * falls, so no interruption comes between the two. A failure is given one operation later, and an interruption there
    * joins it. A caller that gave up before leaves the falls to the next act.
+   *
+   * What a runner asks for is a part of its run, which tells the test what falls in it. So the runner is answered as on the
+   * runtime, and its own entity does not fall for another's.
    */
   const telling = <A, E, R>(
     turns: (mine: Teller) => Effect.Effect<A, E, R>,
     also: (by: Teller) => boolean = () => false,
     says: (answer: A, entity: Address) => boolean = () => false,
   ): Effect.Effect<A, E, R> =>
-    Effect.uninterruptibleMask((restore) => {
+    Effect.flatMap(Running, (run) => run !== null ? turns(run) : Effect.uninterruptibleMask((restore) => {
       const mine: Teller = { over: false }
       return Effect.flatMap(Effect.exit(restore(turns(mine))), (exit) => {
         const told = ({ by }: Fall) => by === mine || also(by)
@@ -548,7 +554,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
         })
         return tell
       })
-    })
+    }))
 
   /** One act of the test. It tells too what fell by whoever is over: a run that the test cut, or a fiber that one left. */
   const act = <A, E, R>(effect: Effect.Effect<A, E, R>, says?: (answer: A, entity: Address) => boolean) =>
@@ -837,7 +843,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
         // The death of the process interrupts the run, as it interrupts a fiber of the runtime.
         const killed = Process.until(began, [], Effect.succeedNone, () => Effect.interrupt)
         // The runner runs outside the lock, so its sends step their receivers one transaction at a time.
-        const ran = Process.ran(began, started.d, id, started.work, started.run, sends)
+        const ran = Effect.provideService(Process.ran(began, started.d, id, started.work, started.run, sends), Running, mine)
         // The run lives on a fiber of its own, and this is the one place that cuts it, whatever asks for it: its life is
         // over first, so that the finalizers of its runner send nothing. A runner that ended by itself was not cut, and
         // a fiber it left may still send, as in the runtime.

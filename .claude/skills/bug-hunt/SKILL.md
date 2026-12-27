@@ -157,8 +157,6 @@ It opens no bug, fixes none, and plans no step. It leaves the three lists below 
 - A constraint that the database checks at the commit makes a `runtime.transaction` die of the `SqlError`, since the
   commit is no statement of its body. Nothing is stored.
 - A body or a `transaction` that is no effect, past the types, dies on the runtime and hangs a rehearsal.
-- A finalizer of a run that is cut may be the next act of a rehearsal, as where it opens a transaction. It is then told
-  what an act given up suspended, and the run drops it, as any caller that drops the failure it was given.
 - A call left to `afterCommit` that suspends an entity of a rehearsal is told by Effect's log alone, which hears the
   failure of the callback.
 - Two runs of one `pending` at once, in a rehearsal, may apply a message twice. The runtime calls no runner twice at once

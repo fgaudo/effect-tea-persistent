@@ -24,13 +24,4 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 ## The list
 
-The ninth hunt, of 2026-12-27, found bug 240 at `b78f47b`. The number of a bug stands above its test. The step of the
-[roadmap](roadmap.md) that fixes it says what its cause is.
-
-### Low
-
-- **240. A runner of a rehearsal dies of a suspension that the runtime would answer it, and its own entity is
-  suspended.** A call of a handle and a `world.transaction` tell what they suspended to whoever made them, by `telling` of
-  `src/rehearse.ts`. A runner is told so too, though its run tells the test. It is Low, since the run fails either way, and
-  no page of the guide shows such a runner. Step 123 fixes it. The tests are three of
-  `src/rehearse.transaction.test.ts`, whose names begin with `an operation whose runner`.
+No bug is open.

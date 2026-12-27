@@ -90,11 +90,8 @@ analysis of a bug, from 2026-12-24 to 2026-12-26: the fix wrote in the contract 
 hunt then read one of them to the letter. So no cut would have made one of the 47 bugs impossible. The cuts narrow what
 a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 122 are done, the last on 2026-12-27. After step 123, which fixes the last bug of the ninth hunt, comes a
-need that an application shows, or a piece of Parked whose wait has ended.
-
-- **Step 123. A run tells what its runner's acts suspended.** (Opus 5.6 · xhigh) It fixes 240. Who tells of a suspension
-  comes from the run that the caller stands in, and not from the act.
+Steps 110 to 123 are done, the last on 2026-12-27. What comes next is a need that an application shows, or a piece of
+Parked whose wait has ended.
 
 ## Later
 

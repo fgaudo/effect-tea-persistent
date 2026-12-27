@@ -1175,8 +1175,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an interruption divides the end of an act from what it tells',
     file: rehearse,
-    from: '    Effect.uninterruptibleMask((restore) => {\n      const mine: Teller = { over: false }\n',
-    to: `    Effect.suspend(() => {
+    from: 'Effect.uninterruptibleMask((restore) => {\n      const mine: Teller = { over: false }\n',
+    to: `Effect.suspend(() => {
       const restore = <B, F, S>(effect: Effect.Effect<B, F, S>) => effect
       const mine: Teller = { over: false }
 `,
@@ -3366,6 +3366,17 @@ export const mutations: ReadonlyArray<Mutation> = [
     killedBy: [
       ['src/rehearse.transaction.test.ts', 'a scenario goes on after its own transaction, which a restart of another fiber undid'],
       ['src/rehearse.transaction.test.ts', 'a restart undoes a transaction left open, and so does the end of the scenario'],
+    ],
+  },
+  {
+    name: 'a runner is told what its own act suspended',
+    file: rehearse,
+    from: '(run) => run !== null ? turns(run) : Effect.uninterruptibleMask((restore) => {',
+    to: '() => Effect.uninterruptibleMask((restore) => {',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'an operation whose runner suspends another entity by a call of a handle completes, and its run alone tells of it'],
+      ['src/rehearse.transaction.test.ts', 'an operation whose runner suspends another entity by a transaction completes, and its run alone tells of it'],
+      ['src/rehearse.transaction.test.ts', 'an operation whose runner reads by a handle is told nothing of what a deploy given up suspended'],
     ],
   },
   {
