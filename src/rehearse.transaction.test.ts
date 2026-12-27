@@ -368,9 +368,12 @@ test('a suspension is told where the transaction within that made it is given up
   expect([...seen]).toEqual([false, true])
 }, 20_000)
 
-/** What `effect` came to, as text, or that it has not ended after a second. */
+/**
+ * What `effect` came to, as text, or that it has not ended after 15 seconds. Only a test that fails waits so long. A
+ * shorter wait would fail a test on a loaded machine, since some run 40 worlds at once.
+ */
 const ended = (effect: Effect.Effect<unknown, unknown>): Promise<string> =>
-  Promise.race([Effect.runPromiseExit(effect).then(String), Bun.sleep(1_000).then(() => 'it has not ended')])
+  Promise.race([Effect.runPromiseExit(effect).then(String), Bun.sleep(15_000).then(() => 'it has not ended')])
 
 /** A scenario that goes on by `then` beside a transaction that its test left open. */
 const besideOpen = (then: (world: World_) => Effect.Effect<unknown, unknown>) =>
