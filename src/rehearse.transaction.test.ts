@@ -2,6 +2,7 @@
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
+import type * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
@@ -120,6 +121,110 @@ test('a run whose runner is answered StillSuspended fails with that suspension',
     expect(answers).toEqual(['StillSuspended'])
     expect(String(exit)).toContain("Note 'n' is suspended")
     expect((yield* one.state).charge).toBe('Charged')
+  })).pipe(Effect.orDie)))
+
+// Bug 244. On the runtime the process has stopped by then, and refuses both.
+for (const how of ['a call of a handle', 'a transaction'] as const) {
+  for (const cut of ['a restart', 'the test'] as const) {
+    test.failing(`a run that ${cut} cuts stores nothing from its finalizer by ${how}`, () =>
+      Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
+        const notes = yield* world_.handle(note, { keep })
+        yield* notes.create('n', { requestId: 'c' })
+        const one = yield* world_.create(desk, 'd')
+        yield* one.send({ _tag: 'ChargeRequested' })
+        const begun = yield* Deferred.make<void>()
+        const set = notes.send('n', { _tag: 'Set', value: 'late' }, { requestId: 'last' })
+        const last = Effect.exit(how === 'a transaction' ? world_.transaction(set) : set)
+        const act = () => Effect.ensuring(Effect.andThen(Deferred.succeed(begun, undefined), Effect.never), last)
+        const running = yield* Effect.forkChild(Effect.provideService(one.run('charge'), World, { act }))
+        yield* Deferred.await(begun)
+        yield* cut === 'a restart' ? world_.restart : Fiber.interrupt(running)
+        yield* Fiber.await(running)
+        expect((yield* notes.read('n'))?.projection).toBe('a')
+      })).pipe(Effect.orDie)))
+  }
+}
+
+// Bug 244. The reading would wait on the next process, and hold up the end of the run that was cut.
+test.failing('a reading that waits, asked for by the finalizer of a run that a restart cuts, is interrupted as on the runtime', () =>
+  Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
+    const notes = yield* world_.handle(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    const one = yield* world_.create(desk, 'd')
+    yield* one.send({ _tag: 'ChargeRequested' })
+    const [begun, told] = [yield* Deferred.make<void>(), yield* Deferred.make<Exit.Exit<unknown, unknown>>()]
+    // The step 0 has passed, so that the reading ends where nothing interrupts it.
+    const last = Effect.flatMap(Effect.exit(notes.readAfter('n', 0)), (exit) => Deferred.succeed(told, exit))
+    const act = () => Effect.ensuring(Effect.andThen(Deferred.succeed(begun, undefined), Effect.never), last)
+    yield* Effect.forkChild(Effect.provideService(one.run('charge'), World, { act }))
+    yield* Deferred.await(begun)
+    yield* world_.restart
+    const exit = yield* Deferred.await(told)
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+  })).pipe(Effect.orDie)))
+
+// A process that has closed still reads, on both hosts.
+test('the finalizer of a run that is cut reads by a handle, as on the runtime', () =>
+  Effect.runPromise(Effect.forEach(['a restart', 'the test'], (cut) =>
+    rehearse.together(at, Effect.fnUntraced(function*(world_) {
+      const notes = yield* world_.handle(note, { keep })
+      yield* notes.create('n', { requestId: 'c' })
+      const one = yield* world_.create(desk, 'd')
+      yield* one.send({ _tag: 'ChargeRequested' })
+      const begun = yield* Deferred.make<void>()
+      const found: Array<unknown> = []
+      const last = Effect.map(Effect.exit(Effect.all([notes.read('n'), notes.query({ limit: 1 }), notes.inspect('n'), notes.suspended])), (exit) =>
+        void found.push(Exit.isSuccess(exit) ? exit.value[0] : exit))
+      const act = () => Effect.ensuring(Effect.andThen(Deferred.succeed(begun, undefined), Effect.never), last)
+      const running = yield* Effect.forkChild(Effect.provideService(one.run('charge'), World, { act }))
+      yield* Deferred.await(begun)
+      yield* cut === 'a restart' ? world_.restart : Fiber.interrupt(running)
+      yield* Fiber.await(running)
+      expect(found).toEqual([{ step: 1, projection: 'a' }])
+    })).pipe(Effect.orDie), { discard: true })))
+
+// The service keeps the context of the run that made it. By the time of the second run the first has ended, or was cut and
+// has ended, or was cut and still ends.
+for (const first of ['ended', 'was cut', 'is ending'] as const) {
+  test(`a service that a run made, which ${first}, calls a handle for a run after a restart`, () =>
+    Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
+      const notes = yield* world_.handle(note, { keep })
+      yield* notes.create('n', { requestId: 'c' })
+      const touching = yield* Effect.cached(Effect.map(Effect.context<never>(), (context) => (requestId: string) =>
+        Effect.provideContext(Effect.orDie(notes.send('n', { _tag: 'Touch' }, { requestId })), context)))
+      const members = [yield* world_.create(desk, 'd'), yield* world_.create(desk, 'e')] as const
+      for (const each of members) yield* each.send({ _tag: 'ChargeRequested' })
+      const [touched, goes] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+      const act = (requestId: string, then: Effect.Effect<void>) => () =>
+        Effect.andThen(Effect.flatMap(touching, (touch) => touch(requestId)), Effect.andThen(Deferred.succeed(touched, undefined), then))
+      const then = first === 'ended' ? Effect.void : Effect.ensuring(Effect.never, Deferred.await(goes))
+      if (first === 'was cut') yield* Deferred.succeed(goes, undefined)
+      const running = yield* Effect.forkChild(Effect.provideService(members[0].run('charge'), World, { act: act('one', then) }))
+      yield* first === 'ended' ? Fiber.await(running) : Deferred.await(touched)
+      yield* world_.restart
+      if (first !== 'is ending') yield* Fiber.await(running)
+      expect(yield* Effect.provideService(members[1].run('charge'), World, { act: act('two', Effect.void) })).toBe('Delivered')
+      yield* Deferred.succeed(goes, undefined)
+      yield* Fiber.await(running)
+    })).pipe(Effect.orDie)))
+}
+
+// Bug 245. A service with dependencies gives its methods the context that it was made in, which here is the scenario's.
+test.failing('an operation whose runner calls a service that keeps the context of the scenario is answered as on the runtime', () =>
+  Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
+    const notes = yield* world_.handle(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    const one = yield* world_.create(desk, 'd')
+    yield* one.send({ _tag: 'ChargeRequested' })
+    yield* world_.deploy({ ...note, work: () => { throw new Error('the new version dies') } })
+    const context: Context.Context<never> = yield* Effect.context<never>()
+    const answers: Array<string> = []
+    const touch = Effect.map(notes.send('n', { _tag: 'Touch' }, { requestId: 't' }), ({ _tag }) => void answers.push(_tag))
+    const act = () => Effect.provideContext(Effect.orDie(touch), context)
+    const exit = yield* Effect.exit(Effect.provideService(one.run('charge'), World, { act }))
+    expect(String(exit)).toContain("Note 'n' is suspended")
+    expect(answers).toEqual(['Suspended'])
+    expect(yield* one.suspension).toBeNull()
   })).pipe(Effect.orDie)))
 
 test('a scenario that a runner of another scenario runs fails with what fell in it', () =>

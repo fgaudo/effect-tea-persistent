@@ -22,7 +22,7 @@ import { join } from 'node:path'
 import { check } from './check.ts'
 import { index } from './program.ts'
 import { type Handle, launch, Replaced, Unavailable } from './runtime.ts'
-import { counter } from './runtime.test_counter.ts'
+import { counted, counter } from './runtime.test_counter.ts'
 import { desk, World } from './runtime.test_desk.ts'
 import { first as note } from './runtime.test_note.ts'
 import { added, before, later, present } from './runtime.test_release.ts'
@@ -289,6 +289,31 @@ describe('the process of an older release, once the tables are migrated', () => 
       expect(yield* sql`SELECT id FROM effecttea_projections WHERE late = 0 OR id = 'm'`).toEqual([])
     })))
 
+  // Bug 241. On PostgreSQL the key of an entity's lock names `effecttea_entities`, and a write takes that lock before it
+  // reads the number. A later release may give another name to each of these tables, and to no other.
+  const own = ['entities', 'entity_keys', 'mailbox', 'replies', 'answers', 'waiting']
+  for (const write of ['a send', 'the end of an operation'] as const) {
+    test.failing(`${write} is refused, and stops the process, whatever the newer release names the tables of its own`, async () => {
+      const newer = await later(...own.map((table) => `ALTER TABLE effecttea_${table} RENAME TO effecttea_${table}_2`))
+      await runLogged(Effect.gen(function*() {
+        const go = yield* Deferred.make<void>()
+        const runtime = yield* launch({ sweep: 'none' })
+        const counts = yield* runtime.deploy(counter(() => Effect.as(Deferred.await(go), counted)), { keep })
+        yield* counts.create('c', { requestId: 'c' })
+        yield* counts.send('c', { _tag: 'Go' }, { requestId: 'go' })
+        yield* quiet
+        yield* newer.createTables([])
+        if (write === 'a send') {
+          expect(refused(yield* Effect.exit(counts.send('c', { _tag: 'Touch' }, { requestId: 't' })))).toBe(true)
+        } else {
+          yield* Deferred.succeed(go, undefined)
+          yield* quiet
+        }
+        expect(logged).toEqual({ errors: stopped, warnings: [] })
+      }))
+    })
+  }
+
   test('a transaction of a row alone fails with Unavailable, and stores no row', () =>
     runLogged(Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
@@ -388,6 +413,21 @@ describe('the process of an older release, once the tables are migrated', () => 
       const dropping: Statement.Transformer = () => Effect.die(dropped())
       const lost = Effect.orDie(Effect.provideService(counts.read('c'), Statement.CurrentTransformer, dropping))
       expect(refused(yield* Effect.exit(runtime.transaction(Effect.andThen(Effect.exit(reading(counts)), lost))))).toBe(true)
+      expect(logged.errors).toEqual(stopped)
+    }))
+  })
+
+  // Bug 243. PostgreSQL refuses the rest of a transaction once a statement of it has failed, so the body fails by its next one.
+  test.failing('a transaction whose body handles such a reading, and fails by the statement after it, fails with Unavailable', async () => {
+    const [migration, reading] = readings['read']!
+    const newer = await later(migration)
+    await runLogged(Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      const runtime = yield* launch()
+      const counts = yield* runtime.deploy(counter(() => Effect.never), { keep })
+      yield* counts.create('c', { requestId: 'c' })
+      yield* newer.createTables([])
+      expect(refused(yield* Effect.exit(runtime.transaction(Effect.andThen(Effect.exit(reading(counts)), sql`SELECT 1`))))).toBe(true)
       expect(logged.errors).toEqual(stopped)
     }))
   })

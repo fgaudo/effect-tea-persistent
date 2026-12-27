@@ -858,6 +858,33 @@ test('a transaction, and a call within one, are refused once the scope has close
     expect(yield* next.read('n')).toBeNull()
   })))
 
+// Bug 242. A step asks whether the process has stopped once it has waited for the transactions that hold its entity.
+test.failing('a call that steps is refused at once in a process that has closed, though a transaction holds its entity', () =>
+  onHostClock(Effect.gen(function*() {
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    const [joined, goes] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+    const open = yield* Effect.forkChild(runtime.transaction(Effect.gen(function*() {
+      yield* notes.send('n', { _tag: 'Touch' }, { requestId: 't' })
+      yield* Deferred.succeed(joined, undefined)
+      yield* Deferred.await(goes)
+    })))
+    yield* Deferred.await(joined)
+    yield* Scope.close(scope, Exit.void)
+    const calls: ReadonlyArray<Effect.Effect<unknown, Unavailable>> = [
+      notes.create('n', { requestId: 'd' }),
+      notes.send('n', { _tag: 'Touch' }, { requestId: 's' }),
+      notes.resume('n'),
+    ]
+    const told = yield* Effect.forEach(calls, (call) => within(500, defectOf(call)), { concurrency: 'unbounded' })
+    // The transaction ends before the check, since the client closes once it holds none.
+    yield* Deferred.succeed(goes, undefined)
+    yield* Fiber.join(open)
+    expect(told).toEqual(calls.map(() => 'the runtime has closed, and steps no entity'))
+  })), 20_000)
+
 test('on PostgreSQL a call joins no transaction that its caller set at another level than READ COMMITTED', () =>
   onHostClock(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient

@@ -1,7 +1,8 @@
 /**
  * The entry of a program's module: what declares a program, its schemas' types and its references, and nothing that
- * runs it. It reaches no module of Node or of Bun, so a browser imports a module that declares a program, for its
- * schemas. The main entry gives all of it too.
+ * runs it. It reaches no module of Node or of Bun, so a browser imports from it the schemas that it shares with the
+ * boundary: `Id`, `RequestId`, `Answer` and `Creation`. A browser imports no module that declares a program, which would
+ * bring its runners. The main entry gives all of it too.
  *
  * @module @fgaudo/effect-tea-persistent/program
  */

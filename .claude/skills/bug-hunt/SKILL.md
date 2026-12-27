@@ -91,7 +91,9 @@ It opens no bug, fixes none, and plans no step. It leaves the three lists below 
 ## Chosen so, and no bug
 
 - A fiber left by a runner that ended sends on in a rehearsal, until a restart or the end. A send of it that has no
-  reply fails no act, since its run has ended.
+  reply fails no act, since its run has ended. By a handle it sends after a restart too, where the runtime refuses it. A
+  rehearsal knows of what run a call is by the context of its fiber alone. The test has that context too where it calls a
+  service that the run made, and a refusal would fail it.
 - An `effect` of a `transaction` within that waits for a call or a reading of a fiber outside it ends only as its caller
   gives it up.
 - The end of a `runtime.transaction` waits for a savepoint that a fiber left open, until its caller gives the
@@ -121,6 +123,13 @@ It opens no bug, fixes none, and plans no step. It leaves the three lists below 
 - The projection's types let through a schema whose two sides have one type, and the step refuses what it gives.
 - A `sendFrom` to a suspended entity shows in no `suspended`.
 - A closing within a transaction of the client drains nothing.
+- A `send`, or a `runtime.transaction` of rows alone, that was asked for before the scope closed, and that then waited for a
+  connection, commits after the closing. Its caller is given the success, as the caller of a transaction that had begun is.
+  Once a newer launch holds the database, nothing of the closed process commits. One asked for once the scope has closed is
+  refused.
+- A call that already waits for a transaction of the process, as the process stops, is refused once that transaction has
+  ended, and not at the stop. It waits no longer than it would have in a process that goes on, and the limit of the
+  transaction bounds the wait. To end it at the stop, each such wait would need a race with the stop.
 - An operation that a process stored before its closing, and never started, is left as by a crash. It comes from a
   commit given as failed, or from a step that outlasts the drain.
 - The incarnation 0 of an operation that waits for the next process shows in `inspect`.
@@ -182,7 +191,7 @@ where the reason does not cover the difference.
 
 ## Attacked, and held
 
-The fifth to the ninth hunts attacked these.
+The fifth to the tenth hunts attacked these.
 
 - `check` against the deploy and the `resume` after it, on 36,000 entities of random versions.
 - 11,000 orders of runs beside the acts of a rehearsal.
@@ -214,5 +223,15 @@ The fifth to the ninth hunts attacked these.
   both databases, on pools of 1 to 8.
 - What a new version reads of stored work against a model of the design's table, 72,000 scenarios of drawn schemas, and
   8,000 of reasons and projections.
+- An older process against 66 migrations, one for each table and each column that a release may rename, by 20 acts, on both
+  databases, and under load while two `createTables` migrate at once, 795 rounds. A migration cut at some 940 points.
+- Mixes of 30 tasks around a closing, a newer launch or a migration, 2,331 runs, on pools of 1 to 8.
+- Who tells what fell in a rehearsal, 40,000 scenarios with 100,455 falls. What a runner is answered by a handle, 5,000
+  programs on the runtime and on a rehearsal.
+- The idempotency key across launches, deploys, suspensions and both hosts, 6,300 histories, and with odd texts in every
+  part of it on the three databases.
+- Random worlds of the machine with every delivery, and a runner that a deploy turns droppable, 25,500, against a model of
+  the tables. Eight of nine mutants fell. The ninth, `take` that forgets no run it dropped, falls to `src/machine.test.ts`.
+- Programs written with the names of the three entries alone, one of 60 states among them, against the types.
 
 Never run: PostgreSQL 17, which only the CI has, and SQLite 3.46.1 beside the whole library.
