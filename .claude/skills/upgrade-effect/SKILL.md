@@ -33,8 +33,8 @@ version is pinned. [`AGENTS.md`](../../../AGENTS.md) says what counts as a premi
    workaround whose comment names a fix that the new version holds is taken out.
 6. **Name the new version** where a text names the old one as the version pinned: the Status of the
    [`README.md`](../../../README.md), `docs/open-questions.md`, and the spikes whose first comment names it, once they
-   pass. The release parked in [`docs/roadmap.md`](../../../docs/roadmap.md) names a range that the owner chose and the
-   version that mends a bug, and neither follows the pin.
+   pass. The first release, planned in [`docs/roadmap.md`](../../../docs/roadmap.md), names a range that the owner chose
+   and the version that mends a bug, and neither follows the pin.
 
 [`docs/cluster.md`](../../../docs/cluster.md) is not read again at a move while no code uses Cluster. The study names
 the last version it was read at, and the step that brings Cluster back reads what changed since.

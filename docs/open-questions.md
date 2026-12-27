@@ -145,7 +145,8 @@ No question waits for the owner now.
 - **An older release of the library launched on tables a newer release migrated.** The newest launch holds the
   database, whatever release of the library it runs. A release rolled back launches after the newer one, and steps
   on tables the newer one migrated, since `tablesMade` of `src/storage/tables.ts` makes `check` die there and a launch
-  does not. The storage has one migration today, so no release meets the case yet. It would be decided by:
+  does not. The storage has one migration today, so no release meets the case yet. Step 125 of the
+  [roadmap](roadmap.md) decides it, before the release. It would be decided by:
   - the first migration after `0001_tables`, and whether a launch dies where `effecttea_migrations` records a
     migration it does not have, as `check` does.
 - **A launch that waits for a step whose connection hangs.** On PostgreSQL a launch takes alone the advisory lock
@@ -332,7 +333,8 @@ No question waits for the owner now.
   and `resume`. A boundary that serves callers holds the operator's calls too. Whether a handle is divided into
   views is not decided. An operator's script holds no handle, since only a deploy gives one. So the server of
   `examples/parcel` answers the script on routes of its own, with a key and a client. Yet `suspended` and `inspect`
-  only read, as `check` does. It waits for the release, since the surface changes. It would be decided by:
+  only read, as `check` does. Step 124 of the [roadmap](roadmap.md) decides it, before the release. It would be decided
+  by:
   - the boundaries of the examples, and which calls each uses;
   - whether a view is a type over one handle, or a value a deployment gives, so that a boundary cannot reach what it
     was not given;
@@ -371,8 +373,8 @@ promises of the documents. The rest is not decided, and is listed here.
   - whether the language service runs without the patch, and which of its rules this repository would keep.
 - **The principles of an API.** effect-tea's `AGENTS.md` says that a function earns its place by doing what Effect
   alone cannot, that a type is Effect's or the library's and never half of each, and how a key of the library is
-  named. This repository has no such rules for its three entries. It waits for the release, since the surface changes
-  then. It would be decided by:
+  named. This repository has no such rules for its three entries. Step 124 of the [roadmap](roadmap.md) decides it,
+  before the release. It would be decided by:
   - a reading of the three entries against those rules, before the surface is published.
 - **A report of the API.** effect-tea's `bun run api` writes what each entry exports to a file of `api/`, with
   `@microsoft/api-extractor`, so that a commit shows a change of the surface that no one meant. Here the site's build
@@ -388,6 +390,7 @@ promises of the documents. The rest is not decided, and is listed here.
   - whether its state can hold the fact, as a status the projection shows or an operation that reports it.
 - **The tests on Node.** effect-tea runs its tests on Node too, through a shim of `bun:test`, since browsers run V8.
   This repository tests on Bun alone. `./testing` imports `@effect/sql-sqlite-node`, an optional peer dependency, and
-  the release, parked in the [roadmap](roadmap.md), runs a rehearsal on Node in a project outside Bun. It would be decided by:
+  step 126 of the [roadmap](roadmap.md) runs a rehearsal and a launch on Node in a project outside this repository. It
+  would be decided by:
   - whether a deployment runs the runtime on Node, or a browser loads more than a module of schemas;
   - whether the release's run on Node is a job of the CI, or the tests of `src/` run on Node too.

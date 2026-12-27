@@ -53,7 +53,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed for a user, and `bun run typecheck`, `bun test`,
 `bun run links` and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail.
 `docs/design.md` and the code of the runtime are at their budgets, which a step raises where no line there can go
-without a loss. The next number is 124.
+without a loss. The next number is 130.
 
 The two trials of 2026-12-25 began from a need. Two applications were invented by agents that did not know the library,
 and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
@@ -90,8 +90,92 @@ analysis of a bug, from 2026-12-24 to 2026-12-26: the fix wrote in the contract 
 hunt then read one of them to the letter. So no cut would have made one of the 47 bugs impossible. The cuts narrow what
 a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 123 are done, the last on 2026-12-27. What comes next is a need that an application shows, or a piece of
-Parked whose wait has ended.
+Steps 110 to 123 are done, the last on 2026-12-27. What comes next is the first release, by steps 124 to 129.
+
+**The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
+the one of 2026-12-14, which was to release nothing until Effect marks that module stable. These facts are new:
+
+- `src/`, its tests aside, typechecks unchanged at Effect 4.1.3, 4.1.7, 4.2.1 and 4.2.2, so across one minor. Every
+  name that `effect/sql` exported at 4.0.0 is still exported at 4.2.2. Both facts are of the types: nothing ran at an
+  older version.
+- Effect 4.2.2 has no stable access to a database, and a quick search of its repository found no date for one. A
+  client of the library's own would take some 1,300 lines and a driver of PostgreSQL, by a guess. Each application
+  would leave Effect's client for it, and come back once Effect's is stable.
+- A test of `src/form.test.ts` now fails where `src/` uses another unstable module of `effect`, or an unstable member
+  of a stable one.
+
+By Effect's policy an unstable API breaks in a minor alone. So the peer range of `effect` stays the one that the owner
+chose on 2026-12-13, a tilde over a caret. It starts at 4.2.2, which mends bug 200. A new minor of Effect then reaches
+a user by a release of the library. The driver `@effect/sql-sqlite-node`, an optional peer that `./testing` imports,
+is unstable too. The owner's choice did not name it. The agent reads the choice as covering it, under the same range,
+and step 129 names it in what it asks the owner.
+
+No step publishes, since the owner does. A step that one of these plans stands before the next one here, and that next
+one then names it among those it depends on.
+
+- **Step 124. Settle the surface of the three entries.** (Opus 5.6 · xhigh) It depends on no step. After the release a
+  change of the surface costs each user an edit, so what is known to be wrong changes before it.
+  - It decides three questions of [`open-questions.md`](open-questions.md): a handle divided by who uses it, the
+    principles of an API, and a report of the API. A report by a tool is a new dependency, which the owner decides. A
+    test that lists the names that each entry exports is none.
+  - What it changes beyond names and types becomes a step of its own.
+  - It is done when the three questions have left that file or say what they still wait for, when a commit that adds
+    or removes an exported name fails a test until the list says so, when the design, the guide and the examples
+    follow what changed, and when `bun run typecheck`, `bun test`, `bun run links` and the build of the site pass.
+- **Step 125. Say what a release keeps of what an earlier one stored.** (Opus 5.6 · xhigh, a hard design) It depends
+  on no step. A user's database outlives each release, so this promise is the hardest to take back. A builder of the
+  trials of 2026-12-26 asked for it, and no document gives it.
+  - To decide: from which release on the tables are migrated and never made again, and what a release may ask of a
+    user before it. The same for the two tables that an application reads, whose columns the design names, and for
+    what a digest or a stored JSON holds.
+  - It decides the question of `open-questions.md` on an older release launched on tables that a newer one migrated.
+    The storage has one migration today, so no database in use bounds the choice.
+  - To weigh: a database that the first release makes, kept as a file that the tests of each later release open.
+  - It is done when the design states the promise with its reasons, when the question has left, and when what the
+    promise asks of the code is a step of its own, or nothing. The skill `bug-hunt` cites the question, and changes
+    with it.
+- **Step 126. Pack the library, and run it outside this repository.** (Opus 5.6 · high) It depends on steps 124 and
+  125.
+  - `exports` names the sources today, and Node refuses TypeScript under `node_modules`. A trial of 2026-12-27 built
+    `src/` with `tsc` alone, by `--declaration` and `--rewriteRelativeImportExtensions`. The quick start then ran on
+    Node 26.14 and on Bun, its rehearsal and its launch on SQLite. So the build needs no new dependency.
+  - The examples go on running and typechecking on the sources with no build. effect-tea runs so by the condition
+    `bun` of its `exports`. That is not enough here: `tsc` reads the condition only where `customConditions` names it.
+    And Bun would load the sources from the archive too, so a run on Bun would never try what was built.
+  - `package.json` gains what npm shows and what the package holds, and the peers `effect` and
+    `@effect/sql-sqlite-node` at `~4.2.2`, the second still optional. `effectPackagesApart` of `src/form.test.ts`
+    refuses a range, as the skill `upgrade-effect` says under The packages. So the test and the skill change to ask
+    for the peers a tilde of the version pinned. A version, which packing needs, joins them, and `private` stays until
+    step 129.
+  - It decides the question of `open-questions.md` on the tests on Node, and the lowest Node supported, which has
+    `node:sqlite` without a flag.
+  - It is done when a script packs the library, installs the archive in a project outside the repository, typechecks
+    it there, and runs a rehearsal and a launch of what was built on Node and on Bun. A second project, without the
+    optional peer, typechecks and loads `.` and `./program`. A job of `ci.yml` runs the script, `AGENTS.md` says what
+    `exports` resolves to, and `bun run typecheck`, `bun test` and `bun run links` pass.
+- **Step 127. Read the promises against the tests, by the skill `promise-reading`.** (Opus 5.6 · high, and its readers
+  as the skill says) It depends on step 126. It reads what changed since the last reading, which the skill names. It
+  is done when its report is committed, and the step that analyses the report is first here.
+- **Step 128. Hunt for bugs before the release, by the skill `bug-hunt`.** (Opus 5.6 · high) It depends on step 127.
+  - The areas are what changed in `src/` since the ninth hunt, at `b78f47b`: steps 121 to 123, and what steps 124 to
+    127 lead to.
+  - The measure is the one of the hunts before: no bug above Low, and no regression.
+  - It is done when its report is committed, and the step that analyses the report is first here.
+- **Step 129. Make version 0.1.0 ready for the owner to publish.** (Opus 5.6 · high) It depends on step 128, and on no
+  bug above Low being open.
+  - The README says how to install the library. Its Status says that the library is published and experimental, that
+    `effect/sql` and every driver of Effect are unstable, which range of Effect it takes, and that a new minor of
+    Effect waits for a release. It says too what a minor and a patch of the library may change before 1.0. The step
+    decides whether the README still says that the library is not for production, which it says today because of the
+    unstable modules. No page says any more that the package is not published, as the README and `AGENTS.md` do.
+  - `CONTRIBUTING.md` says how a release is made, with the commands that the owner runs, and a changelog begins.
+    `AGENTS.md` and the skill `upgrade-effect` say what a move of Effect asks once users hold a version.
+  - `private` leaves `package.json`, in the last commit of the step.
+  - It is done when the script of step 126 passes on the archive of that version, when `bun run test:release`,
+    `bun run test:spikes`, `bun run test:orders`, `bun run mutations` and, on a server, `bun run test:postgres` with
+    `SCHEDULES=all` pass, and when the push and the publication stand as one question under For the owner of
+    `open-questions.md`. The question asks too for the run by hand of `ci.yml`, whose job `release-postgres` only the
+    owner starts, and names the driver of `./testing`.
 
 ## Later
 
@@ -152,16 +236,4 @@ once what it waits for holds. Several machines is parked too, though it was neve
 - **The consumers of the log**: topics by reader, partitions, cursors, `fetch`, `consume`, `prune`. They wait for a
   user that reads the outbox with more than its own SQL. They come back as a module of their own.
 - **Renames.** They wait for a user that renames a program.
-- **The release.** The owner chose on 2026-12-14 to release nothing while `src/` imports `effect/sql` and
-  `effect/encoding`, which Effect marks `@stability unstable`. A minor of Effect may change them, so no user could count
-  on the library. `src/` imports `effect/encoding` no more since 2026-12-25, so the release comes back as a step once
-  Effect marks `effect/sql` stable. Effect marks unstable the driver `@effect/sql-sqlite-node` too, which `./testing`
-  imports and the owner's choice did not name. So the step first asks the owner whether the driver holds the release
-  back. The release fixes the columns of `effecttea_projections` that `docs/design.md` names, with the API. That step
-  decides what `exports` names, writes the metadata of `package.json`, and packs the package into a
-  project outside Bun that runs and typechecks it. The project runs a rehearsal on Node too, at a version that has
-  `node:sqlite` without a flag, since `./testing` imports the optional peer `@effect/sql-sqlite-node`. The owner chose
-  on 2026-12-13 to declare `effect` as a peer at `~4.2.1`, over a caret, for the same unstable modules, so the range is
-  read again then. It starts at 4.2.2 or later, which mends bug 200. The step decides too whether a later release
-  promises to read what an earlier one stored, which a builder of the trials of 2026-12-26 asked for.
 - **The spans and the metrics.** They wait for the release.
