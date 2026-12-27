@@ -27,17 +27,19 @@ The eighth, of 2026-12-26, read `runtime.transaction` and the rehearsal once mor
 236. All are Low. But 233 and 236 are regressions, both of `e6d2d92`, so the hunt did not meet its measure, which was the
 same. A transaction that promised less, with none within it and no fiber left behind, would have had each of the four.
 
-The eighth called for no hunt of its own. Of the runtime itself the hunt found one bug, in a call that nobody makes
-within a transaction. The other three have one cause, in some 40 lines of the rehearsal, and lose no data of a user. The
-review of step 108, which fixed them, searched those lines. Step 109 fixed the one in `check`. A hunt follows a change
-of what the runtime does, or comes before the release. So steps 115 and 118 brought the ninth, of 2026-12-27, and step
-120 analyses its report.
+The ninth, of 2026-12-27, read what steps 115 and 118 changed, at `b78f47b`, and its analysis opened 3 bugs, 238 to 240.
+All are Low, and none is a regression, so the hunt met its measure, which was the same. The three share one class: a
+rule stood in each way in, and one lacked it. So each fix puts the rule in one place, or takes out what it guarded.
 
-| Class | Before | Eighth hunt | What let the eighth through |
-| ----- | ------ | ----------- | --------------------------- |
-| A rule stands in one way in, and another way in lacks it | 189, 190, 195, 201, 204, 209, 212, 221, 223, 224, 229 | 235 | The turn of a reading stood in the calls of a handle, and not where a reading opens its savepoint |
-| An end is written by each way to end | 194, 199, 207, 213, 222, 228 | 233, 236 | The end of a transaction and the end of its process were two acts, with fibers that ran between |
-| A wait is right only beside a quiet process | 192, 203, 206, 208, 218, 219, 220, 226, 227 | 234 | The act that ends the process waited for a turn that a new transaction could take first |
+No tenth hunt follows, though steps 121 and 122 change what the runtime does. Of the last seven bugs five are what an
+earlier fix left: 233 and 236 are regressions of the fix of 227, 234 stood in the same lines, and 235 and 238 are 221
+by another way in. A reviewer searches each fix, and the next hunt comes before the release.
+
+| Class | Before | Ninth hunt | What let the ninth through |
+| ----- | ------ | ---------- | -------------------------- |
+| A rule stands in one way in, and another way in lacks it | 189, 190, 195, 201, 204, 209, 212, 221, 223, 224, 229, 235 | 238, 239, 240 | A door does not stand at a savepoint of the client, the refusal of a stopped process knew one of its two phases, and a runner's acts told the runner |
+| An end is written by each way to end | 194, 199, 207, 213, 222, 228, 233, 236 | | |
+| A wait is right only beside a quiet process | 192, 203, 206, 208, 218, 219, 220, 226, 227, 234 | | |
 | One value has two readings | 193, 197, 198, 216, 230 | | |
 | A failure crosses a border and loses what it says | 196, 200, 211, 214, 217 | | |
 | A write lacks a guard that the gate gives | 191, 225, 231 | | |
@@ -51,7 +53,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed for a user, and `bun run typecheck`, `bun test`,
 `bun run links` and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail.
 `docs/design.md` and the code of the runtime are at their budgets, which a step raises where no line there can go
-without a loss. The next number is 121.
+without a loss. The next number is 124.
 
 The two trials of 2026-12-25 began from a need. Two applications were invented by agents that did not know the library,
 and built by two others from the documents alone: the records and the workshop of six piano technicians, and the plots,
@@ -88,19 +90,23 @@ analysis of a bug, from 2026-12-24 to 2026-12-26: the fix wrote in the contract 
 hunt then read one of them to the letter. So no cut would have made one of the 47 bugs impossible. The cuts narrow what
 a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 119 are done, the last on 2026-12-27. Step 119 was the ninth hunt, in what steps 115 and 118 changed, and
-step 120 analyses its report. After it comes a need that an application shows, or a piece of Parked whose wait has
-ended.
+Steps 110 to 120 are done, the last on 2026-12-27. After steps 121 to 123, which fix the bugs of the ninth hunt, comes a
+need that an application shows, or a piece of Parked whose wait has ended.
 
-- **Step 120. Analyse the report of the ninth hunt.** It waits for the owner, who names its model and effort. The
-  report is [`2026-12-27-hunt.md`](reports/2026-12-27-hunt.md), of the commit `b78f47b`, with the tests of its findings
-  in four patches beside it. It holds five findings, and the reviewers' suspicions and notes.
-  - The step follows the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md), under its section What the step that
-    analyses the report does. It says whether the hunt met its measure, which was no bug above Low, and no regression.
-  - The areas were the process with the runtime, the rehearsal, and the reading of stored work. The storage was read only
-    where these call it.
-  - The step is done when each finding, suspicion and note of the report is decided, and has its bug, its question, its
-    choice or its step, and when the report and its patches are deleted.
+- **Step 121. A reading opens no savepoint within a transaction.** (Opus 5.6 · xhigh) It fixes 238. Bugs 221, 235 and 238
+  come from that savepoint, and so did a loss that the review of step 109 found. A third bug of one cause takes the cause
+  out, so `snapshot` of `src/storage/held.ts` runs the statements of a reading as they are within an open transaction.
+  - It reopens a decision of the eighth hunt's analysis, which dropped this remedy: on PostgreSQL a reading given up
+    while the server runs it has the rest of the client's own transaction refused, which goes on today. The new facts are
+    three. The savepoint lost rows in silence in that very transaction, up to 24 of 24. `read`, which has none, already
+    has the rest refused. And beside a second fiber the savepoint saved nothing, since that fiber's statement was refused
+    before the rollback, 23 times in 24.
+  - The savepoint of a `create` and a `send` stays. It keeps a savepoint of another fiber, rolled back, from undoing a
+    call that was answered.
+- **Step 122. A process that has stopped begins nothing.** (Opus 5.6 · xhigh) It fixes 239. One function refuses a step, a
+  call that joins and a transaction, in a process closed or replaced.
+- **Step 123. A run tells what its runner's acts suspended.** (Opus 5.6 · xhigh) It fixes 240. Who tells of a suspension
+  comes from the run that the caller stands in, and not from the act.
 
 ## Later
 

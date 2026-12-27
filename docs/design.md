@@ -584,9 +584,9 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
   [`examples/booking`](../examples/booking/scenarios.test.ts) does.
   - What `effect` left to the client's `afterCommit` runs after the act, or its calls would wait for the act for ever.
   - What ends the process undoes the transactions asked for before, so a test shows what a crash between two writes
-    leaves: a restart, a deploy of a new version, a run with `crash`, and the end of the scenario. The last would else
-    wait for a transaction that nobody ends, and hide what the test failed with. A transaction undone so ends
-    interrupted, and one that had just committed may end so too.
+    leaves: a restart, a deploy of a new version, and the end of the scenario. The last would else wait for a
+    transaction that nobody ends, and hide what the test failed with. A transaction undone so ends interrupted, and one
+    that had just committed may end so too.
 
 ## Where it departs from effect-tea
 

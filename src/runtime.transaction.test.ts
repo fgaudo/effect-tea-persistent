@@ -1407,6 +1407,40 @@ test('a query that dies on a row that no migration reads undoes nothing in a tra
     expect(yield* ids).toEqual(written)
   })), 20_000)
 
+// Bug 238. No door leads to either place, so nothing there would fail the transaction that lost a row. The row is written
+// as the reading stands between two of its statements.
+for (const where of ['a transaction that the client opened', 'a savepoint of the client within a transaction'] as const) {
+  for (const how of ['dies', 'is given up'] as const) {
+    test.failing(`a reading that ${how} in ${where} undoes no row that another fiber wrote there`, () =>
+      onHostClock(Effect.gen(function*() {
+        const { sql, add, ids } = yield* orders
+        const runtime = yield* launch()
+        const notes = yield* runtime.deploy(note, { keep })
+        yield* notes.create('n', { requestId: 'c' })
+        // No migration reads the entity.
+        if (how === 'dies') yield* sql`UPDATE effecttea_entities SET version = 9 WHERE id = 'n'`
+        const [stands, goes] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+        let statements = 0
+        const standing: Statement.Transformer = (statement) =>
+          Effect.suspend(() =>
+            ++statements === 2
+              ? Effect.as(Effect.andThen(Deferred.succeed(stands, undefined), Deferred.await(goes)), statement)
+              : Effect.succeed(statement)
+          )
+        const body = sql.withTransaction(Effect.gen(function*() {
+          const inspecting = Effect.provideService(notes.inspect('n'), Statement.CurrentTransformer, standing)
+          const reading = yield* Effect.forkChild(inspecting, { startImmediately: true })
+          yield* Deferred.await(stands)
+          yield* add('o')
+          yield* how === 'dies' ? Deferred.succeed(goes, undefined) : Fiber.interrupt(reading)
+          expect(Exit.isFailure(yield* Fiber.await(reading))).toBe(true)
+        }))
+        yield* where === 'a transaction that the client opened' ? body : runtime.transaction(body)
+        expect(yield* ids).toEqual(['o'])
+      })), 20_000)
+  }
+}
+
 /** What becomes of `after`, which a body leaves to run once its transaction has committed, by the client's `afterCommit`. */
 const leftToTheCommit = (after: (counters: Handle<TypesOf<ReturnType<typeof counter>>>) => Effect.Effect<unknown, unknown>) =>
   Effect.gen(function*() {
@@ -1593,4 +1627,41 @@ test('what a host does at the end of a transaction is done once, before the call
       const exit = yield* Effect.exit(Process.transaction(process, Effect.andThen(sql.afterCommit(says('body')), end), says('host')))
       expect(log).toEqual(Exit.isSuccess(exit) ? ['host', 'body'] : ['host'])
     }
+  })))
+
+// Bug 239. The process has stopped, and so has the reader of the jobs that a transaction leaves to its host.
+test.failing('a process that a newer launch replaced refuses a call that steps and a transaction before any statement, and leaves no job', () =>
+  onHostClock(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* createTables([note])
+    const jobs: Array<string> = []
+    const process = yield* Process.make({
+      sql,
+      now: DateTime.now,
+      retry: 1,
+      probe: () => Effect.void,
+      perform: ({ _tag }) => void jobs.push(_tag),
+      stepped: () => {},
+      passed: () => {},
+      stop: () => {},
+    })
+    const d = yield* Process.deployed(process, note, false)
+    const notes = Process.handleOf(process, d, undefined)
+    yield* launch()
+    const create = notes.create('n', { requestId: 'c' })
+    expect(yield* Effect.flip(create)).toBeInstanceOf(Unavailable)
+    let statements = 0
+    let ran = 0
+    const counting: Statement.Transformer = (statement) => Effect.sync(() => (statements++, statement))
+    const calls: Readonly<Record<string, Effect.Effect<unknown, unknown>>> = {
+      create,
+      send: notes.send('n', { _tag: 'Touch' }, { requestId: 's' }),
+      resume: notes.resume('n'),
+      transaction: Process.transaction(process, Effect.andThen(Effect.sync(() => ran++), Effect.exit(create))),
+    }
+    for (const [name, call] of Object.entries(calls)) {
+      const error = yield* Effect.flip(Effect.provideService(call, Statement.CurrentTransformer, counting))
+      expect([name, (error as Unavailable).cause]).toEqual([name, new Replaced()])
+    }
+    expect({ statements, ran, jobs, owed: d.owed.size }).toEqual({ statements: 0, ran: 0, jobs: [], owed: 0 })
   })))

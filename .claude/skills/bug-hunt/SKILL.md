@@ -148,6 +148,15 @@ It opens no bug, fixes none, and plans no step. It leaves the three lists below 
   transaction, and its caller is told.
 - Of two acts of a rehearsal that end the process, asked for at once, the second waits for the first before it asks for
   its turn. So an act that another fiber asks for after both may come between them.
+- A run with `crash` asked for while a transaction of the world is open waits for it, as any act, since a run begins by
+  reading its work. It undoes the transactions asked for between its beginning and its crash. No document names it among
+  the acts that end the process.
+- A struct left with no field, `Schema.Struct({})`, takes any value but null and undefined, and gives it back whole, as
+  Effect says of it. So a nested record that loses its last field, and stays, keeps the field taken out. In an operation
+  under way it is a change, which `check` tells before the deploy.
+- A constraint that the database checks at the commit makes a `runtime.transaction` die of the `SqlError`, since the
+  commit is no statement of its body. Nothing is stored.
+- A body or a `transaction` that is no effect, past the types, dies on the runtime and hangs a rehearsal.
 - A finalizer of a run that is cut may be the next act of a rehearsal, as where it opens a transaction. It is then told
   what an act given up suspended, and the run drops it, as any caller that drops the failure it was given.
 - A call left to `afterCommit` that suspends an entity of a rehearsal is told by Effect's log alone, which hears the
@@ -172,7 +181,7 @@ where the reason does not cover the difference.
 
 ## Attacked, and held
 
-The fifth to the eighth hunts attacked these.
+The fifth to the ninth hunts attacked these.
 
 - `check` against the deploy and the `resume` after it, on 36,000 entities of random versions.
 - 11,000 orders of runs beside the acts of a rehearsal.
@@ -197,6 +206,12 @@ The fifth to the eighth hunts attacked these.
 - Cuts of a transaction at each of its yields, 6,000 on the runtime and 5,100 in a rehearsal.
 - Drawn worlds with transactions within that are kept, undone or two deep, 14,540 on a rehearsal and the runtime, and
   40,230 orders of them.
-- Scenarios of five acts of a rehearsal at once, 60,000 in drawn orders, half with acts given up.
+- Scenarios of five acts of a rehearsal at once, 60,000 in drawn orders, half with acts given up. The ninth hunt drew
+  87,000 more, with transactions that never end, timers beside `advance` and callbacks that restart the world.
+- A caller that provides `BeginTransaction`, around every call and within one, 18 cases on each host.
+- Random bodies of `runtime.transaction` with rows, savepoints of the client, readings and calls given up, 7,500 runs on
+  both databases, on pools of 1 to 8.
+- What a new version reads of stored work against a model of the design's table, 72,000 scenarios of drawn schemas, and
+  8,000 of reasons and projections.
 
 Never run: PostgreSQL 17, which only the CI has, and SQLite 3.46.1 beside the whole library.

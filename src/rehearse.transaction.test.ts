@@ -66,6 +66,44 @@ test('a transaction whose call suspends an entity fails once it has committed, a
     expect(yield* added('b')).toEqual({ _tag: 'Suspended' })
   })).pipe(Effect.orDie, Effect.provideService(World, world))))
 
+// Bug 240. The runner is a caller as any other, and is answered as on the runtime. Its run tells the test what fell.
+for (const how of ['a call of a handle', 'a transaction'] as const) {
+  test.failing(`an operation whose runner suspends another entity by ${how} completes, and its run alone tells of it`, () =>
+    Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
+      const notes = yield* world_.handle(note, { keep })
+      yield* notes.create('n', { requestId: 'c' })
+      const one = yield* world_.create(desk, 'd')
+      yield* one.send({ _tag: 'ChargeRequested' })
+      yield* world_.deploy({ ...note, work: () => { throw new Error('the new version dies') } })
+      const answers: Array<string> = []
+      const touch = Effect.map(notes.send('n', { _tag: 'Touch' }, { requestId: 't' }), ({ _tag }) => void answers.push(_tag))
+      const act = () => Effect.orDie(how === 'a transaction' ? world_.transaction(touch) : touch)
+      const exit = yield* Effect.exit(Effect.provideService(one.run('charge'), World, { act }))
+      expect(Exit.isFailure(exit) && Cause.prettyErrors(exit.cause).map(({ message }) => message))
+        .toEqual(["Note 'n' is suspended: Error: the new version dies"])
+      expect(answers).toEqual(['Suspended'])
+      expect((yield* one.state).charge).toBe('Charged')
+      expect(yield* one.suspension).toBeNull()
+    })).pipe(Effect.orDie)))
+}
+
+// Bug 240. Nobody was told what the deploy suspended, since its caller gave it up.
+test.failing('an operation whose runner reads by a handle is told nothing of what a deploy given up suspended', () =>
+  Effect.runPromise(rehearse.together(at, Effect.fnUntraced(function*(world_) {
+    const [one, other] = [yield* world_.create(desk, 'd'), yield* world_.create({ ...desk, name: 'Other' }, 'e')]
+    for (const each of [one, other]) yield* each.send({ _tag: 'ChargeRequested' })
+    const notes = yield* world_.handle(note, { keep })
+    const deploy = world_.deploy({ ...desk, name: 'Other', work: () => { throw new Error('the new version dies') } })
+    const deploying = yield* Effect.forkChild(slowly(deploy), { startImmediately: true })
+    yield* Effect.replicateEffect(Effect.yieldNow, 60, { discard: true })
+    yield* Fiber.interrupt(deploying)
+    const act = () => Effect.orDie(Effect.asVoid(notes.read('none')))
+    expect(yield* Effect.provideService(one.run('charge'), World, { act })).toBe('Delivered')
+    // The next act of the test tells it.
+    expect(String(yield* Effect.exit(one.state))).toContain("Other 'e' is suspended")
+    expect((yield* one.state).charge).toBe('Charged')
+  })).pipe(Effect.orDie)))
+
 // The act that waits reads nothing of the database, whose one connection would order it after the steps by itself. Each
 // step yields, or the steps would be taken before any other fiber runs.
 test('a transaction gives its turn to the next act once the steps after it are taken', () => {

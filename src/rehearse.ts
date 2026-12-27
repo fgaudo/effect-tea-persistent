@@ -298,10 +298,10 @@ export interface World {
    * The runtime's `transaction` on the world's database, `sql`, for a boundary the test runs against the world. It is one
    * act of the test, and the work it started is under way as it ends. Any other act within it is a defect, save a call of
    * a handle that joins it or that only reads. It fails once it has committed where a call suspended an entity. A
-   * transaction under way that the test interrupts is undone. So is one asked for before an act that ends the process, a
-   * `restart`, a `deploy` of a new version or a `run` with `crash`, and before the end of the scenario. It then ends
-   * interrupted, as one that the test interrupts does, and either may have committed just before. What `effect` leaves to
-   * the client's `afterCommit` runs after the act, and its calls are acts of their own.
+   * transaction under way that the test interrupts is undone. So is one asked for before a `restart`, before a `deploy` of
+   * a new version, and before the end of the scenario. It then ends interrupted, as one that the test interrupts does, and
+   * either may have committed just before. What `effect` leaves to the client's `afterCommit` runs after the act, and its
+   * calls are acts of their own.
    */
   readonly transaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | Unavailable, R>
   /** The world's database, a SQLite in memory, for the application's own tables and for a boundary that writes them. */
