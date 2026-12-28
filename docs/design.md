@@ -497,10 +497,12 @@ library is also for an application whose records and entities change together.
   runtime on the client too, which would start none of the work that they store.
 - **It fails as `effect` fails, or with `Unavailable`**, after which it may have committed. It fails with `Unavailable`
   too, and stores nothing, where a newer launch or a migration of the tables took the database before its end, or waits
-  to take it as the transaction ends. A statement that the database fails is
-  a failure of `effect`, by its own `SqlError`. An `effect` that handles it goes on and commits on SQLite. PostgreSQL
-  refuses the rest, so the transaction dies of the error. So a statement that may fail is written not to, as by
-  `ON CONFLICT DO NOTHING`, or runs in a `transaction` within. A function with its own `transaction` may run in one.
+  to take it as the transaction ends. It does so whatever `effect` failed by, once a reading or a call within it has
+  died of what the migration changed, save one within a savepoint of the client's own `withTransaction`. A statement
+  that the database fails is a failure of `effect`, by its own `SqlError`. An `effect` that handles it goes on and
+  commits on SQLite. PostgreSQL refuses the rest, so the transaction dies of the error. So a statement that may fail is
+  written not to, as by `ON CONFLICT DO NOTHING`, or runs in a `transaction` within. A function with its own
+  `transaction` may run in one.
 - **Its calls go one at a time**, from whatever fiber, as where `Effect.all` makes several at once, and so do its
   readings: a `read`, a `query`, an `inspect` and `suspended`. So a reading sees no call in part. A `transaction` within
   holds the turn until it ends. The end of `effect` waits for the call under way, and gives it up where `effect` failed.
@@ -828,8 +830,9 @@ that it had is no such migration, so a patch may mend one.
   since a reading of PostgreSQL whose snapshot is older than the migration would find it empty, as
   `spikes/postgres-table-written-anew.test.ts` shows.
 - `effecttea_migrations` and `effecttea_launch` stay the tables that 0.1.0 makes, and the lock of the launch keeps its
-  key, since every release learns by them that it is the older. Whoever takes the list and the lock takes the list first,
-  as `Migrator` does. Two that took them in two orders would each wait for the other.
+  key, since every release learns by them that it is the older. The gate names no other table before it has read the
+  number, so the key of an entity's lock holds the id of `effecttea_launch` too. Whoever takes the list and the lock
+  takes the list first, as `Migrator` does. Two that took them in two orders would each wait for the other.
 
 **Each file of [`stored/`](../stored) is a database as a release left it**: the statements that made its tables on each
 dialect, and its rows, one at least in every form that the runtime writes. `bun run stored 0.1.0` plays the scenario of
@@ -856,8 +859,10 @@ lock of the launch alone, so the writes under way have committed, and each write
 replaced. It takes no lock for that, and waits for no write. One that died of a failure that passes, as of a connection
 that dropped, asks nothing, since the question would wait for a connection too. A reading that asks may have met what a
 newer release changed, as a column under another name or a value that the schema of its row refuses. All the readings of
-a deployment ask in one place, where it takes its storage. A `runtime.transaction` that died asks once it has ended,
-where a call or a reading within it died so, and one that died of its body alone does not.
+a deployment ask in one place, where it takes its storage. A `runtime.transaction` that failed asks once it has ended,
+where a call or a reading within it died so, whatever it then failed by. On PostgreSQL a body that handled such a death
+fails by its next statement. A transaction that failed by its body alone asks nothing, nor does one that its caller gave
+up.
 
 **A call that joins a transaction passes the gate in two parts.** It takes the lock of its entity and reads the launch,
 as a savepoint of the transaction. On PostgreSQL it takes no share of the launch's lock, since a launch would wait for
@@ -927,7 +932,7 @@ the transaction that ended. The fiber takes no two steps at once, which would le
 **A step waits in memory for the transactions of its process that hold its entity**, under the owner and before its own
 transaction. In the database it would keep a connection, and as many such steps as the pool has would stop the runtime.
 It waits for those that had joined as its wait began, and for a later one in the database. So transactions that follow
-one another do not hold it back for ever.
+one another do not hold it back for ever. A process that has stopped refuses the step before that wait and after it.
 
 **A `reindex` holds no entity while it waits for another.** A page tries the lock of each of its entities, and leaves
 one that is held to a transaction of its own, which waits for it as a step does, in memory first. A page that waited
@@ -943,8 +948,9 @@ to restart. A process replaced ends its readings, forgets its runs and interrupt
 the step may be a fiber's own. It acts on no commit from then on.
 
 **The advisory locks of a database are one space for all its sessions**, and an application may lock its rows by their
-numbers. So each key of the runtime is a hash that holds the id of one of its tables. Another schema has other tables,
-so two applications hold up nothing of each other.
+numbers. So each key of the runtime is a hash that holds the id of `effecttea_launch`. Another schema has another such
+table, so two applications hold up nothing of each other. The key of an entity is of two numbers and that of the launch
+of one, so the two never meet.
 
 **A process holds facts, and the machine decides from them.** The facts are the runs the process started, each with the
 event it ended with, the entities it activated, and whether it closes. A transaction gives them to the machine's `meet`

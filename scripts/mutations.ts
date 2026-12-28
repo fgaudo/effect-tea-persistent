@@ -2418,8 +2418,17 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: `and tells no reading that waits of it.
 `,
     killedBy: [
-      ['src/runtime.launch.test.ts', 'once the scope has closed a call that steps is its caller’s defect and runs no statement, and a read is served'],
-      ['src/runtime.transaction.test.ts', 'a process that a newer launch replaced refuses a call that steps and a transaction before any statement, and leaves no job'],
+      ['src/runtime.transaction.test.ts', 'a call that waits for a transaction as its process closes is refused once the transaction has ended, and stores nothing'],
+    ],
+  },
+  {
+    name: 'a call begun in a process that has stopped waits for a transaction',
+    file: process,
+    from: "isStopped(p) ? refused(p, 'steps no entity') : held(p, d, id, (entity) =>",
+    to: 'held(p, d, id, (entity) =>',
+    killedBy: [
+      ['src/runtime.transaction.test.ts', 'a call that steps is refused at once in a process that has closed, though a transaction holds its entity'],
+      ['src/runtime.transaction.pool.test.ts', 'a call that steps is refused at once in a process that a newer launch replaced, though a transaction holds its entity'],
     ],
   },
   {
@@ -3941,10 +3950,29 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'two schemas share the lock of an entity',
     file: tables,
-    from: '(\'effecttea_entities\'::regclass::oid::int # hashtext(${name}), ',
+    from: '(\'effecttea_launch\'::regclass::oid::int # hashtext(${name}), ',
     to: '(hashtext(${name}), ',
     killedBy: [
       ['src/runtime.release.test.ts', 'two applications in two schemas of one database hold up neither an entity nor a launch of each other'],
+    ],
+  },
+  {
+    name: 'the lock of an entity names a table that a later release may rename',
+    file: tables,
+    from: '(\'effecttea_launch\'::regclass::oid::int # hashtext(${name}), ',
+    to: '(\'effecttea_entities\'::regclass::oid::int # hashtext(${name}), ',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a send is refused, and stops the process, whatever the newer release names the tables of its own'],
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > the end of an operation is refused, and stops the process, whatever the newer release names the tables of its own'],
+    ],
+  },
+  {
+    name: 'the lock of a launch has another key',
+    file: tables,
+    from: 'hashtextextended(\'effecttea_launch\', \'effecttea_launch\'::regclass::oid::bigint)',
+    to: 'hashtextextended(\'effecttea_launches\', \'effecttea_launch\'::regclass::oid::bigint)',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'a release beside another on a pool > a write waits for whoever holds the lock of the launch, by the key that 0.1.0 gives it'],
     ],
   },
   {
@@ -3983,7 +4011,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the end of a transaction asks for no reading within it',
     file: process,
-    from: 'met && Cause.hasDies(cause) ? answering(standing(p)) : Effect.void',
+    from: 'met && !Cause.hasInterrupts(cause) ? answering(standing(p)) : Effect.void',
     to: 'Effect.void',
     killedBy: [
       ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a transaction of the runtime with such a reading fails with Unavailable, and one that dies by itself tells its defect'],
@@ -3992,10 +4020,29 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the end of a transaction asks for a defect of its body',
     file: process,
-    from: 'met && Cause.hasDies(cause) ?',
-    to: 'Cause.hasDies(cause) ?',
+    from: 'met && !Cause.hasInterrupts(cause) ? answering(standing(p))',
+    to: 'Cause.hasDies(cause) ? answering(standing(p))',
     killedBy: [
       ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a transaction of the runtime with such a reading fails with Unavailable, and one that dies by itself tells its defect'],
+    ],
+  },
+  {
+    name: 'the end of a transaction asks only where the transaction died',
+    file: process,
+    from: 'met && !Cause.hasInterrupts(cause) ? answering(standing(p))',
+    to: 'met && Cause.hasDies(cause) ? answering(standing(p))',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a transaction whose body handles such a reading, and fails by the statement after it, fails with Unavailable'],
+    ],
+  },
+  {
+    name: 'the end of a transaction asks though its caller gave it up',
+    file: process,
+    from: 'met && !Cause.hasInterrupts(cause) ? answering(standing(p))',
+    to: 'met ? answering(standing(p))',
+    killedBy: [
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a transaction with such a reading that its caller gives up ends interrupted, and asks nothing: with no finalizer'],
+      ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a transaction with such a reading that its caller gives up ends interrupted, and asks nothing: with a finalizer that dies'],
     ],
   },
   {

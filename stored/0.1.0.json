@@ -150,6 +150,9 @@
       ],
       [
         "CREATE INDEX IF NOT EXISTS \"effecttea_projections Worker alarmed boolean by id db52e73121ee\" ON effecttea_projections (name, json_extract(indexes, '$.alarmed.boolean'), id)"
+      ],
+      [
+        "CREATE INDEX IF NOT EXISTS \"effecttea_projections Worker large number by id a6623e2ff964\" ON effecttea_projections (name, json_extract(indexes, '$.large.number'), id)"
       ]
     ],
     "pg": [
@@ -302,6 +305,9 @@
       ],
       [
         "CREATE INDEX IF NOT EXISTS \"effecttea_projections Worker alarmed boolean by id db52e73121ee\" ON effecttea_projections (name, (CAST(((indexes::jsonb) #>> '{\"alarmed\",boolean}') AS BOOLEAN)) NULLS FIRST, id)"
+      ],
+      [
+        "CREATE INDEX IF NOT EXISTS \"effecttea_projections Worker large number by id a6623e2ff964\" ON effecttea_projections (name, (CAST(((indexes::jsonb) #>> '{\"large\",number}') AS NUMERIC)) NULLS FIRST, id)"
       ]
     ]
   },
@@ -1033,7 +1039,7 @@
         "name": "Worker",
         "id": "busy",
         "projection": "{\"text\":\"made\",\"jobs\":5,\"alarmed\":false}",
-        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":5},\"alarmed\":{\"boolean\":false}}",
+        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":5},\"alarmed\":{\"boolean\":false},\"large\":{\"number\":null}}",
         "version": 2,
         "step": 6
       },
@@ -1041,7 +1047,7 @@
         "name": "Worker",
         "id": "died line",
         "projection": "{\"text\":\"made\",\"jobs\":1,\"alarmed\":false}",
-        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":1},\"alarmed\":{\"boolean\":false}}",
+        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":1},\"alarmed\":{\"boolean\":false},\"large\":{\"number\":null}}",
         "version": 2,
         "step": 2
       },
@@ -1049,7 +1055,7 @@
         "name": "Worker",
         "id": "died",
         "projection": "{\"text\":\"made\",\"jobs\":1,\"alarmed\":false}",
-        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":1},\"alarmed\":{\"boolean\":false}}",
+        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":1},\"alarmed\":{\"boolean\":false},\"large\":{\"number\":null}}",
         "version": 2,
         "step": 2
       },
@@ -1057,7 +1063,7 @@
         "name": "Worker",
         "id": "late",
         "projection": "{\"text\":\"done\",\"jobs\":1,\"alarmed\":false}",
-        "indexes": "{\"text\":{\"string\":\"done\"},\"jobs\":{\"number\":1},\"alarmed\":{\"boolean\":false}}",
+        "indexes": "{\"text\":{\"string\":\"done\"},\"jobs\":{\"number\":1},\"alarmed\":{\"boolean\":false},\"large\":{\"number\":null}}",
         "version": 2,
         "step": 5
       },
@@ -1065,7 +1071,7 @@
         "name": "Worker",
         "id": "made by tell of a line",
         "projection": "{\"text\":\"made\",\"jobs\":0,\"alarmed\":false}",
-        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":0},\"alarmed\":{\"boolean\":false}}",
+        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":0},\"alarmed\":{\"boolean\":false},\"large\":{\"number\":null}}",
         "version": 2,
         "step": 1
       },
@@ -1073,7 +1079,7 @@
         "name": "Worker",
         "id": "made by tell",
         "projection": "{\"text\":\"made\",\"jobs\":0,\"alarmed\":false}",
-        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":0},\"alarmed\":{\"boolean\":false}}",
+        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":0},\"alarmed\":{\"boolean\":false},\"large\":{\"number\":null}}",
         "version": 2,
         "step": 1
       },
@@ -1081,7 +1087,7 @@
         "name": "Worker",
         "id": "stale",
         "projection": "{\"text\":\"stale\",\"jobs\":1,\"alarmed\":false}",
-        "indexes": "{\"text\":{\"string\":\"stale\"},\"jobs\":{\"number\":1},\"alarmed\":{\"boolean\":false}}",
+        "indexes": "{\"text\":{\"string\":\"stale\"},\"jobs\":{\"number\":1},\"alarmed\":{\"boolean\":false},\"large\":{\"number\":null}}",
         "version": 1,
         "step": 3
       },
@@ -1089,7 +1095,7 @@
         "name": "Worker",
         "id": "stuck",
         "projection": "{\"text\":\"made\",\"jobs\":2,\"alarmed\":false}",
-        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":2},\"alarmed\":{\"boolean\":false}}",
+        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":2},\"alarmed\":{\"boolean\":false},\"large\":{\"number\":null}}",
         "version": 2,
         "step": 3
       },
@@ -1097,7 +1103,7 @@
         "name": "Worker",
         "id": "teller",
         "projection": "{\"text\":\"made\",\"jobs\":2,\"alarmed\":false}",
-        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":2},\"alarmed\":{\"boolean\":false}}",
+        "indexes": "{\"text\":{\"string\":\"made\"},\"jobs\":{\"number\":2},\"alarmed\":{\"boolean\":false},\"large\":{\"number\":null}}",
         "version": 2,
         "step": 3
       },
@@ -1105,7 +1111,7 @@
         "name": "Worker",
         "id": "timed",
         "projection": "{\"text\":\"a\\u0000b\\ud800c\",\"jobs\":0,\"alarmed\":true}",
-        "indexes": "{\"text\":{\"string\":null},\"jobs\":{\"number\":0},\"alarmed\":{\"boolean\":true}}",
+        "indexes": "{\"text\":{\"string\":null},\"jobs\":{\"number\":0},\"alarmed\":{\"boolean\":true},\"large\":{\"number\":1152921504606846976}}",
         "version": 1,
         "step": 3
       },
@@ -1113,7 +1119,7 @@
         "name": "Worker",
         "id": "è🚲",
         "projection": "{\"text\":\"said by an operation\",\"jobs\":0,\"alarmed\":false}",
-        "indexes": "{\"text\":{\"string\":\"said by an operation\"},\"jobs\":{\"number\":0},\"alarmed\":{\"boolean\":false}}",
+        "indexes": "{\"text\":{\"string\":\"said by an operation\"},\"jobs\":{\"number\":0},\"alarmed\":{\"boolean\":false},\"large\":{\"number\":null}}",
         "version": 2,
         "step": 5
       }

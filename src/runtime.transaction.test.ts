@@ -858,8 +858,9 @@ test('a transaction, and a call within one, are refused once the scope has close
     expect(yield* next.read('n')).toBeNull()
   })))
 
-// Bug 242. A step asks whether the process has stopped once it has waited for the transactions that hold its entity.
-test.failing('a call that steps is refused at once in a process that has closed, though a transaction holds its entity', () =>
+// A step asks whether the process has stopped before it waits for the transactions that hold its entity, and after.
+// `runtime.transaction.pool.test.ts` has the case of a process that a newer launch replaced.
+test('a call that steps is refused at once in a process that has closed, though a transaction holds its entity', () =>
   onHostClock(Effect.gen(function*() {
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
@@ -883,6 +884,29 @@ test.failing('a call that steps is refused at once in a process that has closed,
     yield* Deferred.succeed(goes, undefined)
     yield* Fiber.join(open)
     expect(told).toEqual(calls.map(() => 'the runtime has closed, and steps no entity'))
+  })), 20_000)
+
+test('a call that waits for a transaction as its process closes is refused once the transaction has ended, and stores nothing', () =>
+  onHostClock(Effect.gen(function*() {
+    const scope = yield* Scope.make()
+    const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    const [joined, goes] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+    const open = yield* Effect.forkChild(runtime.transaction(Effect.gen(function*() {
+      yield* notes.send('n', { _tag: 'Touch' }, { requestId: 't' })
+      yield* Deferred.succeed(joined, undefined)
+      yield* Deferred.await(goes)
+    })))
+    yield* Deferred.await(joined)
+    const waits = yield* Effect.forkChild(defectOf(notes.send('n', { _tag: 'Set', value: 'late' }, { requestId: 's' })))
+    yield* quietBeside(1)
+    yield* Scope.close(scope, Exit.void)
+    expect(waits.pollUnsafe()).toBeUndefined()
+    yield* Deferred.succeed(goes, undefined)
+    yield* Fiber.join(open)
+    expect(yield* Fiber.join(waits)).toBe('the runtime has closed, and steps no entity')
+    expect((yield* notes.read('n'))?.projection).toBe('a')
   })), 20_000)
 
 test('on PostgreSQL a call joins no transaction that its caller set at another level than READ COMMITTED', () =>

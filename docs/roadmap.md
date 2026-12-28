@@ -17,9 +17,9 @@ ten bugs are open.
 ## Next
 
 The six hunts of 2026-12-22 to 2026-12-24 found 81 bugs, the seventh 13, the eighth 4 and the ninth, of 2026-12-27, 3.
-All are fixed. The tenth, of 2026-12-27 too, found 5, which are open, and steps 137 and 138 fix them. The measure of a
-hunt is no bug above Low, and no regression. The seventh did not meet it, by three Medium bugs, nor the eighth, by the
-regressions 233 and 236, nor the tenth, by the regression 241. All five bugs of the tenth are Low.
+All are fixed. The tenth, of 2026-12-27 too, found 5. Two of them, 244 and 245, are open, and step 138 fixes them. The
+measure of a hunt is no bug above Low, and no regression. The seventh did not meet it, by three Medium bugs, nor the
+eighth, by the regressions 233 and 236, nor the tenth, by the regression 241. All five bugs of the tenth are Low.
 
 Of the twelve bugs of the last three hunts eight are what an earlier fix left. 233 and 236 are regressions of the fix of
 227, and 234 stood in the same lines. 235 and 238 are 221 by another way in, and so are 242, 244 and 245 of 239, 194 and
@@ -27,9 +27,10 @@ Of the twelve bugs of the last three hunts eight are what an earlier fix left. 2
 release migrated the tables.
 
 No eleventh hunt comes before the release, though the tenth did not meet its measure. Its regression is in how an older
-server meets a newer release. Two reviewers searched that whole, and found 241 and 243. Step 137 changes three lines of
-the runtime, and runs that search again. Step 138 changes the rehearsal, which no server runs, and compares it with the
-runtime. The next hunt follows the next change of what the runtime does after these two steps.
+server meets a newer release. Two reviewers searched that whole, and found 241 and 243. Step 137 fixed them and
+242 by a change of a line each, and that search then found nothing. Step 138 changes the rehearsal, which no server
+runs, and compares it with the runtime. The next hunt follows the next change of what the runtime does after these two
+steps.
 
 | Class | Before | Tenth hunt | What let the tenth through |
 | ----- | ------ | ---------- | -------------------------- |
@@ -76,8 +77,8 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 128 and 130 to 136 are done, the last on 2026-12-28. What comes next is the first release, by steps 137, 138
-and 129, in this order.
+Steps 110 to 128 and 130 to 137 are done, the last on 2026-12-28. What comes next is the first release, by steps 138 and
+129, in this order.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
 the one of 2026-12-14, which was to release nothing until Effect marks that module stable. These facts are new:
@@ -100,28 +101,6 @@ and step 129 names it in what it asks the owner.
 No step publishes, since the owner does. A step that one of these plans stands before the next one here, and that next
 one then names it among those it depends on.
 
-- **Step 137. A process that has stopped, or was replaced, says so whatever it meets first.** (Opus 5.6 · high) It fixes
-  241, 242 and 243, and depends on no step. It comes before the release, since no later one mends a server of 0.1.0 that
-  runs. A change of one line for each bug was tried in a copy. The whole suite then passed on SQLite, on PGlite and on a
-  server of PostgreSQL 18, but for the mutations, which quote the old lines.
-  - **241.** Before it reads the number, the gate names no table but the two that every release keeps. So `entityLock`
-    takes the id of `effecttea_launch` in its key, and `docs/design.md` says so beside these two tables. The key of an
-    entity is of two numbers and that of a launch of one, so the two never meet. Three tests write the key of an entity
-    out, and change with it: two of `src/runtime.transaction.pool.test.ts`, and one of `src/postgres.test.ts`. The last
-    passes with the old key too, though it then takes a lock that no step takes.
-  - **242.** `owning` asks before it waits for the owner of the entity or for a transaction, and `owned` still asks
-    after the wait. The skill `bug-hunt` says why a call that waits already as the process stops is not told sooner. The
-    step adds the case of a process that was replaced, which needs a server, to `src/runtime.transaction.pool.test.ts`.
-  - **243.** The end of a transaction asks wherever a call or a reading within it died, whatever the transaction then
-    failed by. So a condition goes, `Cause.hasDies(cause)` of `transaction`. The doc comment of `Runtime.transaction`
-    and two sentences of `docs/design.md` say it: the one on how a transaction fails, and the one on when it asks.
-  - **Two tests hold what 0.1.0 fixes for ever**, and what no test holds yet. One takes the lock of the launch by its
-    key written out, and sees a write wait. The other is a row of `stored/0.1.0.json` whose index holds 2^60. `String`
-    writes that number by other digits than its exact ones, and 2^53 + 2 by the same. So the scenario gains an index for
-    it, and `bun run stored 0.1.0` writes the file again, as it may until the release.
-  - It runs once more the search that found 241: eight tables renamed, by 21 acts, on both databases, in a minute. It is
-    `hunt/process.matrix.ts` of the patch `docs/reports/2026-12-27-hunt.process.patch`, at `fb698fa`. On the copy it
-    found nothing.
 - **Step 138. A runner finds in a rehearsal the process that its run began in.** (Opus 5.6 · high) It fixes 244 and 245,
   and depends on no step. Both come from `Running` of `src/rehearse.ts`, one reference for all worlds, which says only
   who tells a fall. [`spikes/tenth-hunt/138.patch`](../spikes/tenth-hunt/138.patch) holds the change, the tests of the
@@ -145,8 +124,8 @@ one then names it among those it depends on.
   - The step compares random runners on both hosts, with cuts added. The search without cuts is
     `src/hunt.rehearsal.runner.test.ts` of the patch `docs/reports/2026-12-27-hunt.rehearsal.patch`, at `fb698fa`.
   - `docs/design.md`, under Testing, says that a run that was cut stores nothing by a handle or a transaction either.
-- **Step 129. Make version 0.1.0 ready for the owner to publish.** (Opus 5.6 · high) It depends on steps 137 and
-  138, and on no bug above Low being open.
+- **Step 129. Make version 0.1.0 ready for the owner to publish.** (Opus 5.6 · high) It depends on step 138,
+  and on no bug above Low being open.
   - The README says how to install the library. Its Status says that the library is published and experimental, that
     `effect/sql` and every driver of Effect are unstable, which range of Effect it takes, and that a new minor of Effect
     waits for a release. It says too, for each of four things, whether a minor or a patch of the library may change it

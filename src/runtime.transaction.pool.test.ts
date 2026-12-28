@@ -437,13 +437,33 @@ const lockedBeside = (name: string, id: string) =>
     const sql = yield* SqlClient.SqlClient
     const [locked, end] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
     const other = yield* Effect.forkScoped(Effect.exit(sql.withTransaction(Effect.gen(function*() {
-      yield* sql`SELECT pg_advisory_xact_lock('effecttea_entities'::regclass::oid::int # hashtext(${name}), hashtext(${id}))`
+      yield* sql`SELECT pg_advisory_xact_lock('effecttea_launch'::regclass::oid::int # hashtext(${name}), hashtext(${id}))`
       yield* Deferred.succeed(locked, undefined)
       yield* Deferred.await(end)
     }))))
     yield* Deferred.await(locked)
     return Effect.andThen(Deferred.succeed(end, undefined), Fiber.join(other))
   })
+
+onServer('a call that steps is refused at once in a process that a newer launch replaced, though a transaction holds its entity', () =>
+  run(Effect.gen(function*() {
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    yield* notes.create('n', { requestId: 'c' })
+    const end = yield* leftOpen(runtime, notes.send('n', { _tag: 'Touch' }, { requestId: 't' }))
+    yield* launch()
+    // The older process learns of the newer launch by a write.
+    expect(yield* Effect.flip(notes.sweep)).toBeInstanceOf(Unavailable)
+    const calls: ReadonlyArray<Effect.Effect<unknown, Unavailable>> = [
+      notes.create('n', { requestId: 'd' }),
+      notes.send('n', { _tag: 'Touch' }, { requestId: 's' }),
+      notes.resume('n'),
+    ]
+    const told = yield* Effect.forEach(calls, (call) => Effect.timeoutOption(Effect.flip(call), 500), { concurrency: 'unbounded' })
+    // The transaction ends before the check, since the client closes once it holds none.
+    yield* end
+    expect(told.map((one) => Option.getOrUndefined(one) instanceof Unavailable)).toEqual(calls.map(() => true))
+  })), 20_000)
 
 // `reindex` waits for the entity as a step does, before it shares the launch's lock.
 for (const by of ['a transaction', 'another process'] as const) {
@@ -649,7 +669,7 @@ for (const waits of [false, true]) onServer(`an entity that another process hold
     yield* alarmed(desks, 'free', 800)
     const [locked, end] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
     const other = yield* Effect.forkScoped(sql.withTransaction(Effect.gen(function*() {
-      yield* sql`SELECT pg_advisory_xact_lock('effecttea_entities'::regclass::oid::int # hashtext('Desk'), hashtext('held'))`
+      yield* sql`SELECT pg_advisory_xact_lock('effecttea_launch'::regclass::oid::int # hashtext('Desk'), hashtext('held'))`
       yield* Deferred.succeed(locked, undefined)
       yield* Deferred.await(end)
     })))

@@ -571,7 +571,7 @@ export const step = <T extends Types, A>(
 
 /**
  * Runs `use` as the owner of the entity `id`, once its turn comes and the transactions of callers that hold the entity
- * have ended.
+ * have ended. A process that has stopped refuses it before that wait, which may be long, and `owned` asks again after it.
  */
 const owning = <T extends Types, A>(
   p: Process,
@@ -579,7 +579,7 @@ const owning = <T extends Types, A>(
   id: string,
   use: (entity: Entity) => Effect.Effect<A>,
 ): Effect.Effect<A> =>
-  held(p, d, id, (entity) =>
+  Effect.suspend(() => isStopped(p) ? refused(p, 'steps no entity') : held(p, d, id, (entity) =>
     Effect.ensuring(
       entity.owner.withPermit(Effect.andThen(
         freed(p, d, id),
@@ -588,7 +588,7 @@ const owning = <T extends Types, A>(
       // What this step still leaves owed: its own commit given as failed, or what a round that found the owner taken owed
       // the entity once this step had met it.
       Effect.suspend(() => d.owed.has(id) ? tell(d.poked) : Effect.void),
-    ))
+    )))
 
 /** The open transactions that hold the entity `id`, or that wait for it. */
 const joinedOf = <T extends Types>(p: Process, d: Deployment<T>, id: string): ReadonlySet<Deferred.Deferred<void>> =>
@@ -994,9 +994,11 @@ export const transaction = <A, E, R>(
       Effect.tap(Effect.ensuring(body, owed), () => sealed(p.sql, p.launch)),
     )
     const ended = Effect.onExit(opened(whole), () => left(false))
-    // Asked once the transaction has ended, since nothing is asked within one.
+    // Asked once the transaction has ended, since nothing is asked within one. It is asked whatever the transaction failed
+    // by: on PostgreSQL a body that handled the death fails by the error of its next statement. One given up asks nothing,
+    // since its caller may be in a region that no interruption reaches, and would wait there for a connection.
     return yield* Effect.catchCause(ended, (cause) =>
-      Effect.andThen(met && Cause.hasDies(cause) ? answering(standing(p)) : Effect.void, Effect.failCause(cause)))
+      Effect.andThen(met && !Cause.hasInterrupts(cause) ? answering(standing(p)) : Effect.void, Effect.failCause(cause)))
   })
 
 /**

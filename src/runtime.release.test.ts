@@ -289,11 +289,11 @@ describe('the process of an older release, once the tables are migrated', () => 
       expect(yield* sql`SELECT id FROM effecttea_projections WHERE late = 0 OR id = 'm'`).toEqual([])
     })))
 
-  // Bug 241. On PostgreSQL the key of an entity's lock names `effecttea_entities`, and a write takes that lock before it
-  // reads the number. A later release may give another name to each of these tables, and to no other.
+  // On PostgreSQL a write takes the lock of its entity before it reads the number, so the key of that lock names none of
+  // these tables. A later release may give another name to each of them.
   const own = ['entities', 'entity_keys', 'mailbox', 'replies', 'answers', 'waiting']
   for (const write of ['a send', 'the end of an operation'] as const) {
-    test.failing(`${write} is refused, and stops the process, whatever the newer release names the tables of its own`, async () => {
+    test(`${write} is refused, and stops the process, whatever the newer release names the tables of its own`, async () => {
       const newer = await later(...own.map((table) => `ALTER TABLE effecttea_${table} RENAME TO effecttea_${table}_2`))
       await runLogged(Effect.gen(function*() {
         const go = yield* Deferred.make<void>()
@@ -417,8 +417,8 @@ describe('the process of an older release, once the tables are migrated', () => 
     }))
   })
 
-  // Bug 243. PostgreSQL refuses the rest of a transaction once a statement of it has failed, so the body fails by its next one.
-  test.failing('a transaction whose body handles such a reading, and fails by the statement after it, fails with Unavailable', async () => {
+  // PostgreSQL refuses the rest of a transaction once a statement of it has failed, so the body fails by its next one.
+  test('a transaction whose body handles such a reading, and fails by the statement after it, fails with Unavailable', async () => {
     const [migration, reading] = readings['read']!
     const newer = await later(migration)
     await runLogged(Effect.gen(function*() {
@@ -431,6 +431,30 @@ describe('the process of an older release, once the tables are migrated', () => 
       expect(logged.errors).toEqual(stopped)
     }))
   })
+
+  // The caller is in a region that no interruption reaches, and a question would hold it there for a connection.
+  const finalizers = { 'with no finalizer': Effect.void, 'with a finalizer that dies': Effect.die(new Error('its own')) }
+  for (const [name, finalizer] of Object.entries(finalizers)) {
+    test(`a transaction with such a reading that its caller gives up ends interrupted, and asks nothing: ${name}`, async () => {
+      const [migration, reading] = readings['read']!
+      const newer = await later(migration)
+      await runLogged(Effect.gen(function*() {
+        const runtime = yield* launch()
+        const counts = yield* runtime.deploy(counter(() => Effect.never), { keep })
+        yield* counts.create('c', { requestId: 'c' })
+        yield* newer.createTables([])
+        const read = yield* Deferred.make<void>()
+        const waits = Effect.andThen(Effect.exit(reading(counts)), Effect.andThen(Deferred.succeed(read, undefined), Effect.never))
+        const body = Effect.ensuring(waits, finalizer)
+        const given = yield* Effect.forkChild(Effect.uninterruptibleMask((restore) => runtime.transaction(restore(body))))
+        yield* Deferred.await(read)
+        yield* Fiber.interrupt(given)
+        const exit = yield* Fiber.await(given)
+        expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(true)
+        expect(logged.errors).toEqual([])
+      }))
+    })
+  }
 
   const bodies: Readonly<Record<string, (reading: Effect.Effect<unknown, unknown>) => Effect.Effect<unknown>>> = {
     'the failure itself': Effect.orDie,
@@ -593,6 +617,21 @@ describe('a release beside another on a pool', () => {
     )
     expect(refused(yield* Effect.exit(runtime.transaction(call)))).toBe(true)
     expect((yield* sql`SELECT projection FROM effecttea_projections`)).toEqual([{ projection: '"a"' }])
+  }))
+
+  // The key is written out, since a release that took another would write beside a launch of this one.
+  onServer('a write waits for whoever holds the lock of the launch, by the key that 0.1.0 gives it', Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const notes = yield* (yield* launch()).deploy(note, { keep })
+    const write = yield* sql.withTransaction(Effect.gen(function*() {
+      yield* sql`SELECT pg_advisory_xact_lock(hashtextextended('effecttea_launch', 'effecttea_launch'::regclass::oid::bigint))`
+      // Run by itself, it is another caller, within no transaction.
+      const beside = yield* Effect.sync(() => Effect.runFork(notes.create('n', { requestId: 'c' })))
+      yield* Effect.raceFirst(Fiber.await(beside), waiting(1))
+      expect(beside.pollUnsafe()).toBeUndefined()
+      return beside
+    }))
+    expect(yield* Fiber.join(write)).toEqual({ _tag: 'Created' })
   }))
 
   // `pg_dump` holds each table for as long as it reads, and a launch that asked to lock the list would wait for it, with

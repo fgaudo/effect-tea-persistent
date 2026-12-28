@@ -14,7 +14,7 @@ import { TestClock } from 'effect/testing'
 import * as Machine from './machine.ts'
 import { launch } from './runtime.ts'
 import { later } from './runtime.test_release.ts'
-import { type Act, databaseId, due, ends, line, odd, plain, type Worker, worker, World } from './runtime.test_scenario.ts'
+import { type Act, databaseId, due, ends, large, line, odd, plain, type Worker, worker, World } from './runtime.test_scenario.ts'
 import { onTestClock, quiet } from './runtime.test_shared.ts'
 import { amiss, fileOf, last, releases, restored, type Row, type Rows, rowsOf, shapeOf, written } from './runtime.test_stored.ts'
 import { createTables, type Dialect, dialectOf, Rows as Schemas, SuspendedOn } from './storage.ts'
@@ -276,7 +276,7 @@ describe.each([...releases])('the file of %s, opened by a user', (release) => {
       yield* sql`CREATE VIEW shown AS SELECT name, id, projection, step, version FROM effecttea_projections`
       const shown = sql`SELECT * FROM shown ORDER BY name, id`
       const [read, made] = [yield* shown, yield* indexes]
-      expect(made).toHaveLength(3)
+      expect(made).toHaveLength(4)
       yield* TestClock.setTime(ends)
       yield* createTables([worker])
       expect(yield* shown).toEqual(read)
@@ -320,6 +320,7 @@ describe.each([...releases])('the file of %s, opened by a user', (release) => {
           { index: 'text', is: '=', value: read.text === odd ? null : read.text },
           { index: 'jobs', is: '=', value: read.jobs },
           { index: 'alarmed', is: '=', value: read.alarmed },
+          { index: 'large', is: '=', value: read.alarmed ? large : null },
         ] as const
         for (const criterion of where) {
           const found = yield* works.query({ where: [criterion], order: { index: criterion.index }, limit: 1_000 })

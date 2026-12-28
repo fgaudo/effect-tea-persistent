@@ -42,6 +42,9 @@ export const odd = 'a\u0000b\ud800c'
 /** An id that is not ASCII. */
 export const plain = 'è🚲'
 
+/** The number that an index holds of an entity with a timer: past 2^53, where a double and its shortest digits part. */
+export const large = 2 ** 60
+
 /** The parameter of a key, whose fields are declared out of their order. */
 const Line = Schema.Struct({ row: Schema.Int, name: Schema.String })
 export const line = (row: number) => ({ row, name: odd })
@@ -179,6 +182,8 @@ const versioned = (version: 1 | 2, mended: boolean) =>
       text: index.string(({ text }) => /^[ -~]*$/.test(text) ? text : null),
       jobs: index.number(({ jobs }) => jobs),
       alarmed: index.boolean(({ alarmed }) => alarmed),
+      // `String` writes this number by other digits than its own, which a row and a query of every release hold.
+      large: index.number(({ alarmed }) => alarmed ? large : null),
     },
     ...(version === 1 ? {} : { migrations: [{ state: (state) => ({ ...(state as object), moved: false }) }] }),
   })

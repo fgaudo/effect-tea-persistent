@@ -207,7 +207,7 @@ describe('the level of a step’s transaction', () => {
         })
       // A transaction begun at the role's default fails as it writes the row the first step committed.
       const failed = yield* race('a', serializable.withTransaction(Effect.andThen(
-        serializable`SELECT pg_advisory_xact_lock('effecttea_entities'::regclass::oid::int # hashtext('Ranked'), hashtext('a'))`,
+        serializable`SELECT pg_advisory_xact_lock('effecttea_launch'::regclass::oid::int # hashtext('Ranked'), hashtext('a'))`,
         serializable`UPDATE effecttea_entities SET steps = steps + 1 WHERE name = 'Ranked' AND id = 'a'`,
       )))
       expect(sqlReasonOf(failed)).toBe('SerializationError')

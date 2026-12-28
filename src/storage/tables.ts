@@ -134,9 +134,12 @@ export const gate = <A, R>(
     error instanceof Replaced ? Effect.fail(error) : Effect.die(error))
 }
 
-/** The key of the advisory lock that holds an entity on PostgreSQL. The id of the table is in it, as in `launchLock`. */
+/**
+ * The key of the advisory lock that holds an entity on PostgreSQL. It holds the id of a table, as `launchLock` does. The
+ * gate takes it before it reads the number, so it names a table that no later release renames.
+ */
 const entityLock = (sql: SqlClient.SqlClient, name: Statement.Fragment | string, id: Statement.Fragment | string) =>
-  sql`('effecttea_entities'::regclass::oid::int # hashtext(${name}), hashtext(${id}))`
+  sql`('effecttea_launch'::regclass::oid::int # hashtext(${name}), hashtext(${id}))`
 
 /**
  * Takes the locks of the entities `ids` of `name` that no other transaction holds, until its transaction ends, and gives
