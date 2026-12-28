@@ -205,9 +205,10 @@ export interface Member<T extends Types> extends Acts<T> {
    * runtime. A receiver has no reply while it is suspended, or while the world does not run its program. The run then
    * fails beside its runner, which is told nothing, and the operation stays under way. A restart or a deploy during the
    * run interrupts it, and leaves its operation under way too. So does a test that interrupts it, unless the run had
-   * recorded its end. A run cut so sends nothing more, from its finalizers either. A droppable operation that a step
-   * drops meanwhile goes on to its end, and its message is dropped, while the runtime would interrupt it. It fails the
-   * test when the work under `pending` is not an operation running in that incarnation.
+   * recorded its end. A run cut so stores nothing more by a send, a handle or a transaction, from its finalizers either, as
+   * in the runtime. A droppable operation that a step drops meanwhile goes on to its end, and its message is dropped,
+   * while the runtime would interrupt it. It fails the test when the work under `pending` is not an operation running in
+   * that incarnation.
    */
   readonly run: {
     (pending: Pending): Effect.Effect<'Delivered' | 'Dropped', never, ServicesOf<T>>
@@ -324,8 +325,20 @@ const database = 'in-rehearsal'
 /** An act, or a run with its sends: whoever takes turns, and tells what fell in them. Once over, it tells nothing more. */
 type Teller = { over: boolean }
 
-/** The run that an act is made in, by its runner or by a fiber that the runner left, or null for an act of the test. */
-const Running = Context.Reference<Teller | null>('effecttea/rehearse/Running', { defaultValue: () => null })
+/**
+ * A run of a world that goes on: who tells what fell in it, and the process that it began in. It is `cut` from when
+ * something cuts it until its finalizers have ended. A context that holds its `key` is that of its runner, of a fiber of
+ * it, or of whoever calls a service that it made.
+ */
+type Life = {
+  readonly key: Context.Reference<boolean>
+  readonly teller: Teller
+  readonly began: Process.Process
+  readonly cut: Deferred.Deferred<void>
+}
+
+/** How many worlds were made, which tells apart the runs of two worlds, as where a runner of one rehearses another. */
+let worlds = 0
 
 /** An entity that fell in a turn of `by`: a step suspended it, a round passed it over, or it `loops`. */
 type Fall = Readonly<{ entity: Address; cause: Cause.Cause<never>; loops: boolean; by: Teller }>
@@ -421,6 +434,20 @@ type Made = World & {
  * that a scenario that acts from two fibers steps as the runtime would, one transaction after another.
  */
 const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: DateTime.Utc, watch: Watch) {
+  const prefix = `effecttea/rehearse/Running/${++worlds}`
+  /** Who tells what falls in an act of a run of this world, one that is over too, or null for an act of the test. */
+  const Running = Context.Reference<Teller | null>(prefix, { defaultValue: () => null })
+  /** The runs of this world that go on, in the order that they began. */
+  const going = new Set<Life>()
+  let runs = 0
+  /**
+   * The runs that go on in which an act of `context` may be made. A service that keeps the context of a run adds it to that
+   * of its caller. So each run has a key of its own, or the service would hide the run that calls it.
+   */
+  const goingIn = (context: Context.Context<never>) => [...going].filter(({ key }) => Context.get(context, key))
+  /** Who tells what falls in the act made here: of the runs that go on the last that began, or else what `Running` holds. */
+  const tellerHere = Effect.map(Effect.context<never>(), (context) =>
+    goingIn(context).at(-1)?.teller ?? Context.get(context, Running))
   let now = millisOf(at)
   // What fell and no one has told, and who takes the turn under way.
   let fallen: Array<Fall> = []
@@ -472,6 +499,20 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
   /** Whether the scenario has ended, after which no process takes the place of the last one. */
   let finished = false
 
+  /**
+   * The process that a call of a handle or a transaction reaches. While a run that was cut ends, its runner finds the
+   * process that the run began in, as one that has closed. That process still reads, and steps nothing, as on the runtime.
+   * Three corners differ. A call within a transaction that is open already may be told otherwise, and stores nothing on
+   * either host. `reindex` and `sweep` give `Unavailable` after a restart, since the next process has raised the number.
+   * The test itself is refused where it calls a service that keeps the context of a run, while that run is cut and ends,
+   * and a `readAfter` that it waits for by such a service is interrupted as the run is cut.
+   */
+  const reached = Effect.map(Effect.context<never>(), (context) => {
+    const [run, ...others] = goingIn(context)
+    const ends = ({ began, cut }: Life) => Deferred.isDoneUnsafe(cut) || began !== process
+    return run !== undefined && ends(run) && others.every(ends) ? { ...run.began, phase: 'Closed' as const } : process
+  })
+
   /** The deployment of `program`, which the act that names it deploys where the world does not run it yet. */
   const deployedAs = <T extends Types>(program: Program<T>): Effect.Effect<Deployment<T>> =>
     Effect.suspend(() => {
@@ -508,7 +549,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
     also: (by: Teller) => boolean = () => false,
     says: (answer: A, entity: Address) => boolean = () => false,
   ): Effect.Effect<A, E, R> =>
-    Effect.flatMap(Running, (run) => run !== null ? turns(run) : Effect.uninterruptibleMask((restore) => {
+    Effect.flatMap(tellerHere, (run) => run !== null ? turns(run) : Effect.uninterruptibleMask((restore) => {
       const mine: Teller = { over: false }
       return Effect.flatMap(Effect.exit(restore(turns(mine))), (exit) => {
         const told = ({ by }: Fall) => by === mine || also(by)
@@ -626,11 +667,11 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
           Effect.andThen(restore(Scope.provide(lock.takeScoped(1), held)), Effect.suspend(() => {
             teller = mine
             const left = Effect.forEach([...process.deployments.values()], (d) => Process.owing(process, d), { discard: true })
-            return restore(Process.transaction(process, effect, Effect.andThen(left, back)))
+            return restore(Effect.flatMap(reached, (p) => Process.transaction(p, effect, Effect.andThen(left, back))))
           })).pipe(Effect.ensuring(back)))
         return severed(whole, () => held.state._tag === 'Closed')
       })
-    return either(Effect.suspend(() => Process.transaction(process, effect)), telling(turned, ({ over }) => over))
+    return either(Effect.flatMap(reached, (p) => Process.transaction(p, effect)), telling(turned, ({ over }) => over))
   }
 
   /** Whether `answer`, of an operator's act on `address`, tells the suspension that the act would fail with. */
@@ -819,10 +860,11 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
         // The run lives in the process it began in. A send of it with no reply ends the run beside its runner, with
         // `Unanswered`, where the runtime would send again: no step records it, and its runner is told of nothing.
         const unanswered = Deferred.makeUnsafe<never>()
-        // A run that is cut sends nothing more. A fiber that a runner left sends on once the run has ended.
-        let cut = false
+        const key = Context.Reference<boolean>(`${prefix}/${++runs}`, { defaultValue: () => false })
+        const life: Life = { key, teller: mine, began, cut: Deferred.makeUnsafe<void>() }
         const sends: Process.Sends = {
-          turn: (attempt) => turn(mine, Effect.suspend(() => cut ? Effect.interrupt : attempt)),
+          // A run that is cut sends nothing more. A fiber that a runner left sends on once the run has ended.
+          turn: (attempt) => turn(mine, Effect.suspend(() => Deferred.isDoneUnsafe(life.cut) ? Effect.interrupt : attempt)),
           wait: (receiver, taken) =>
             Effect.suspend(() => {
               const reason = process.deployments.has(receiver)
@@ -838,21 +880,32 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
         }
         // The death of the process interrupts the run, as it interrupts a fiber of the runtime.
         const killed = Process.until(began, [], Effect.succeedNone, () => Effect.interrupt)
+        // A run that a runner of this world asks for may be cut alone, so its context holds the key of no other run. A key
+        // set to false would hide the other run, where that one calls a service that this one made.
+        const others = goingIn(yield* Effect.context<never>()).map(({ key }) => key)
+        const alone = (context: Context.Context<any>): Context.Context<any> =>
+          others.reduce((held, key) => Context.omit(key)(held), context)
         // The runner runs outside the lock, so its sends step their receivers one transaction at a time.
-        const ran = Effect.provideService(Process.ran(began, started.d, id, started.work, started.run, sends), Running, mine)
+        const ran = Process.ran(began, started.d, id, started.work, started.run, sends).pipe(
+          Effect.provideService(Running, mine),
+          Effect.provideService(key, true),
+          Effect.updateContext(alone),
+        )
         // The run lives on a fiber of its own, and this is the one place that cuts it, whatever asks for it: its life is
         // over first, so that the finalizers of its runner send nothing. A runner that ended by itself was not cut, and
         // a fiber it left may still send, as in the runtime.
         const exit = yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function*() {
+            going.add(life)
             // Forks from the scenario's context: the world alone is given its client, so it holds no transaction of it.
             const runner = yield* Effect.forkChild(restore(ran), { startImmediately: true })
             const ends = Effect.raceFirst(Deferred.await(unanswered), killed)
             const exit = yield* Effect.exit(restore(Effect.raceFirst(Fiber.join(runner), ends)))
             if (runner.pollUnsafe() === undefined) {
-              cut = true
+              Deferred.doneUnsafe(life.cut, Effect.void)
               yield* Fiber.interrupt(runner)
             }
+            going.delete(life)
             return exit
           }))
         const crashes = options?.crash === true && Exit.isSuccess(exit) && exit.value._tag === 'Complete'
@@ -930,24 +983,38 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
    * makes a new process. A request id the handle is given is one the test named, which a drawn one never is.
    */
   const handleOf = <T extends Types>(program: Program<T>, keep: number | undefined): Handle<T> => {
-    const now = () => Process.handleOf(process, process.deployments.get(program.name) as Deployment<T>, keep)
+    const now = <A, E>(call: (handle: Handle<T>) => Effect.Effect<A, E>): Effect.Effect<A, E> =>
+      Effect.flatMap(reached, (p) => {
+        // A run that was cut may be given a handle of a program that the world has run only since.
+        const d = p.deployments.get(program.name) ?? process.deployments.get(program.name)
+        return call(Process.handleOf(p, d as Deployment<T>, keep))
+      })
+    // The cut of a run ends a reading that waits in a region no interruption reaches, as the end of the process does. A
+    // reading that may be of several runs ends once each of them was cut.
+    const untilCut = <A, E>(reading: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+      Effect.flatMap(Effect.context<never>(), (context) => {
+        const runs = goingIn(context)
+        if (runs.length === 0) return reading
+        const cut = Effect.forEach(runs, (run) => Deferred.await(run.cut), { discard: true })
+        return Effect.raceFirst(reading, Effect.andThen(cut, Effect.interrupt))
+      })
     const naming = (requestId: string) => Effect.sync(() => void named.add(requestId))
     return {
       create: (id, request) =>
-        calling(Effect.andThen(naming(request.requestId), Effect.suspend(() => now().create(id, request)))),
+        calling(Effect.andThen(naming(request.requestId), now((handle) => handle.create(id, request)))),
       send: (id, message, request) =>
-        calling(Effect.andThen(naming(request.requestId), Effect.suspend(() => now().send(id, message, request)))),
-      read: (id) => calling(Effect.suspend(() => now().read(id))),
+        calling(Effect.andThen(naming(request.requestId), now((handle) => handle.send(id, message, request)))),
+      read: (id) => calling(now((handle) => handle.read(id))),
       // A reading that waits is no act: it holds the lock of no act while it waits, so that the act it waits for runs.
-      readAfter: (id, step) => Effect.suspend(() => now().readAfter(id, step)),
-      query: (query) => calling(Effect.suspend(() => now().query(query))),
-      reindex: act(Effect.suspend(() => now().reindex)),
-      sweep: act(Effect.suspend(() => now().sweep)),
-      suspended: calling(Effect.suspend(() => now().suspended)),
-      inspect: (id) => calling(Effect.suspend(() => now().inspect(id))),
+      readAfter: (id, step) => untilCut(now((handle) => handle.readAfter(id, step))),
+      query: (query) => calling(now((handle) => handle.query(query))),
+      reindex: act(now((handle) => handle.reindex)),
+      sweep: act(now((handle) => handle.sweep)),
+      suspended: calling(now((handle) => handle.suspended)),
+      inspect: (id) => calling(now((handle) => handle.inspect(id))),
       // An operator's act, whose answer tells the test the suspension of the entity it resumes, as a member's `resume`.
       resume: (id) =>
-        act(Effect.suspend(() => now().resume(id)), resuming({ name: program.name, id })),
+        act(now((handle) => handle.resume(id)), resuming({ name: program.name, id })),
     }
   }
 
@@ -1038,8 +1105,7 @@ const inWorld = <A, E, R>(
   watch: Watch,
   body: (world: Made) => Effect.Effect<A, E, R>,
 ) =>
-  // A scenario that a runner of another world runs tells its own test what falls in it.
-  Effect.provideService(Effect.andThen(
+  Effect.andThen(
     startsAt(at),
     Effect.acquireUseRelease(
       Scope.make(),
@@ -1055,7 +1121,7 @@ const inWorld = <A, E, R>(
         }),
       (scope, exit) => Scope.close(scope, exit),
     ),
-  ), Running, null)
+  )
 
 /**
  * Runs a scenario of one entity, with no database to set up and no clock. Nothing happens by itself: the test

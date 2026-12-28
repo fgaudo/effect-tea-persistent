@@ -581,14 +581,14 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
   run then fails, its runner is told nothing, and its operation stays under way, where the runtime would send again.
 - **A world**, `rehearse.together`, runs several programs on one time and one database. `run(pending)` runs a runner
   with `Entities` from the world, and `{ crash: true }` drops its message and restarts the world. A run that is
-  interrupted or has no reply sends nothing more, from its finalizers either. A run that the end of its process cuts
-  records no end. A run that its test interrupts may have recorded its end. A droppable run that a step drops goes on to
-  its end, while the runtime would interrupt it. A rehearsal's or a member's `sendFrom(message, address)` delivers a
-  message as an operation of the entity at `address` would, whether or not it exists, and
-  `world.createFrom(program, id, address, flags)` creates an entity so. A run asks for every service of its program's
-  runners. The effect `world.handle(program, { keep })` gives a `Handle`, for a boundary. `world.member(program, id)`
-  gives the member of an entity that a boundary or a runner created. It fails the test where none is stored, since a
-  handle's `read` already tells whether one is.
+  interrupted or has no reply stores nothing more by a send, a handle or a transaction, from its finalizers either. A
+  run that the end of its process cuts records no end. A run that its test interrupts may have recorded its end. A
+  droppable run that a step drops goes on to its end, while the runtime would interrupt it. A rehearsal's or a member's
+  `sendFrom(message, address)` delivers a message as an operation of the entity at `address` would, whether or not it
+  exists, and `world.createFrom(program, id, address, flags)` creates an entity so. A run asks for every service of
+  its program's runners. The effect `world.handle(program, { keep })` gives a `Handle`, for a boundary.
+  `world.member(program, id)` gives the member of an entity that a boundary or a runner created. It fails the test
+  where none is stored, since a handle's `read` already tells whether one is.
 - **A transaction of a world**, `world.transaction`, is the runtime's, on the world's database, which `world.sql` gives.
   It is one act, with the steps after it, and the one act that is undone where the test gives it up. Any other act
   within it is a defect, save a call of a handle that joins it or that reads. One of the test whose call suspended an

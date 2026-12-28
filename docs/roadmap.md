@@ -17,9 +17,9 @@ ten bugs are open.
 ## Next
 
 The six hunts of 2026-12-22 to 2026-12-24 found 81 bugs, the seventh 13, the eighth 4 and the ninth, of 2026-12-27, 3.
-All are fixed. The tenth, of 2026-12-27 too, found 5. Two of them, 244 and 245, are open, and step 138 fixes them. The
-measure of a hunt is no bug above Low, and no regression. The seventh did not meet it, by three Medium bugs, nor the
-eighth, by the regressions 233 and 236, nor the tenth, by the regression 241. All five bugs of the tenth are Low.
+The tenth, of 2026-12-27 too, found 5. All are fixed. The measure of a hunt is no bug above Low, and no regression. The
+seventh did not meet it, by three Medium bugs, nor the eighth, by the regressions 233 and 236, nor the tenth, by the
+regression 241. All five bugs of the tenth are Low.
 
 Of the twelve bugs of the last three hunts eight are what an earlier fix left. 233 and 236 are regressions of the fix of
 227, and 234 stood in the same lines. 235 and 238 are 221 by another way in, and so are 242, 244 and 245 of 239, 194 and
@@ -28,9 +28,9 @@ release migrated the tables.
 
 No eleventh hunt comes before the release, though the tenth did not meet its measure. Its regression is in how an older
 server meets a newer release. Two reviewers searched that whole, and found 241 and 243. Step 137 fixed them and
-242 by a change of a line each, and that search then found nothing. Step 138 changes the rehearsal, which no server
-runs, and compares it with the runtime. The next hunt follows the next change of what the runtime does after these two
-steps.
+242 by a change of a line each, and that search then found nothing. Step 138 changed the rehearsal, which no server
+runs. Random runners, each cut or not, were then answered alike on both hosts. The next hunt follows the next change of
+what the runtime does after these two steps.
 
 | Class | Before | Tenth hunt | What let the tenth through |
 | ----- | ------ | ---------- | -------------------------- |
@@ -77,8 +77,7 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 128 and 130 to 137 are done, the last on 2026-12-28. What comes next is the first release, by steps 138 and
-129, in this order.
+Steps 110 to 128 and 130 to 138 are done, the last on 2026-12-28. What comes next is the first release, by step 129.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
 the one of 2026-12-14, which was to release nothing until Effect marks that module stable. These facts are new:
@@ -101,31 +100,8 @@ and step 129 names it in what it asks the owner.
 No step publishes, since the owner does. A step that one of these plans stands before the next one here, and that next
 one then names it among those it depends on.
 
-- **Step 138. A runner finds in a rehearsal the process that its run began in.** (Opus 5.6 · high) It fixes 244 and 245,
-  and depends on no step. Both come from `Running` of `src/rehearse.ts`, one reference for all worlds, which says only
-  who tells a fall. [`spikes/tenth-hunt/138.patch`](../spikes/tenth-hunt/138.patch) holds the change, the tests of the
-  two bugs and two more. With it the tests of the rehearsal passed, and so did 651 drawn worlds and 3,398 orders. The
-  change is not reviewed, and five mutations quote lines that it moved. The commit of the step deletes the folder of the
-  patch.
-  - Each world has a reference of its own, so the scenario needs no null. Today nobody is told at once what a runner of
-    one world suspends by a handle of another. With the patch the call tells it, as one of the two tests holds.
-  - Each run has a key of its own too. A service that keeps the context of a run adds that context to its caller's, and
-    so says that the call is of both runs. A call is refused only where each run that it may be of, and that goes on,
-    was cut. A first change had one key for all runs. It suspended the entity of a run that called a service made by an
-    earlier one. Three tests of `src/rehearse.transaction.test.ts` hold this, and the second test of the patch holds a
-    runner that gives up a run of another member.
-  - While a run that was cut ends, a call of a handle and a transaction of its finalizers reach the process that the run
-    began in, as one that has closed. That process refuses, reads and interrupts by the runtime's own code. The ten
-    calls of a handle were compared on the two hosts, each after a restart and after an interruption by the test.
-    `reindex` and `sweep` alone differ, after a restart: they give `Unavailable`, since the next process has raised the
-    number by then. No finalizer is known to make either.
-  - A finalizer within the body of an open transaction is left as it is. What it is told may differ from the runtime,
-    and nothing of it is stored, since the transaction is undone.
-  - The step compares random runners on both hosts, with cuts added. The search without cuts is
-    `src/hunt.rehearsal.runner.test.ts` of the patch `docs/reports/2026-12-27-hunt.rehearsal.patch`, at `fb698fa`.
-  - `docs/design.md`, under Testing, says that a run that was cut stores nothing by a handle or a transaction either.
-- **Step 129. Make version 0.1.0 ready for the owner to publish.** (Opus 5.6 · high) It depends on step 138,
-  and on no bug above Low being open.
+- **Step 129. Make version 0.1.0 ready for the owner to publish.** (Opus 5.6 · high) It depends on no bug
+  above Low being open.
   - The README says how to install the library. Its Status says that the library is published and experimental, that
     `effect/sql` and every driver of Effect are unstable, which range of Effect it takes, and that a new minor of Effect
     waits for a release. It says too, for each of four things, whether a minor or a patch of the library may change it

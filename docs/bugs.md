@@ -24,20 +24,4 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 ## The list
 
-The tenth hunt, of 2026-12-27, found bugs 241 to 245 at `3f348b1`, and 244 and 245 are open. The number of a bug stands
-above its test. The step of the [roadmap](roadmap.md) that fixes them says what their cause is.
-
-### Low
-
-- **244. A run of a rehearsal that is cut still sends by a handle, and commits by `world.transaction`.** Its finalizers do
-  so once a restart or the test has cut it, and the runtime refuses both. Only the sends of `Entities` ask whether the run
-  was cut, in `run` of `src/rehearse.ts`. So a test of a crash passes where a finalizer frees a seat that the runtime would
-  leave held. A `readAfter` of such a finalizer goes on waiting too, and holds up the run for ever, where the runtime
-  interrupts it. It is bug 194 by another way in. Step 138 fixes it. The tests are five of
-  `src/rehearse.transaction.test.ts`: four whose names hold `stores nothing from its finalizer`, and `a reading that waits,
-  asked for by the finalizer of a run that a restart cuts, is interrupted as on the runtime`.
-- **245. A runner of a rehearsal dies of a suspension that the runtime would answer it, where it calls a service that keeps
-  the context of the scenario.** `inWorld` of `src/rehearse.ts` gives the scenario a null for the run that an act is made
-  in. A service made there puts that null over the run's own. It is bug 240 again: `a8b0ec1` mended it, and `491f63f` let
-  it back. Step 138 fixes it. The test is `an operation whose runner calls a service that keeps the context of the
-  scenario is answered as on the runtime`, of `src/rehearse.transaction.test.ts`.
+No bug is open.

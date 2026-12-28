@@ -1001,7 +1001,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a run whose host ended its life sends on',
     file: rehearse,
-    from: 'cut ? Effect.interrupt : attempt',
+    from: 'Deferred.isDoneUnsafe(life.cut) ? Effect.interrupt : attempt',
     to: 'attempt',
     killedBy: [
       ['src/rehearse.acts.test.ts', 'a run > with no reply sends nothing from its finalizers'],
@@ -1024,8 +1024,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a send of a run in a rehearsal takes no turn',
     file: rehearse,
-    from: 'turn: (attempt) => turn(mine, Effect.suspend(() => cut ? Effect.interrupt : attempt))',
-    to: 'turn: (attempt) => Effect.suspend(() => cut ? Effect.interrupt : attempt)',
+    from: 'turn: (attempt) => turn(mine, Effect.suspend(() => Deferred.isDoneUnsafe(life.cut) ? Effect.interrupt : attempt))',
+    to: 'turn: (attempt) => Effect.suspend(() => Deferred.isDoneUnsafe(life.cut) ? Effect.interrupt : attempt)',
     killedBy: [
       ['src/rehearse.turns.test.ts', 'a run by a key > runs the work under the key beside a run whose sends replace it, in any order of the fibers'],
     ],
@@ -1126,7 +1126,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a rehearsal cuts a run whose life goes on',
     file: rehearse,
-    from: '              cut = true\n',
+    from: '              Deferred.doneUnsafe(life.cut, Effect.void)\n',
     to: '',
     killedBy: [
       ['src/rehearse.acts.test.ts', 'a run > with no reply sends nothing from its finalizers'],
@@ -1141,6 +1141,140 @@ export const mutations: ReadonlyArray<Mutation> = [
     killedBy: [
       ['src/rehearse.acts.test.ts', 'a fiber that a runner left > sends once its run has ended'],
       ['src/rehearse.acts.test.ts', 'a fiber that a runner left > is answered once its receiver is deployed, and fails no act'],
+    ],
+  },
+  {
+    name: 'a run of a rehearsal that the test cuts still reaches the process',
+    file: rehearse,
+    from: 'Deferred.isDoneUnsafe(cut) || began !== process',
+    to: 'began !== process',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a run that the test cuts stores nothing from its finalizer by a call of a handle'],
+      ['src/rehearse.transaction.test.ts', 'a run that the test cuts stores nothing from its finalizer by a transaction'],
+    ],
+  },
+  {
+    name: 'a run of a rehearsal reaches the next process until it hears that its own ended',
+    file: rehearse,
+    from: 'Deferred.isDoneUnsafe(cut) || began !== process',
+    to: 'Deferred.isDoneUnsafe(cut)',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a runner that acts between the end of its process and its own cut stores nothing by a handle'],
+    ],
+  },
+  {
+    name: 'a call that may be of a run that goes on is refused for one that was cut',
+    file: rehearse,
+    from: ' && others.every(ends)',
+    to: '',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a service that a run made, which is ending, calls a handle for a run after a restart'],
+    ],
+  },
+  {
+    name: 'the runs of a rehearsal share one key',
+    file: rehearse,
+    from: '`${prefix}/${++runs}`',
+    to: '`${prefix}/run`',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a run that the test cuts stores nothing from its finalizer by a call of a handle'],
+      ['src/rehearse.transaction.test.ts', 'a run that the test cuts stores nothing from its finalizer by a transaction'],
+    ],
+  },
+  {
+    name: 'the worlds of two rehearsals share the keys of their runs',
+    file: rehearse,
+    from: 'Running/${++worlds}`',
+    to: 'Running`',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a runner of one world that calls a handle of another is told what the call suspended there'],
+      ['src/rehearse.transaction.test.ts', 'a scenario that a runner of another scenario runs fails with what fell in it'],
+    ],
+  },
+  {
+    name: 'a transaction of a run that was cut reaches the process that runs',
+    file: rehearse,
+    from: 'Process.transaction(p, effect, Effect.andThen(left, back))',
+    to: 'Process.transaction(process, effect, Effect.andThen(left, back))',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a run that a restart cuts stores nothing from its finalizer by a transaction'],
+      ['src/rehearse.transaction.test.ts', 'a run that the test cuts stores nothing from its finalizer by a transaction'],
+    ],
+  },
+  {
+    name: 'a call of a handle by a run that was cut reaches the process that runs',
+    file: rehearse,
+    from: 'Effect.flatMap(reached, (p) => {',
+    to: 'Effect.flatMap(Effect.sync(() => process), (p) => {',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a run that a restart cuts stores nothing from its finalizer by a call of a handle'],
+      ['src/rehearse.transaction.test.ts', 'a run that the test cuts stores nothing from its finalizer by a call of a handle'],
+      ['src/rehearse.transaction.test.ts', 'a reading that waits, asked for by the finalizer of a run that a restart cuts, is interrupted as on the runtime'],
+    ],
+  },
+  {
+    name: 'a service that keeps the context of a run hides the run that calls it',
+    file: rehearse,
+    from: 'goingIn(context).at(-1)?.teller ?? Context.get(context, Running)',
+    to: 'Context.get(context, Running)',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a run that calls a service made by a run under way tells what the call suspended'],
+    ],
+  },
+  {
+    name: 'a fiber that a runner left acts as the test once its run is over',
+    file: rehearse,
+    from: 'goingIn(context).at(-1)?.teller ?? Context.get(context, Running)',
+    to: 'goingIn(context).at(-1)?.teller ?? null',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a fiber that a runner left is answered by a handle as on the runtime, and the next act tells what it suspended'],
+    ],
+  },
+  {
+    name: 'a run of a rehearsal that is over still counts as one that goes on',
+    file: rehearse,
+    from: '            going.delete(life)\n',
+    to: '',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a service that a run made, which ended, calls a handle for a run after a restart'],
+      ['src/rehearse.transaction.test.ts', 'a service that a run made, which was cut, calls a handle for a run after a restart'],
+      ['src/rehearse.transaction.test.ts', 'a service that a run made, which is ending, calls a handle for a run after a restart'],
+    ],
+  },
+  {
+    name: 'a run that another run asks for stores as long as the other goes on',
+    file: rehearse,
+    from: 'others.reduce((held, key) => Context.omit(key)(held), context)',
+    to: 'context',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a run that a runner asks for and gives up stores nothing from its finalizer'],
+    ],
+  },
+  {
+    name: 'a run that another run asked for hides it by a service that it made',
+    file: rehearse,
+    from: 'Context.omit(key)(held)',
+    to: 'Context.add(held, key, false)',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'the finalizer of a run that is cut stores nothing by a service that a run it asked for made'],
+    ],
+  },
+  {
+    name: 'a transaction within another of a run that was cut joins it',
+    file: rehearse,
+    from: 'either(Effect.flatMap(reached, (p) => Process.transaction(p, effect))',
+    to: 'either(Effect.suspend(() => Process.transaction(process, effect))',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a run that the test cuts adds nothing to its open transaction by one within it'],
+    ],
+  },
+  {
+    name: 'a reading in a region no interruption reaches outlives the cut of its run',
+    file: rehearse,
+    from: 'untilCut(now((handle) => handle.readAfter(id, step)))',
+    to: 'now((handle) => handle.readAfter(id, step))',
+    killedBy: [
+      ['src/rehearse.transaction.test.ts', 'a reading that waits in a region no interruption reaches ends as the test cuts its run'],
     ],
   },
   {
@@ -3413,15 +3547,6 @@ export const mutations: ReadonlyArray<Mutation> = [
     killedBy: [
       ['src/rehearse.transaction.test.ts', 'a scenario goes on after its own transaction, which a restart of another fiber undid'],
       ['src/rehearse.transaction.test.ts', 'a restart undoes a transaction left open, and so does the end of the scenario'],
-    ],
-  },
-  {
-    name: 'a scenario within a run of another tells that run what falls in it',
-    file: rehearse,
-    from: '), Running, null)',
-    to: '), Context.Reference<null>(\'none\', { defaultValue: () => null }), null)',
-    killedBy: [
-      ['src/rehearse.transaction.test.ts', 'a scenario that a runner of another scenario runs fails with what fell in it'],
     ],
   },
   {
