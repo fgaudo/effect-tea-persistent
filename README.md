@@ -7,14 +7,14 @@ booking held until a deadline and a subscription billed every month are each an 
 its id, and its state survives crashes, restarts and deploys. A program is written as effect-tea's are, on
 [Effect](https://effect.website) v4, and is tested with no database to set up and no clock.
 
-**Experimental, and not published yet.** It runs on SQLite or PostgreSQL, with every step a transaction of the
-database. It is not for production while it depends on Effect's unstable modules ([status](#status)).
+**Experimental.** It runs on SQLite or PostgreSQL, with every step a transaction of the database. It is not for
+production yet, since no application has run on it there ([status](#status)).
 
 ## Contents
 
 - [The problem](#the-problem)
 - [How a program is made](#how-a-program-is-made)
-- [Trying it](#trying-it) and the [quick start](#quick-start)
+- [Installing it](#installing-it) and the [quick start](#quick-start)
 - [Why](#why), [what it is not for](#what-it-is-not-for), and how it [compares](#compared-with) with other tools
 - [Examples](#examples)
 - [Status](#status) and [documentation](#documentation)
@@ -79,17 +79,27 @@ runtime stores the state, reads it back after a crash, and starts the work that 
 before. [`docs/design.md`](docs/design.md) says what each piece does, and what holds at each point where the process
 may die.
 
-## Trying it
+## Installing it
 
-The package is not published yet. Clone the repository, then:
+A server on PostgreSQL installs the library, Effect and the driver of its database. Its tests need the driver of
+`node:sqlite`, on which a rehearsal runs:
+
+```sh
+npm install @fgaudo/effect-tea-persistent effect@~4.2.2 @effect/sql-pg@~4.2.2
+npm install --save-dev @effect/sql-sqlite-node@~4.2.2
+```
+
+A server on SQLite takes another driver in place of `@effect/sql-pg`: `@effect/sql-sqlite-bun` on Bun, or
+`@effect/sql-sqlite-node` on Node, which then needs no second command. The library runs on Bun from 1.4 on, and on Node
+from 22.19 on.
+
+To run the examples, clone the repository. They import the library by its name, which `tsconfig.json` resolves to `src/`,
+so they run on the sources with no build:
 
 ```sh
 bun install
 bun test examples/quick-start
 ```
-
-The examples import the library by its name, `@fgaudo/effect-tea-persistent`, which `tsconfig.json` resolves to `src/`,
-so they run on the sources with no build. The library runs on Bun from 1.4 on, and on Node from 22.19 on.
 
 The runtime runs on a `SqlClient` of Effect for SQLite or PostgreSQL that has transactions. The tests run it on Bun,
 with Bun's SQLite, PGlite, and a server of PostgreSQL through `@effect/sql-pg`. One more test launches the quick start's
@@ -216,7 +226,7 @@ what the one before stored. This library writes it once, so that a program holds
   and [the operator's page](docs/guide/operator.md#the-calls-that-keep-the-database-small) says what stays.
 - **One entity under a high rate of messages.** An entity handles one message at a time, and each message is one
   transaction, so one entity goes no faster than the database commits.
-- **Production**, while the library is experimental.
+- **Production**, while the library is [experimental](#status).
 
 ## Compared with
 
@@ -264,17 +274,38 @@ Each example is a program with its scenarios as tests. If an example reads badly
 
 ## Status
 
-The library is experimental, as long as it depends on Effect's unstable module `effect/sql`, whose API may change in a
-minor release. An API that changes under it costs an update of the runtime, never of the pure core or of a program. The
-library takes Effect 4.2, from its patch 4.2.2 on.
+The library is published on npm, and is experimental. Its tests kill a process at each point where it may die, but no
+application has run on it in production yet.
 
 - **What runs:** a program and its rehearsals, and the runtime on SQLite or PostgreSQL.
-- **What does not yet:** a published package, and the entities assigned to several machines. [`docs/roadmap.md`](docs/roadmap.md) lists the steps in order.
+- **What does not yet:** the entities assigned to several machines. [`docs/roadmap.md`](docs/roadmap.md) lists the steps in
+  order.
+
+**It takes Effect 4.2 alone, from its patch 4.2.2 on.** It depends on Effect's unstable module `effect/sql`, and every
+driver of a database that Effect gives is unstable too. Effect may change an unstable API in a minor, and never in a
+patch. So a new minor of Effect waits for a release of the library that takes it. An API that changes there costs an
+update of the runtime, never of the pure core or of a program.
+
+**Before 1.0 a minor of the library may break a program, and a patch may not.** [`CHANGELOG.md`](CHANGELOG.md) says each
+change, and what to do about it:
+
+| What | A patch, as 0.1.1 | A minor, as 0.2.0 |
+| --- | --- | --- |
+| the names that the three entries export | may add one | may rename one or take it out |
+| their types | leaves compiling what compiled | may refuse what compiled |
+| the JSON that the schemas of `./program` write, as an `Answer` | leaves it as it is | may change it, and a page left open through the deploy may then have to be loaded again |
+| what [the design](docs/design.md) promises | mends what did not keep a promise, and changes none | may change a promise |
+| the runtime's tables | leaves them as they are | may migrate them, by an act of the operator |
+| the Effect that it takes | may ask for a later patch of the same minor | may move to another minor |
+
+**No release breaks what is stored, nor what other systems hold of it.** Every later release reads what one stored. The
+columns of the projections and of the outbox that are open to an application's own SQL stay as they are, and so do the
+idempotency keys. [The design](docs/design.md#a-new-release-of-the-library) names them.
 
 ## Documentation
 
 The [site](https://fgaudo.github.io/effect-tea-persistent/) holds the guide, the concepts, the design, the glossary,
-the examples and the API's reference.
+the examples and the API's reference. It shows the branch `main`, which may be ahead of the last release.
 
 - [`docs/guide/README.md`](docs/guide/README.md): the guide, from a requirement to a program, on the rental of
   bikes. Read it first. Its pages by topic, on a screen in the browser, items inside an entity, rows and entities

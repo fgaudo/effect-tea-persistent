@@ -50,8 +50,9 @@ before the failure.
 
 `bun run test:package` packs the library as npm publishes it, with what [`tsconfig.build.json`](tsconfig.build.json)
 builds in `dist/`. It installs the archive in two projects outside the repository, one without the optional peer,
-typechecks them, and runs a rehearsal and a launch on the Node and the Bun of the host. It needs npm, and the network
-for the packages that npm has not cached.
+typechecks them, and runs a rehearsal and a launch on the Node and the Bun of the host. It needs npm and the network.
+It then reads the last release published, by the highest tag of `origin`. Where `stored/` has a file that is newer, and no
+migration stands between, that release must open the file, since a server must be able to go back to it.
 
 The site, with the guide, the examples and the API reference, is built into `site/dist/` by a package of its own:
 
@@ -61,8 +62,40 @@ bun install
 bun run build
 ```
 
+## Making a release
+
+`version` of [`package.json`](package.json) is that of the release to come, and [`CHANGELOG.md`](CHANGELOG.md) has a
+section for it. The section says whether the release migrates the tables. For a migration it gives the time that
+`createTables` takes on 100,000 entities, on SQLite and on PostgreSQL. The checks of a release are all those above, with
+`bun run test:release`, `bun run test:orders`, `bun run mutations` and, under `SCHEDULES=all`, `bun run test:postgres`.
+
+The owner makes the release, from a clean `main`. First come the push and the whole workflow, which the last command
+starts by hand:
+
+```sh
+git push origin main
+gh workflow run ci.yml --ref main
+```
+
+The publication and its tag come once every job has passed, on the commit that the jobs ran on, as npm packs the files as
+they lie. So `git status -sb` names no change, and no commit ahead of `origin`. The tag is the `version` of
+`package.json`, here 0.1.0:
+
+```sh
+npm whoami || npm login
+npm publish --ignore-scripts=false
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Without `--ignore-scripts=false`, an npm set to `ignore-scripts` skips the build, and publishes the `dist/` of an earlier
+commit in silence. The tag says that the release is published. `bun run stored` then refuses to write its file again, and
+`bun run test:package` refuses a change of it. The second reads the tags of `origin`, so the tag is pushed at once. The next
+change that a user notices raises `version` and opens a section of the changelog.
+
 ## The documents
 
+- [`CHANGELOG.md`](CHANGELOG.md): what a user notices from one release to the next, and which release migrates the tables.
 - [`docs/guide/README.md`](docs/guide/README.md): the guide for whoever writes a program, on the rental of bikes.
 - [`docs/concepts.md`](docs/concepts.md): the pieces of a program, what each call answers, and the life of an
   entity, on one page, with a link to the rule of each in the design.

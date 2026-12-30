@@ -408,10 +408,10 @@ the state writes the row, or [`reindex`](schemas.md#how-a-stored-row-is-read) do
 
 ## A new release of the library
 
-A release of the library may change the runtime's tables, and its changelog says so. **`createTables` alone migrates
-them**, in one transaction. A `launch` of the new release dies on tables that wait for it, and names `createTables`, so
-no server migrates a database by being started. A patch, as 0.1.3 after 0.1.1, never migrates the tables, and is deployed
-and undone as any version of a program.
+A release of the library may change the runtime's tables, and [its changelog](../../CHANGELOG.md) says so.
+**`createTables` alone migrates them**, in one transaction. A `launch` of the new release dies on tables that wait for it,
+and names `createTables`, so no server migrates a database by being started. A patch, as 0.1.3 after 0.1.1, never migrates
+the tables, and is deployed and undone as any version of a program.
 
 A release that migrates the tables is deployed so:
 

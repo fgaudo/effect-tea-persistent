@@ -842,7 +842,11 @@ file holds, where a migration leaves an older file with other rows than the last
 misread, and where a user who opens a file does not find its work, its replies and its timers.
 
 - A release that changes what is stored adds a file, with a migration or not, and never changes the file of one that was
-  published. Until 0.1.0 is published, its file is written again.
+  published. The file of a release not published yet is written again.
+- The last release published opens a newer file too, unless a migration stands between the two. A server could not go back
+  to it otherwise. `bun run test:package` has the code of its tag open the file, by the test that it had of a file.
+  That test compares the entities of the first file. So whoever adds a form, which a new entity holds, tries it on that
+  release too, and makes a migration where the release misreads it.
 - A value that a release mended with no migration, or that no older row could give, stays otherwise in the rows of an older
   file. The test writes out the rows of such a table.
 

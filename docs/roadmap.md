@@ -50,7 +50,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed for a user, and `bun run typecheck`, `bun test`,
 `bun run links` and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail.
 `docs/design.md` and the code of the runtime are at their budgets, which a step raises where no line there can go
-without a loss. The next number is 139.
+without a loss. The next number is 140.
 
 Four trials began from a need, two on 2026-12-25 and two on 2026-12-26, at `6f864b6`. Agents that did not know the
 library built an application each from the documents alone. The first two would not adopt it, since a step committed with
@@ -77,7 +77,7 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 128 and 130 to 138 are done, the last on 2026-12-28. What comes next is the first release, by step 129.
+Steps 110 to 138 are done. The last of them, 129, made version 0.1.0 ready on 2026-12-30, and the owner publishes it.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
 the one of 2026-12-14, which was to release nothing until Effect marks that module stable. These facts are new:
@@ -95,39 +95,21 @@ By Effect's policy an unstable API breaks in a minor alone. So the peer range of
 chose on 2026-12-13, a tilde over a caret. It starts at 4.2.2, which mends bug 200. A new minor of Effect then reaches
 a user by a release of the library. The driver `@effect/sql-sqlite-node`, an optional peer that `./testing` imports,
 is unstable too. The owner's choice did not name it. The agent reads the choice as covering it, under the same range,
-and step 129 names it in what it asks the owner.
+and the question that asks the owner to publish names it.
 
 No step publishes, since the owner does. A step that one of these plans stands before the next one here, and that next
 one then names it among those it depends on.
 
-- **Step 129. Make version 0.1.0 ready for the owner to publish.** (Opus 5.6 · high) It depends on no bug
-  above Low being open.
-  - The README says how to install the library. Its Status says that the library is published and experimental, that
-    `effect/sql` and every driver of Effect are unstable, which range of Effect it takes, and that a new minor of Effect
-    waits for a release. It says too, for each of four things, whether a minor or a patch of the library may change it
-    before 1.0: the names of `surface` of `src/form.test.ts`, their types, the JSON that the schemas of `./program`
-    write, as an `Answer`, which a page left open through a deploy reads by the release before, and what the design
-    promises. What a release stored, every later one reads, as [the design](design.md#a-new-release-of-the-library)
-    says. The step decides whether the README still says that the library is not for production, which it says today
-    because of the unstable modules. No page says any more that the package is not published, as the README and
-    `AGENTS.md` do.
-  - `CONTRIBUTING.md` says how a release is made, with the commands that the owner runs. The command that publishes
-    builds first whatever the owner's npm is set to: under `ignore-scripts` npm skips `prepack`, and would publish the
-    `dist/` of an earlier commit.
-  - A changelog begins. npm packs it once `files` of `package.json` names it, and `scripts/package.ts` refuses it until
-    its list of files names it too. It says of each release whether it migrates the tables, with the time that it takes
-    on 100,000 entities. A migration that was published stays as it is, with its file of `stored/`, and only the highest
-    release adds one.
-  - From the second release on, `bun run test:package` has the last one published open the file that the present code
-    writes, where their lists are the same, since a server must be able to go back. `AGENTS.md` and the skill
-    `upgrade-effect` say what a move of Effect asks once users hold a version.
-  - The release has the tag `v0.1.0` once it is published, among the commands of the owner. `bun run stored` refuses to write
-    again the file of a release that has its tag.
-  - `private` leaves `package.json`, in the last commit of the step.
-  - It is done when `bun run test:package`, `bun run test:release`, `bun run test:spikes`, `bun run test:orders`,
-    `bun run mutations` and, on a server, `bun run test:postgres` with `SCHEDULES=all` pass, and when the push and the publication stand as one question under For the owner of
-    `open-questions.md`. The question asks too for the run by hand of `ci.yml`, whose job `release-postgres` only the
-    owner starts, and names the driver of `./testing`.
+- **Step 139. See the release out, and plan what comes next.** (Opus 5.6 · high) It waits for the owner, who pushes and
+  runs `ci.yml` by hand, by the question under For the owner of [`open-questions.md`](open-questions.md).
+  - It begins once that run has ended, which is the first of the job `release-postgres`. It mends what did not pass, and the
+    owner starts another run, before the publication.
+  - Once 0.1.0 is published, `bun run test:package` finds the tag `v0.1.0` on `origin`, on the commit that was published.
+    The question then leaves `open-questions.md`.
+  - It plans the steps after the release, from what waits for it under Parked and in `open-questions.md`, and from what
+    the first users report.
+  - It is done when every job of the last run by hand has passed, `bun run test:package` says that `v0.1.0` published the
+    last file of `stored/`, and the next steps stand here.
 
 ## Later
 

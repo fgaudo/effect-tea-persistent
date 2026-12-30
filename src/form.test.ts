@@ -849,8 +849,8 @@ const budgets: ReadonlyArray<Budget> = [
     holds: (file) =>
       file.startsWith('src/') && !file.startsWith('src/fixtures/') && !outsideTheRuntime.has(file),
   },
-  { part: 'AGENTS.md', under: 206, holds: (file) => file === 'AGENTS.md' },
-  { part: 'docs/design.md', under: 1_069, holds: (file) => file === 'docs/design.md' },
+  { part: 'AGENTS.md', under: 212, holds: (file) => file === 'AGENTS.md' },
+  { part: 'docs/design.md', under: 1_073, holds: (file) => file === 'docs/design.md' },
   { part: 'docs/roadmap.md', under: 320, holds: (file) => file === 'docs/roadmap.md' },
 ]
 
@@ -901,6 +901,11 @@ describe('the form of the workflow', () => {
     expect(Object.keys(manifest.peerDependencies ?? {}).sort()).toEqual(['@effect/sql-sqlite-node', 'effect'])
     expect(manifest.peerDependenciesMeta).toEqual({ '@effect/sql-sqlite-node': { optional: true } })
     expect(effectPackagesApart(manifest)).toEqual([])
+    // The README installs the range that the peers name. A command with no range would take the next minor of Effect.
+    const installed = [...readFileSync(join(import.meta.dir, '..', 'README.md'), 'utf8').matchAll(/^npm install .*$/gm)]
+      .flatMap(([command]) => command.split(' ').filter((word) => /^(effect|@effect\/)/.test(word)))
+    expect(installed).toHaveLength(3)
+    expect(installed.filter((word) => !word.endsWith(`@${manifest.peerDependencies!['effect']}`))).toEqual([])
   })
 
   // A newer version may hold what the lowest one lacks, so the job tries the package on the lowest ones it promises.

@@ -11,7 +11,17 @@ What only the owner decides, as [`AGENTS.md`](../AGENTS.md) lists under Deciding
 first, what each answer changes for a user of the library, and whether it can be undone. It names the step of the
 roadmap that waits for it.
 
-No question waits for the owner now.
+- **Publish version 0.1.0?** The agent advises to. The commands are in
+  [`CONTRIBUTING.md`](../CONTRIBUTING.md#making-a-release): a push, a run of the whole workflow by hand, the publication and
+  its tag. The run by hand starts the jobs `release` and `release-postgres` of `ci.yml`, which nothing else starts.
+  - A yes gives users the package. It also takes `./testing` as it is, which imports `@effect/sql-sqlite-node`, an optional
+    peer. Effect declares that driver unstable, as `effect/sql`. The choice of 2026-12-27, to release beside unstable
+    modules, did not name it. Where a minor of Effect breaks it, a user who keeps to the range of the peers meets nothing,
+    and cannot move to that minor before the library does. The same holds of `effect/sql`.
+  - A no changes nothing for anyone, and the repository stays ready.
+  - A yes cannot be undone for good. npm takes a version back only under conditions, as in its first 72 hours where no
+    package depends on it, and never takes its number again. From then on every release reads what 0.1.0 stored.
+  - Step 139 of the [roadmap](roadmap.md) waits for the run by hand, and then for the publication.
 
 ## Storage and reading
 

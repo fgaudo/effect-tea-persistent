@@ -119,7 +119,8 @@ so.
 - **Reference, `reference`.** A program's name with its types, and none of its code, which `send` and `create`
   name a receiver by. `reference<typeof p>(name)` makes one, and the compiler checks the name against `p`'s.
 - **Release.** A published version of the library, as 0.1.0. A program has versions, and the library has releases. Of two
-  releases the *older* is the one of the lower number. A *patch* changes only the last of the three numbers.
+  releases the *older* is the one of the lower number. A *patch* changes only the last of the three numbers, and a *minor*
+  the second.
 - **Report.** A question that the read model does not answer: about a past that the entities show no more, as a series
   over time; of a store outside the database; or by an index that the read model does not have, as of the words of a
   text. It is answered by a store made for it, which a reader of the outbox fills.

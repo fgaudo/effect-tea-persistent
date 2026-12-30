@@ -1,7 +1,7 @@
 # effect-tea-persistent — guide for coding agents
 
-This repository is a library not published yet, with its design, its pure core and its runtime on SQLite or
-PostgreSQL. Read [`README.md`](README.md), then [`docs/design.md`](docs/design.md), with
+This repository is a library, with its design, its pure core and its runtime on SQLite or PostgreSQL. Read
+[`README.md`](README.md), then [`docs/design.md`](docs/design.md), with
 [`docs/glossary.md`](docs/glossary.md) at hand. What to do next is the first step of
 [`docs/roadmap.md`](docs/roadmap.md). [`docs/review-2026-11.md`](docs/review-2026-11.md) says why the work started
 again from the pure core, and what the owner chose then. The review calls the owner the maintainer.
@@ -94,6 +94,11 @@ or fails its third review, or when no open step can be done without the owner.
   number of lines, which `budgets` of `src/form.test.ts` holds. A change that does not fit first takes out what serves
   no more. It then raises the number, and never cuts an explanation that a reader needs only to fit. Its commit says in
   a line what the lines buy.
+- **What a release gave its users changes only as the README's [Status](README.md#status) says.** A change that a user
+  notices has its line of [`CHANGELOG.md`](CHANGELOG.md) in the same commit. The first one after a release raises
+  `version` of `package.json`, by a minor where it breaks a program or migrates the tables, and else by a patch. A
+  migration that was published stays as it is, with its file of `stored/`. A release is made as
+  [`CONTRIBUTING.md`](CONTRIBUTING.md) says.
 - **No feature while more than ten bugs are open.**
 - **What a session finds is a failing test, a bug of `docs/bugs.md`, a question of `docs/open-questions.md` or a
   step of the roadmap.** A finding is never left in the chat alone, nor in a report other than an audit's.
@@ -145,7 +150,8 @@ or fails its third review, or when no open step can be done without the owner.
   `@fgaudo/effect-tea-persistent/program`, which reaches no module of Node. When the design changes, the code, its
   tests and the examples change with it, and `bun run typecheck`, `bun test` and `bun run links` pass.
 - `bun run test:package` packs the library, and installs and runs the archive outside this repository, on Node and on
-  Bun. A commit that changes `package.json`, a `tsconfig` or what an entry imports runs it.
+  Bun. It has the last release published open a newer file of `stored/`. A commit that changes `package.json`, a
+  `tsconfig`, what an entry imports or a file of `stored/` runs it.
 - The library's tests run on programs of [`src/fixtures/`](src/fixtures), copied from the examples once. They import
   no example, so that a change of an example breaks no test of the library, as a test of `src/form.test.ts` checks.
 - A file that only tests import is named `<module>.test_<role>.ts`, beside the module whose tests it serves, as

@@ -33,14 +33,27 @@ version that `@effect/sql-pglite` takes, so that the tests and the driver share 
    [`docs/bugs.md`](../../../docs/bugs.md) and [`docs/open-questions.md`](../../../docs/open-questions.md). A
    workaround whose comment names a fix that the new version holds is taken out.
 6. **Name the new version** where a text names the old one: the Status of the [`README.md`](../../../README.md), as the
-   lowest that the package takes, `docs/open-questions.md`, and the spikes whose first comment names it, once they pass.
-   The roadmap names the version that mends bug 200, which does not follow the pin.
+   lowest that the package takes, its commands under Installing it, `docs/open-questions.md`, and the spikes whose first
+   comment names it, once they pass. The roadmap names the version that mends bug 200, which does not follow the pin.
 
 [`docs/cluster.md`](../../../docs/cluster.md) is not read again at a move while no code uses Cluster. The study names
 the last version it was read at, and the step that brings Cluster back reads what changed since.
 
 A move to a new major also reads every rule that rests on Effect again, since a stable API keeps its promises within a
 major alone.
+
+## What a move asks of the users
+
+A user holds a release of the library, whose peers are a tilde of the version it was made on.
+
+- **A patch of Effect reaches a user with no release**, so no move is needed for it alone. A move to one raises the lowest
+  that the next release takes. A patch of the library may do that, and its section of the changelog says so.
+- **A minor of Effect reaches a user by a minor of the library alone.** The user moves `effect`, the drivers and the
+  library together. So the change is the first of its section of [`CHANGELOG.md`](../../../CHANGELOG.md), with the
+  versions to install.
+- **The tables follow no version of Effect.** A move that changes what is stored is a migration of the tables, as
+  [the design](../../../docs/design.md#what-the-storage-writes) says. `bun run test:package` has the last release published
+  open the new file of `stored/`, on the Effect of its own `bun.lock`.
 
 ## The commit
 
