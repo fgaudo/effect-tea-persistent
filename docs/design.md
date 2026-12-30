@@ -1068,5 +1068,5 @@ rows before it to the rows after it, and the storage's tests that it writes them
 [`src/machine.test_histories.ts`](../src/machine.test_histories.ts) play one entity on the machine. The worlds of
 [`src/runtime.test_worlds.ts`](../src/runtime.test_worlds.ts) hold three entities of two programs that talk. They play
 every call of a handle and of the runtime, on a client that may hear of a commit late. The runtime over SQLite, the
-runtime over PostgreSQL and a rehearsal must show a caller and a runner the same after each act, until acts forked at
-once whose order may change what they do, or a commit given as failed. The promises are checked after every act.
+runtime over PostgreSQL and a rehearsal must show a caller and a runner the same after each act, until one whose effects
+follow no order, as acts forked at once, or a commit given as failed. The promises are checked after every act.

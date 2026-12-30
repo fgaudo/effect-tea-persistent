@@ -55,6 +55,9 @@ const everyMember: ReadonlyArray<Member> = [0, 1, 2]
 
 const names = ['Left', 'Right'] as const
 
+/** What the migration of an unread version dies of. */
+const readsNothing = 'the migration reads nothing'
+
 /**
  * A version of a program. An unmended one dies on `Break`, a caller's or a run's. `shift` moves the timer by as many
  * ticks, and changes the droppable operation. An unread one has a migration that dies on every state stored. An idle
@@ -266,7 +269,7 @@ export const programOf = (which: Which, { mended, shift, unread, idle }: Version
     project: (state) => projected(state),
     // An index of the version, so that a deploy leaves rows that a `reindex` writes again.
     indexes: { alarm: index.number(({ alarm }) => indexed(alarm, shift)) },
-    migrations: unread ? [{ state: () => defect('the migration reads nothing') }] : [],
+    migrations: unread ? [{ state: () => defect(readsNothing) }] : [],
   })
 
 export type Declared = ReturnType<typeof programOf>
@@ -786,7 +789,7 @@ export interface Host {
  */
 export type Look = Readonly<{ answers: Json; running: Json; entities: ReadonlyArray<Json> }>
 
-/** What a host showed: the promises broken, and a look after each act, until acts at once that fibers may order. */
+/** What a host showed: the promises broken, and a look after each act, until one whose effects fibers may order. */
 export type Played = Readonly<{ faults: ReadonlyArray<Fault>; looks: ReadonlyArray<Look> }>
 
 type Request = {
@@ -832,7 +835,7 @@ const messageOf = Schema.decodeUnknownSync(Inbound)
  */
 const causes = [
   'broken',
-  'the migration reads nothing',
+  readsNothing,
   'the run died',
   'a value that no text shows',
   'encodes to what its schema does not decode',
@@ -1333,6 +1336,7 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
 
     const looks: Array<Look> = []
     let alike = true
+    let before: ReadonlyArray<Read | null> = []
     for (const act of world) {
       if (act.act !== 'Advance' && act.act !== 'Fire') {
         busy = false
@@ -1347,6 +1351,12 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
       yield* host.quiet
       const all = yield* looked
       if (act.act === 'Lossy' || (act.act === 'Together' && !commute(act.acts))) alike = false
+      // A run dies by itself where the entity it `holds` is one that no version reads, and its own entity is suspended.
+      // That death has no order with what else the act began, as a timer due or a message of another run.
+      const fell = (one: Read | null, on: number) =>
+        one !== null && !before[on]?.found.suspension && one.found.suspension?.cause.includes(readsNothing)
+      if (all.some(fell)) alike = false
+      before = all
       if (alike) looks.push({ answers, running: stage.waiting(), entities: all.map(shownOf) })
     }
 

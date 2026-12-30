@@ -102,10 +102,12 @@ one then names it among those it depends on.
 
 - **Step 139. See the release out, and plan what comes next.** (Opus 5.6 · high) It waits for the owner, who pushes and
   runs `ci.yml` by hand, by the question under For the owner of [`open-questions.md`](open-questions.md).
-  - The first run by hand ended on 2026-12-30, on `279d416`, and the job `release-postgres` alone failed. Two transactions
-    of a drawn world deadlocked, which the design allows, and the test called it a fault. The test is mended, and the
-    library is unchanged. The owner now pushes and starts another run. The step goes on once that run has ended, and
-    mends what does not pass.
+  - Two runs by hand, of 2026-12-30, did not pass, and the library is unchanged since. `release-postgres` failed in both,
+    each time by a drawn world whose test took for a fault what the design allows: first a deadlock of two transactions,
+    then a run that died before a timer that was due, and not after it. The test is mended, and 29,000 worlds drawn since
+    show no other. In the second run `check` failed too: `bun audit` met an advisory on `ws`, published that day. `ws`
+    comes with `@effect/platform-bun`, which only the examples and a test import, and is now at the version that mends it.
+  - The owner now pushes and starts another run. The step goes on once that run has ended, and mends what does not pass.
   - Once 0.1.0 is published, `bun run test:package` finds the tag `v0.1.0` on `origin`, on the commit that was published.
     The question then leaves `open-questions.md`.
   - It plans the steps after the release, from what waits for it under Parked and in `open-questions.md`, and from what

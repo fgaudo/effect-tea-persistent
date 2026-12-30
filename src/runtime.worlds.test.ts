@@ -391,3 +391,36 @@ kept('a world where a send waits between two transactions that take two entities
     ],
   },
 ])
+
+// A run that holds an entity that no version reads dies by itself, before or after what else its act began.
+const holding = (slot: 'once' | 'often', on: 0 | 2) => ({ ...errand(slot, 0, []), holds: on })
+const unread = { program: 1, version: { ...first, unread: true } } as const
+
+kept('a world where a process begins with a timer due beside a run that dies by itself', [
+  { act: 'Send', to: 2, say: errand('once', 0, []) },
+  { act: 'Drain', acts: [{ act: 'Send', to: 0, say: holding('once', 2) }, { act: 'Send', to: 0, say: alarm(0) }], deploys: unread },
+])
+
+kept('a world where a process begins with a run that dies by itself beside one that holds its entity', [
+  { act: 'Send', to: 2, say: errand('once', 0, []) },
+  {
+    act: 'Drain',
+    acts: [{ act: 'Send', to: 0, say: holding('once', 2) }, { act: 'Send', to: 1, say: holding('once', 0) }],
+    deploys: unread,
+  },
+])
+
+kept('a world where a transaction leaves a timer due beside a run that dies by itself', [
+  { act: 'Deploy', ...unread },
+  {
+    act: 'Joined',
+    sends: [{ to: 0, say: errand('once', 0, []) }, { to: 0, say: alarm(0) }, { to: 0, say: holding('often', 2) }],
+    rolls: false,
+  },
+])
+
+kept('a world where a transaction starts a run that dies by itself beside one that holds its entity', [
+  { act: 'Deploy', ...unread },
+  { act: 'Slow', yields: 5 },
+  { act: 'Joined', sends: [{ to: 1, say: holding('once', 0) }, { to: 0, say: holding('once', 2) }], rolls: false },
+])
