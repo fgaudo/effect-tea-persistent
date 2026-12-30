@@ -1,7 +1,6 @@
 {
   "name": "@fgaudo/effect-tea-persistent",
   "version": "0.1.0",
-  "private": true,
   "description": "The Elm architecture for long-lived entities on a server, on Effect v4",
   "license": "MIT",
   "author": "Francesco Gaudenzi",
