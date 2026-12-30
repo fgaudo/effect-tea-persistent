@@ -102,8 +102,10 @@ one then names it among those it depends on.
 
 - **Step 139. See the release out, and plan what comes next.** (Opus 5.6 · high) It waits for the owner, who pushes and
   runs `ci.yml` by hand, by the question under For the owner of [`open-questions.md`](open-questions.md).
-  - It begins once that run has ended, which is the first of the job `release-postgres`. It mends what did not pass, and the
-    owner starts another run, before the publication.
+  - The first run by hand ended on 2026-12-30, on `279d416`, and the job `release-postgres` alone failed. Two transactions
+    of a drawn world deadlocked, which the design allows, and the test called it a fault. The test is mended, and the
+    library is unchanged. The owner now pushes and starts another run. The step goes on once that run has ended, and
+    mends what does not pass.
   - Once 0.1.0 is published, `bun run test:package` finds the tag `v0.1.0` on `origin`, on the commit that was published.
     The question then leaves `open-questions.md`.
   - It plans the steps after the release, from what waits for it under Parked and in `open-questions.md`, and from what
@@ -129,9 +131,8 @@ once what it waits for holds. Several machines is parked too, though it was neve
   source of bugs before the restart, and no example needs a second machine. Step 27 built the number of a launch for
   the whole database, in `effecttea_launch`, which is the fence below with one shard. A step reads it under an advisory
   lock that every step shares and a launch takes alone. The proposal of 2026-12-20 is below, and
-  [`cluster.md`](cluster.md) holds what was read of Cluster 4.2.1 for it. Before it begins, the step reads the first
-  run of the job `release-postgres` of `ci.yml`, which only the owner starts. On 2026-12-20 no run is there, since
-  the three runs started by hand, in November, are older than the job.
+  [`cluster.md`](cluster.md) holds what was read of Cluster 4.2.1 for it. Before it begins, the step reads the last
+  run of the job `release-postgres` of `ci.yml`, which only the owner starts.
   - **Cluster assigns the shards, and no more.** A request is stepped where it arrives, under the entity's lock, as
     today. Only the holder of an entity's shard runs its operations and fires its timers. Routing a request to the
     holder would bring back Cluster's doors and a transport between runners, which the restart took out.

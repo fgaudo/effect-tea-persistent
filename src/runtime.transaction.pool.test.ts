@@ -1,5 +1,6 @@
 /** Transactions of `runtime.transaction` that overlap, on a pool of PostgreSQL. */
 import { expect, test } from 'bun:test'
+import { PgClient } from '@effect/sql-pg'
 import * as Cause from 'effect/Cause'
 import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
@@ -264,6 +265,51 @@ const leftOpen = (runtime: Runtime, body: Effect.Effect<unknown, unknown>) =>
     yield* Deferred.await(joined)
     return Effect.andThen(Deferred.succeed(end, undefined), Fiber.join(fiber))
   })
+
+// A send waits in memory for a transaction that already holds its entity. So the send begins first, with the pool empty,
+// and asks for the lock of `a` once a transaction has it. It then waits longest, so the server's check ends it first.
+onServer('a send that waits between two transactions in a deadlock is unavailable, stores nothing, and is applied once sent again', () =>
+  run(Effect.gen(function*() {
+    const runtime = yield* launch()
+    const notes = yield* runtime.deploy(note, { keep })
+    for (const id of ['a', 'b']) yield* notes.create(id, { requestId: 'c' })
+    const [take, close] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+    const both = (one: string, other: string) =>
+      Effect.gen(function*() {
+        const [opened, joined] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+        const set = (id: string) => notes.send(id, { _tag: 'Set', value: 'joined' }, { requestId: `from ${one}` })
+        const fiber = yield* Effect.forkScoped(Effect.exit(runtime.transaction(Effect.all([
+          Deferred.succeed(opened, undefined),
+          Deferred.await(take),
+          set(one),
+          Deferred.succeed(joined, undefined),
+          Deferred.await(close),
+          set(other),
+        ]))))
+        yield* Deferred.await(opened)
+        return { fiber, joined }
+      })
+    const transactions = [yield* both('a', 'b'), yield* both('b', 'a')]
+    const rest = yield* Effect.replicateEffect(leftOpen(runtime, Effect.void), fixed - transactions.length)
+    const alone = notes.send('a', { _tag: 'Set', value: 'alone' }, { requestId: 'alone' })
+    const between = yield* Effect.forkScoped(Effect.flip(alone))
+    const pool = Option.getOrThrow(yield* Effect.serviceOption(PgClient.PgClient))
+    while ((yield* pool.poolStats).pending === 0) yield* Effect.sleep(5)
+    yield* Deferred.succeed(take, undefined)
+    for (const { joined } of transactions) yield* Deferred.await(joined)
+    for (const end of rest) yield* end
+    yield* Effect.sleep(200)
+    expect(between.pollUnsafe()).toBeUndefined()
+    yield* Deferred.succeed(close, undefined)
+    const error = yield* Fiber.join(between)
+    expect(error).toBeInstanceOf(Unavailable)
+    expect(SqlError.isSqlError(error.cause) && error.cause.reason._tag).toBe('DeadlockError')
+    const ends = yield* Effect.forEach(transactions, ({ fiber }) => Fiber.join(fiber))
+    expect(ends.map(({ _tag }) => _tag).sort()).toEqual(['Failure', 'Success'])
+    expect(yield* notes.read('a')).toMatchObject({ step: 2, projection: 'joined' })
+    expect(yield* alone).toEqual({ _tag: 'Accepted' })
+    expect(yield* notes.read('a')).toMatchObject({ step: 3, projection: 'alone' })
+  })), 20_000)
 
 const alarmed = (desks: Handle<TypesOf<typeof desk>>, id: string, millis: number) =>
   Effect.flatMap(DateTime.now, (now) =>

@@ -379,3 +379,15 @@ kept('a world where a rejection with no reason is asked for again', [
   { act: 'Send', to: 0, say: { _tag: 'Refuse', reason: null } },
   { act: 'Retry', pick: 0 },
 ])
+
+// On a server the two transactions may deadlock, and the send that waits between them may be the call that fails.
+kept('a world where a send waits between two transactions that take two entities in opposite orders', [
+  {
+    act: 'Together',
+    acts: [
+      { act: 'Joined', sends: [{ to: 1, say: { _tag: 'Hear' } }, { to: 0, say: { _tag: 'Hear' } }], rolls: false },
+      { act: 'Joined', sends: [{ to: 0, say: { _tag: 'Hear' } }, { to: 1, say: { _tag: 'Hear' } }], rolls: false },
+      { act: 'Send', to: 0, say: { _tag: 'Hear' } },
+    ],
+  },
+])

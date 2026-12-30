@@ -515,9 +515,12 @@ export const drawn: fc.Arbitrary<World> = fc.array(
  * Whether the acts forked at once end alike in any order, so that every host must show the same after them. The hosts
  * order fibers each in its own way. A run released may suspend its entity, which another act then finds suspended or
  * not, and a message sent again may be applied the second time alone. Two messages to one entity commute unless both
- * write its value, or both change its work, since the incarnations of its runs are drawn in their order.
+ * write its value, or both change its work, since the incarnations of its runs are drawn in their order. On a server a
+ * `reindex` may hold an entity as its timer comes due, which then fires later than on a host where nothing holds it.
  */
 const commute = (acts: ReadonlyArray<Forked>): boolean => {
+  const arms = acts.some((one) => one.act === 'Send' && one.say._tag === 'Alarm')
+  if (arms && acts.some(({ act }) => act === 'Reindex')) return false
   const changing = acts.filter(({ act }) => act !== 'Wait' && act !== 'Reindex' && act !== 'Sweep')
   if (changing.length < 2) return true
   const written = new Set<string>()
@@ -860,6 +863,10 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
     const noted = members.map(() => ({ latest: 0, moves: 0 }))
     // Whether the commits of the act under way may be given as failed.
     let losing = false
+    // Whether the act under way opens two transactions at once, which may take two entities in opposite orders. The
+    // server then fails one of them, or a step or a `reindex` that waits between them. No other call may deadlock.
+    let crossing = false
+    const givenUp = (thrown: unknown) => crossing && isDeadlock(thrown)
     // The runs told to have sent from their finalizers as they were cut short.
     const cut = new Set<string>()
     // The calls of `settled` that no look has found ended, and whether the last look found something to do.
@@ -916,19 +923,19 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
       const may = () => refusable(request.to, message)
       dated(request.to, message)
       request.calls++
-      // Two transactions that take two entities in another order deadlock on a server, and the one that fails is given up.
-      const taken = within
-        ? Effect.catchIf(call, isDeadlock, () => Effect.fail('rolled back' as const))
-        : call
-      return Effect.flatMap(Effect.exit(taken), (exit) =>
-        Exit.isFailure(exit) && Cause.squash(exit.cause) === 'rolled back'
-          ? Effect.fail('rolled back' as const)
-          : answered('a send', exit, (answer) => JSON.stringify(answer), may))
+      return Effect.flatMap(Effect.exit(call), (exit) => {
+        if (Exit.isSuccess(exit) || !givenUp(Cause.squash(exit.cause))) {
+          return answered('a send', exit, (answer) => JSON.stringify(answer), may)
+        }
+        return within ? Effect.fail('rolled back' as const) : Effect.succeed('given up')
+      })
     }
 
     const heard = (request: Request, message: Inbound, answer: string): string => {
-        met.add(request.to)
         const alone = request.calls-- === 1
+        // A step that a deadlock ended has stored nothing: its message is not applied, and the entity is not activated.
+        if (answer === 'given up') return answer
+        met.add(request.to)
         if (answer === 'Unavailable') request.unsure = true
         if (answer === 'Unavailable' || answer === 'Failed' || answer === '{"_tag":"Suspended"}') return answer
         if (request.reply !== null && request.reply !== answer) {
@@ -1090,8 +1097,7 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
             return Effect.sync(() => stage.release(act.pick, act.then, act.answered))
           case 'Reindex':
             if (versions[act.program].unread) return Effect.succeed('unread')
-            // It may wait behind two transactions in a deadlock, and be the one that the server fails.
-            return answered('a reindex', Effect.catchIf(host.handle(act.program).reindex, isDeadlock, () => Effect.succeed(null)), (done) => {
+            return answered('a reindex', Effect.catchIf(host.handle(act.program).reindex, givenUp, () => Effect.succeed(null)), (done) => {
               if (done === null) return 'given up'
               if (done.failed.length > 0) fault('a reindex leaves a row', done.failed)
               reindexed.add(act.program)
@@ -1105,9 +1111,21 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
 
     const played = (act: Act): Effect.Effect<Json, never, Scope.Scope> =>
       Effect.suspend((): Effect.Effect<Json, never, Scope.Scope> => {
+        const atOnce = act.act === 'Together' || act.act === 'Lossy' ? act.acts : []
+        crossing = atOnce.filter((one) => one.act === 'Joined').length > 1
         switch (act.act) {
           case 'Together':
-            return Effect.all(act.acts.map(forkedAct), { concurrency: 'unbounded' })
+            return Effect.gen(function*() {
+              const answers = yield* Effect.all(atOnce.map(forkedAct), { concurrency: 'unbounded' })
+              // On a server a deadlock may end the send of a run, and a `reindex` may hold an entity whose timer is due.
+              // The runtime tries either again after `retry`, which is a tick. No other host has a reason to wait for it.
+              if (crossing || atOnce.some((one) => one.act === 'Reindex')) {
+                yield* host.quiet
+                if (host.name !== 'pg') yield* looked
+                yield* passing(1)
+              }
+              return answers
+            })
           case 'Lossy':
             return Effect.gen(function*() {
               losing = true
@@ -1291,6 +1309,16 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
       }
     }
 
+    /** Every entity as it is read, once the promises that the readings show are checked. */
+    const looked = Effect.map(everyRead, (all) => {
+      for (const on of everyMember) {
+        const one = all[on]
+        if (one) checked(on, one, all)
+      }
+      settledChecked(all, false)
+      return all
+    })
+
     const shownOf = (one: Read | null): Json =>
       one === null ? null : {
         state: one.state,
@@ -1317,12 +1345,7 @@ export const play = (world: World, host: Host, stage: Stage): Effect.Effect<Play
       // The process that stopped is asked once more.
       if (life !== stage.life) yield* settling(calm, life)
       yield* host.quiet
-      const all = yield* everyRead
-      for (const on of everyMember) {
-        const one = all[on]
-        if (one) checked(on, one, all)
-      }
-      settledChecked(all, false)
+      const all = yield* looked
       if (act.act === 'Lossy' || (act.act === 'Together' && !commute(act.acts))) alike = false
       if (alike) looks.push({ answers, running: stage.waiting(), entities: all.map(shownOf) })
     }

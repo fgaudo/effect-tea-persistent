@@ -21,7 +21,9 @@ roadmap that waits for it.
   - A no changes nothing for anyone, and the repository stays ready.
   - A yes cannot be undone for good. npm takes a version back only under conditions, as in its first 72 hours where no
     package depends on it, and never takes its number again. From then on every release reads what 0.1.0 stored.
-  - Step 139 of the [roadmap](roadmap.md) waits for the run by hand, and then for the publication.
+  - The first run by hand, of 2026-12-30, failed by a fault of a test, which is mended. So the owner pushes and starts
+    another run.
+  - Step 139 of the [roadmap](roadmap.md) waits for that run, and then for the publication.
 
 ## Storage and reading
 
