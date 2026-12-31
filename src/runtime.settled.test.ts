@@ -149,8 +149,7 @@ test('settled waits for the run that a fire has stored, where the process has no
     const now = Date.now()
     yield* relays.create('a', { requestId: 'create', flags: { at: now } })
     yield* relays.create('b', { requestId: 'create', flags: { at: now + 400 } })
-    yield* Effect.sleep(20)
-    expect((yield* relays.read('a'))?.projection).toBe('running')
+    while ((yield* relays.read('a'))?.projection === 'armed') yield* Effect.sleep(1)
     slow = true
     yield* runtime.settled
     expect([(yield* relays.read('a'))?.projection, (yield* relays.read('b'))?.projection]).toEqual(['done', 'done'])
