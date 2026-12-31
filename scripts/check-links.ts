@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 const root = resolve(process.argv[2] ?? ".");
-const skip = new Set(["node_modules", ".git"]);
+const skip = new Set(["node_modules", "dist", ".git"]);
 const reports = join(root, "docs", "reports");
 
 const files = (dir: string): string[] =>
