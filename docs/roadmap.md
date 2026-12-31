@@ -50,7 +50,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed for a user, and `bun run typecheck`, `bun test`,
 `bun run links` and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail.
 `docs/design.md` and the code of the runtime are at their budgets, which a step raises where no line there can go
-without a loss. The next number is 146.
+without a loss. The next number is 147.
 
 Four trials began from a need, two on 2026-12-25 and two on 2026-12-26, at `6f864b6`. Agents that did not know the
 library built an application each from the documents alone. The first two would not adopt it, since a step committed with
@@ -77,7 +77,7 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 141 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. No user
+Steps 110 to 143 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. No user
 has reported anything yet. A report of a user is read before the next step begins, and a bug it shows is fixed first.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
@@ -100,22 +100,68 @@ is unstable too, and the owner published it under the same range.
 No step publishes, since the owner does. The steps that follow add what an operator misses. A step names another as a
 dependency only where it needs it.
 
-- **Step 143. Design the spans and the metrics.** (Opus 5.6 · xhigh, a hard design) It depends on nothing, and first
-  reads the first run of `nightly.yml`, which had not run by the end of step 142.
-  - They waited for the release. An operator of 0.1.0 has the logs, `suspended` and `inspect`, and no measure of the
-    steps, of the operations or of the timers that are late.
-  - It reads what was built before the restart, `git show
-    pre-restart:docs/decisions/0220-the-runtime-records-a-span-for-each-step-and-each-operation.md`, against the runtime
-    of today, and keeps what an operator would act on. The names it gives are a promise to users from then on.
-  - It measures what a span costs a step where no tracer is given, since every user pays that. It says at which places a
-    span lets a fiber yield, since many bugs of the hunts lay at one.
-  - It is done when `docs/design.md` says what is recorded, under which names, and what each is for, and step 144 says how
-    to tell that it is built.
-- **Step 144. Build the spans and the metrics.** (Opus 5.6 · high) It depends on step 143.
-  - It is done as step 143 writes here, with the guide's page for an operator and the line of `CHANGELOG.md`.
+- **Step 146. Let a run wait for a suspended receiver by the signal alone.** (Opus 5.6 · high) It depends on nothing,
+  and comes before step 144, whose spans it would else multiply.
+  - A run whose receiver is suspended sends again at every `retry`, 50 ms by default, until an operator resumes the
+    entity. Each try is a transaction, so one suspended entity slows the whole process. On 2026-12-31, on SQLite in a
+    file, a caller that paused 5 ms after each send made 330 sends in 4 s where no run waited. It made 85 beside 10
+    runs that waited for one entity, 17 beside 100, and 5 beside 900. A tracer was given 1,172 spans in 5 s for one
+    run.
+  - A resumption or a deploy in the process of the run tells `resumed`, which ends the wait. One resumption tells
+    nobody: that whose commit was given as failed. So `lost` of `owned` tells `resumed` too. The try that follows
+    takes the owner and the lock, and so reads what became of the commit.
+  - A try that itself failed in the database waits for `retry` alone, and no signal ends that wait. Its own lost
+    commit would else end it at once. In a copy whose commits all failed, one run then tried 5,597 times in a second,
+    and not 40.
+  - A process that a newer launch replaced learns of it at its next write. The tries at each `retry` told it within 50
+    ms where a run waited. It then learns by its sweep, as an older process with no such run does already, and under
+    `'none'` by any other write. The run waits meanwhile and does nothing, and the newer process runs it again. Where
+    such a process is stopped with a `drain`, an at-most-once run that waits holds its closing for the whole time. The
+    test `a hold that waits for its retry across a newer launch is refused at the retry` of `runtime.talk.test.ts`
+    changes so.
+  - It is done when a test counts one try of a run while nothing is resumed or deployed, and another sees a run
+    answered after a resumption whose commit was given as failed, with no time passed. A third counts the tries while
+    every commit fails, one for each `retry`. `docs/design.md`, the doc of `retry` and `CHANGELOG.md` say how a run
+    waits, and the measure above is taken again.
+- **Step 144. Build the spans and the metrics.** (Opus 5.6 · high) It depends on step 146. It builds [What the runtime
+  records](design.md#what-the-runtime-records) as [What a span adds to a step](design.md#what-a-span-adds-to-a-step)
+  says.
+  - A prototype of the spans alone passed every test of `src/`, the crossings too. It opened them by `Effect.withSpan`
+    around the whole of `send`, `create` and `resume`, around `owned` in `tried` and in `visiting`, around the step of
+    `finish`, and around the runner in `ran`. `Effect.withTracerEnabled` at false kept the readings of a round silent.
+  - What the prototype did not do: `Held` and `Owed` keep `Tracer.externalSpan` of the step to link, and the step that
+    meets what was owed adds the link to its span. `forksIn` takes `Tracer.ParentSpan` out of the context it captures.
+    The output `Suspended` of the machine says on what. `Owed` keeps that a try died of `Taken`, and `tried` then
+    first runs an empty `writing` that tries, with the tracing off. What `Owed` keeps outlives each `owe`, as `rings`
+    does.
+  - The hosts hear of a commit by `stepped`. It needs the timer that the step fired, `rang`, with the time of the
+    step. The log of a suspension is written after the act, on the fiber of the step, and by the runtime alone.
+  - The counter is `incremental`, or an exporter gives it as one that may fall. The gauge changes by `modify`. The
+    histogram has the attribute `unit` of Effect's exporters, at `seconds`, and its description names the unit, since
+    Prometheus shows it nowhere else. `Metric.registerUnsafe` and `Metric.remove` are unstable, so `src/` uses
+    neither.
+  - It is done when these hold, each by a test that fails without it:
+    - each row of the table of spans, by a tracer that keeps every span: its name, its parent, its link, its
+      attributes and how it ended, for a call that dies, one answered `Rejected`, a step that suspends, and a step
+      that fires a timer for the waker. From a `send` within a `runtime.transaction` the links lead to the run it
+      started, though another call took the entity first;
+    - nothing that the runtime does after a deploy is under the span of the deploy, a line of the log neither. Nothing
+      links a step whose tracing was off, and a chain of runs keeps no span of a run that has ended;
+    - on PostgreSQL a timer whose entity another session holds gives one failed span, however long it is held, and one
+      that succeeds once it is free;
+    - a suspension counts once, one of a deploy too, and a step that rolls back counts nothing. A timer that another
+      step fires for the waker counts as late. The gauge falls to 0 as a run ends, is dropped or is stopped, beside a
+      second runtime of the process too;
+    - a suspension is in the log once, and a rehearsal writes neither a line nor a metric.
+  - It is done, too, when the guide's page for an operator teaches the layers of an exporter and an alarm for each
+    metric, on code of an example, with the reading of `suspended` once `deploy` returns, and a reader has checked the
+    page. `Nobody is told on a clock` of the design and of that page says what tells an operator, `CHANGELOG.md` has
+    its line, and the sentence of the design that names this step is gone. `bun run mutations`, `bun run
+    test:postgres` and `bun run test:package` pass.
 - **Step 145. Hunt for bugs in what the runtime does since the tenth hunt.** (Opus 5.6 · high) It depends on step 144.
-  Step 141 changed the launch and what `encode` takes. On PostgreSQL the launch dies where its role may write the tables of
-  another schema, and waits for the lock of the database a second at a time.
+  Step 141 changed the launch and what `encode` takes, and step 146 how a run waits for a suspended receiver. On
+  PostgreSQL the launch dies where its role may write the tables of another schema, and waits for the lock of the
+  database a second at a time.
   - It is done as the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md) says, with its report committed.
 
 ## Later

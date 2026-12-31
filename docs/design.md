@@ -755,6 +755,77 @@ launcher's defect from then on, since no timer of the program would fire. Once t
 an entity is its caller's defect and runs no statement, since the process goes on with nothing. So a boundary closes
 before its runtime. What a step stored before the closing, and the process has not acted on, is left as by a crash.
 
+### What the runtime records
+
+*Step 144 of the [roadmap](roadmap.md) builds this section. Until then the runtime records none of it.*
+
+The runtime records spans and metrics by Effect's `Tracer` and `Metric`. An application exports them by the layers that
+export its own, and with no such layer nothing leaves the process. The runtime records what an operator acts on and
+what no code of the application can see: what each entity did, what stopped it, and how late its timers fired. A name
+below, an attribute and a unit change only as [the README](../README.md#status) says of a promise.
+
+**A span is named after its program and its act**, here for the program `Order`. The act is one of seven words, so the
+tag of an operation is never taken for a call.
+
+| Span                                         | What it covers                                                                                               | Its parent                    |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------- |
+| `Order.create`, `Order.send`, `Order.resume` | a call of a handle, or one try of a run's `send` or `create`, from its wait for the entity to its answer     | the span that it is called in |
+| `Order.run.Charge`                           | a run of the operation `Charge`, while its runner runs                                                       | none                          |
+| `Order.end`                                  | the step that a run takes once its runner has ended                                                          | the span of the run           |
+| `Order.fire`                                 | a step that the waker takes for a timer that is due                                                          | none                          |
+| `Order.owed`                                 | any other step that the runtime owes, as after a deploy, a `runtime.transaction` or a commit given as failed | none                          |
+
+- **What is waited for is a child, and what comes after is linked.** A run outlives the request that started it, may
+  begin again in another process, and may start others without end. As a child it would have a trace that never ends. So
+  a run links the step that started it. A step that takes what an earlier one left owed, whatever its name, links that
+  one: the last call of a `runtime.transaction` on the entity, or a step whose commit was given as failed.
+- **Nothing that the runtime does by itself is under the span of the deploy**, neither a span nor a line of the log. A
+  server that starts within a span would else gather there all that its entities do until it stops.
+- **Attributes.** Each span has `effecttea.name` and `effecttea.id`, the entity as the tables name it.
+  - A call has `effecttea.answer`, the `_tag` of its answer, so a run that waits for a suspended entity shows why.
+  - A run has `effecttea.incarnation` and `effecttea.key`, which its idempotency key holds. A key is written as its name,
+    or as the JSON of its name and its parameter.
+  - A step that fired a timer has `effecttea.fired`, the key of the timer.
+  - A step that suspends its entity has `effecttea.suspended`, which says on what: `Message`, `Operation` or `Activation`.
+- **A step takes along what waits for its entity**: the end of a run, and a timer that is due. So an `Order.send` may be
+  what handled the end of a charge, and what suspended the entity. The `Order.end` after it then found nothing to do.
+- **No attribute holds a value of the program's**, as a message, a state, a projection, a sender or a request id, since
+  whoever reads the traces may not be allowed to read it. The id of an entity and the parameter of a key are shown, as in
+  the log. So is the error that a call, a run or an entity died of.
+- **A span fails where its effect does**, as a call that dies of a defect, or one that fails with `Unavailable`. An answer
+  is no failure, and neither is a suspension, whose step commits. A call within a `runtime.transaction` tells what it gave,
+  though the transaction may roll back. The span of the transaction, which Effect's client opens above it, then fails.
+- **What the runtime does for no entity has no span**: the waker's reading of the timers due, and the sweeps at an
+  interval. Each would be a trace of its own that tells of no entity, and one that fails is logged. A reading of a handle
+  has none of the library's, since Effect's client gives its statement one.
+
+**Three metrics**, whose attributes are finite and hold no id:
+
+| Metric                         | What it is                                                                                                                                         | Its attributes                          | When an operator acts                                                                                                                       |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `effecttea.suspensions`        | a counter of the steps that suspended an entity, or left it suspended at a `resume`                                                                 | `effecttea.name`, `effecttea.suspended` | as it counts one: `suspended` names the entities, and a deploy of a fix with a `resume` of each frees them                                  |
+| `effecttea.timer.lateness`     | a histogram, in seconds, of the time from the one a timer was due at to that of the step that fired it, by the bounds 0.01, 0.1, 1, 10, 60, 600, 3,600 and 86,400 | `effecttea.name`                        | where it grows: more timers are due at once than the process fires, or transactions hold their entities                                     |
+| `effecttea.operations.running` | a gauge of the runs under way in the process, each from its start until its end is stored                                                           | `effecttea.name`, `effecttea.operation` | where it stays up while nothing is asked: runs wait for a service that does not answer, for a suspended entity or for a program not deployed |
+
+- **The counter tells of new suspensions, and `suspended` alone of those that stand.** A deploy that suspends forty
+  entities does so before the counter is first read, which then stands at 40 and never rises. So an alarm is on a counter
+  above 0 in a new process, and on each rise after that. The counter begins again with each process, and knows nothing of
+  what an earlier one suspended, nor of a suspension whose commit was given as failed. So an application reads
+  `suspended` once `deploy` returns, and at an interval where it wants an alarm that lasts.
+- **A suspension is logged as an error too**, with its entity and its cause, as each other death that waits for a deploy.
+  Effect puts a line of the log on the span it is written in, so the trace shows the cause.
+- **Lateness tells of a timer once it has fired.** So one held by a session that hangs shows once the session ends, for
+  which the owner of the server [sets a limit](guide/operator.md#a-session-that-hangs). A stop of the server, a
+  suspension that ends and a timer armed with a time already past, as one of old rows that were loaded, each show as late
+  timers. Over OTLP each point has the attribute `unit` too, by which Effect's exporter names the unit.
+- **No metric measures a step.** The boundary measures its calls, and the lateness the timers. The end of a run, and a
+  send between entities, show in the traces alone, and a metric of them can be added once somebody misses it. None counts
+  the entities that the waker passed over, which the log names and `check` finds before the deploy.
+
+A call is recorded by the tracer of its caller. The runtime's own work and every metric are recorded by the tracer and
+the registry that the deploy was given. A rehearsal logs no suspension and records no metric, and what it gives a tracer
+is no promise.
+
 ### A new release of the library
 
 A program has versions, and the library has releases. **A release reads what every release of a lower number stored, from
@@ -1045,6 +1116,34 @@ earliest time stored, an hour at most, since a sleep counts no time while the ho
 where none is stored. It then reads the clock and the due timers again, so a clock set back fires nothing early. It
 takes its mark before the round, so a timer armed while it reads wakes it. The keys' table refuses a time that is no
 integer of milliseconds within 2^53, so no row written by hand stops it.
+
+### What a span adds to a step
+
+**A span adds places where a fiber may yield, and none between a check and the act it guards.** The span of a call opens
+before the step takes the owner, or its turn at the door, and ends once the step has let it go. The span of a step owed
+opens once the owner is had, since one that found it taken would tell nothing, and ends once the process has acted on
+the commit. So each adds a yield in the first of [the moments](#who-may-act-and-when), before the lock, and one after
+the act. No span opens or ends from the commit to the act on it, nor within `change`.
+
+- **The runtime forks from a context with no span**, though the deploy may have one. Else each span of its own work, and
+  each line that Effect puts on the span of the fiber, would go to that of the deploy.
+- **The span of a run opens before the process is asked whether it still holds the run.** That question and the call of
+  the runner stay one synchronous step within it. So a run dropped before it began has a span, which ends interrupted.
+- **A link holds the ids of a span, and never the span.** A span of Effect holds its parent and its links, so a chain of
+  runs would keep in memory every span before the last: 93 MB after 100,000 runs, and 0.1 MB by the ids. The ids are read
+  before the transaction, since the act on the commit is synchronous.
+- **Nothing links a step whose tracing is off.** Effect gives such a span the id `noop`, which no exporter may write in a
+  link, and a caller's tracing may be off where the deploy's is on.
+- **A step owed that finds its entity held in the database gives one failed span**, whether a `reindex` or another process
+  holds it. The waker tries again after each `retry`, and a session that hangs would else give 20 failed traces a second.
+  So each later try first asks for the lock alone, in a transaction with no span, and takes the step once it is free.
+- **The metrics are written within the act**, by the hook that tells the host what a committed step gave, so that a step
+  that rolls back counts nothing. The gauge is raised and lowered by the fiber of the run, and never set, since two
+  runtimes of one process may run programs of one name.
+
+**What it costs.** On 2026-12-31 a prototype took 0.13 ms for a step on SQLite in memory, with the spans and without
+them, where no tracer was given. One span alone took under 1 µs. Effect's client opens eight spans in such a step
+already. With a tracer that made each span ready for its export, a step took 0.15 ms and not 0.13.
 
 ### Who may act, and when
 

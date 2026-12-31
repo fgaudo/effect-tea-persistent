@@ -65,6 +65,8 @@ so.
   *parameter* of a key declared with a schema for it. Two parameters are one when they encode alike. The names are
   finite, and one the program does not declare is a defect. A key is stored as its name and its parameter's JSON,
   which no migration reads.
+- **Lateness.** Of a timer: the time from the one it is due at to that of the step that fired it. The metric
+  `effecttea.timer.lateness` holds it.
 - **Launch, newest launch.** `launch(options)` starts a runtime on a database, and holds the database from then on: it
   raises a number the database keeps, which every transaction that writes reads. The process of an older launch is
   *replaced*: it is refused at its next write, or found so by a reading that dies, its call fails with `Unavailable`,
@@ -150,6 +152,8 @@ so.
   no step can take, as on a row no version reads, has ended and is told in the log.
 - **Signal, mark.** A signal is a count of the times it was told. A wait takes its mark, the counts of its signals,
   before it checks, and ends once one of them is told again.
+- **Span, link, metric.** Words of Effect's `Tracer` and `Metric`, which are OpenTelemetry's. The design says under [What
+  the runtime records](design.md#what-the-runtime-records) which of them the runtime gives.
 - **Spike.** A test in [`spikes/`](../spikes) that shows what a dependency does at the pinned version.
 - **State.** The one truth of an entity, an object, stored after each step. Everything durable is derived from it.
 - **Step.** `update` applied to one message: the next state, checked, and stored in one transaction that locks the

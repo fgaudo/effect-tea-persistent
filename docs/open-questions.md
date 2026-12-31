@@ -118,14 +118,12 @@ No question waits for the owner.
   limit and no warning. A launch bounds its own wait, in `raise` of `src/storage/tables.ts`. It would be decided by:
   - whether the lock is asked for a second at a time, as a launch asks for its own;
   - whether an index made by `CREATE INDEX CONCURRENTLY`, which needs no such lock, can be made outside a transaction.
-- **A run that sends again at every `retry` to a suspended receiver.** A run whose receiver is suspended, or not
-  deployed, sends again every `retry`, 50 ms by default, by `answered` of `entitiesOf` in `src/process.ts`, and each
-  send is a transaction of the receiver. A resumption or a deploy in its process ends the wait sooner. Since one
-  runtime holds a database, every resumption is in that process, save one whose commit was given as failed, of which
-  the process acts on nothing. So the sends at each `retry` serve that case alone, for as long as an operator takes.
-  It would be decided by:
-  - whether the step the waker owes after such a commit tells the senders, so that a run waits for the signal alone;
-  - a spike of `spikes/runtime-cost.test.ts` with a thousand runs that wait for one suspended receiver.
+- **How long the oldest run of an operation is under way.** The gauge of the runs under way tells an operator of a run that
+  never ends only where few others run beside it, and nothing names its entity. A run's age would tell of one among
+  many. It would be a gauge computed as it is read, which `Metric.registerUnsafe` of Effect gives, an unstable member. It
+  would be decided by:
+  - a release of Effect that marks that member stable, or a user who looks for a run that hangs;
+  - whether a call of the handle that lists the runs under way would serve such a user better.
 - **A droppable operation dropped, whose finalizer still acts.** A step that drops or changes a droppable operation
   leaves its interruption to the hand of `src/runtime.ts`, and waits for none of its finalizers. A droppable
   operation acts on nothing and sends nothing, so nothing the library keeps is touched, and its late completion is
