@@ -89,7 +89,10 @@ git push origin v0.1.0
 ```
 
 Without `--ignore-scripts=false`, an npm set to `ignore-scripts` skips the build, and publishes the `dist/` of an earlier
-commit in silence. The tag says that the release is published. `bun run stored` then refuses to write its file again, and
+commit in silence. npm validates a version for some minutes before it shows it. Until then
+`npm view @fgaudo/effect-tea-persistent version` gives the version before.
+
+The tag says that the release is published. `bun run stored` then refuses to write its file again, and
 `bun run test:package` refuses a change of it. The second reads the tags of `origin`, so the tag is pushed at once. The next
 change that a user notices raises `version` and opens a section of the changelog.
 

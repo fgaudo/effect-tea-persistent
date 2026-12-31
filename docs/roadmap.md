@@ -26,11 +26,11 @@ Of the twelve bugs of the last three hunts eight are what an earlier fix left. 2
 240. The other two of the tenth, 241 and 243, are what `c32c814` left, by which an older server learns that a newer
 release migrated the tables.
 
-No eleventh hunt comes before the release, though the tenth did not meet its measure. Its regression is in how an older
+No eleventh hunt came before the release, though the tenth did not meet its measure. Its regression is in how an older
 server meets a newer release. Two reviewers searched that whole, and found 241 and 243. Step 137 fixed them and
 242 by a change of a line each, and that search then found nothing. Step 138 changed the rehearsal, which no server
 runs. Random runners, each cut or not, were then answered alike on both hosts. The next hunt follows the next change of
-what the runtime does after these two steps.
+what the runtime does after these two steps, and is step 145.
 
 | Class | Before | Tenth hunt | What let the tenth through |
 | ----- | ------ | ---------- | -------------------------- |
@@ -50,7 +50,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed for a user, and `bun run typecheck`, `bun test`,
 `bun run links` and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail.
 `docs/design.md` and the code of the runtime are at their budgets, which a step raises where no line there can go
-without a loss. The next number is 140.
+without a loss. The next number is 146.
 
 Four trials began from a need, two on 2026-12-25 and two on 2026-12-26, at `6f864b6`. Agents that did not know the
 library built an application each from the documents alone. The first two would not adopt it, since a step committed with
@@ -77,7 +77,8 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 138 are done. The last of them, 129, made version 0.1.0 ready on 2026-12-30, and the owner publishes it.
+Steps 110 to 139 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. No user
+has reported anything yet. A report of a user is read before the next step begins, and a bug it shows is fixed first.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
 the one of 2026-12-14, which was to release nothing until Effect marks that module stable. These facts are new:
@@ -94,26 +95,61 @@ the one of 2026-12-14, which was to release nothing until Effect marks that modu
 By Effect's policy an unstable API breaks in a minor alone. So the peer range of `effect` stays the one that the owner
 chose on 2026-12-13, a tilde over a caret. It starts at 4.2.2, which mends bug 200. A new minor of Effect then reaches
 a user by a release of the library. The driver `@effect/sql-sqlite-node`, an optional peer that `./testing` imports,
-is unstable too. The owner's choice did not name it. The agent reads the choice as covering it, under the same range,
-and the question that asks the owner to publish names it.
+is unstable too, and the owner published it under the same range.
 
-No step publishes, since the owner does. A step that one of these plans stands before the next one here, and that next
-one then names it among those it depends on.
+No step publishes, since the owner does. What is correct comes before what is new, so the steps that follow first hold
+0.1.0 to its promises, and then add what an operator misses. A step names another as a dependency only where it needs it.
 
-- **Step 139. See the release out, and plan what comes next.** (Opus 5.6 · high) It waits for the owner, who pushes and
-  runs `ci.yml` by hand, by the question under For the owner of [`open-questions.md`](open-questions.md).
-  - Two runs by hand, of 2026-12-30, did not pass, and the library is unchanged since. `release-postgres` failed in both,
-    each time by a drawn world whose test took for a fault what the design allows: first a deadlock of two transactions,
-    then a run that died before a timer that was due, and not after it. The test is mended, and 29,000 worlds drawn since
-    show no other. In the second run `check` failed too: `bun audit` met an advisory on `ws`, published that day. `ws`
-    comes with `@effect/platform-bun`, which only the examples and a test import, and is now at the version that mends it.
-  - The owner now pushes and starts another run. The step goes on once that run has ended, and mends what does not pass.
-  - Once 0.1.0 is published, `bun run test:package` finds the tag `v0.1.0` on `origin`, on the commit that was published.
-    The question then leaves `open-questions.md`.
-  - It plans the steps after the release, from what waits for it under Parked and in `open-questions.md`, and from what
-    the first users report.
-  - It is done when every job of the last run by hand has passed, `bun run test:package` says that `v0.1.0` published the
-    last file of `stored/`, and the next steps stand here.
+- **Step 140. Run by night what a push does not run.** (Opus 5.6 · medium) It depends on nothing.
+  - A user who installs 0.1.0 gets the newest patch of Effect 4.2, and the CI runs the pinned one alone.
+  - The jobs `release` and `release-postgres` run by hand alone. So two faults in the test of the drawn worlds, which
+    `release-postgres` found on 2026-12-30, showed only on the eve of the release.
+  - A workflow of its own, at an interval, runs two things. At the pinned versions it runs `bun audit` and every case of
+    the two jobs. At the newest patch it runs the typecheck, `bun test`, the spikes and `bun run test:postgres`.
+  - The newest patch is of `effect` and of every `@effect/` package together, within the range of the peers, with the
+    `@electric-sql/pglite` that the driver takes. On 2026-12-30 all of these but `bun run test:postgres` passed at 4.2.3,
+    in a copy whose `devDependencies` were moved. The test of the pins in `src/form.test.ts` alone failed, since it wants
+    the peers to follow the pins. So the workflow leaves that test out by its name, or installs without a change of
+    `package.json`.
+  - A failure is a lead that the next session reads by `gh run list`, as `AGENTS.md` then says. GitHub stops such a
+    workflow in a public repository that rests for some 60 days, which the step checks and writes beside it.
+  - It answers "A job that runs the tests at the newest Effect" of [`open-questions.md`](open-questions.md). It mends what
+    `AGENTS.md`, `CONTRIBUTING.md` and Parked below say of the jobs that only the owner starts.
+  - It is done when each command has passed on this machine as the workflow writes it, and `src/form.test.ts` checks that
+    the workflow runs them. The owner pushes it.
+- **Step 141. Settle what a user meets with no word of it.** (Opus 5.6 · high) It depends on nothing, and first reads the
+  first run of the workflow of step 140, if the owner has pushed it.
+  - It decides these questions of `open-questions.md` by the values of `AGENTS.md`: a set of tables the `search_path` no
+    longer names, `Schema.optional` where TypeScript runs without `exactOptionalPropertyTypes`, what `check` says of an
+    at-most-once operation, a launch that waits for a step whose connection hangs, and a query that pages across `reindex`.
+  - The first one weighs most: a server that starts on empty tables looks sound, and serves no entity it had. So it leaves
+    by a change, and not by a sentence alone. A launch cannot die merely because another schema holds the tables, since
+    [the operator's page](guide/operator.md) lets two applications take a schema each on one database.
+  - The second one is what a new user is likely to meet, since `strict` does not turn that option on, and no page names it.
+  - It is done when each has left the file, by a change with its test or by a sentence of the design and of the page its
+    reader reads, and `CHANGELOG.md` has a line for each change that a user notices.
+- **Step 142. Hold by a test what no test holds.** (Opus 5.6 · high) It depends on nothing.
+  - It takes four questions of `open-questions.md`: a reading of one snapshot beside a step, which a server of PostgreSQL
+    alone shows, orders of the storage no test holds, a wait whose operation, run again, sends elsewhere, and an
+    `Entities` a runner keeps from another run. The last two ask for a choice too, and not for a test alone.
+  - A bug that a test shows joins `bugs.md` with its `test.failing`, and has a step of its own before 143.
+  - It is done when each has left the file: by a test that fails without the rule it holds, by a bug, or by a sentence of
+    the design or of the guide that says what was chosen, with its reason.
+- **Step 143. Design the spans and the metrics.** (Opus 5.6 · xhigh, a hard design) It depends on nothing.
+  - They waited for the release. An operator of 0.1.0 has the logs, `suspended` and `inspect`, and no measure of the
+    steps, of the operations or of the timers that are late.
+  - It reads what was built before the restart, `git show
+    pre-restart:docs/decisions/0220-the-runtime-records-a-span-for-each-step-and-each-operation.md`, against the runtime
+    of today, and keeps what an operator would act on. The names it gives are a promise to users from then on.
+  - It measures what a span costs a step where no tracer is given, since every user pays that. It says at which places a
+    span lets a fiber yield, since many bugs of the hunts lay at one.
+  - It is done when `docs/design.md` says what is recorded, under which names, and what each is for, and step 144 says how
+    to tell that it is built.
+- **Step 144. Build the spans and the metrics.** (Opus 5.6 · high) It depends on step 143.
+  - It is done as step 143 writes here, with the guide's page for an operator and the line of `CHANGELOG.md`.
+- **Step 145. Hunt for bugs in what the runtime does since the tenth hunt.** (Opus 5.6 · high) It depends on steps 141 and
+  144, which change the launch, the steps and the operations.
+  - It is done as the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md) says, with its report committed.
 
 ## Later
 
@@ -173,4 +209,3 @@ once what it waits for holds. Several machines is parked too, though it was neve
 - **The consumers of the log**: topics by reader, partitions, cursors, `fetch`, `consume`, `prune`. They wait for a
   user that reads the outbox with more than its own SQL. They come back as a module of their own.
 - **Renames.** They wait for a user that renames a program.
-- **The spans and the metrics.** They wait for the release.
