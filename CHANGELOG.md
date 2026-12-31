@@ -11,6 +11,10 @@ entities. A release that migrates them is deployed as
 
 **Tables:** it migrates none.
 
+- The runtime records spans of what each entity does, and three metrics: the suspensions, how late the timers fire, and the
+  operations under way. It logs each suspension as an error. An application exports them by Effect's own layers, as
+  [the operator's page](docs/guide/operator.md#what-the-runtime-records) says, and with no such layer the spans and the
+  metrics stay in the process. An error line that did not come before now does, so an alarm on the log may ring.
 - On PostgreSQL a `launch` dies where the first schema of its `search_path` holds no tables of the runtime, and its role
   may write those of another schema. It made an empty set there before, and the server served none of the entities stored.
   Where one role is meant to have two sets of tables, run `createTables` once under the new `search_path`.

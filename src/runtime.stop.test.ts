@@ -115,7 +115,7 @@ test('a process that stopped acts on no commit that answers late', () =>
       retry: 1,
       probe: (point) => Effect.suspend(() => point === 'AfterCommit' ? Process.halt(p) : Effect.void),
       perform: (job) => void jobs.push(job),
-      stepped: () => {},
+      stepped: () => Effect.void,
       passed: () => {},
       stop: () => {},
     })

@@ -24,6 +24,13 @@ Open a parcel from another terminal, and then its page at
 curl localhost:3000/api/parcels -H 'content-type: application/json' -d '{"id":"3f0c2f5e-7f0a-4b52-9a51-0d1b7f6a1c11","weightInGrams":1200,"address":"1 Old Road","depot":"main"}'
 ```
 
+The server exports its traces, its metrics and its log over OTLP where the variables of OpenTelemetry name a collector:
+
+```sh
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+export OTEL_TRACES_EXPORTER=otlp OTEL_METRICS_EXPORTER=otlp OTEL_LOGS_EXPORTER=otlp
+```
+
 A deploy of this version over the first one takes three acts. `bun examples/parcel/operator.ts check --database <file>`
 runs while the first version still serves. The new server then takes its place. At last
 `bun examples/parcel/operator.ts reindex` runs once, so that the staff's list holds the old parcels.
@@ -47,6 +54,8 @@ The server:
 - [`http.ts`](http.ts): the API's handlers, over the boundary.
 - [`deliveries.ts`](deliveries.ts): finance's table, filled from the outbox.
 - [`page.ts`](page.ts): the routes of the customer's page and of its script.
+- [`telemetry.ts`](telemetry.ts): what leaves the process for whoever watches it, over OTLP.
+- [`alarms.yaml`](alarms.yaml): the alarms on it, as rules of Prometheus.
 - [`stand-ins.ts`](stand-ins.ts): the outside services of the process of this example.
 - [`server.ts`](server.ts): the process that serves all of it, on a file of SQLite.
 - [`operator.ts`](operator.ts): the operator's commands: `stuck`, `show`, `resume`, `reindex` and `check`.
@@ -75,6 +84,7 @@ The tests:
 - [`http.test.ts`](http.test.ts): the customer's page over HTTP, and what the boundary refuses.
 - [`operator.test.ts`](operator.test.ts): the operator's commands against a server, and the check of a version that
   cannot be deployed.
+- [`telemetry.test.ts`](telemetry.test.ts): what a collector is sent as a parcel stops on a defect.
 - [`parcel.test_version1.ts`](parcel.test_version1.ts): the first version, as far as the tests of the migration need
   it, and a parcel of it in each of its states.
 - [`services.test_doubles.ts`](services.test_doubles.ts): the outside services of the tests.

@@ -77,7 +77,7 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 143 are done, and step 146. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag
+Steps 110 to 144 are done, and step 146. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag
 `v0.1.0`. No user has reported anything yet. A report of a user is read before the next step begins, and a bug it shows
 is fixed first.
 
@@ -98,48 +98,20 @@ chose on 2026-12-13, a tilde over a caret. It starts at 4.2.2, which mends bug 2
 a user by a release of the library. The driver `@effect/sql-sqlite-node`, an optional peer that `./testing` imports,
 is unstable too, and the owner published it under the same range.
 
-No step publishes, since the owner does. The steps that follow add what an operator misses. A step names another as a
-dependency only where it needs it.
+No step publishes, since the owner does. A step names another as a dependency only where it needs it.
 
-- **Step 144. Build the spans and the metrics.** (Opus 5.6 · high) It depends on nothing. It builds [What the runtime
-  records](design.md#what-the-runtime-records) as [What a span adds to a step](design.md#what-a-span-adds-to-a-step)
-  says.
-  - A prototype of the spans alone passed every test of `src/`, the crossings too. It opened them by `Effect.withSpan`
-    around the whole of `send`, `create` and `resume`, around `owned` in `tried` and in `visiting`, around the step of
-    `finish`, and around the runner in `ran`. `Effect.withTracerEnabled` at false kept the readings of a round silent.
-  - What the prototype did not do: `Held` and `Owed` keep `Tracer.externalSpan` of the step to link, and the step that
-    meets what was owed adds the link to its span. `forksIn` takes `Tracer.ParentSpan` out of the context it captures.
-    The output `Suspended` of the machine says on what. `Owed` keeps that a try died of `Taken`, and `tried` then
-    first runs an empty `writing` that tries, with the tracing off. What `Owed` keeps outlives each `owe`, as `rings`
-    does.
-  - The hosts hear of a commit by `stepped`. It needs the timer that the step fired, `rang`, with the time of the
-    step. The log of a suspension is written after the act, on the fiber of the step, and by the runtime alone.
-  - The counter is `incremental`, or an exporter gives it as one that may fall. The gauge changes by `modify`. The
-    histogram has the attribute `unit` of Effect's exporters, at `seconds`, and its description names the unit, since
-    Prometheus shows it nowhere else. `Metric.registerUnsafe` and `Metric.remove` are unstable, so `src/` uses
-    neither.
-  - It is done when these hold, each by a test that fails without it:
-    - each row of the table of spans, by a tracer that keeps every span: its name, its parent, its link, its
-      attributes and how it ended, for a call that dies, one answered `Rejected`, a step that suspends, and a step
-      that fires a timer for the waker. From a `send` within a `runtime.transaction` the links lead to the run it
-      started, though another call took the entity first;
-    - nothing that the runtime does after a deploy is under the span of the deploy, a line of the log neither. Nothing
-      links a step whose tracing was off, and a chain of runs keeps no span of a run that has ended;
-    - on PostgreSQL a timer whose entity another session holds gives one failed span, however long it is held, and one
-      that succeeds once it is free;
-    - a suspension counts once, one of a deploy too, and a step that rolls back counts nothing. A timer that another
-      step fires for the waker counts as late. The gauge falls to 0 as a run ends, is dropped or is stopped, beside a
-      second runtime of the process too;
-    - a suspension is in the log once, and a rehearsal writes neither a line nor a metric.
-  - It is done, too, when the guide's page for an operator teaches the layers of an exporter and an alarm for each
-    metric, on code of an example, with the reading of `suspended` once `deploy` returns, and a reader has checked the
-    page. `Nobody is told on a clock` of the design and of that page says what tells an operator, `CHANGELOG.md` has
-    its line, and the sentence of the design that names this step is gone. `bun run mutations`, `bun run
-    test:postgres` and `bun run test:package` pass.
-- **Step 145. Hunt for bugs in what the runtime does since the tenth hunt.** (Opus 5.6 · high) It depends on step 144.
+- **Step 145. Hunt for bugs in what the runtime does since the tenth hunt.** (Opus 5.6 · high) It depends on nothing.
   Step 141 changed the launch and what `encode` takes, and step 146 how a run waits for a suspended receiver. On
   PostgreSQL the launch dies where its role may write the tables of another schema, and waits for the lock of the
   database a second at a time.
+  - Step 144 put each step, each run and each call in a span, in `src/telemetry.ts`, which `src/process.ts` opens. A step
+    owed keeps whether its entity was found held and what left it owed, across each `owe`. The end of a run that a step
+    dropped before its fiber was interrupted is no longer stepped.
+  - The review of step 144 cut a send that suspends at each of its yields, dropped a run at each of 60 turns after its
+    start, held entities on a server while a deploy restarts them, and had a tracer throw at each of its calls. It found
+    nothing lost or done twice. A logger of the application's that throws as a suspension is logged fails the step after
+    its act. The entity is then passed over, as one whose step died, and a deploy that restarts it dies. That is left so,
+    since no logger of Effect's throws.
   - It is done as the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md) says, with its report committed.
 
 ## Later

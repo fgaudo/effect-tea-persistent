@@ -22,6 +22,7 @@ import type * as Fiber from 'effect/Fiber'
 import * as Option from 'effect/Option'
 import * as Semaphore from 'effect/Semaphore'
 import { SqlClient, SqlError } from 'effect/sql'
+import type * as Tracer from 'effect/Tracer'
 import * as TxRef from 'effect/TxRef'
 import { behind, doorOf, passing, undoing } from './door.ts'
 import * as Machine from './machine.ts'
@@ -72,6 +73,7 @@ import {
   transaction as transacting,
   type Writer,
 } from './storage.ts'
+import * as Telemetry from './telemetry.ts'
 
 export { Replaced } from './storage.ts'
 
@@ -340,6 +342,10 @@ type Owed = Readonly<{
    * after the ends of the operations that it steps.
    */
   rings: boolean
+  /** Whether a try found that another process or a `reindex` holds the entity, which its span told. */
+  taken: boolean
+  /** The step that left this one owed, which its span links: one whose commit was given as failed, or a joined call. */
+  link: Tracer.ExternalSpan | null
 }>
 
 export interface Deployment<T extends Types> {
@@ -389,6 +395,10 @@ export interface Held {
   end: Machine.Event<any> | null
   stuck: boolean
   outputs: ReadonlyArray<Machine.Output<any>> | null
+  /** The step that started the run, which the span of the run links. */
+  readonly link: Tracer.ExternalSpan | null
+  /** The span of the run, which that of its end is a child of, and null until the run begins. */
+  span: Tracer.Span | null
 }
 
 export type Started<T extends Types> = Extract<Machine.Output<T>, Readonly<{ _tag: 'Started' }>>
@@ -429,9 +439,10 @@ export interface Process {
   readonly perform: (job: Job) => void
   /**
    * Hears what a committed step gave, whoever began it, in the act that makes it facts of the process. It hears what a
-   * call within a transaction gave once that transaction has committed.
+   * call within a transaction gave once that transaction has committed. What it gives runs after the act, on the fiber of
+   * the step.
    */
-  readonly stepped: (entity: Address, program: Program<any>, outputs: ReadonlyArray<Machine.Output<any>>) => void
+  readonly stepped: (d: Deployment<any>, id: string, told: Telemetry.Told) => Effect.Effect<void>
   /** Hears that a round passed an entity over, as its step or its fire died, in the act that makes it a fact. */
   readonly passed: (entity: Address, cause: Cause.Cause<never>) => void
   /** Interrupts the fibers of the process, and waits for none: the fiber that calls it may be one of them. */
@@ -516,10 +527,24 @@ export const holds = (p: Process, entity: Address, run: Held) => runOf(p, entity
 /** The time from which a step owed at once is taken, whatever the clock says. */
 const atOnce = -Infinity
 
-/** Owes the entity `id` a step from `from`, behind every other, so that one that goes on failing holds back none. */
-const owe = ({ owed }: Open<Deployment<any>>, id: string, from: number, rings = owed.get(id)?.rings ?? false): void => {
+/**
+ * Owes the entity `id` a step from `from`, behind every other, so that one that goes on failing holds back none. What the
+ * step was owed for already stays, but for what `also` says anew.
+ */
+const owe = (
+  { owed }: Open<Deployment<any>>,
+  id: string,
+  from: number,
+  also: Partial<Pick<Owed, 'rings' | 'taken' | 'link'>> = {},
+): void => {
+  const before = owed.get(id)
   owed.delete(id)
-  owed.set(id, { from, rings })
+  owed.set(id, {
+    from,
+    rings: also.rings ?? before?.rings ?? false,
+    taken: also.taken ?? before?.taken ?? false,
+    link: also.link ?? before?.link ?? null,
+  })
 }
 
 /** Forgets a run that the process holds of `entity`, as its owner alone may. */
@@ -609,12 +634,19 @@ const freed = <T extends Types>(p: Process, d: Deployment<T>, id: string): Effec
  * The step that a round takes of an entity that is owed one, which gives the timer it fired. A round waits for no
  * entity, since a transaction of a caller's may hold one for long. Where a step owns the entity it does nothing, and
  * that step tells the waker once it lets go. Where a transaction of this process holds the entity, the steps taken once it
- * has ended do what is owed. Where another process or a `reindex` holds the lock, it dies of `Taken`.
+ * has ended do what is owed. Where another process or a `reindex` holds the lock, it dies of `Taken`. Each later try then
+ * asks for the lock alone first, with no span, since a session that hangs would else give a failed trace at each `retry`.
  */
 const tried = <T extends Types>(p: Process, d: Deployment<T>, id: string): Effect.Effect<Machine.Due | undefined> =>
   held(p, d, id, (entity) =>
     joinedOf(p, d, id).size > 0 ? Effect.undefined : Effect.map(
-      entity.owner.withPermitsIfAvailable(1)(owned(p, d, id, entity, (tx) => Effect.succeed(tx.rang), 'tries')),
+      entity.owner.withPermitsIfAvailable(1)(Effect.suspend(() => {
+        const owed = d.owed.get(id)
+        const step = owned(p, d, id, entity, (tx) => Effect.succeed(tx.rang), 'tries')
+        const spanned = Telemetry.spanned(step, { name: d.program.name, id }, owed?.rings === true ? 'fire' : 'owed')
+        if (owed?.taken !== true) return spanned
+        return Effect.andThen(Telemetry.silent(writing(p, d, id, () => Effect.void, 'tries')), spanned)
+      })),
       Option.getOrUndefined,
     ))
 
@@ -676,6 +708,9 @@ const writing = <T extends Types, A>(
  * Until the commit the step is its caller's to give up, whatever it waits for: a connection, a lock, or a table that a
  * deploy waits to index. Each may be held by a transaction left open, for which a closing would else wait. From the commit on,
  * no interruption divides the step, so that a caller that gives up then leaves the stored operations to run.
+ *
+ * It runs in the span that its caller opened. It reads the span before the transaction, within which the client opens its
+ * own, and writes on it after the act on the commit, which nothing of a tracer may divide.
  */
 const owned = <T extends Types, A>(
   p: Process,
@@ -685,9 +720,10 @@ const owned = <T extends Types, A>(
   body: (tx: Transaction<T>) => Effect.Effect<A>,
   how?: Entrance,
 ): Effect.Effect<A> =>
-  Effect.suspend(() => {
+  Effect.flatMap(Telemetry.current, (span) => {
     // The process goes on with nothing of what this step would store, and tells no reading that waits of it.
     if (isStopped(p)) return refused(p, 'steps no entity')
+    const link = Telemetry.linkOf(span)
     const entity: Address = { name: d.program.name, id }
     const address = addressText(entity)
     const runs = runsOf(p, entity)
@@ -698,6 +734,7 @@ const owned = <T extends Types, A>(
     const stepped = (to: Writer<T>) => Effect.gen(function*() {
       // Read once the transaction holds the entity: whatever is owed later may be for what this step does not read.
       met = d.owed.get(id)
+      span.addLinks(Telemetry.after(met?.link ?? null))
       // No timer fires once the process closes.
       const rings = met?.rings === true && p.phase === 'Running'
       const all = (tx: Transaction<T>) => rings ? Effect.andThen(ringing(tx), () => body(tx)) : body(tx)
@@ -710,16 +747,18 @@ const owned = <T extends Types, A>(
     // The caller of a commit given as failed may never step the entity again, so a round owes it a step. A run that waits
     // for a resumption sends again, and its send takes the owner and the lock, so it reads what became of the commit.
     const lost = Effect.suspend(() => reached === undefined ? Effect.void : Effect.andThen(
-      change(p, (open) => owe(open(d), id, atOnce)),
+      change(p, (open) => owe(open(d), id, atOnce, { link })),
       reached.woken ? tell(p.resumed) : Effect.void,
     ))
     // What the process does for what the transaction stored is one synchronous act, so that no other fiber changes
     // the process between a check and the change it guards. It starts and stops no fiber: its host does.
-    const acted = ({ outputs, ended, stored, woken, published }: Stepped<T, A>) => Effect.suspend(() => {
+    const acted = (done: Stepped<T, A>) => Effect.suspend(() => {
+      const { outputs, ended, stored, woken, published } = done
       // The work of a process that stopped is the next one's, which reads what is stored.
       if (isStopped(p)) return Effect.void
       remember(p, address)
       const told = new Set<Signal>()
+      let then: Effect.Effect<void> = Effect.void
       const act = change(p, (open) => {
         // The ends the transaction stepped are stored, so the process forgets their runs.
         for (const [run, given] of ended) {
@@ -729,7 +768,7 @@ const owned = <T extends Types, A>(
         for (const output of outputs) {
           if (output._tag === 'Started') {
             const delivery = runnerOf(d.program, output.operation)?.delivery
-            const run: Held = { key: output.key, incarnation: output.incarnation, delivery, fiber: null, end: null, stuck: false, outputs: null }
+            const run: Held = { key: output.key, incarnation: output.incarnation, delivery, fiber: null, end: null, stuck: false, outputs: null, link, span: null }
             const { operations } = open(p)
             const holding = operations.get(address) ?? new Map<string, Held>()
             operations.set(address, holding.set(Machine.runText(run), run))
@@ -756,21 +795,25 @@ const owned = <T extends Types, A>(
         // What the step was owed for may have armed a timer that no one told of. A commit given as failed may land once
         // the waker has read the timers. A round reads them after its own steps anyway.
         if (pays && how !== 'tries') told.add(d.poked)
-        p.stepped(entity, d.program, outputs)
+        then = p.stepped(d, id, done)
       })
-      return Effect.andThen(act, Effect.forEach(told, tell, { discard: true }))
+      return act.pipe(Effect.andThen(Effect.forEach(told, tell, { discard: true })), Effect.andThen(() => then))
     })
     return Effect.uninterruptibleMask((restore) => {
       // An interruption that comes as the transaction commits hides the commit, of which Effect tells `kept` all the same.
       const written = Effect.catchCause(restore(writing(p, d, id, stepped, how)), (cause) =>
         kept !== undefined && Cause.hasInterrupts(cause) ? Effect.succeed(kept) : Effect.failCause(cause))
       const committed = Effect.tap(written, p.probe('AfterCommit', entity))
-      return Effect.flatMap(Effect.onError(committed, () => lost), (done) => Effect.as(acted(done), done.result))
+      return Effect.flatMap(Effect.onError(committed, () => lost), (done) =>
+        Effect.map(acted(done), () => {
+          Telemetry.describe(span, done)
+          return done.result
+        }))
     })
   })
 
 /** What a transaction did with its entity, which the process acts on once it has committed. */
-type Stepped<T extends Types, A> = Readonly<{
+type Stepped<T extends Types, A> = Telemetry.Told & Readonly<{
   /** What the body gave. */
   result: A
   outputs: ReadonlyArray<Machine.Output<T>>
@@ -852,7 +895,11 @@ const stepping = <T extends Types, A>(
       }
     }
     const result = yield* body(tx)
-    return { result, outputs, ended, stored: tx.machine?.stored ?? null, woken, published }
+    const { rang } = tx
+    const fired = rang === undefined ? null : { key: rang.key, late: millis - DateTime.toEpochMillis(rang.at) }
+    const stored = tx.machine?.stored ?? null
+    const suspended = outputs.some(({ _tag }) => _tag === 'Suspended') ? stored?.suspension ?? null : null
+    return { result, outputs, suspended, fired, ended, stored, woken, published }
   })
 
 /**
@@ -871,7 +918,7 @@ type Joined = {
   by: Process
   entities: Map<string, Readonly<{ d: Deployment<any>; id: string }>>
   /** What each call gave, in order, which the process tells once the transaction has committed. */
-  gave: Array<Readonly<{ entity: Address; program: Program<any>; outputs: ReadonlyArray<Machine.Output<any>>; published: boolean }>>
+  gave: Array<Readonly<{ d: Deployment<any>; id: string; told: Telemetry.Told; published: boolean; link: Tracer.ExternalSpan | null }>>
   /** Hears what a call or a reading that did not end well ended by. */
   readonly fell: (cause: Cause.Cause<unknown>) => void
   ended: Deferred.Deferred<void>
@@ -897,22 +944,24 @@ const called = <T extends Types, A>(
   id: string,
   body: (tx: Transaction<T>) => Effect.Effect<A>,
 ): Effect.Effect<A> =>
-  Effect.flatMap(doorIn(p), (door) => {
+  Effect.flatMap(Effect.zip(doorIn(p), Telemetry.current), ([door, span]) => {
     if (door === null) return step(p, d, id, body)
     const { entities, ended, gave } = door.joined
     const entity: Address = { name: d.program.name, id }
     const address = addressText(entity)
     const visited = (to: Writer<T>) =>
-      Effect.gen(function*() {
-        const { result, outputs, published } = yield* stepping(p, d, id, to, null, body)
-        gave.push({ entity, program: d.program, outputs, published })
-        return result
+      Effect.map(stepping(p, d, id, to, null, body), (done) => {
+        gave.push({ d, id, told: { outputs: done.outputs, suspended: done.suspended, fired: null }, published: done.published, link: Telemetry.linkOf(span) })
+        return done
       })
     return passing(door, Effect.suspend(() => {
       if (isStopped(p)) return refused(p, 'steps no entity')
       entities.set(address, { d, id })
       p.joined.set(address, (p.joined.get(address) ?? new Set()).add(ended))
-      return undoing(door, writing(p, d, id, visited, 'joins'))
+      return Effect.map(undoing(door, writing(p, d, id, visited, 'joins')), (done) => {
+        Telemetry.describe(span, done)
+        return done.result
+      })
     }))
   })
 
@@ -971,7 +1020,9 @@ export const transaction = <A, E, R>(
       }))
     }
     const owed = change(p, (open) => {
-      for (const { d, id } of joined.entities.values()) owe(open(d), id, atOnce)
+      // The last call of each entity, which the step owed to the entity links.
+      const links = new Map(joined.gave.map(({ d, id, link }) => [addressText({ name: d.program.name, id }), link]))
+      for (const [address, { d, id }] of joined.entities) owe(open(d), id, atOnce, { link: links.get(address) ?? null })
     })
     const left = (committed: boolean) => Effect.suspend(() => {
       if (Deferred.isDoneUnsafe(joined.ended)) return Effect.void
@@ -980,10 +1031,11 @@ export const transaction = <A, E, R>(
         const open = p.joined.get(address)
         if (open?.delete(joined.ended) === true && open.size === 0) p.joined.delete(address)
       }
-      for (const { entity, program, outputs, published } of committed ? joined.gave : []) {
-        p.stepped(entity, program, outputs)
+      const thens: Array<Effect.Effect<void>> = []
+      for (const { d, id, told: gave, published } of committed ? joined.gave : []) {
+        thens.push(p.stepped(d, id, gave))
         // A reading of the entity reads what is stored now, though another transaction may hold off the step owed.
-        const waited = p.entities.get(addressText(entity))
+        const waited = p.entities.get(addressText({ name: d.program.name, id }))
         if (published && waited !== undefined) told.add(waited.published)
       }
       for (const d of p.deployments.values()) {
@@ -995,7 +1047,7 @@ export const transaction = <A, E, R>(
         told.add(d.poked)
       }
       Deferred.doneUnsafe(joined.ended, Effect.void)
-      return Effect.andThen(Effect.forEach(told, tell, { discard: true }), then)
+      return Effect.forEach([...[...told].map(tell), ...thens, then], (one) => one, { discard: true })
     })
     const whole = Effect.andThen(
       p.sql.afterCommit(left(true)),
@@ -1016,14 +1068,17 @@ export const transaction = <A, E, R>(
 export const visiting = <T extends Types>(p: Process, d: Deployment<T>, ids: ReadonlyArray<string>): Effect.Effect<void> =>
   Effect.forEach(ids, (id) =>
     guarded(p, d, id, owning(p, d, id, (entity) =>
-      d.owed.has(id) ? owned(p, d, id, entity, () => Effect.void) : Effect.void)), { discard: true })
+      d.owed.has(id)
+        ? Telemetry.spanned(owned(p, d, id, entity, () => Effect.void), { name: d.program.name, id }, 'owed')
+        : Effect.void)), { discard: true })
 
 /**
  * The event one run of the operation `started` ends with: `Complete` with its message, or `Die` with its cause. The
  * runner is given the id of its entity, the idempotency key where its delivery asks for one, and what it sends with,
  * taken as `sends` says. A run that ends interrupted by itself dies, since it neither completed nor died, and a run that
  * ended with no event would be held as running for ever. A runner is called only where the process still holds the run,
- * with no yield between, and the event of a run it no longer holds is recorded nowhere.
+ * with no yield between, and the event of a run it no longer holds is recorded nowhere. The span of the run opens before
+ * that question, so a run dropped before it began has a span, which ends interrupted.
  */
 export const ran = <T extends Types>(
   p: Process,
@@ -1038,18 +1093,20 @@ export const ran = <T extends Types>(
   const runner = runnerOf(d.program, operation)
   if (runner === undefined) return Effect.die(new Error(`no runner for the operation under '${Machine.shownKey(key)}'`))
   // Called as the run begins, so that a runner that throws, and gives no effect, ends its own run alone.
-  const run = Effect.suspend(() =>
-    !holds(p, entity, held)
+  const run = Effect.flatMap(Telemetry.current, (span) => {
+    held.span = span
+    return !holds(p, entity, held)
       ? Effect.interrupt
       : runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'
       ? runner.run(operation, { id, idempotencyKey: Machine.idempotencyKeyOf(p.database, entity, held)! })
       : runner.run(operation, { id })
-  )
+  })
   const entities = entitiesOf(p, entity, key, incarnation, runner.delivery === 'Droppable', sends)
-  const sent = Effect.provideService(run, Entities, entities)
+  const sent = Telemetry.spanned(Effect.provideService(run, Entities, entities), entity, `run.${operation._tag}`, {
+    links: Telemetry.after(held.link),
+    attributes: { 'effecttea.key': Machine.shownKey(key), 'effecttea.incarnation': incarnation },
+  })
   return Effect.flatMap(Effect.exit(sent), (exit): Effect.Effect<Machine.Event<T>> => {
-    // The stop of the process ends the calls of the runner, so what the run ended with since may be the stop's doing.
-    if (isStopped(p)) return Effect.interrupt
     if (Exit.isSuccess(exit)) return Effect.succeed({ _tag: 'Complete', key, incarnation, message: exit.value })
     // An interruption from outside ends this fiber before it gets here, since Effect skips the handler of
     // `Effect.exit` in a fiber that is interrupted and interruptible. So an interruption here is the operation's own.
@@ -1074,7 +1131,10 @@ export const finish = <T extends Types>(
 ): Effect.Effect<ReadonlyArray<Machine.Output<T>> | null> =>
   Effect.suspend(() => {
     if (run !== undefined) run.end = event
-    return Effect.map(step(p, d, id, () => Effect.void), () => run?.outputs ?? null)
+    const ended = Telemetry.spanned(step(p, d, id, () => Effect.void), { name: d.program.name, id }, 'end', {
+      parent: run?.span ?? undefined,
+    })
+    return Effect.map(ended, () => run?.outputs ?? null)
   })
 
 /** How a host takes the sends of a run. */
@@ -1106,11 +1166,15 @@ export const life = <T extends Types>(
   sends: Sends,
 ): Effect.Effect<void, never, ServicesOf<T>> => {
   return Effect.flatMap(ran(p, d, id, started, run, sends), (event) =>
-    alone(p, d, id, 'the end of an operation', Effect.asVoid(again(p, finish(p, d, id, run, event))), () =>
-      change(p, (open) => {
-        open(p)
-        run.stuck = true
-      })))
+    // A step may drop the run before its fiber is interrupted, and the end of such a run is no step to take. A process that
+    // stopped holds no run. Its stop ends the calls of the runner, so what a run ended with since may be the stop's doing.
+    !holds(p, { name: d.program.name, id }, run)
+      ? Effect.void
+      : alone(p, d, id, 'the end of an operation', Effect.asVoid(again(p, finish(p, d, id, run, event))), () =>
+        change(p, (open) => {
+          open(p)
+          run.stuck = true
+        })))
 }
 
 /** Whether `cause` is a statement or a commit that failed, which the storage gives as a defect of `SqlError`. */
@@ -1241,7 +1305,7 @@ export const send = <T extends Types>(
   from: Origin<T['sender']>,
   keep?: number,
 ): Effect.Effect<Answer<T['rejection']>> =>
-  Effect.gen(function*() {
+  Telemetry.answered(Effect.gen(function*() {
     yield* Effect.sync(() => Machine.offered(d.program, 'inbound', message))
     // An operation is given again the `NotFound` a run before it was given, so that a run after a crash acts alike.
     if (request._tag === 'Operation') {
@@ -1273,7 +1337,7 @@ export const send = <T extends Types>(
       }))
     // The defect is given once the transaction has committed, since the transaction may have activated the entity.
     return answered._tag === 'Failed' ? yield* Effect.die(answered.cause) : answered
-  })
+  }), { name: d.program.name, id }, 'send')
 
 /** Creates the entity `id` from `flags` under `request`, asked for by `from`. */
 export const create = <T extends Types>(
@@ -1284,7 +1348,7 @@ export const create = <T extends Types>(
   request: Request,
   from: Origin<T['sender']>,
 ): Effect.Effect<Creation<T['rejection']>> =>
-  Effect.gen(function*() {
+  Telemetry.answered(Effect.gen(function*() {
     yield* Effect.sync(() => Machine.offered(d.program, 'flags', flags))
     if (request._tag === 'Operation') {
       const kept = yield* d.storage.answer(id, 'Create', request)
@@ -1305,11 +1369,11 @@ export const create = <T extends Types>(
       }))
     // A defect at creation stores nothing, and undoes no step, so that a transaction of the caller's may go on.
     return answered._tag === 'Defect' ? yield* Effect.die(answered.cause) : answered
-  })
+  }), { name: d.program.name, id }, 'create')
 
 /** An operator's resumption, in one transaction, with what it did read off the entity around it. */
-export const resume = <T extends Types>(p: Process, d: Deployment<T>, id: string) =>
-  step(p, d, id, (tx): Effect.Effect<Resumption> =>
+export const resume = <T extends Types>(p: Process, d: Deployment<T>, id: string): Effect.Effect<Resumption> =>
+  Telemetry.answered(step(p, d, id, (tx): Effect.Effect<Resumption> =>
     Effect.gen(function*() {
       const before = tx.machine
       if (before === null) return { _tag: 'NotFound' }
@@ -1318,7 +1382,7 @@ export const resume = <T extends Types>(p: Process, d: Deployment<T>, id: string
       return after.stored.suspension === null
         ? { _tag: 'Resumed' }
         : { _tag: 'StillSuspended', cause: Machine.render(after.stored.suspension.cause) }
-    }))
+    })), { name: d.program.name, id }, 'resume')
 
 /**
  * What one run of an operation sends with. Its request is the run's, with the name the operation gives, so a run
@@ -1434,7 +1498,8 @@ const guarded = <T extends Types, A>(
     Effect.flatMap(Effect.andThen(isHeld(cause) ? Effect.void : retried(cause), p.now), (now) => {
       const from = DateTime.toEpochMillis(now) + p.retry
       // Another step may have paid what was owed since this one let the entity go. Owed again, it would wake no one.
-      return Effect.as(change(p, (open) => d.owed.has(id) && owe(open(d), id, from)), undefined)
+      const taken = isHeld(cause) ? { taken: true } : {}
+      return Effect.as(change(p, (open) => d.owed.has(id) && owe(open(d), id, from, taken)), undefined)
     }))
   return alone(p, d, id, 'a step', stepped, (cause) => {
     const entity: Address = { name: d.program.name, id }
@@ -1459,7 +1524,7 @@ const guarded = <T extends Types, A>(
 export const owing = <T extends Types>(p: Process, d: Deployment<T>, most = Infinity): Effect.Effect<boolean> =>
   Effect.gen(function*() {
     if (d.restarts === null) {
-      const found = yield* orRetried(d.storage.interrupted, 'a reading of the operations to restart')
+      const found = yield* Telemetry.silent(orRetried(d.storage.interrupted, 'a reading of the operations to restart'))
       if (found === null) return false
       yield* change(p, (open) => {
         for (const id of found) owe(open(d), id, atOnce)
@@ -1512,7 +1577,7 @@ export const round = <T extends Types>(
     // The timers fire between two shares of the restarts, and while the reading of what to restart fails.
     const left = yield* owing(p, d, share)
     const now = DateTime.toEpochMillis(yield* p.now)
-    const due = yield* orRetried(dueOf(d, now, d.cursor), 'a reading of the due timers')
+    const due = yield* Telemetry.silent(orRetried(dueOf(d, now, d.cursor), 'a reading of the due timers'))
     if (due === null) return null
     d.cursor = due.after
     const pass = d.pass
@@ -1522,7 +1587,7 @@ export const round = <T extends Types>(
       // An entity whose step or fire failed waits for the retry, however soon the next round begins.
       if (isLater(p, d, id, now)) continue
       // Owed before it is tried, so that a step that holds the entity finds it owed once it lets go.
-      yield* change(p, (open) => owe(open(d), id, now, true))
+      yield* change(p, (open) => owe(open(d), id, now, { rings: true }))
       const timer = yield* guarded(p, d, id, tried(p, d, id))
       if (timer === undefined) continue
       pass.fired++

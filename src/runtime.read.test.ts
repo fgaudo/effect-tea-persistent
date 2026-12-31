@@ -323,7 +323,7 @@ test('a reading interrupted as it waits leaves nothing in the process, and anoth
       retry: 1,
       probe: () => Effect.void,
       perform: () => {},
-      stepped: () => {},
+      stepped: () => Effect.void,
       passed: () => {},
       stop: () => {},
     })

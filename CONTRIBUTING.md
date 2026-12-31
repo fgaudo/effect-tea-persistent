@@ -156,6 +156,7 @@ flowchart TB
   door["door.ts: the calls and the readings within a transaction of a caller's,<br/>one at a time, and none past its end"]
   process["process.ts: the transaction of each event and what follows its commit,<br/>the transaction of a caller's, a deployment and its handle,<br/>the life of a run, a round of the timers"]
   runtime["runtime.ts: launch and deploy, the fibers of the operations,<br/>the waker of the stored timers and the sweep"]
+  telemetry["telemetry.ts: what the runtime records for an operator,<br/>its spans, their links, its metrics and the log of a suspension"]
   check["check.ts: the check of a program against the stored entities,<br/>before its deploy, stepped by the machine, which writes nothing"]
   subgraph storage["the storage"]
     store["storage.ts: the storage of one program, made of its parts"]
@@ -173,6 +174,9 @@ flowchart TB
   machine --> process
   door --> process
   door --> storage
+  machine --> telemetry
+  telemetry --> process
+  telemetry --> runtime
   machine --> check
   check --> storage
   process --> storage

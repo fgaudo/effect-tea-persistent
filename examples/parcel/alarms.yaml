@@ -1,0 +1,27 @@
+# The alarms of the parcels, as rules of Prometheus on the metrics that `telemetry.ts` exports to it.
+groups:
+  - name: parcels
+    rules:
+      # Lasts until an operator has resumed the last one, also while a deploy puts one process in the place of another.
+      - alert: Stuck
+        expr: max by (job, program) (stuck) > 0
+        keep_firing_for: 5m
+      # Nobody counts: the server is down, or exports nothing.
+      - alert: Unwatched
+        expr: absent(stuck)
+        for: 5m
+      # Fires for five minutes after each suspension. A process that has just started is compared with 0.
+      - alert: Suspended
+        expr: effecttea_suspensions_total > (effecttea_suspensions_total offset 5m or effecttea_suspensions_total * 0)
+      # Fires for ten minutes after each timer that fired more than a minute late, compared with 0 alike. The bound
+      # reads `60.0` where Prometheus 3 scrapes it.
+      - alert: TimerLate
+        expr: >-
+          effecttea_timer_lateness_seconds_count - ignoring(le) effecttea_timer_lateness_seconds_bucket{le=~"60(\\.0)?"}
+          > (effecttea_timer_lateness_seconds_count offset 10m
+          - ignoring(le) effecttea_timer_lateness_seconds_bucket{le=~"60(\\.0)?"} offset 10m
+          or effecttea_timer_lateness_seconds_count * 0)
+      # Some run of the operation was under way at every moment of the last hour, longer than any of them takes. An operation
+      # asked for all day long is compared with its usual number instead.
+      - alert: RunsWait
+        expr: min_over_time(effecttea_operations_running[1h]) > 0 and effecttea_operations_running offset 1h

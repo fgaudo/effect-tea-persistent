@@ -1695,7 +1695,7 @@ test('what a host does at the end of a transaction is done once, before the call
       retry: 1,
       probe: () => Effect.void,
       perform: () => {},
-      stepped: () => {},
+      stepped: () => Effect.void,
       passed: () => {},
       stop: () => {},
     })
@@ -1719,7 +1719,7 @@ test('a process that a newer launch replaced refuses a call that steps and a tra
       retry: 1,
       probe: () => Effect.void,
       perform: ({ _tag }) => void jobs.push(_tag),
-      stepped: () => {},
+      stepped: () => Effect.void,
       passed: () => {},
       stop: () => {},
     })

@@ -4,6 +4,7 @@
  * round of the process and sleeps until the next timer, and a sweep.
  */
 import * as Cause from 'effect/Cause'
+import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import type * as Fiber from 'effect/Fiber'
@@ -12,10 +13,12 @@ import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
 import * as Scope from 'effect/Scope'
 import { SqlClient } from 'effect/sql'
+import * as Tracer from 'effect/Tracer'
 import type { Address, Program, ServicesOf, Types } from './program.ts'
 import { tablesForLaunch } from './storage.ts'
 import * as Process from './process.ts'
 import { type Handle, type Keep, keptFor, type Point, type Unavailable } from './process.ts'
+import * as Telemetry from './telemetry.ts'
 
 export {
   type Handle,
@@ -149,13 +152,16 @@ const waking = <T extends Types>(p: Process.Process, d: Process.Deployment<T>): 
 const sweeping = <T extends Types>(p: Process.Process, d: Process.Deployment<T>, millis: number): Effect.Effect<never> =>
   Effect.forever(Effect.andThen(
     Effect.sleep(`${millis} millis`),
-    Effect.catchCause(Process.sweep(p, d), (cause) =>
+    Effect.catchCause(Telemetry.silent(Process.sweep(p, d)), (cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.failCause(cause)
         : Effect.logWarning('a sweep failed; the next one runs at the next interval', cause).pipe(
           Effect.annotateLogs({ name: d.program.name }),
         )),
   ))
+
+/** `context` with no span. */
+const spanless = <R>(context: Context.Context<R>) => Context.omit(Tracer.ParentSpan)(context) as Context.Context<R>
 
 type Fork = (effect: Effect.Effect<void>) => Fiber.Fiber<void> | null
 
@@ -185,13 +191,18 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
       now: Effect.map(DateTime.now, (at) => DateTime.makeUnsafe(Math.floor(DateTime.toEpochMillis(at) + 1e-6))),
       probe: options.probe ?? (() => Effect.void),
       perform: (job) => void Queue.offerUnsafe(jobs, job),
-      stepped: () => {},
+      stepped: (d, id, told) => {
+        const context = contexts.get(d)
+        return context === undefined ? Effect.void : Telemetry.recorded(context, { name: d.program.name, id }, told)
+      },
       passed: () => {},
       // A set that is closed has interrupted its fibers. Its iterator throws in Effect 4.2.2, so the state is read:
       // https://github.com/Effect-TS/effect/issues/12403
       stop: () => [clocking, working].forEach(({ state }) =>
         state._tag === 'Open' && [...state.backing].forEach((fiber) => fiber.interruptUnsafe())),
     })
+    // The context of each deploy, whose registry holds the metrics of the program.
+    const contexts = new WeakMap<Process.Deployment<any>, Context.Context<never>>()
     const sends: Process.Sends = { turn: (attempt) => Process.again(p, attempt), wait: (_, taken) => Process.moved(taken) }
     // One finalizer closes the two scopes in its order, whatever order the launcher's scope runs its finalizers in. The
     // timers and the sweeps stop first, so that the wait is for what already runs. A reading that waits runs on its
@@ -214,11 +225,12 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
     /**
      * A function that starts a fiber of `set` at once, interruptible, with the context of the fiber that asks for it: the
      * launch, for the hand alone, which reads and writes nothing, or a deploy. It runs on the caller's stack until its first
-     * yield. It gives null once the process has stopped, since `stop` interrupts the fibers forked before it alone.
+     * yield. It gives null once the process has stopped, since `stop` interrupts the fibers forked before it alone. The span
+     * of a deploy leaves the context, or each span and each line of the log of the program's own work would be under it.
      */
     const forksIn = (set: typeof working): Effect.Effect<Fork> =>
       // Forks from the deploy's context: the deploy refuses a transaction before its first fork.
-      Effect.map(FiberSet.runtime(set)(), (fork): Fork => (effect) => Process.isStopped(p) ? null : fork(effect))
+      Effect.map(Effect.updateContext(FiberSet.runtime(set)(), spanless), (fork): Fork => (effect) => Process.isStopped(p) ? null : fork(effect))
 
     /**
      * Starts the run of `job`, stops the fiber of one, or takes the steps that a transaction left. A run that a later step
@@ -230,7 +242,8 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
       const entity: Address = { name: job.d.program.name, id: job.id }
       // The fiber is forked with the context of the deploy, which holds the program's services.
       const life = Process.life(p, job.d, job.id, job.started, job.run, sends) as Effect.Effect<void>
-      job.run.fiber = forks.get(job.d)?.(life) ?? null
+      const counted = Telemetry.running(life, job.d.program.name, job.started.operation._tag)
+      job.run.fiber = forks.get(job.d)?.(counted) ?? null
       // The run goes on this stack to its first yield, and a step it made may have dropped it, with no fiber to stop.
       if (!Process.holds(p, entity, job.run)) job.run.fiber?.interruptUnsafe()
     }
@@ -245,10 +258,12 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
         const keep = yield* Effect.sync(() => keptFor(options.keep))
         const fork = yield* forksIn(working)
         const clock = yield* forksIn(clocking)
+        const context = spanless(yield* Effect.context<never>())
         // The deployment is whole before the restarts, which its waker takes, so that a deploy whose caller gives up
         // leaves the program deployed with its waker and its sweep, and its operations restarted.
         const d = yield* Process.deployed(p, program, options.outbox === true, (d) => {
           forks.set(d, fork)
+          contexts.set(d, context)
           clock(waking(p, d))
           if (sweep !== 'none') clock(sweeping(p, d, sweep))
         })

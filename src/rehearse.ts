@@ -480,7 +480,8 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
       now: Effect.sync(() => DateTime.makeUnsafe(now)),
       probe: watch.probe ?? (() => Effect.void),
       perform: () => {},
-      stepped: (entity, program, outputs) => {
+      stepped: ({ program }, id, { outputs }) => {
+        const entity: Address = { name: program.name, id }
         for (const output of outputs) {
           if (output._tag === 'Suspended') fell(entity, Cause.die(new EntitySuspended(entity, output.cause)))
           else if (output._tag === 'Started') {
@@ -491,6 +492,8 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
         }
         const loop = strict.loop(entity, program, outputs)
         if (loop !== undefined) fell(entity, Cause.die(loop), true)
+        // A rehearsal logs no suspension, and records no metric.
+        return Effect.void
       },
       passed: (entity, cause) => fell(entity, cause),
       stop: () => {},

@@ -419,8 +419,9 @@ are disarmed, and nothing is handled until an operator resumes the entity.
 `suspended` lists the suspended entities from storage, the oldest first, with the message, the cause, the time, and
 the operations of other entities that wait. An operation that met the suspension is listed until its entity lets it go
 or the suspended entity is resumed, whichever comes first. So one that gave up its send is still listed, and so is one
-that a crash ran again and that sent elsewhere. To take it out would cost each send a write. Nobody is told on a clock:
-a deployment that wants an alarm reads it.
+that a crash ran again and that sent elsewhere. To take it out would cost each send a write. Nobody is told on a clock.
+[The log and a counter](#what-the-runtime-records) tell of a suspension as it begins, and a deployment that wants an
+alarm that lasts reads `suspended`.
 `resume` answers `Resumed`, `StillSuspended` with the new cause, `NotSuspended` or `NotFound`, each for the
 operator's own event. `inspect(id)` gives the stored state, mailbox, work and suspension, from one snapshot, and
 activates nothing. An entity not stored is `null`, and a row no migration reads is a defect of `inspect`.
@@ -759,8 +760,6 @@ before its runtime. What a step stored before the closing, and the process has n
 
 ### What the runtime records
 
-*Step 144 of the [roadmap](roadmap.md) builds this section. Until then the runtime records none of it.*
-
 The runtime records spans and metrics by Effect's `Tracer` and `Metric`. An application exports them by the layers that
 export its own, and with no such layer nothing leaves the process. The runtime records what an operator acts on and
 what no code of the application can see: what each entity did, what stopped it, and how late its timers fired. A name
@@ -788,14 +787,16 @@ tag of an operation is never taken for a call.
   - A run has `effecttea.incarnation` and `effecttea.key`, which its idempotency key holds. A key is written as its name,
     or as the JSON of its name and its parameter.
   - A step that fired a timer has `effecttea.fired`, the key of the timer.
-  - A step that suspends its entity has `effecttea.suspended`, which says on what: `Message`, `Operation` or `Activation`.
+  - A step that leaves its entity suspended anew has `effecttea.suspended`, which says on what: `Message`, `Operation` or
+    `Activation`. A `resume` that takes along the death of a run, and then lifts the suspension, tells of none.
 - **A step takes along what waits for its entity**: the end of a run, and a timer that is due. So an `Order.send` may be
   what handled the end of a charge, and what suspended the entity. The `Order.end` after it then found nothing to do.
 - **No attribute holds a value of the program's**, as a message, a state, a projection, a sender or a request id, since
   whoever reads the traces may not be allowed to read it. The id of an entity and the parameter of a key are shown, as in
   the log. So is the error that a call, a run or an entity died of.
 - **A span fails where its effect does**, as a call that dies of a defect, or one that fails with `Unavailable`. An answer
-  is no failure, and neither is a suspension, whose step commits. A call within a `runtime.transaction` tells what it gave,
+  is no failure, and neither is a suspension, whose step commits. A call refused for its id or its request id reaches no
+  entity, and has no span. A call within a `runtime.transaction` tells what it gave,
   though the transaction may roll back. The span of the transaction, which Effect's client opens above it, then fails.
 - **What the runtime does for no entity has no span**: the waker's reading of the timers due, and the sweeps at an
   interval. Each would be a trace of its own that tells of no entity, and one that fails is logged. A reading of a handle
@@ -807,15 +808,16 @@ tag of an operation is never taken for a call.
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `effecttea.suspensions`        | a counter of the steps that suspended an entity, or left it suspended at a `resume`                                                                 | `effecttea.name`, `effecttea.suspended` | as it counts one: `suspended` names the entities, and a deploy of a fix with a `resume` of each frees them                                  |
 | `effecttea.timer.lateness`     | a histogram, in seconds, of the time from the one a timer was due at to that of the step that fired it, by the bounds 0.01, 0.1, 1, 10, 60, 600, 3,600 and 86,400 | `effecttea.name`                        | where it grows: more timers are due at once than the process fires, or transactions hold their entities                                     |
-| `effecttea.operations.running` | a gauge of the runs under way in the process, each from its start until its end is stored                                                           | `effecttea.name`, `effecttea.operation` | where it stays up while nothing is asked: runs wait for a service that does not answer, for a suspended entity or for a program not deployed |
+| `effecttea.operations.running` | a gauge of the runs under way in the process, each from its start until its end is stored, or the step of its end dies, which the log tells          | `effecttea.name`, `effecttea.operation` | where it stays up while nothing is asked: runs wait for a service that does not answer, for a suspended entity or for a program not deployed |
 
 - **The counter tells of new suspensions, and `suspended` alone of those that stand.** A deploy that suspends forty
   entities does so before the counter is first read, which then stands at 40 and never rises. So an alarm is on a counter
   above 0 in a new process, and on each rise after that. The counter begins again with each process, and knows nothing of
-  what an earlier one suspended, nor of a suspension whose commit was given as failed. So an application reads
-  `suspended` once `deploy` returns, and at an interval where it wants an alarm that lasts.
-- **A suspension is logged as an error too**, with its entity and its cause, as each other death that waits for a deploy.
-  Effect puts a line of the log on the span it is written in, so the trace shows the cause.
+  what an earlier one suspended. No process counts what a step did whose commit was given as failed, or whose process
+  stopped as it committed, neither a suspension nor a timer. So an application reads `suspended` once `deploy` returns, and
+  at an interval where it wants an alarm that lasts.
+- **A suspension that is counted is logged as an error too**, with its entity and its cause, as each other death that waits
+  for a deploy. Effect puts a line of the log on the span it is written in, so the trace shows the cause.
 - **Lateness tells of a timer once it has fired.** So one held by a session that hangs shows once the session ends, for
   which the owner of the server [sets a limit](guide/operator.md#a-session-that-hangs). A stop of the server, a
   suspension that ends and a timer armed with a time already past, as one of old rows that were loaded, each show as late
@@ -1127,7 +1129,8 @@ integer of milliseconds within 2^53, so no row written by hand stops it.
 before the step takes the owner, or its turn at the door, and ends once the step has let it go. The span of a step owed
 opens once the owner is had, since one that found it taken would tell nothing, and ends once the process has acted on
 the commit. So each adds a yield in the first of [the moments](#who-may-act-and-when), before the lock, and one after
-the act. No span opens or ends from the commit to the act on it, nor within `change`.
+the act. No span opens or ends from the commit to the act on it, nor within `change`, and the attributes of a step are
+written after the act. So nothing that a tracer does, not even its death, divides the commit from the act.
 
 - **The runtime forks from a context with no span**, though the deploy may have one. Else each span of its own work, and
   each line that Effect puts on the span of the fiber, would go to that of the deploy.
@@ -1140,7 +1143,8 @@ the act. No span opens or ends from the commit to the act on it, nor within `cha
   link, and a caller's tracing may be off where the deploy's is on.
 - **A step owed that finds its entity held in the database gives one failed span**, whether a `reindex` or another process
   holds it. The waker tries again after each `retry`, and a session that hangs would else give 20 failed traces a second.
-  So each later try first asks for the lock alone, in a transaction with no span, and takes the step once it is free.
+  So each later try first asks for the lock alone, in a transaction with no span, and takes the step once it is free. One
+  that another transaction takes in between gives a second.
 - **The metrics are written within the act**, by the hook that tells the host what a committed step gave, so that a step
   that rolls back counts nothing. The gauge is raised and lowered by the fiber of the run, and never set, since two
   runtimes of one process may run programs of one name.

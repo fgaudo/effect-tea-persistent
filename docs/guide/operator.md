@@ -3,7 +3,8 @@
 This page is for whoever runs a program in production: what a defect does, what to do with an entity a defect
 suspended, how a process stops for a deploy, the calls that keep the database from growing, and who makes the tables.
 Its code is the tests of [`examples/rental/runtime.test.ts`](../../examples/rental/runtime.test.ts) and of
-[`examples/rental/tables.test.ts`](../../examples/rental/tables.test.ts), which `bun test` runs. Most of it is the
+[`examples/rental/tables.test.ts`](../../examples/rental/tables.test.ts), which `bun test` runs, and the server of
+[`examples/parcel`](../../examples/parcel). Most of it is the
 test `a ride the first version suspends is inspected, and resumed by the fix`. Read the guide's
 [first page](README.md) before it: this page uses its words for a step, an operation and a delivery. The words in
 bold are defined in [`glossary.md`](../glossary.md), and [`design.md`](../design.md#defects) is the specification
@@ -17,6 +18,7 @@ behind each rule.
 - [How a script reaches the entities](#how-a-script-reaches-the-entities)
 - [Finding the suspended entities](#finding-the-suspended-entities)
 - [What a suspension holds up](#what-a-suspension-holds-up)
+- [What the runtime records](#what-the-runtime-records)
 - [Reading one before deciding](#reading-one-before-deciding)
 - [Checking a fix before its deploy](#checking-a-fix-before-its-deploy)
 - [Resuming with a fix](#resuming-with-a-fix)
@@ -136,8 +138,10 @@ expect(suspension?.cause).toContain('a start email was sent after the ride')
 internal message, an operation with its key and incarnation, or its activation. It gives the cause, as rendered when
 the entity suspended, and `since` when. Its `waiting` is the subject of the next section. It reads what is stored, so it lists an entity this process does not hold too.
 
-**Nobody is told on a clock.** A sender waits as long as it takes. A deployment that wants an alarm reads
-`suspended` at an interval of its own, and alerts on what it finds.
+**Nobody is told on a clock.** A sender waits as long as it takes. As an entity is suspended the runtime raises a counter
+and logs an error, which reads `Parcel 'p-1' is suspended` with the cause. It says nothing after that. So a deployment
+that wants an alarm that lasts reads `suspended` as the deploy returns and then at an interval, as [What the runtime
+records](#what-the-runtime-records) shows.
 
 ## What a suspension holds up
 
@@ -173,6 +177,141 @@ another entity. It may also have died of the time that ran out. Its own entity i
 resumption of its own.
 
 Once the bike is resumed, the ride's request is answered, and the ride goes on with no act of the operator on it.
+
+## What the runtime records
+
+The runtime records traces and metrics by Effect's own `Tracer` and `Metric`, and writes to Effect's log. **Nothing leaves
+the process until the application adds the layers that export them.** The same layers export what the application records
+itself. The parcel's server exports all three over OTLP, the protocol of OpenTelemetry:
+
+```ts
+export const TelemetryLive = Otlp.layerFromConfig({
+  // Each process counts from 0, so its metrics are told apart from those of the process before it.
+  resource: { serviceName: 'parcels', attributes: { 'service.instance.id': randomUUID() } },
+}).pipe(Layer.provide([OtlpSerialization.layerJson, FetchHttpClient.layer]))
+```
+
+`FetchHttpClient` is imported from `effect/http`, and `Otlp` and `OtlpSerialization` from `effect/observability`. Effect
+declares both modules unstable, so a minor of Effect may change them. `layerFromConfig` reads the variables of
+OpenTelemetry. **It exports nothing where they are not set**, and says nothing of it:
+
+```sh
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+export OTEL_TRACES_EXPORTER=otlp OTEL_METRICS_EXPORTER=otlp OTEL_LOGS_EXPORTER=otlp
+```
+
+**The layer goes under everything else: the runtime, and the boundary too.** The runtime records its own work by what its
+deploy was given, and a call by what its caller was given. So a boundary beside the layer loses the spans of its calls, with
+no error. In the parcel's server `DeployedLive`, of [`runtime.ts`](../../examples/parcel/runtime.ts), launches the runtime
+and deploys, and what stands before the `pipe` is the boundary:
+
+```ts
+).pipe(
+  Layer.provide(DeployedLive),
+  Layer.provide([StandIns, DatabaseLive]),
+  // Under the runtime, whose own work it records, and closed last, so that it exports what the others end by.
+  Layer.provide(TelemetryLive),
+)
+```
+
+### Following an entity in the traces
+
+Each span is named after the program and what was done, here for the program `Parcel`:
+
+| Span | What it covers |
+| --- | --- |
+| `Parcel.create`, `Parcel.send`, `Parcel.resume` | a call, under the span of the request that made it |
+| `Parcel.run.BuyLabel` | a run of the operation `BuyLabel`, with what its runner does |
+| `Parcel.end` | the step that takes what the run ended with, under the span of the run |
+| `Parcel.fire` | a step for a timer that came due |
+| `Parcel.owed` | a step that the runtime owes the entity, as after a deploy or after a `runtime.transaction` |
+
+A run may last longer than the request that started it. So **a run is a trace of its own, which has a link to the step
+that started it**. To see what started a run, open the trace of `Parcel.run.BuyLabel` and follow its link back. It leads to
+the request where a call started the run, to a `Parcel.end` where the end of an earlier run did, and to a `Parcel.fire`
+where a timer did. It leads to a `Parcel.owed` where a new process ran the operation again, and the trace of the first
+run is then found by no link. **To follow a parcel whole, search for every span whose
+`effecttea.id` is the parcel's id.** A span also tells the answer of a call in
+`effecttea.answer`, the timer that a step fired in `effecttea.fired`, and that a step suspended its entity in
+`effecttea.suspended`. A step takes along the end of a run that waits for the entity, so a `Parcel.send` may be the span
+that suspended the parcel. The spans show ids, and the parameters of keys. They show no state, no message and no request
+id. [`design.md`](../design.md#what-the-runtime-records) lists every attribute.
+
+### An alarm for each metric
+
+| Metric | What it holds | What the operator does |
+| --- | --- | --- |
+| `effecttea.suspensions` | how many steps suspended an entity, by program, and by what they died on | reads `suspended`, and deploys a fix |
+| `effecttea.timer.lateness` | how many seconds after its time each timer fired, by program | looks for what holds the entities, or for more timers due at once than the process fires |
+| `effecttea.operations.running` | how many runs are under way, by program and operation | looks for a service that does not answer, or for a suspended entity that the runs wait for |
+
+**The counter tells of new suspensions, and not of those that stand.** Each process counts from 0, and exports the
+counter from its first suspension on. A process
+that starts beside forty parcels suspended yesterday counts none of them, and an alarm on the counter alone would fall
+silent at each deploy. So the parcel's server counts what `suspended` lists, once the deploy has returned and then every
+minute, in a gauge of its own:
+
+```ts
+const stuck = Metric.gauge('stuck', { description: 'The entities that a defect holds until an operator resumes them' })
+
+/** Counts the suspended entities of each program, once the programs are deployed and then every minute. */
+export const StuckLive = Layer.effectDiscard(Effect.gen(function*() {
+  const { parcels, depots } = yield* Deployed
+  const counted = Effect.gen(function*() {
+    yield* Metric.update(Metric.withAttributes(stuck, { program: 'Parcel' }), (yield* parcels.suspended).length)
+    yield* Metric.update(Metric.withAttributes(stuck, { program: 'Depot' }), (yield* depots.suspended).length)
+  })
+  yield* counted.pipe(
+    Effect.catchCause((cause) => Effect.logWarning('the stuck entities were not counted, and will be', cause)),
+    // A trace of each count would tell nothing.
+    Effect.withTracerEnabled(false),
+    Effect.repeat(Schedule.spaced('1 minute')),
+    Effect.forkScoped,
+  )
+}))
+```
+
+Here `Deployed` is the service that holds the handles that `deploy` gave. The alarms of the parcels are rules of
+Prometheus, in [`examples/parcel/alarms.yaml`](../../examples/parcel/alarms.yaml). Prometheus writes the dots of a name
+as underscores, and adds `_total` to a counter and `_seconds` to the lateness:
+
+```yaml
+# Lasts until an operator has resumed the last one, also while a deploy puts one process in the place of another.
+- alert: Stuck
+  expr: max by (job, program) (stuck) > 0
+  keep_firing_for: 5m
+# Nobody counts: the server is down, or exports nothing.
+- alert: Unwatched
+  expr: absent(stuck)
+  for: 5m
+# Fires for five minutes after each suspension. A process that has just started is compared with 0.
+- alert: Suspended
+  expr: effecttea_suspensions_total > (effecttea_suspensions_total offset 5m or effecttea_suspensions_total * 0)
+# Fires for ten minutes after each timer that fired more than a minute late, compared with 0 alike. The bound
+# reads `60.0` where Prometheus 3 scrapes it.
+- alert: TimerLate
+  expr: >-
+    effecttea_timer_lateness_seconds_count - ignoring(le) effecttea_timer_lateness_seconds_bucket{le=~"60(\\.0)?"}
+    > (effecttea_timer_lateness_seconds_count offset 10m
+    - ignoring(le) effecttea_timer_lateness_seconds_bucket{le=~"60(\\.0)?"} offset 10m
+    or effecttea_timer_lateness_seconds_count * 0)
+# Some run of the operation was under way at every moment of the last hour, longer than any of them takes. An operation
+# asked for all day long is compared with its usual number instead.
+- alert: RunsWait
+  expr: min_over_time(effecttea_operations_running[1h]) > 0 and effecttea_operations_running offset 1h
+```
+
+The lateness tells the program of a timer, and not which timer it was. Its trace does, in `effecttea.fired`. A server that
+was stopped finds its timers late as it starts, so `TimerLate` rings then too. A program with so many timers that some
+are always late is compared with its usual share instead. A timer counts once it has fired. One whose entity is
+suspended is counted after the resumption, and until then `Stuck` rings.
+
+`RunsWait` names the operation, and no entity. The exporter sends a span as it ends, so a run that hangs is in no trace
+yet. The entity's projection shows the state that waits, and `inspect` the operation under way.
+
+A test plays the collector, as [`telemetry.test.ts`](../../examples/parcel/telemetry.test.ts) of the parcel does. The
+metrics belong to the process and not to a runtime. So a test whose two runtimes stand for two processes gives each a
+registry of its own, by `Effect.provideService(Metric.MetricRegistry, new Map())` around each.
 
 ## Reading one before deciding
 
@@ -542,8 +681,8 @@ TEMPLATE` of PostgreSQL.
 2. **A defect on the entity's own work suspends the entity**, with its state and message as they were. Its
    operations run to their end, and nothing else is handled.
 3. **`Suspended` says only that the request has no reply yet**, and the caller retries under the same request id.
-4. **Nobody is told on a clock.** A deployment that wants an alarm reads `suspended`, whose `waiting` lists what each
-   suspension holds up.
+4. **Nobody is told on a clock.** The runtime logs and counts a suspension as it begins. A deployment that wants an alarm
+   that lasts reads `suspended` at an interval, whose `waiting` lists what each suspension holds up.
 5. **An operator reads `inspect` before deciding**, and it activates nothing.
 6. **A new program is checked before its deploy**, and the check writes nothing.
 7. **A fix is a deploy, and a resume follows it.** No call drops the message an entity died on.

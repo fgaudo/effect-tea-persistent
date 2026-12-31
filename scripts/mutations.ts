@@ -22,6 +22,7 @@ const program = 'src/program.ts'
 const process = 'src/process.ts'
 const door = 'src/door.ts'
 const runtime = 'src/runtime.ts'
+const telemetry = 'src/telemetry.ts'
 const rehearse = 'src/rehearse.ts'
 const tables = 'src/storage/tables.ts'
 const entities = 'src/storage/entities.ts'
@@ -933,15 +934,6 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'a run records what it ended with once its process has stopped',
-    file: process,
-    from: '    if (isStopped(p)) return Effect.interrupt\n',
-    to: '',
-    killedBy: [
-      ['src/runtime.stop.test.ts', 'a closing records no end of a run that another one lets go as it is interrupted'],
-    ],
-  },
-  {
     name: 'a stop interrupts the fibers of a process that still runs',
     file: process,
     from: '      open(p).phase = phase\n',
@@ -991,8 +983,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a run that the process no longer holds calls its runner',
     file: process,
-    from: "    !holds(p, entity, held)\n      ? Effect.interrupt\n      : runner.delivery",
-    to: '    runner.delivery',
+    from: "    return !holds(p, entity, held)\n      ? Effect.interrupt\n      : runner.delivery",
+    to: '    return runner.delivery',
     killedBy: [
       ['src/runtime.interruption.test.ts', 'a step that drops a droppable run at any turn after the step that starts it leaves no run of it'],
       ['src/rehearse.acts.test.ts', 'a run > of an at-most-once operation does not call its runner once unknown was told, wherever a fiber yields'],
@@ -1639,8 +1631,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the fiber of a run is recorded a yield after the run begins',
     file: runtime,
-    from: "      job.run.fiber = forks.get(job.d)?.(life) ?? null\n",
-    to: "      const fork = forks.get(job.d)!\n      const begun = fork(life)\n      fork(Effect.andThen(Effect.yieldNow, Effect.sync(() => void (job.run.fiber = begun))))\n",
+    from: "      job.run.fiber = forks.get(job.d)?.(counted) ?? null\n",
+    to: "      const fork = forks.get(job.d)!\n      const begun = fork(counted)\n      fork(Effect.andThen(Effect.yieldNow, Effect.sync(() => void (job.run.fiber = begun))))\n",
     killedBy: [
       ['src/runtime.interruption.test.ts', 'a step that drops a droppable run at any turn after the step that starts it leaves no run of it'],
     ],
@@ -1687,8 +1679,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'an operation that interrupts itself gives no event',
     file: process,
-    from: 'if (isStopped(p)) return Effect.interrupt\n',
-    to: 'if (isStopped(p) || Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return Effect.interrupt\n',
+    from: '    if (Exit.isSuccess(exit)) return Effect.succeed({ _tag: \'Complete\'',
+    to: '    if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return Effect.interrupt\n    if (Exit.isSuccess(exit)) return Effect.succeed({ _tag: \'Complete\'',
     killedBy: [
       ['src/runtime.test.ts', 'an operation that ends interrupted, which no step dropped, suspends its entity'],
       ['src/rehearse.test.ts', "a failure a scenario catches > of an operation\'s defect suspends its entity, as in the runtime"],
@@ -2128,7 +2120,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a commit given as failed owes its entity no step',
     file: process,
-    from: 'change(p, (open) => owe(open(d), id, atOnce)),',
+    from: 'change(p, (open) => owe(open(d), id, atOnce, { link })),',
     to: 'Effect.void,',
     killedBy: [
       ['src/runtime.test.ts', 'a droppable operation dropped by a step whose commit was given as failed stops with no other step'],
@@ -2502,7 +2494,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the process forgets a run whose end no step can take',
     file: process,
-    from: '        open(p)\n        run.stuck = true\n',
+    from: '          open(p)\n          run.stuck = true\n',
     to: '        release(open(p), addressOf({ name: d.program.name, id }), run)\n',
     killedBy: [
       ['src/runtime.beside.test.ts', 'the end that no step could take is stepped by the next step of its entity, and the operation runs once'],
@@ -2511,11 +2503,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a step that fails keeps its place among the steps owed',
     file: process,
-    from: `  owed.delete(id)
-  owed.set(id, { from, rings })
-`,
-    to: `  owed.set(id, { from, rings })
-`,
+    from: '  owed.delete(id)\n  owed.set(id, {\n',
+    to: '  owed.set(id, {\n',
     killedBy: [
       ['src/runtime.loops.test.ts', 'the steps owed: a restart is taken within three rounds, though the 24 before it go on failing'],
     ],
@@ -2938,7 +2927,7 @@ export const mutations: ReadonlyArray<Mutation> = [
       let next: Machine.Due | undefined
       while ((next = yield* guarded(p, d, id, tried(p, d, id))) !== undefined) {
         timer = next
-        yield* change(p, (open) => owe(open(d), id, now, true))
+        yield* change(p, (open) => owe(open(d), id, now, { rings: true }))
       }
 `,
     killedBy: [
@@ -3020,8 +3009,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a step owed that failed in the database is taken at each round',
     file: process,
-    from: 'd.owed.has(id) && owe(open(d), id, from)',
-    to: 'owe(open(d), id, atOnce)',
+    from: 'd.owed.has(id) && owe(open(d), id, from, taken)',
+    to: 'owe(open(d), id, atOnce, taken)',
     killedBy: [
       ['src/runtime.test.ts', 'a timer due before the retry fires at its time while a step owed fails in the database'],
     ],
@@ -3077,8 +3066,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a runner that throws ends the hand',
     file: process,
-    from: "  const run = Effect.suspend(() =>\n    !holds(p, entity, held)\n      ? Effect.interrupt\n      : runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'\n      ? runner.run(operation, { id, idempotencyKey: Machine.idempotencyKeyOf(p.database, entity, held)! })\n      : runner.run(operation, { id })\n  )\n",
-    to: "  const run =\n    !holds(p, entity, held)\n      ? Effect.interrupt\n      : runner.delivery === 'Idempotent' || runner.delivery === 'IdempotentDigest'\n      ? runner.run(operation, { id, idempotencyKey: Machine.idempotencyKeyOf(p.database, entity, held)! })\n      : runner.run(operation, { id })\n",
+    from: '  const run = Effect.flatMap(Telemetry.current, (span) => {\n    held.span = span\n    return !holds(p, entity, held)',
+    to: '  const run = ((begin: () => Effect.Effect<any, never, any>) => begin())(() => {\n    return !holds(p, entity, held)',
     killedBy: [
       ['src/runtime.fibers.test.ts', 'a runner that throws, and gives no effect, suspends its entity, and the operations of others run on'],
     ],
@@ -3201,10 +3190,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a round waits for the owner',
     file: process,
-    from: `      entity.owner.withPermitsIfAvailable(1)(owned(p, d, id, entity, (tx) => Effect.succeed(tx.rang), 'tries')),
-      Option.getOrUndefined,`,
-    to: `      entity.owner.withPermit(owned(p, d, id, entity, (tx) => Effect.succeed(tx.rang), 'tries')),
-      (x) => x,`,
+    from: 'entity.owner.withPermitsIfAvailable(1)(Effect.suspend(() => {',
+    to: '((step: Effect.Effect<any>) => Effect.asSome(entity.owner.withPermit(step)))(Effect.suspend(() => {',
     killedBy: [
       ['src/runtime.transaction.pool.test.ts', 'an entity that another process holds holds back no timer of another entity, nor does a caller that waits for it'],
     ],
@@ -3658,8 +3645,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a step after a transaction does not look if it is still owed',
     file: process,
-    from: 'd.owed.has(id) ? owned(p, d, id, entity, () => Effect.void) : Effect.void)',
-    to: 'owned(p, d, id, entity, () => Effect.void))',
+    from: '      d.owed.has(id)\n        ? Telemetry.spanned(',
+    to: '      true\n        ? Telemetry.spanned(',
     killedBy: [
       ['src/runtime.transaction.pool.test.ts', 'a step that met what a transaction left does all of it, and none follows it'],
     ],
@@ -3987,8 +3974,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a step that failed is owed again though another has taken it',
     file: process,
-    from: 'd.owed.has(id) && owe(open(d), id, from)',
-    to: 'owe(open(d), id, from)',
+    from: 'd.owed.has(id) && owe(open(d), id, from, taken)',
+    to: 'owe(open(d), id, from, taken)',
     killedBy: [
       ['src/runtime.transaction.test.ts', 'settled ends where the waker has taken the step that the fiber after a transaction was to try again'],
     ],
@@ -4330,8 +4317,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a joined call that dies asks nothing at the end',
     file: process,
-    from: 'return undoing(door, writing(p, d, id, visited, \'joins\'))',
-    to: 'return Effect.onError(writing(p, d, id, visited, \'joins\'), (cause) => Effect.sync(() => void (door.undone ??= cause)))',
+    from: 'undoing(door, writing(p, d, id, visited, \'joins\'))',
+    to: 'Effect.onError(writing(p, d, id, visited, \'joins\'), (cause) => Effect.sync(() => void (door.undone ??= cause)))',
     killedBy: [
       ['src/runtime.release.test.ts', 'a release beside another on a pool > a call that joined a transaction, and that a migration passed as it read its entity, fails with Unavailable'],
     ],
@@ -4399,6 +4386,216 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: '() => false',
     killedBy: [
       ['src/runtime.release.test.ts', 'a check of the older release that a migration of the tables overtakes > a check whose statement fails for another reason dies of it, within a transaction of the caller too'],
+    ],
+  },
+  // What the runtime records for an operator.
+  {
+    name: 'the runtime forks with the span of the deploy',
+    file: runtime,
+    from: 'Effect.updateContext(FiberSet.runtime(set)(), spanless)',
+    to: 'FiberSet.runtime(set)()',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'nothing that the runtime does by itself is under the span of the deploy, and what it does for no entity has none'],
+    ],
+  },
+  {
+    name: 'a sweep at an interval begins a trace',
+    file: runtime,
+    from: 'Telemetry.silent(Process.sweep(p, d))',
+    to: 'Process.sweep(p, d)',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'nothing that the runtime does by itself is under the span of the deploy, and what it does for no entity has none'],
+    ],
+  },
+  {
+    name: 'the reading of the due timers begins a trace',
+    file: process,
+    from: 'Telemetry.silent(orRetried(dueOf(d, now, d.cursor), \'a reading of the due timers\'))',
+    to: 'orRetried(dueOf(d, now, d.cursor), \'a reading of the due timers\')',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'nothing that the runtime does by itself is under the span of the deploy, and what it does for no entity has none'],
+    ],
+  },
+  {
+    name: 'the reading of the operations to restart begins a trace',
+    file: process,
+    from: 'Telemetry.silent(orRetried(d.storage.interrupted, \'a reading of the operations to restart\'))',
+    to: 'orRetried(d.storage.interrupted, \'a reading of the operations to restart\')',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'nothing that the runtime does by itself is under the span of the deploy, and what it does for no entity has none'],
+    ],
+  },
+  {
+    name: 'each try of an entity that another session holds has a span',
+    file: process,
+    from: 'if (owed?.taken !== true) return spanned',
+    to: 'if (true) return spanned',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'a timer whose entity another session holds gives one failed span, however long, and one that succeeds once it is free'],
+    ],
+  },
+  {
+    name: 'the look at the lock of an entity held begins a trace',
+    file: process,
+    from: 'Telemetry.silent(writing(p, d, id, () => Effect.void, \'tries\'))',
+    to: 'writing(p, d, id, () => Effect.void, \'tries\')',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'a timer whose entity another session holds gives one failed span, however long, and one that succeeds once it is free'],
+    ],
+  },
+  {
+    name: 'a step whose tracing is off is linked',
+    file: telemetry,
+    from: 'Context.get(span.annotations, Tracer.DisablePropagation)',
+    to: 'false',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'a run links no step whose tracing was off, and a step owed links none either'],
+    ],
+  },
+  {
+    name: 'a link holds the span itself',
+    file: telemetry,
+    from: 'Tracer.externalSpan({ spanId: span.spanId, traceId: span.traceId, sampled: span.sampled })',
+    to: '(span as unknown as Tracer.ExternalSpan)',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'a chain of runs keeps in memory no span of a run that has ended'],
+    ],
+  },
+  {
+    name: 'a step given as failed is not linked by the one owed for it',
+    file: process,
+    from: 'owe(open(d), id, atOnce, { link })),',
+    to: 'owe(open(d), id, atOnce)),',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'a step owed after a commit given as failed links the step that lost it, and the run that it starts links the step owed'],
+    ],
+  },
+  {
+    name: 'a step owed that fails forgets what left it owed',
+    file: process,
+    from: 'link: also.link ?? before?.link ?? null',
+    to: 'link: also.link ?? null',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'a step owed that fails in the database still links, once taken again, the step that left it owed'],
+    ],
+  },
+  {
+    name: 'a call of a transaction is not linked by the step owed after it',
+    file: process,
+    from: '{ link: links.get(address) ?? null }',
+    to: '{}',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'the links lead from a call of a transaction to the run that it started, by the step owed to the entity'],
+      ['src/runtime.telemetry.test.ts', 'the links lead from a call of a transaction to the run that it started, though another call took the entity first'],
+    ],
+  },
+  {
+    name: 'a suspension is logged by no one',
+    file: process,
+    from: 'Effect.andThen(() => then))',
+    to: 'Effect.andThen(Effect.void))',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'each step that suspends an entity counts once and is in the log once, one of a deploy too, and one of a resume'],
+    ],
+  },
+  {
+    name: 'a transaction logs no suspension',
+    file: process,
+    from: '[...[...told].map(tell), ...thens, then]',
+    to: '[...[...told].map(tell), then]',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'a suspension within a transaction counts and is logged once the transaction commits, and never where it rolls back'],
+    ],
+  },
+  {
+    name: 'the gauge of the runs is set, and not moved',
+    file: telemetry,
+    from: '() => Metric.modify(gauge, -1)',
+    to: '() => Metric.update(gauge, 0)',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'the gauge counts the runs under way of every runtime of the process, and falls to 0 as they end, are dropped or are stopped'],
+    ],
+  },
+  {
+    name: 'a step writes on its span before the process acts on its commit',
+    file: process,
+    from: '        Effect.map(acted(done), () => {\n          Telemetry.describe(span, done)\n',
+    to: '        Effect.map(Effect.suspend(() => (Telemetry.describe(span, done), acted(done))), () => {\n',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'a tracer that throws divides no commit from the act on it, so the run that the step started runs'],
+    ],
+  },
+  {
+    name: 'a run that the process holds no more takes the step of its end',
+    file: process,
+    from: '    !holds(p, { name: d.program.name, id }, run)\n      ? Effect.void\n',
+    to: '    false\n      ? Effect.void\n',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'a run that a step dropped before it began has a span that ends interrupted, and no step of its end'],
+      ['src/runtime.stop.test.ts', 'a closing records no end of a run that another one lets go as it is interrupted'],
+    ],
+  },
+  {
+    name: 'a step owed anew forgets that its entity was found held',
+    file: process,
+    from: 'taken: also.taken ?? before?.taken ?? false',
+    to: 'taken: also.taken ?? false',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'each of many entities that another session holds gives one failed span, a restart of a deploy too'],
+    ],
+  },
+  {
+    name: 'a restart of an entity that another session holds has a span at each try',
+    file: process,
+    from: 'const taken = isHeld(cause) ? { taken: true } : {}',
+    to: 'const taken = isHeld(cause) && d.owed.get(id)?.rings === true ? { taken: true } : {}',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'each of many entities that another session holds gives one failed span, a restart of a deploy too'],
+    ],
+  },
+  {
+    name: 'the opening of a span joins the stack of an error',
+    file: telemetry,
+    from: '    captureStackTrace: false,\n',
+    to: '',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'the span of a call that dies, and of one that the database fails, tells of what, and that of a rejection ends well'],
+    ],
+  },
+  {
+    name: 'the counter of the suspensions may fall',
+    file: telemetry,
+    from: '  incremental: true,\n',
+    to: '',
+    killedBy: [
+      ['examples/parcel/telemetry.test.ts', 'a collector is sent the trace, the count and the log of a parcel that stops, and how many are stuck'],
+    ],
+  },
+  {
+    name: 'the lateness has another set of bounds',
+    file: telemetry,
+    from: 'boundaries: [0.01, 0.1, 1, 10, 60, 600, 3_600, 86_400]',
+    to: 'boundaries: [1]',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'a timer that the waker fires has a span of its own, and its lateness is counted once'],
+    ],
+  },
+  {
+    name: 'a suspension that the step itself lifted is told',
+    file: process,
+    from: "const suspended = outputs.some(({ _tag }) => _tag === 'Suspended') ? stored?.suspension ?? null : null",
+    to: "const suspended = outputs.some(({ _tag }) => _tag === 'Suspended') ? stored?.suspension ?? ({ cause: 'lifted', on: { _tag: 'Operation' } } as any) : null",
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'a resume that lifts the suspension that its own step made tells of none'],
+    ],
+  },
+  {
+    name: 'a step that leaves an entity suspended as it found it tells a suspension',
+    file: process,
+    from: "outputs.some(({ _tag }) => _tag === 'Suspended') ? stored",
+    to: 'true ? stored',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'each step that suspends an entity counts once and is in the log once, one of a deploy too, and one of a resume'],
     ],
   },
 ]

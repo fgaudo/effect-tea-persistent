@@ -11,6 +11,7 @@ import { ApiLive, HttpOptions } from './http.ts'
 import { PageLive } from './page.ts'
 import { DeployedLive } from './runtime.ts'
 import { StandIns } from './stand-ins.ts'
+import { StuckLive, TelemetryLive } from './telemetry.ts'
 
 const HttpOptionsLive = Layer.effect(
   HttpOptions,
@@ -49,9 +50,12 @@ const DatabaseLive = Layer.unwrap(
 const Live = Layer.mergeAll(
   HttpRouter.serve(Layer.mergeAll(ApiLive, PageLive)).pipe(Layer.provide([ServerLive, HttpOptionsLive])),
   DeliveriesLive,
+  StuckLive,
 ).pipe(
   Layer.provide(DeployedLive),
   Layer.provide([StandIns, DatabaseLive]),
+  // Under the runtime, whose own work it records, and closed last, so that it exports what the others end by.
+  Layer.provide(TelemetryLive),
 )
 
 BunRuntime.runMain(Layer.launch(Live))
