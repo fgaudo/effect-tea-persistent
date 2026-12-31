@@ -185,10 +185,15 @@ or fails its third review, or when no open step can be done without the owner.
   request: `bun audit`, `bun run typecheck`, `bun run links`, and the audit and the build of the site. It runs
   `bun test` in four jobs, each with `--shard`, and jobs of their own run `bun run test:package` on the lowest Node
   and Bun, `bun run test:spikes`, `bun run test:orders` and `bun run test:postgres` on a container of PostgreSQL, since
-  PGlite hides what a pool does. Run by hand, it also runs `bun run test:release`, and every case on the server.
-  `src/form.test.ts` checks that every shard and script runs.
+  PGlite hides what a pool does.
+- The workflow [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) runs each night, and by hand before a
+  release. At the pinned versions it runs `bun audit`, `bun run test:release`, and every case on the server. At the
+  newest patch of Effect that the peers take, which `scripts/newest-effect.ts` installs, it runs the typecheck,
+  `bun test`, the spikes and `bun run test:postgres`. `src/form.test.ts` checks the commands of both.
 - A change of the storage or of the runtime runs `bun run test:postgres`, or its report says that the job is owed at
   the push. The session after a push reads the jobs of `main` by `gh run list`, and first mends any that did not pass.
+  A session that begins a step reads the last run of `nightly.yml` too, and first writes down a failure as a finding.
+  Where it is over two days old, `gh workflow list --all` says if GitHub disabled it, for the owner to enable again.
 
 ## The documents
 

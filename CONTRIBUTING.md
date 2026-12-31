@@ -36,7 +36,7 @@ shows an open bug, so a kind of fault it finds there is a new bug, though maybe 
 runs the storage's tests and the runtime's on a server of PostgreSQL instead, with the tests of
 [`src/postgres.test.ts`](src/postgres.test.ts) that only a server with many connections runs. Its role makes and
 drops a database for each test, and is a superuser. The CI runs it on Linux, and so can a container. Under
-`SCHEDULES=all` it runs every case, as the CI does when the workflow is run by hand:
+`SCHEDULES=all` it runs every case, as [`nightly.yml`](.github/workflows/nightly.yml) does:
 
 ```sh
 docker run --rm -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:17
@@ -47,6 +47,10 @@ A host with no container needs no rights to run a server: PostgreSQL's packages 
 `pg_ctl` with a port of `127.0.0.1` and `fsync=off`. A test reads the locks of the whole server, so files of tests that
 run at once each take a server of their own. On a loaded host a test may pass its time and fail, so look at the load
 before the failure.
+
+`bun scripts/newest-effect.ts` installs the newest patch of Effect that the peers take, in place of the pinned one. A user
+gets that patch. The tests then run on that patch, as `nightly.yml` has them do, until `bun install --frozen-lockfile` brings the
+pinned versions back.
 
 `bun run test:package` packs the library as npm publishes it, with what [`tsconfig.build.json`](tsconfig.build.json)
 builds in `dist/`. It installs the archive in two projects outside the repository, one without the optional peer,
@@ -69,16 +73,19 @@ section for it. The section says whether the release migrates the tables. For a 
 `createTables` takes on 100,000 entities, on SQLite and on PostgreSQL. The checks of a release are all those above, with
 `bun run test:release`, `bun run test:orders`, `bun run mutations` and, under `SCHEDULES=all`, `bun run test:postgres`.
 
-The owner makes the release, from a clean `main`. First come the push and the whole workflow, which the last command
-starts by hand:
+The owner makes the release, from a clean `main`. First come the push, which starts `ci.yml`, and the nightly
+workflow, which the last command starts by hand:
 
 ```sh
 git push origin main
-gh workflow run ci.yml --ref main
+gh workflow run nightly.yml --ref main
 ```
 
-The publication and its tag come once every job has passed, on the commit that the jobs ran on, as npm packs the files as
-they lie. So `git status -sb` names no change, and no commit ahead of `origin`. The tag is the `version` of
+GitHub disables the nightly workflow after 60 days with no activity in the repository, and may then refuse to start it.
+`gh workflow enable nightly.yml` comes first in that case.
+
+The publication and its tag come once every job of both has passed, on the commit that the jobs ran on, as npm packs the
+files as they lie. So `git status -sb` names no change, and no commit ahead of `origin`. The tag is the `version` of
 `package.json`, here 0.1.0:
 
 ```sh
@@ -112,12 +119,12 @@ change that a user notices raises `version` and opens a section of the changelog
 - [`docs/roadmap.md`](docs/roadmap.md): the steps from this design to a library, in order.
 - [`docs/cluster.md`](docs/cluster.md): a study of Effect Cluster as the runtime meets it, at the last version of
   Effect it names.
-- [`spikes/`](spikes): tests of what a dependency does when it runs, at the version pinned.
+- [`spikes/`](spikes): tests of what a dependency does when it runs, at the version pinned and by night at the newest patch of Effect.
 - [`stored/`](stored): a database of each release that changed what is stored, as text, for the tests of the next one.
   `bun run stored 0.2.0` writes the file of that release, and refuses one that has its tag.
   [The design](docs/design.md#what-the-storage-writes) says when a change asks for another file.
 - [`scripts/`](scripts): the link checker, the runner of the mutations, the trial of the package, and the tools of a move
-  of Effect's version.
+  of Effect's version, with the one that installs its newest patch.
 - [`site/`](site): the build of the site. The README is its home page, the guide, the concepts, the design and the
   glossary are its pages, each example is a page of its README and its files, and the reference is made of the doc comments of
   the three entries of `src/`.

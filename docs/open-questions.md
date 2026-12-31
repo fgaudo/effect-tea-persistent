@@ -332,14 +332,6 @@ promises of the documents. The rest is not decided, and is listed here.
   `ci.yml`. It would be decided by:
   - a run of Oxlint with that rule on `src/`, `examples/` and `scripts/`, which says what it finds today;
   - whether `AGENTS.md` then forbids a deprecated API, as effect-tea's does.
-- **A job that runs the tests at the newest Effect.** effect-tea runs, every night, the typecheck and the tests at the
-  newest Effect its range accepts, so that a premise a new release breaks is known the day after it is published. This
-  repository pins `effect` and every `@effect/` package at one version, 4.2.2, and its workflows run on a push alone.
-  The job would update them together, as a move of Effect's version does, and a failure would be a lead for a move,
-  not a red commit. It would be decided by:
-  - whether `bun update` can move `effect` and the `@effect/` packages together to their newest release within the
-    major;
-  - whether the job runs the spikes too, since a spike checks a premise about Effect.
 - **Effect's language service in the typecheck.** effect-tea typechecks with `@effect/tsgo`, which reports an effect
   left unused, a `yield*` missing, and an import that is not a namespace. Its rule `unstableApiUsage` fails on a module
   marked `@stability unstable`. The library imports `effect/sql`, which is unstable, and the examples import

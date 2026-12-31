@@ -21,7 +21,7 @@
  * - no statement deletes the row of an entity, which holds the count of its incarnations, so that an incarnation is
  *   never drawn again and a sweep reads a key gone as work that has ended. Every statement that deletes is listed.
  *
- * It checks too the form of the examples, of the workflow and of the documents, and the budgets of lines.
+ * It checks too the form of the examples, of the workflows and of the documents, and the budgets of lines.
  *
  * A fork that must keep the transaction is preceded by a line comment that says `Keeps the transaction:` and why,
  * and still passes the option, which no comment excuses. A
@@ -688,35 +688,78 @@ describe('the form of the examples', () => {
 })
 
 /**
- * The keys the check of the workflow reads, at each level. A key not listed may make a job run nothing, or ignore
+ * The keys the check of a workflow reads, at each level. A key not listed may make a job run nothing, or ignore
  * its failure, as `if`, `continue-on-error` or a matrix's `exclude` do, so the check refuses it.
  */
 const keysRead = {
   workflow: ['name', 'on', 'jobs'],
   job: ['runs-on', 'timeout-minutes', 'strategy', 'services', 'steps'],
   strategy: ['fail-fast', 'matrix'],
-  matrix: ['shard'],
   step: ['name', 'uses', 'with', 'run', 'env', 'working-directory'],
 } as const
-
-/** The `if` a job may have: the release's two jobs', which run them when the workflow is run by hand. */
-const conditions: Readonly<Record<string, string>> = {
-  release: "github.event_name == 'workflow_dispatch'",
-  'release-postgres': "github.event_name == 'workflow_dispatch'",
-}
 
 type Workflow = Readonly<Record<string, unknown>>
 
 /**
- * What the workflow `ci.yml` does not keep, given as parsed. It runs on every push and
- * pull request, and by hand. The jobs `test` and `release` run `bun test` and `bun run test:release`, each divided by
- * its matrix into every shard. The jobs `spikes` and `postgres` run `bun run test:spikes` and
- * `bun run test:postgres`, and the job `release-postgres` runs `bun run test:postgres` too. The job `orders` searches
- * the orders of the runtime's fibers. The job `package` packs the library, and tries the archive. The job `check` runs
- * no test.
- * Every key the workflow holds is one of `keysRead`, and a job's `if` is the one `conditions` gives it.
+ * What a workflow runs: the events that start it, each job that divides a run of `bun test` into shards by its matrix,
+ * and the commands of each other job that the check asks for. A job of `matrix` runs its commands in the order given,
+ * and no other, the last once for each command of its matrix.
  */
-export const workflowRefused = (workflow: Workflow): ReadonlyArray<string> => {
+type Runs = Readonly<{
+  on: ReadonlyArray<string>
+  divided: Readonly<Record<string, string>>
+  runs: Readonly<Record<string, ReadonlyArray<string>>>
+  matrix: Readonly<Record<string, Readonly<{ steps: ReadonlyArray<string>; run: ReadonlyArray<string> }>>>
+}>
+
+/**
+ * The workflows that run the checks. `ci.yml` runs on every push and pull request, and its job `check` runs no test.
+ * `nightly.yml` runs by a schedule and by hand. Its job `newest` moves Effect once the pinned versions are installed,
+ * since an install after the move would bring them back.
+ */
+const workflows = {
+  'ci.yml': {
+    on: ['pull_request', 'push'],
+    divided: { test: 'bun test' },
+    runs: {
+      check: [
+        'bun audit',
+        'bun run typecheck',
+        'bun run links',
+        'bun audit --ignore=GHSA-g3hv-75wg-m249 --ignore=GHSA-c859-jr93-m5j4',
+        'bun run build',
+      ],
+      package: ['bun run test:package'],
+      spikes: ['bun run test:spikes'],
+      orders: ['bun run test:orders --without=open'],
+      postgres: ['bun run test:postgres'],
+    },
+    matrix: {},
+  },
+  'nightly.yml': {
+    on: ['schedule', 'workflow_dispatch'],
+    divided: { release: 'bun run test:release' },
+    runs: { 'audit': ['bun audit'], 'release-postgres': ['bun run test:postgres'] },
+    matrix: {
+      newest: {
+        steps: ['bun install --frozen-lockfile', 'bun scripts/newest-effect.ts', '${{ matrix.run }}'],
+        run: [
+          'bun run typecheck',
+          'bun test',
+          'bun run test:spikes',
+          'POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres bun run test:postgres',
+        ],
+      },
+    },
+  },
+} as const satisfies Readonly<Record<string, Runs>>
+
+/**
+ * What a workflow, given as parsed, does not keep of `expected`. An event starts it whatever the branch and the files,
+ * and a schedule names its times. Every key the workflow holds is one of `keysRead`, but those of a matrix: it holds
+ * `shard` alone in a job of `divided`, and `run` alone in a job of `matrix`.
+ */
+export const workflowRefused = (workflow: Workflow, expected: Runs): ReadonlyArray<string> => {
   const found: Array<string> = []
   const object = (value: unknown): Readonly<Record<string, unknown>> =>
     typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -726,46 +769,49 @@ export const workflowRefused = (workflow: Workflow): ReadonlyArray<string> => {
   keys('workflow', workflow, keysRead.workflow)
   const on = object(workflow['on'])
   const triggers = Object.keys(on).sort()
-  if (triggers.join() !== 'pull_request,push,workflow_dispatch') found.push(`on: ${triggers.join(', ')}`)
-  for (const trigger of triggers) if (on[trigger] !== null) found.push(`on.${trigger}: filtered`)
+  if (triggers.join() !== expected.on.join()) found.push(`on: ${triggers.join(', ')}`)
+  for (const trigger of triggers) {
+    const times = on[trigger]
+    const kept = trigger === 'schedule'
+      ? Array.isArray(times) && times.length > 0 && times.every((time) => typeof object(time)['cron'] === 'string')
+      : times === null
+    if (!kept) found.push(`on.${trigger}: ${trigger === 'schedule' ? 'no time' : 'filtered'}`)
+  }
   const jobs = object(workflow['jobs'])
   const steps = (name: string): ReadonlyArray<Readonly<Record<string, unknown>>> => {
     const listed = object(jobs[name])['steps']
     return Array.isArray(listed) ? listed.map(object) : []
   }
   const runs = (name: string) => steps(name).flatMap((step) => typeof step['run'] === 'string' ? [step['run']] : [])
+  const matrix = (name: string) => object(object(object(jobs[name])['strategy'])['matrix'])
   for (const [name, job] of Object.entries(jobs)) {
-    const { if: condition, ...rest } = object(job)
-    if (condition !== undefined && condition !== conditions[name]) found.push(`${name}: if ${String(condition)}`)
-    keys(name, rest, keysRead.job)
-    const strategy = object(rest['strategy'])
-    keys(`${name}.strategy`, strategy, keysRead.strategy)
-    keys(`${name}.strategy.matrix`, strategy['matrix'], keysRead.matrix)
+    keys(name, job, keysRead.job)
+    keys(`${name}.strategy`, object(job)['strategy'], keysRead.strategy)
+    keys(`${name}.strategy.matrix`, matrix(name), name in expected.divided ? ['shard'] : name in expected.matrix ? ['run'] : [])
+    // A job that moves Effect tests nothing at the pinned versions.
+    if (!(name in expected.matrix) && runs(name).some((run) => run.includes('newest-effect'))) found.push(`${name}: moves Effect`)
     steps(name).forEach((step, at) => keys(`${name}.steps[${at}]`, step, keysRead.step))
   }
-  for (const name of [...Object.keys(conditions), 'test', 'check', 'package', 'spikes', 'orders', 'postgres']) {
+  for (const name of Object.keys({ ...expected.divided, ...expected.runs, ...expected.matrix })) {
     if (!(name in jobs)) found.push(`${name}: missing`)
   }
-  const divided = (name: string, command: string) => {
-    const shard = object(object(object(jobs[name])['strategy'])['matrix'])['shard']
+  for (const [name, command] of Object.entries(expected.divided)) {
+    const shard = matrix(name)['shard']
     const shards = Array.isArray(shard) ? shard : []
     if (shards.length < 2 || shards.some((value, at) => value !== at + 1)) {
       found.push(`${name}: shards ${JSON.stringify(shard)}`)
     }
     const commands = runs(name).filter((run) => run.startsWith(command))
-    const expected = `${command} --shard=\${{ matrix.shard }}/${shards.length}`
-    if (commands.length !== 1 || commands[0] !== expected) found.push(`${name}: runs ${JSON.stringify(commands)}`)
+    const whole = `${command} --shard=\${{ matrix.shard }}/${shards.length}`
+    if (commands.length !== 1 || commands[0] !== whole) found.push(`${name}: runs ${JSON.stringify(commands)}`)
   }
-  divided('test', 'bun test')
-  divided('release', 'bun run test:release')
-  const ran = (name: string, commands: ReadonlyArray<string>) => {
+  for (const [name, commands] of Object.entries(expected.runs)) {
     for (const command of commands) if (!runs(name).includes(command)) found.push(`${name}: does not run ${command}`)
   }
-  ran('package', ['bun run test:package'])
-  ran('spikes', ['bun run test:spikes'])
-  ran('orders', ['bun run test:orders --without=open'])
-  ran('postgres', ['bun run test:postgres'])
-  ran('release-postgres', ['bun run test:postgres'])
+  for (const [name, { steps: ordered, run }] of Object.entries(expected.matrix)) {
+    if (!Bun.deepEquals(runs(name), ordered)) found.push(`${name}: runs ${JSON.stringify(runs(name))}`)
+    if (!Bun.deepEquals(matrix(name)['run'], run)) found.push(`${name}: matrix ${JSON.stringify(matrix(name)['run'])}`)
+  }
   for (const run of runs('check')) if (run.includes('test')) found.push(`check: runs ${run}`)
   return found
 }
@@ -822,8 +868,8 @@ export const postgresMissed = (texts: ReadonlyMap<string, string>, command: stri
   return [...texts.keys()].filter((file) => runByBunTest(file) && reached(file) && !runs(file)).sort()
 }
 
-const workflowOfTheRepository = () =>
-  Bun.YAML.parse(readFileSync(join(import.meta.dir, '..', '.github', 'workflows', 'ci.yml'), 'utf8')) as Workflow
+const workflowOfTheRepository = (file: keyof typeof workflows) =>
+  Bun.YAML.parse(readFileSync(join(import.meta.dir, '..', '.github', 'workflows', file), 'utf8')) as Workflow
 
 /** A part of the repository with the number of lines it stays under. */
 type Budget = Readonly<{ part: string; under: number; holds: (file: string) => boolean }>
@@ -849,7 +895,7 @@ const budgets: ReadonlyArray<Budget> = [
     holds: (file) =>
       file.startsWith('src/') && !file.startsWith('src/fixtures/') && !outsideTheRuntime.has(file),
   },
-  { part: 'AGENTS.md', under: 212, holds: (file) => file === 'AGENTS.md' },
+  { part: 'AGENTS.md', under: 217, holds: (file) => file === 'AGENTS.md' },
   { part: 'docs/design.md', under: 1_073, holds: (file) => file === 'docs/design.md' },
   { part: 'docs/roadmap.md', under: 320, holds: (file) => file === 'docs/roadmap.md' },
 ]
@@ -870,13 +916,14 @@ test('each part of the repository with a budget stays under its lines', () => {
   expect(budgetsPassed(budgets, new Map(files.map((file) => [file, readFileSync(join(root, file), 'utf8')])))).toEqual([])
 })
 
-describe('the form of the workflow', () => {
-  // The CI deals the files of `bun test` among jobs, and jobs of their own run the spikes, the tests on a clock that
-  // is real and the tests on PostgreSQL. A key the check does not read may make a job run nothing or ignore its
-  // failure, so the check refuses it.
-  test('every job of the workflow runs its tests, every shard of a division among them, with no key the check does not read', () => {
-    expect(workflowRefused(workflowOfTheRepository())).toEqual([])
-  })
+describe('the form of the workflows', () => {
+  // The CI deals the files of `bun test` among jobs, and jobs of their own run the spikes and the tests on PostgreSQL.
+  // A key the check does not read may make a job run nothing or ignore its failure, so the check refuses it.
+  for (const file of ['ci.yml', 'nightly.yml'] as const) {
+    test(`every job of ${file} runs its commands, every shard of a division among them, with no key the check does not read`, () => {
+      expect(workflowRefused(workflowOfTheRepository(file), workflows[file])).toEqual([])
+    })
+  }
 
   test('the job of PostgreSQL runs every file of the tests that reaches the databases', () => {
     const root = join(import.meta.dir, '..')
@@ -913,7 +960,7 @@ describe('the form of the workflow', () => {
     const { engines } = JSON.parse(readFileSync(join(import.meta.dir, '..', 'package.json'), 'utf8')) as {
       engines: Record<string, string>
     }
-    const { jobs } = workflowOfTheRepository() as unknown as {
+    const { jobs } = workflowOfTheRepository('ci.yml') as unknown as {
       jobs: Record<string, { steps: ReadonlyArray<{ with?: Record<string, unknown> }> }>
     }
     const given = Object.assign({}, ...jobs['package']!.steps.map((step) => step.with)) as Record<string, unknown>
@@ -924,10 +971,10 @@ describe('the form of the workflow', () => {
     expect(readme.replace(/\s+/g, ' ')).toContain(`The library runs on Bun from ${bun} on, and on Node from ${node} on.`)
   })
 
-  // The job of PostgreSQL runs the sample of each sampled test, and the job `release` runs every case on PGlite alone.
+  // The job `postgres` runs the sample of each sampled test, and the job `release` runs every case on PGlite alone.
   test('a job runs on a server of PostgreSQL every case of the files of test:postgres, as the release runs them on PGlite', () => {
     type Loose = Readonly<{ env?: Record<string, unknown>; steps?: ReadonlyArray<Readonly<{ run?: string; env?: Record<string, unknown> }>> }>
-    const jobs = Object.values((workflowOfTheRepository() as unknown as { jobs: Record<string, Loose> }).jobs)
+    const jobs = Object.values((workflowOfTheRepository('nightly.yml') as unknown as { jobs: Record<string, Loose> }).jobs)
     const everyCaseOnAServer = jobs.some((job) =>
       (job.steps ?? []).some((step) => {
         const env = { ...job.env, ...step.env }
@@ -1130,23 +1177,21 @@ describe('the check of the form', () => {
     expect(effectPackagesApart({})).toEqual(['effect@undefined'])
   })
 
-  test('a job of the workflow that may run nothing, ignore its failure or leave a shard out is found', () => {
-    const changed = (change: (workflow: any) => void) => {
-      const workflow = structuredClone(workflowOfTheRepository()) as any
+  test('a job of a workflow that may run nothing, ignore its failure or leave a shard out is found', () => {
+    const changedOf = (file: keyof typeof workflows) => (change: (workflow: any) => void) => {
+      const workflow = structuredClone(workflowOfTheRepository(file)) as any
       change(workflow)
-      return workflowRefused(workflow)
+      return workflowRefused(workflow, workflows[file])
     }
+    const changed = changedOf('ci.yml')
     expect(changed(() => {})).toEqual([])
-    expect(changed((w) => w.jobs.test.if = 'false')).toEqual(['test: if false'])
-    expect(changed((w) => w.jobs.release.if = 'false')).toEqual(['release: if false'])
+    expect(changed((w) => w.jobs.test.if = 'false')).toEqual(['test: if'])
     expect(changed((w) => w.jobs.spikes['continue-on-error'] = true)).toEqual(['spikes: continue-on-error'])
     expect(changed((w) => w.jobs.test.strategy.matrix.exclude = [{ shard: 4 }])).toEqual(['test.strategy.matrix: exclude'])
-    expect(changed((w) => w.jobs.release.strategy.matrix.include = [{ shard: 5 }]))
-      .toEqual(['release.strategy.matrix: include'])
     expect(changed((w) => w.jobs.postgres.steps.at(-1).if = 'false')).toEqual(['postgres.steps[3]: if'])
     expect(changed((w) => w.jobs.spikes.steps.at(-1)['continue-on-error'] = true)).toEqual(['spikes.steps[3]: continue-on-error'])
     expect(changed((w) => w.on.push = { branches: ['main'] })).toEqual(['on.push: filtered'])
-    expect(changed((w) => delete w.on.pull_request)).toEqual(['on: push, workflow_dispatch'])
+    expect(changed((w) => delete w.on.pull_request)).toEqual(['on: push'])
     expect(changed((w) => w.jobs.test.strategy.matrix.shard = [1, 2, 3, 5])).toEqual(['test: shards [1,2,3,5]'])
     expect(changed((w) => w.jobs.test.steps.at(-1).run = 'bun test --shard=${{ matrix.shard }}/3'))
       .toEqual(['test: runs ["bun test --shard=${{ matrix.shard }}/3"]'])
@@ -1155,6 +1200,21 @@ describe('the check of the form', () => {
     expect(changed((w) => delete w.jobs.package)).toEqual(['package: missing', 'package: does not run bun run test:package'])
     expect(changed((w) => delete w.jobs.spikes)).toEqual(['spikes: missing', 'spikes: does not run bun run test:spikes'])
     expect(changed((w) => w.jobs.check.steps.push({ run: 'bun test' }))).toEqual(['check: runs bun test'])
+
+    const nightly = changedOf('nightly.yml')
+    expect(nightly(() => {})).toEqual([])
+    expect(nightly((w) => delete w.on.schedule)).toEqual(['on: workflow_dispatch'])
+    expect(nightly((w) => w.on.schedule = [])).toEqual(['on.schedule: no time'])
+    expect(nightly((w) => w.jobs.release.strategy.matrix.include = [{ shard: 5 }]))
+      .toEqual(['release.strategy.matrix: include'])
+    expect(nightly((w) => delete w.jobs.audit)).toEqual(['audit: missing', 'audit: does not run bun audit'])
+    expect(changed((w) => w.jobs.spikes.strategy = { matrix: { run: [] } })).toEqual(['spikes.strategy.matrix: run'])
+    expect(nightly((w) => w.jobs['release-postgres'].steps.splice(-1, 0, { run: 'bun scripts/newest-effect.ts' })))
+      .toEqual(['release-postgres: moves Effect'])
+    // The pinned versions, installed again after the move, would run in place of the newest.
+    expect(nightly((w) => w.jobs.newest.steps.splice(-1, 0, { run: 'bun install --frozen-lockfile' }))).toHaveLength(1)
+    expect(nightly((w) => w.jobs.newest.steps.splice(3, 1))).toHaveLength(1)
+    expect(nightly((w) => w.jobs.newest.strategy.matrix.run.pop())).toHaveLength(1)
   })
 
   test('a fork not marked as forking from a deploy’s context is found, in each of its forms', () => {

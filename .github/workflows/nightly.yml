@@ -1,0 +1,98 @@
+name: Nightly
+
+# What a push does not run: every case of the tests at the versions pinned, and the tests at the newest patch of Effect,
+# which a user installs. A failure may come of a release of Effect, of a new advisory or of a world never drawn, with no
+# commit to blame. A release waits for a run by hand of this workflow, as CONTRIBUTING.md says.
+#
+# GitHub disables this workflow once 60 days pass with no activity in the repository. The last run then stays as it was,
+# green or not, so its date is read too. `gh workflow enable nightly.yml` starts the workflow again.
+on:
+  schedule:
+    # Away from the start of an hour, when GitHub delays or drops the runs of many schedules.
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun audit
+
+  # Every seed of the explored tests, dealt among four jobs as `bun test` is in `ci.yml`.
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run test:release --shard=${{ matrix.shard }}/4
+
+  # Every case of the files of `test:postgres` on a server of PostgreSQL with a pool, which the job `release` runs on
+  # PGlite alone. PGlite runs one session, and hides what a pool does.
+  release-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run test:postgres
+        env:
+          POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
+          SCHEDULES: all
+
+  # The library on the newest patch of Effect that its peers take. Each command has a job of its own, so that the
+  # failure of one hides no other. The address of the server stands in the one command that uses it, since `bun test`
+  # would leave PGlite for a server that it finds in the environment.
+  newest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        run:
+          - bun run typecheck
+          - bun test
+          - bun run test:spikes
+          - POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres bun run test:postgres
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/newest-effect.ts
+      - run: ${{ matrix.run }}

@@ -46,8 +46,9 @@ major alone.
 
 A user holds a release of the library, whose peers are a tilde of the version it was made on.
 
-- **A patch of Effect reaches a user with no release**, so no move is needed for it alone. A move to one raises the lowest
-  that the next release takes. A patch of the library may do that, and its section of the changelog says so.
+- **A patch of Effect reaches a user with no release**, so no move is needed for it alone. The workflow
+  `nightly.yml` runs the tests at the newest patch, and a failure there is a lead for a move. A move to a patch raises
+  the lowest that the next release takes. A patch of the library may do that, and its section of the changelog says so.
 - **A minor of Effect reaches a user by a minor of the library alone.** The user moves `effect`, the drivers and the
   library together. So the change is the first of its section of [`CHANGELOG.md`](../../../CHANGELOG.md), with the
   versions to install.

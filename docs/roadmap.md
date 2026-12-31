@@ -77,7 +77,7 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 139 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. No user
+Steps 110 to 140 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. No user
 has reported anything yet. A report of a user is read before the next step begins, and a bug it shows is fixed first.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
@@ -100,25 +100,8 @@ is unstable too, and the owner published it under the same range.
 No step publishes, since the owner does. What is correct comes before what is new, so the steps that follow first hold
 0.1.0 to its promises, and then add what an operator misses. A step names another as a dependency only where it needs it.
 
-- **Step 140. Run by night what a push does not run.** (Opus 5.6 · medium) It depends on nothing.
-  - A user who installs 0.1.0 gets the newest patch of Effect 4.2, and the CI runs the pinned one alone.
-  - The jobs `release` and `release-postgres` run by hand alone. So two faults in the test of the drawn worlds, which
-    `release-postgres` found on 2026-12-30, showed only on the eve of the release.
-  - A workflow of its own, at an interval, runs two things. At the pinned versions it runs `bun audit` and every case of
-    the two jobs. At the newest patch it runs the typecheck, `bun test`, the spikes and `bun run test:postgres`.
-  - The newest patch is of `effect` and of every `@effect/` package together, within the range of the peers, with the
-    `@electric-sql/pglite` that the driver takes. On 2026-12-30 all of these but `bun run test:postgres` passed at 4.2.3,
-    in a copy whose `devDependencies` were moved. The test of the pins in `src/form.test.ts` alone failed, since it wants
-    the peers to follow the pins. So the workflow leaves that test out by its name, or installs without a change of
-    `package.json`.
-  - A failure is a lead that the next session reads by `gh run list`, as `AGENTS.md` then says. GitHub stops such a
-    workflow in a public repository that rests for some 60 days, which the step checks and writes beside it.
-  - It answers "A job that runs the tests at the newest Effect" of [`open-questions.md`](open-questions.md). It mends what
-    `AGENTS.md`, `CONTRIBUTING.md` and Parked below say of the jobs that only the owner starts.
-  - It is done when each command has passed on this machine as the workflow writes it, and `src/form.test.ts` checks that
-    the workflow runs them. The owner pushes it.
 - **Step 141. Settle what a user meets with no word of it.** (Opus 5.6 · high) It depends on nothing, and first reads the
-  first run of the workflow of step 140, if the owner has pushed it.
+  first run of `nightly.yml`, if the owner has pushed it.
   - It decides these questions of `open-questions.md` by the values of `AGENTS.md`: a set of tables the `search_path` no
     longer names, `Schema.optional` where TypeScript runs without `exactOptionalPropertyTypes`, what `check` says of an
     at-most-once operation, a launch that waits for a step whose connection hangs, and a query that pages across `reindex`.
@@ -170,7 +153,7 @@ once what it waits for holds. Several machines is parked too, though it was neve
   the whole database, in `effecttea_launch`, which is the fence below with one shard. A step reads it under an advisory
   lock that every step shares and a launch takes alone. The proposal of 2026-12-20 is below, and
   [`cluster.md`](cluster.md) holds what was read of Cluster 4.2.1 for it. Before it begins, the step reads the last
-  run of the job `release-postgres` of `ci.yml`, which only the owner starts.
+  run of the job `release-postgres` of `nightly.yml`.
   - **Cluster assigns the shards, and no more.** A request is stepped where it arrives, under the entity's lock, as
     today. Only the holder of an entity's shard runs its operations and fires its timers. Routing a request to the
     holder would bring back Cluster's doors and a transport between runners, which the restart took out.
