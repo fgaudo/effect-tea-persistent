@@ -143,8 +143,22 @@ export const textOf = (cause: unknown): string => thrownText(cause, (error) => `
 export const refusalOf = (cause: unknown): string => thrownText(cause, (error) => error.message.split('\n')[0]!)
 
 /**
+ * A value without the fields that are `undefined`, which `JSON.stringify` leaves out. `Schema.optional` encodes such a
+ * field as it is. An element of an array stays, since `JSON.stringify` writes it as `null`.
+ */
+const withoutUndefined = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(withoutUndefined)
+    : isPlainRecord(value)
+    ? Object.fromEntries(
+      Object.entries(value).flatMap(([field, held]) => held === undefined ? [] : [[field, withoutUndefined(held)]]),
+    )
+    : value
+
+/**
  * A value encoded by its schema, as a runtime writes it: one the schema refuses, or that encodes to what JSON
- * does not hold as it is, cannot be stored, and is a defect. `what` names it in the defect.
+ * does not hold as it is, cannot be stored, and is a defect. `what` names it in the defect. A field that is `undefined`
+ * is left out.
  */
 export const encode = <A>(codec: Schema.Codec<A, Json>, value: A, what: string): Json => {
   let encoded: unknown
@@ -153,8 +167,11 @@ export const encode = <A>(codec: Schema.Codec<A, Json>, value: A, what: string):
   } catch (cause) {
     throw new InvariantDefect({ reason: `the ${what} does not encode: ${refusalOf(cause)}` })
   }
-  if (!isJson(encoded)) throw new InvariantDefect({ reason: `the ${what} encodes to what JSON does not hold` })
-  return encoded as Json
+  // The copy is made only where a value needs it, since a state may be large.
+  if (isJson(encoded)) return encoded as Json
+  const written = withoutUndefined(encoded)
+  if (!isJson(written)) throw new InvariantDefect({ reason: `the ${what} encodes to what JSON does not hold` })
+  return written as Json
 }
 
 /** A value as a database gives it back, and the JSON it is stored as. */

@@ -77,7 +77,7 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 140 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. No user
+Steps 110 to 141 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. No user
 has reported anything yet. A report of a user is read before the next step begins, and a bug it shows is fixed first.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
@@ -100,18 +100,8 @@ is unstable too, and the owner published it under the same range.
 No step publishes, since the owner does. What is correct comes before what is new, so the steps that follow first hold
 0.1.0 to its promises, and then add what an operator misses. A step names another as a dependency only where it needs it.
 
-- **Step 141. Settle what a user meets with no word of it.** (Opus 5.6 · high) It depends on nothing, and first reads the
-  first run of `nightly.yml`, if the owner has pushed it.
-  - It decides these questions of `open-questions.md` by the values of `AGENTS.md`: a set of tables the `search_path` no
-    longer names, `Schema.optional` where TypeScript runs without `exactOptionalPropertyTypes`, what `check` says of an
-    at-most-once operation, a launch that waits for a step whose connection hangs, and a query that pages across `reindex`.
-  - The first one weighs most: a server that starts on empty tables looks sound, and serves no entity it had. So it leaves
-    by a change, and not by a sentence alone. A launch cannot die merely because another schema holds the tables, since
-    [the operator's page](guide/operator.md) lets two applications take a schema each on one database.
-  - The second one is what a new user is likely to meet, since `strict` does not turn that option on, and no page names it.
-  - It is done when each has left the file, by a change with its test or by a sentence of the design and of the page its
-    reader reads, and `CHANGELOG.md` has a line for each change that a user notices.
-- **Step 142. Hold by a test what no test holds.** (Opus 5.6 · high) It depends on nothing.
+- **Step 142. Hold by a test what no test holds.** (Opus 5.6 · high) It depends on nothing, and first reads the first run of
+  `nightly.yml`, which had not run by the end of step 141.
   - It takes four questions of `open-questions.md`: a reading of one snapshot beside a step, which a server of PostgreSQL
     alone shows, orders of the storage no test holds, a wait whose operation, run again, sends elsewhere, and an
     `Entities` a runner keeps from another run. The last two ask for a choice too, and not for a test alone.
@@ -130,8 +120,9 @@ No step publishes, since the owner does. What is correct comes before what is ne
     to tell that it is built.
 - **Step 144. Build the spans and the metrics.** (Opus 5.6 · high) It depends on step 143.
   - It is done as step 143 writes here, with the guide's page for an operator and the line of `CHANGELOG.md`.
-- **Step 145. Hunt for bugs in what the runtime does since the tenth hunt.** (Opus 5.6 · high) It depends on steps 141 and
-  144, which change the launch, the steps and the operations.
+- **Step 145. Hunt for bugs in what the runtime does since the tenth hunt.** (Opus 5.6 · high) It depends on step 144.
+  Step 141 changed the launch and what `encode` takes. On PostgreSQL the launch dies where its role may write the tables of
+  another schema, and waits for the lock of the database a second at a time.
   - It is done as the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md) says, with its report committed.
 
 ## Later

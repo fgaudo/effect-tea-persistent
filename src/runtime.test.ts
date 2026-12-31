@@ -731,6 +731,26 @@ test('a query reads the read model by its indexes, and a reindex writes it again
     yield* twice.die
   })))
 
+// A page begins past the last row of the one before, and a `reindex` moves the rows, as a step moves one.
+for (const [does, factor, rest] of [['gives a row twice', 2, ['a', 'b', 'c']], ['leaves rows out', -1, []]] as const) {
+  test(`a query paged across a reindex that moves its rows ${does}`, () =>
+    onHostClock(Effect.gen(function*() {
+      const deployed = (by: number) => Effect.flatMap(launch(), (runtime) => runtime.deploy(tally(by), { keep: 'forever' }))
+      const [last] = yield* Effect.scoped(Effect.gen(function*() {
+        const handle = yield* deployed(1)
+        for (const [id, count] of [['a', 1], ['b', 2], ['c', 3]] as const) {
+          yield* handle.create(id, { requestId: `c-${id}`, flags: { count } })
+        }
+        return yield* handle.query({ order: { index: 'count' }, limit: 1 })
+      }))
+      expect(last!.id).toBe('a')
+      const handle = yield* deployed(factor)
+      yield* handle.reindex
+      const page = yield* handle.query({ order: { index: 'count' }, limit: 10, after: last! })
+      expect(page.map(({ id }) => id)).toEqual([...rest])
+    })))
+}
+
 /**
  * A process whose run under `d` ends at once with an answer the toy dies on, so that starting `d` suspends the entity
  * on its completion. Every other run waits for ever.

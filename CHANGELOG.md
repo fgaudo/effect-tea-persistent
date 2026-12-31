@@ -7,6 +7,19 @@ Each release says first whether it migrates the runtime's tables, with the time 
 entities. A release that migrates them is deployed as
 [the operator's page](docs/guide/operator.md#a-new-release-of-the-library) says.
 
+## 0.2.0
+
+**Tables:** it migrates none.
+
+- On PostgreSQL a `launch` dies where the first schema of its `search_path` holds no tables of the runtime, and its role
+  may write those of another schema. It made an empty set there before, and the server served none of the entities stored.
+  Where one role is meant to have two sets of tables, run `createTables` once under the new `search_path`.
+- A field that is `undefined`, as `Schema.optional` lets one be where TypeScript runs without
+  `exactOptionalPropertyTypes`, is stored as left out. It was a defect, which failed the call of a caller, and suspended
+  the entity where its own work brought the field.
+- On PostgreSQL a `launch` beside a step whose session hangs no longer stops the server that it is to replace. It logs a
+  warning and tries again, until the session ends.
+
 ## 0.1.0
 
 **Tables:** it makes them, and migrates none.

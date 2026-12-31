@@ -113,7 +113,8 @@ row through the projection's migrations. An index that version 2 adds or changes
 so an operator runs `reindex` after such a deploy. Until then a row holds no value of an index that is new, or whose
 type changed. It writes again every row it can compute, and gives `{ written, failed }`: how many it wrote, and the
 entities whose row it cannot compute, each with its cause. It is a call of the new version's handle, and runs while the
-server serves: an entity that takes a step meanwhile keeps the row its step wrote. [The application's own
+server serves: an entity that takes a step meanwhile keeps the row its step wrote. A list read by pages meanwhile may
+give a row twice, or not at all, as it may give [a row that a step moves](README.md#a-list-across-entities). [The application's own
 SQL](rows.md#what-such-a-query-must-know) reads a row as it was written, with no migration, so `reindex` follows any
 deploy that changes the projection it reads.
 

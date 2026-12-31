@@ -12,6 +12,7 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
+import * as Logger from 'effect/Logger'
 import * as Schema from 'effect/Schema'
 import { SqlClient, Statement } from 'effect/sql'
 import * as Machine from './machine.ts'
@@ -41,6 +42,7 @@ import {
   type Query,
   type Storage,
   storage,
+  tablesForLaunch,
   tablesMade,
 } from './storage.ts'
 import { client, onEach, session } from './storage.test_databases.ts'
@@ -927,6 +929,68 @@ test('on PostgreSQL a schema of the role’s name made after the tables makes th
       expect((yield* writable(receiver, sql).load('r')) === null).toBe(false)
     }).pipe(Effect.provide(session), Effect.orDie),
   ))
+
+// With a `search_path` that no longer named the schema of the tables, a launch made a set of empty tables, and the server
+// served none of the entities stored, with no error.
+test('on PostgreSQL a launch dies where another schema holds tables that its role may write, and createTables makes a second set', () =>
+  Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    yield* tablesForLaunch
+    yield* writable(receiver, sql).write('r', created(), 0)
+    yield* sql`CREATE SCHEMA runtime`
+    yield* sql`SET search_path TO runtime`
+    expect(yield* diesWith(tablesForLaunch)).toBe(
+      "the schema 'runtime', the first of the search_path, holds no tables of the runtime, and the client's role may " +
+        "write those of 'public': set the search_path to the schema that holds the entities of this application, or make " +
+        'tables apart from those with createTables',
+    )
+    expect(yield* objectsIn(sql, 'runtime')).toEqual([])
+    // A check is told as the launch is, and so is whoever names a schema that does not exist.
+    expect(yield* diesWith(tablesMade)).toContain("the client's role may write those of 'public'")
+    yield* sql`SET search_path TO typo`
+    for (const making of [tablesForLaunch, createTables([])]) {
+      expect(yield* diesWith(making)).toBe(
+        "the search_path names no schema that exists, and the client's role may write the tables of 'public': set the " +
+          'search_path to the schema that holds the entities of this application',
+      )
+    }
+    yield* sql`SET search_path TO runtime`
+    // `createTables` is asked for by name, and a launch then runs on what it made, as on the first set.
+    const logged: Array<unknown> = []
+    const logger = Logger.make(({ logLevel, message }) => void logged.push(logLevel, message))
+    yield* Effect.provide(Effect.andThen(createTables([]), createTables([])), Logger.layer([logger]))
+    expect(logged).toEqual(['Warn', [
+      "the schema 'runtime', the first of the search_path, holds no tables of the runtime, and the client's role may " +
+      "write those of 'public': createTables makes tables apart from those, with no entity",
+    ]])
+    yield* tablesForLaunch
+    expect(yield* writable(receiver, sql).load('r')).toBeNull()
+    yield* sql`SET search_path TO public`
+    yield* tablesForLaunch
+    expect(yield* writable(receiver, sql).load('r')).not.toBeNull()
+  }).pipe(Effect.provide(session), Effect.orDie, Effect.runPromise))
+
+// The guide has two applications on one database take a role and a schema each.
+test('on PostgreSQL a launch makes its tables where another schema holds tables that its role may not write', () =>
+  Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const role = `effecttea_apart_${process.pid}`
+    yield* tablesForLaunch
+    yield* sql.unsafe(`CREATE ROLE ${role}`)
+    yield* Effect.gen(function*() {
+      yield* sql.unsafe(`CREATE SCHEMA runtime AUTHORIZATION ${role}`)
+      yield* sql`SET search_path TO runtime`
+      const asRole = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.ensuring(Effect.andThen(sql.unsafe(`SET ROLE ${role}`), effect), Effect.orDie(sql`RESET ROLE`))
+      // A role that reads the tables, as for a report, is no server of theirs. One that writes them is.
+      yield* sql.unsafe(`GRANT INSERT ON public.effecttea_entities TO ${role}`)
+      expect(yield* asRole(diesWith(tablesForLaunch))).toContain("the client's role may write those of 'public'")
+      yield* sql.unsafe(`REVOKE INSERT ON public.effecttea_entities FROM ${role}`)
+      yield* sql.unsafe(`GRANT SELECT ON public.effecttea_entities TO ${role}`)
+      yield* asRole(tablesForLaunch)
+      expect((yield* objectsIn(sql, 'runtime')).length).toBeGreaterThan(16)
+    }).pipe(Effect.ensuring(Effect.orDie(Effect.andThen(sql.unsafe(`DROP OWNED BY ${role} CASCADE`), sql.unsafe(`DROP ROLE ${role}`)))))
+  }).pipe(Effect.provide(session), Effect.orDie, Effect.runPromise))
 
 // `tablesMade` reads the tables a launch would read, so it dies where the launch dies, before it reads the history.
 test('on PostgreSQL tablesMade dies where a schema further on the search_path holds the tables', () =>

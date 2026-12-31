@@ -48,8 +48,9 @@ export type Checked = Readonly<{
  * Reads every stored entity of `program`, as an activation of the deploy would, and gives those the program would
  * not run, with the cause of each: an entity whose rows a migration or a schema dies on, and an entity whose
  * activation would suspend it. That covers `work`, `project` and the indexes on the stored state, the
- * operations under way against the new `work`, and the `unknown` of an at-most-once operation. A suspended entity
- * is checked as a resume would activate it.
+ * operations under way against the new `work`, and the function `unknown` of an at-most-once operation. A suspended
+ * entity is checked as a resume would activate it. The check handles no message, so an `update` that dies on the message
+ * `unknown` gives passes it.
  *
  * Nothing is activated, held or written, so it runs on the database another version holds. On SQLite the client may be
  * opened `readonly`. Neither client waits for the other version's steps, nor makes them wait. Each entity is read from

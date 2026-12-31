@@ -27,6 +27,8 @@ behind each rule.
 - [How often a wait is tried again](#how-often-a-wait-is-tried-again)
 - [Tables made by their owner](#tables-made-by-their-owner)
 - [A new release of the library](#a-new-release-of-the-library)
+- [The schema that holds the tables](#the-schema-that-holds-the-tables)
+- [A session that hangs](#a-session-that-hangs)
 - [Putting a copy of the database back](#putting-a-copy-of-the-database-back)
 - [The rules, in one list](#the-rules-in-one-list)
 
@@ -213,8 +215,14 @@ the `cause`. A failure `on: 'Load'` is a migration or a schema that does not rea
 loads the entity would die. A failure `on: 'Activation'` is a program that dies on the stored state, or that changes,
 drops or delivers otherwise an operation under way that is not droppable, so its activation would suspend the entity.
 The stored projections are not read, so a migration of `projection` that dies still passes the check. A suspended
-entity is checked as a `resume` by the new program would activate it. The message it died on is not handled, so a fix
-that dies on that message still passes the check. The check is a reading of a moment: it may miss an entity created
+entity is checked as a `resume` by the new program would activate it.
+
+**The check handles no message.** A fix that dies on the message an entity died on still passes the check. So does a
+program that dies on the `unknown` of an at-most-once operation, which a deploy may deliver. A test of the program finds
+the first by sending that message, and the second by [a rehearsal's `restart`](README.md#rehearsing-then-running), which
+delivers the `unknown`.
+
+The check is a reading of a moment: it may miss an entity created
 meanwhile, and an operation under way at the check may have ended by the deploy.
 
 ## Resuming with a fix
@@ -439,8 +447,43 @@ server may wait for the one writer in vain, and dies after the `busyTimeout` of 
 A server that may migrate the tables by itself, as one alone on its file of SQLite, calls `createTables` with its programs
 before `launch`. It then cannot go back to the older release.
 
-Two applications on one database of PostgreSQL take a schema each, named by the `search_path` of their roles. Each has
-tables of its own, and is moved to a new release by itself.
+## The schema that holds the tables
+
+On PostgreSQL the runtime's tables are in the first schema of the `search_path` of the server's role. **Two applications
+on one database take a role and a schema each.** Each has tables of its own, and is moved to a new release by itself.
+
+**A launch makes no tables beside those that its role may write.** A `search_path` changed by mistake may name a schema without the
+tables. A server that made them there would look sound, and serve no entity it had. So the launch dies where its role may
+write the tables of another schema, and names that schema. The operator sets the `search_path` back. Where one role is
+meant to have two sets, as for two tests on one database, `createTables` makes the second, and logs a warning that names
+the first. In the log of a deploy that is not the first, that warning means a wrong `search_path`: the operator sets it
+back before the server starts, since the launch would run on the empty tables.
+
+On SQLite nothing tells a wrong file name from a first launch, and a client makes the file that it does not find. On Bun
+a server that is past its first launch opens its client with `create: false`, and then dies instead.
+
+## A session that hangs
+
+A step is a transaction, which holds its entity until it ends. Where the host of a process vanishes in the middle of a
+step, or the network between the two breaks, PostgreSQL may keep the session open for hours. The entity takes no step
+meanwhile, and **a new launch waits for that session**. It logs a warning every few seconds, and the older server goes on
+serving the other entities. At each try its steps pause for up to a second, and a `runtime.transaction` that ends in that
+second fails with `Unavailable`. The operator stops a launch that waits before starting another one, since the older of
+two may take the database last.
+
+Two other acts wait for such a session with no limit and no warning: a `createTables` that migrates the tables, and a
+deploy or a `createTables` that makes a new index. While one waits for an index, the steps that change a projection wait
+too.
+
+**`idle_in_transaction_session_timeout` of PostgreSQL ends such a session.** It is off by default. The owner sets it on
+the server's role once, as by `ALTER ROLE rental_server SET idle_in_transaction_session_timeout = '1min'`,
+and the sessions opened from then on have it.
+
+A step leaves its transaction idle for milliseconds. A `runtime.transaction` leaves it idle while the application's own
+code runs between two statements, so the time is longer than that code takes. A call of a handle whose session is ended
+fails with `Unavailable`, and its caller sends it again. A statement of the application's own within a
+`runtime.transaction` fails there with an `SqlError` whose `isRetryable` is false, so a boundary does not run that
+transaction again by itself.
 
 ## Putting a copy of the database back
 
@@ -505,3 +548,5 @@ TEMPLATE` of PostgreSQL.
     server. Only `check` reads the database by itself.
 12. **No call deletes an entity.** A message takes a person's data out of it, and no id or request id holds any.
 13. **A copy of the database is put back with every process stopped**, and never runs beside the original.
+14. **A role of PostgreSQL has one set of tables**, and an `idle_in_transaction_session_timeout`, so that a session that
+    hangs holds up neither an entity nor a launch for long.

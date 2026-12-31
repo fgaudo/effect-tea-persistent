@@ -76,14 +76,21 @@ test('a value is JSON as it is: finite numbers, and plain objects and arrays of 
   }
 })
 
-test('a value encode lets through is read back from its JSON as it was, and every value of JSON is let through', () => {
+test('a field that is undefined is left out, as JSON.stringify leaves it, and an element of an array is refused', () => {
   const any = Schema.Unknown as unknown as Schema.Codec<unknown, Json>
-  const passes = (value: unknown) => {
+  const written = encode(any, { a: undefined, b: [{ c: undefined, d: 1 }], e: { f: undefined } }, 'value')
+  expect(written).toStrictEqual({ b: [{ d: 1 }], e: {} })
+  expect(() => encode(any, { a: undefined, b: [undefined] }, 'value')).toThrow('the value encodes to what JSON does not hold')
+})
+
+test('what encode gives is read back from its text as it was, and every value of JSON is let through', () => {
+  const any = Schema.Unknown as unknown as Schema.Codec<unknown, Json>
+  /** What `encode` gives of `value`, or undefined, which it never gives, where it refuses the value. */
+  const given = (value: unknown): unknown => {
     try {
-      encode(any, value, 'value')
-      return true
+      return encode(any, value, 'value')
     } catch {
-      return false
+      return undefined
     }
   }
   // A hole of an array is told from a value, which `toEqual` would not. `-0` is read back as `0`, which it equals.
@@ -111,11 +118,16 @@ test('a value encode lets through is read back from its JSON as it was, and ever
         key: fc.oneof(fc.string(), fc.constantFrom('__proto__', 'toJSON', 'constructor', '')),
         values: [fc.double(), fc.constant(-0), fc.integer(), fc.string({ unit: 'binary' }), fc.boolean(), fc.constant(null), fc.constant(undefined)],
       }),
-      (value) => !passes(value) || same(JSON.parse(JSON.stringify(value)), value),
+      (value) => {
+        const json = given(value)
+        // A field of `value` left out is the one difference between the two texts.
+        return json === undefined ||
+          (same(JSON.parse(JSON.stringify(json)), json) && same(JSON.parse(JSON.stringify(value)), json))
+      },
     ),
     { numRuns: 5_000 },
   )
-  fc.assert(fc.property(fc.jsonValue(), (value) => passes(value)), { numRuns: 2_000 })
+  fc.assert(fc.property(fc.jsonValue(), (value) => given(value) === value), { numRuns: 2_000 })
 }, 60_000)
 
 const schemas = {

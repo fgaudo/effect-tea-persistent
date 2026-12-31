@@ -3985,8 +3985,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a launch looks at the tables no more as it raises its number',
     file: tables,
-    from: 'Effect.andThen(readable(sql), raised(sql))',
-    to: 'raised(sql)',
+    from: 'Effect.andThen(Effect.andThen(readable(sql), bounded), raised(sql))',
+    to: 'Effect.andThen(bounded, raised(sql))',
     killedBy: [
       ['src/runtime.release.test.ts', 'an older release on tables that a newer one migrated > a launch raises no number, where the migration comes after its look at the tables'],
     ],
@@ -3994,8 +3994,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a launch takes the lock before the list',
     file: tables,
-    from: 'Effect.andThen(readable(sql), raised(sql))',
-    to: 'Effect.tap(raised(sql), () => readable(sql))',
+    from: 'Effect.andThen(Effect.andThen(readable(sql), bounded), raised(sql))',
+    to: 'Effect.tap(Effect.andThen(bounded, raised(sql)), () => readable(sql))',
     killedBy: [
       ['src/runtime.release.test.ts', 'a release beside another on a pool > a launch of the older release and a migration of the tables close no ring'],
     ],
@@ -4168,6 +4168,70 @@ export const mutations: ReadonlyArray<Mutation> = [
     killedBy: [
       ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a transaction with such a reading that its caller gives up ends interrupted, and asks nothing: with no finalizer'],
       ['src/runtime.release.test.ts', 'the process of an older release, once the tables are migrated > a transaction with such a reading that its caller gives up ends interrupted, and asks nothing: with a finalizer that dies'],
+    ],
+  },
+  {
+    name: 'a launch makes tables beside those that its role may write in another schema',
+    file: tables,
+    from: 'if (!(yield* historyMade(sql))) yield* apart(sql, upgrades)',
+    to: 'yield* historyMade(sql)',
+    killedBy: [
+      ['src/storage.test.ts', 'on PostgreSQL a launch dies where another schema holds tables that its role may write, and createTables makes a second set'],
+    ],
+  },
+  {
+    name: 'createTables makes no second set of tables',
+    file: tables,
+    from: 'if (!asked) {',
+    to: 'if (true) {',
+    killedBy: [
+      ['src/storage.test.ts', 'on PostgreSQL a launch dies where another schema holds tables that its role may write, and createTables makes a second set'],
+    ],
+  },
+  {
+    name: 'a launch dies where another application holds tables of its own',
+    file: tables,
+    from: "AND has_table_privilege(pg_class.oid, 'INSERT')",
+    to: '',
+    killedBy: [
+      ['src/storage.test.ts', 'on PostgreSQL a launch makes its tables where another schema holds tables that its role may not write'],
+    ],
+  },
+  {
+    name: 'a launch waits for the lock of the database for as long as another holds it',
+    file: tables,
+    from: "Effect.asVoid(sql`SET LOCAL lock_timeout = '1s'`)",
+    to: 'Effect.void',
+    killedBy: [
+      ['src/postgres.test.ts', 'a step whose session hangs in its transaction > holds up a launch, which warns of it, and neither the older server nor the launch once it ends'],
+    ],
+  },
+  {
+    name: 'a launch on SQLite waits for the writer for ever',
+    file: tables,
+    from: "=> pg && SqlError.isSqlError(error)",
+    to: '=> SqlError.isSqlError(error)',
+    killedBy: [
+      ['src/runtime.transaction.test.ts', 'on SQLite a launch of another process dies once its client has waited too long for a transaction left open'],
+    ],
+  },
+  {
+    name: 'a launch that gave up its wait is not tried again',
+    file: tables,
+    from: 'Effect.retry({ while: heldUp,',
+    to: 'Effect.retry({ while: () => false,',
+    killedBy: [
+      ['src/postgres.test.ts', 'a step whose session hangs in its transaction > holds up a launch, which warns of it, and neither the older server nor the launch once it ends'],
+    ],
+  },
+  {
+    name: 'a field that is undefined is a defect',
+    file: program,
+    from: 'const written = withoutUndefined(encoded)',
+    to: 'const written = encoded',
+    killedBy: [
+      ['src/program.test.ts', 'a field that is undefined is left out, as JSON.stringify leaves it, and an element of an array is refused'],
+      ['src/program.values.test.ts', 'a field set to undefined is stored as left out, and read so by the step after and by another process'],
     ],
   },
   {

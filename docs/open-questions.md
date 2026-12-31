@@ -22,7 +22,7 @@ No question waits for the owner.
   - A release of Effect that answers the issue would decide it. The two codes leave `passing` only if they may also be
     retried on a session already open, where a pooler may send them.
   - A statement of an application's own meets the same codes. Within a `runtime.transaction`, one whose session the server
-    ends (`57P01`) fails by an `SqlError` whose `isRetryable` is false. So a boundary written as [the
+    ends (`57P01`, or `25P03` by a time limit) fails by an `SqlError` whose `isRetryable` is false. So a boundary written as [the
     guide](guide/rows.md#running-the-transaction-again) says does not run that transaction again, where a call of a handle
     in the same place gives `Unavailable`. The eighth hunt saw it 7 times in 2,100 transactions with sessions killed.
 - **A commit that PGlite's driver gives as done, and that stored nothing.** PostgreSQL rolls back the commit of a
@@ -31,18 +31,6 @@ No question waits for the owner.
   A body that an application runs in the client's own `withTransaction`, and that handles the failure of its statement,
   loses its rows on PGlite and is not told. It would be decided by:
   - a report to Effect, which the owner publishes, and a release that answers it.
-- **A query that pages across `reindex`.** A row no step changes is given once, on one page. `reindex` writes the rows
-  of a program again with no step, after a deploy that changed an index, so a caller that pages across it may be
-  given a row twice or not at all.
-  - Whether the guide says that a query paged across such a deploy may repeat or skip a row, or a test that pages
-    across `reindex` and counts the rows given, would decide it.
-- **A set of tables the `search_path` no longer names.** `onFirstSchema` of `src/storage/tables.ts` dies where a schema
-  further on the `search_path` holds the tables. A launch whose `search_path` no longer names the schema that holds
-  them, as `runtime` alone where the tables are in `public`, finds no history and makes an empty set of tables, with
-  no error. It would be decided by:
-  - whether a launch dies where any schema of the database but the first holds `effecttea_migrations`, and what that
-    costs an operator who keeps a copy of the tables in another schema;
-  - a test of `src/storage.test.ts` on PGlite of the case.
 - **Generated cases of a migration.** A case of a migration is recorded by hand, with the JSON a version wrote and the
   JSON the next one reads, and `src/testing.ts` checks the cases. A changed migration that keeps every recorded case
   is not seen. That a row of an older version is still read at the program's version needs no recorded reading. A
@@ -138,13 +126,12 @@ No question waits for the owner.
   its message twice. It would be decided by:
   - a rule of the guide that a boundary adds the skew it allows to its `keep`;
   - or a measure of the skew between the hosts of a boundary and of a runtime that the library supports.
-- **A launch that waits for a step whose connection hangs.** On PostgreSQL a launch takes alone the advisory lock
-  that every step shares, by `raise` of `src/storage/tables.ts`, and so waits for each step under way. A step whose
-  connection hangs with its transaction open holds the launch until the server ends that session. It holds its
-  entity alike today. No test holds a launch against such a session, and no time bounds the wait. It would be
-  decided by:
-  - whether a launch gives up after a time, as by a `lock_timeout`, and dies, so that its platform starts it again;
-  - a test on the CI's server of a launch beside a session left idle in its transaction.
+- **An index made beside a step whose session hangs.** `indexed` of `src/storage/projections.ts` locks
+  `effecttea_projections` to make an index that a program declares. On PostgreSQL it waits for a hung session that wrote
+  that table, and every step that changes a projection waits behind it. A deploy and `createTables` both do so, with no
+  limit and no warning. A launch bounds its own wait, in `raise` of `src/storage/tables.ts`. It would be decided by:
+  - whether the lock is asked for a second at a time, as a launch asks for its own;
+  - whether an index made by `CREATE INDEX CONCURRENTLY`, which needs no such lock, can be made outside a transaction.
 - **A run that sends again at every `retry` to a suspended receiver.** A run whose receiver is suspended, or not
   deployed, sends again every `retry`, 50 ms by default, by `answered` of `entitiesOf` in `src/process.ts`, and each
   send is a transaction of the receiver. A resumption or a deploy in its process ends the wait sooner. Since one
@@ -215,20 +202,11 @@ No question waits for the owner.
   be decided by:
   - whether an example's boundary, which decodes a caller's id with `Id`, is the place that refuses it, or its flags.
 
-- **`Schema.optional` where TypeScript runs without `exactOptionalPropertyTypes`.** The declaration then compiles, and
-  a field set to `undefined` is a defect of the state or of the message, as JSON holds no `undefined`. With the option,
-  as here, the compiler refuses the schema. No page names the option. It would be decided by:
-  - whether the guide asks for the option, or `isJson` of `src/program.ts` takes a field that `JSON.stringify` leaves
-    out.
 - **A state that a new schema decodes and does not encode back.** `check` passes such an entity, since it only decodes
   the state. Each message to the entity then dies, as the state it leaves does not encode. The sixth hunt showed it by
   `Schema.NonEmptyString` decoded to `Schema.Trim`, on a stored text of spaces, which no user is likely to write. It
   would be decided by:
   - a schema that a user would write and that does the same, for which `check` would encode the state back.
-- **What `check` says of an at-most-once operation.** Its doc comment says that it covers the `unknown` of such an
-  operation. The activation makes the message and `update` does not handle it, as [`design.md`](design.md) says, so an
-  entity that `check` passes may suspend at its deploy. It would be decided by:
-  - whether `check` steps that message too, or its comment and the guide's page for an operator say that it does not.
 - **The length of a request id behind a prefix.** `RequestId` takes what a handle takes, and its comment advises the
   caller's identity before the id. The two together may pass 256 bytes, which is then the caller's defect and no bad
   request. [`examples/parcel`](../examples/parcel) bounds the caller's part by itself. It would be decided by:

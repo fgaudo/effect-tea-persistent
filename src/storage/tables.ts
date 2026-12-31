@@ -4,6 +4,7 @@
  */
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Schedule from 'effect/Schedule'
 import { Migrator, SqlClient, SqlError, type Statement } from 'effect/sql'
 import { randomBytes } from 'node:crypto'
 import { type Address, defect } from '../program.ts'
@@ -194,12 +195,28 @@ export const sealed = (sql: SqlClient.SqlClient, launch: number) =>
 /**
  * Raises the number of the newest launch, and gives it, what a launch holds the database by, with the database's id. It
  * dies on the tables of another release, which it asks here, where no migration can commit before the number is raised.
+ *
+ * On PostgreSQL each step that begins while this waits for the lock of the database waits behind it. So beside a step
+ * whose session hangs, a launch that waited on would stop the server that it is to replace. It gives up its wait after a
+ * second instead, logs a warning, and asks again five seconds later, for as long as it takes.
  */
 export const raise: Effect.Effect<Readonly<{ newest: number; database: string }>, never, SqlClient.SqlClient> = Effect.gen(function*() {
   const sql = yield* client
-  const [launched] = yield* transaction(sql, Effect.andThen(readable(sql), raised(sql)))
+  const pg = dialectOf(sql) === 'pg'
+  // Set once the list of the migrations is read, since the wait for a migration under way holds up no step.
+  const bounded = pg ? Effect.asVoid(sql`SET LOCAL lock_timeout = '1s'`) : Effect.void
+  // SQLite gives a wait for its writer past the client's `busyTimeout` by the same tag, and its launch dies of it.
+  const heldUp = (error: unknown) => pg && SqlError.isSqlError(error) && error.reason._tag === 'LockTimeoutError'
+  const raising = transaction(sql, Effect.andThen(Effect.andThen(readable(sql), bounded), raised(sql)))
+  const [launched] = yield* raising.pipe(
+    Effect.tapError((error) => heldUp(error) ? Effect.logWarning(waits) : Effect.void),
+    Effect.retry({ while: heldUp, schedule: Schedule.spaced('5 seconds') }),
+  )
   return launched
 }).pipe(Effect.orDie)
+
+const waits = 'the launch waits for a transaction of the runtime that is still open, as one whose session hangs, and ' +
+  'tries again: pg_stat_activity shows the sessions, and idle_in_transaction_session_timeout ends one that hangs'
 
 /**
  * Raises the number in the transaction that is open. On PostgreSQL it waits for the writes under way, which share the
@@ -281,7 +298,7 @@ const migrating = (upgrades: boolean): Effect.Effect<void, never, SqlClient.SqlC
   const making = transaction(sql, Effect.gen(function*() {
     // `Migrator` looks for its table in every schema of the `search_path`, on this connection of the pool. So the guard
     // stands here too. A name with the schema would be split at its dots.
-    yield* historyMade(sql)
+    if (!(yield* historyMade(sql))) yield* apart(sql, upgrades)
     yield* Effect.provideService(migrated, SqlClient.SqlClient, sql)
     // A newer release may have made or migrated the tables since the look, and `Migrator` then runs nothing.
     yield* readable(sql)
@@ -324,6 +341,39 @@ const historyMade = (sql: SqlClient.SqlClient) =>
     return holder !== null
   })
 
+/**
+ * Asks, before a first set of tables is made in a schema of PostgreSQL, whether the role may write a set that another
+ * schema holds. Such a set is likely the application's own, which a changed `search_path` no longer names, and a server
+ * on empty tables would look sound and serve none of its entities. So a launch dies. `createTables` is the act that makes
+ * a second set for one role, and logs a warning. A set that the role may not write is another application's. Two first
+ * launches at once see no set of each other, and make both, since neither has lost any entity.
+ */
+const apart = (sql: SqlClient.SqlClient, asked: boolean) =>
+  Effect.gen(function*() {
+    if (dialectOf(sql) === 'sqlite') return
+    const others = yield* sql<{ here: string | null; there: string }>`
+      SELECT current_schema() AS here, nspname AS there
+      FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
+      WHERE relname = 'effecttea_entities' AND nspname IS DISTINCT FROM current_schema()
+        AND has_table_privilege(pg_class.oid, 'INSERT')
+      ORDER BY nspname
+    `
+    if (others.length === 0) return
+    const { here } = others[0]!
+    const there = others.map((other) => `'${other.there}'`).join(', ')
+    if (here === null) {
+      defect(`the search_path names no schema that exists, and the client's role may write the tables of ${there}: set ` +
+        `the search_path to the schema that holds the entities of this application`)
+    }
+    const found = `the schema '${here}', the first of the search_path, holds no tables of the runtime, and the ` +
+      `client's role may write those of ${there}`
+    if (!asked) {
+      defect(`${found}: set the search_path to the schema that holds the entities of this application, or make tables ` +
+        `apart from those with createTables`)
+    }
+    yield* Effect.logWarning(`${found}: createTables makes tables apart from those, with no entity`)
+  })
+
 /** The migrations the database records, by the names of `migrations`, in their order. */
 const recorded = (sql: SqlClient.SqlClient) =>
   Effect.gen(function*() {
@@ -353,8 +403,13 @@ const behind = (lacking: ReadonlyArray<string>): never =>
 
 /** Dies unless the tables were made by the migrations of this release, every one and no other. */
 const readable = (sql: SqlClient.SqlClient): Effect.Effect<void> =>
-  Effect.orDie(Effect.map(recorded(sql), (held) => {
-    if (held.length === 0) defect('the tables are not made: a launch makes them, and so does createTables')
+  Effect.orDie(Effect.gen(function*() {
+    const held = yield* recorded(sql)
+    if (held.length === 0) {
+      // A launch would die of the same.
+      yield* apart(sql, false)
+      defect('the tables are not made: a launch makes them, and so does createTables')
+    }
     const { lacking } = told(held)
     if (lacking.length > 0) behind(lacking)
   }))

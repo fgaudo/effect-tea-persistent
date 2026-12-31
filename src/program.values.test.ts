@@ -116,6 +116,52 @@ test('a state of a Map, a Date and a bigint, written by toCodecJson, comes back 
     }))
   }), ['sqlite']))
 
+// `Schema.optional` compiles where TypeScript runs without `exactOptionalPropertyTypes`, which this repository sets.
+test('a field set to undefined is stored as left out, and read so by the step after and by another process', () => {
+  type Noted = Readonly<{ note?: string }>
+  const Noted = Schema.Struct({ note: Schema.optional(Schema.String) }) as unknown as Schema.Codec<Noted, Json>
+  const unset = { note: undefined } as unknown as Noted
+  const kept: Array<unknown> = []
+  const noted = program({
+    state: Schema.Struct({ held: Noted }),
+    flags: Noted,
+    inbound: Schema.TaggedStruct('Keep', { held: Noted }),
+    internal: Schema.TaggedStruct('Kept', { held: Noted }),
+    operation: Schema.TaggedStruct('Store', { held: Noted }),
+    projection: Schema.Struct({ held: Noted }),
+  })({
+    name: 'Noted',
+    keys: [key('store', Noted)],
+    init: (held) => ({ held }),
+    update: ({ held }) => (state) => {
+      kept.push(state.held)
+      return { held }
+    },
+    work: ({ held }) => ({ store: [[held, { _tag: 'Store', held }]] }),
+    operations: { Store: operation(() => Effect.never) },
+    project: (state) => state,
+  })
+  return onHostClock(Effect.gen(function*() {
+    const first = yield* Effect.scoped(Effect.gen(function*() {
+      const handle = yield* (yield* launch()).deploy(noted, { keep: 'forever' })
+      expect(yield* handle.create('n', { requestId: 'c', flags: unset })).toEqual({ _tag: 'Created' })
+      expect((yield* handle.read('n'))?.projection).toStrictEqual({ held: {} })
+      return yield* handle.inspect('n')
+    }))
+    expect(first?.work).toMatchObject([{ key: { name: 'store', parameter: {} } }])
+    expect(first?.work[0]?.key).toStrictEqual({ name: 'store', parameter: {} })
+    expect(yield* check(noted, { limit: 1 })).toMatchObject({ active: { checked: 1, failing: 0 } })
+    const again = yield* (yield* launch()).deploy(noted, { keep: 'forever' })
+    yield* quiet
+    // The operation is the one stored, since its key and its JSON are.
+    expect((yield* again.inspect('n'))?.work).toEqual(first!.work)
+    expect(yield* again.suspended).toEqual([])
+    yield* Effect.exit(again.send('n', { _tag: 'Keep', held: unset }, { requestId: 'r' }))
+    for (const held of kept) expect(held).toStrictEqual({})
+    expect(kept.length).toBeGreaterThan(0)
+  }))
+})
+
 test('a program whose state, operation, message and reason are classes is given instances, after a restart too', () => {
   class Idle extends Schema.TaggedClass<Idle>()('Idle', {}) {}
   class Busy extends Schema.TaggedClass<Busy>()('Busy', { task: Schema.String }) {}

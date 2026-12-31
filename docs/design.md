@@ -258,9 +258,14 @@ The runtime writes JSON through the program's schemas in its own tables, each ro
   names dies, and leaves nothing. On PostgreSQL the runtime makes every object in the first schema of the
   `search_path`, and no statement names a schema. A launch dies where a schema further on holds the tables, since the
   database cannot tell a schema put in front on purpose from one made by chance.
+- **A launch makes no tables beside those that its role may write.** Where the first schema holds none, and the role may
+  write those of another schema, it dies. A `search_path` changed by mistake would else start a server that looks sound
+  and serves no entity it had. `createTables` makes that second set, since an operator asks for it, and logs a warning.
+  Tables that the role may not write are another application's, and stop nothing.
 - **What JSON holds.** A schema whose encoded side is no JSON does not compile: a time is
   `Schema.DateTimeUtcFromMillis`. A value that encodes to `NaN`, `Infinity` or an array with a hole is a defect. Inbound
   messages and flags are used as given, and are their caller's defect, whatever the entity holds, if they do not encode.
+  A field that is `undefined`, as `Schema.optional` may encode one, is left out, as `JSON.stringify` leaves it.
 - **What is stored comes back the same.** A step decodes what it encoded of the state, new work, its own work's message,
   a reason and the projection, and goes on with that value, as after a crash: `-0` is `0`, and a field its schema lacks
   is gone. A value its schema does not decode back, as a date past the last one, that comes back with another JSON, or
@@ -337,7 +342,9 @@ holds by the reason its cell gives.
 
 `check(program, { limit })` reads each stored entity as an activation would, through the new program's migrations,
 from a snapshot of the entity, and steps its activation with the machine in memory. A suspended entity is stepped as a
-`resume` would, without its message. The check launches, holds and writes nothing, so it runs beside the old version.
+`resume` would, without its message. The check handles no message, so it makes the `unknown` of an at-most-once
+operation, which the deploy may deliver, and does not ask `update` for its answer. A rehearsal's `restart` does. The
+check launches, holds and writes nothing, so it runs beside the old version.
 On SQLite its client may be opened `readonly`. Neither client waits for the old version, nor makes it wait.
 
 It gives the suspended entities apart from the others. Of each of the two it counts those checked and those that fail,
@@ -452,7 +459,8 @@ as `after` hold such values, else it is the caller's defect, since the dialects 
 
 A query pages after the last row it gave. Each row carries `indexes`, the values the query compared, and a caller passes
 the last row as `after`. The next page starts past its value, and past its id among ties. Nothing is held between pages,
-so a row no step changes is given once, and a moved row where it stands. Strings are ordered by their bytes of UTF-8,
+so a row that no step changes, and no `reindex`, is given once. A row that one of them moves between two pages may be
+given twice, or not at all. Strings are ordered by their bytes of UTF-8,
 and `false` before `true`. Rows with no value come first, and a descending order reverses it all.
 
 **An application reads the table `effecttea_projections` by its own SQL**, for what a `query` does not answer: a count,
@@ -643,7 +651,7 @@ process stores and starts nothing, it still reads, its readings that wait go on 
 beside those the newer process ran again, which the idempotency key is for. So a launcher that wants no `unknown`, and no
 operation run twice at once, stops the old process first, by a [planned stop](#deployments).
 
-A launch makes the tables where there are none, in one transaction, and
+A launch makes the tables where there are none, save where [its role may write](#the-tables) those of another schema, and
 [migrates none](#a-new-release-of-the-library). Where they are made it waits for no reader of the database, as a
 `pg_dump`. A deploy makes the indexes of its program that are missing. Of two that make one table or index at once, the
 second waits and finds it made. `createTables(programs)` makes both, for an owner whose server's role only reads and
@@ -693,6 +701,11 @@ SQLite needs no server, and gives a rehearsal its own database in milliseconds. 
   tries again after `retry` a timer or a restart of an entity that another process or a `reindex` holds. A commit given
   as failed may have committed, and its event tried again is ignored. The process acts on nothing of such a commit, so
   the waker owes the entity a step with no event, on what was stored. A closing leaves it to the next process.
+- **A session that hangs** in a step, as where its host vanished, holds its entity until PostgreSQL ends the session. The
+  library ends none, since the server has a limit for it, which [the operator's
+  page](guide/operator.md#a-session-that-hangs) advises. A launch waits for such a step too, a second at a time, since
+  the steps of the older launch that begin meanwhile wait behind it, and the end of a `runtime.transaction` fails. After
+  each second it logs a warning and lets them pass, and it asks again five seconds later.
 - **A caller's call is not tried again**, since only the boundary knows how long its caller waits. It fails with
   `Unavailable` where the failure passes, and dies of any other, as a full disk. A failure passes where the same call
   may succeed later with nobody's help. It is one Effect's `SqlError` calls retryable, as a dropped connection, a

@@ -680,7 +680,10 @@ test.skipIf(server === undefined)('two applications in two schemas of one databa
         return Context.get(yield* Layer.build(pool(located.toString())), SqlClient.SqlClient)
       })
     const [one, two] = [yield* under('one'), yield* under('two')]
-    const [first, second] = [yield* on(one, launch()), yield* on(two, launch())]
+    const first = yield* on(one, launch())
+    // One role writes both schemas, so a launch would not make the tables of the second.
+    yield* on(two, createTables([]))
+    const second = yield* on(two, launch())
     const [mine, theirs] = [yield* first.deploy(note, { keep }), yield* second.deploy(note, { keep })]
     const [held, go] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
     // The write holds its entity and shares the lock of its launch.

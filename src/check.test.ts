@@ -131,6 +131,29 @@ describe('the check of a program', () => {
       })
     })))
 
+  test('passes a program that dies on the unknown of an at-most-once operation, since it handles no message', () =>
+    database(Effect.gen(function*() {
+      const at = yield* DateTime.now
+      yield* process({}, (runtime) =>
+        Effect.gen(function*() {
+          const { layer } = yield* hands({ holds: true })
+          const toy = yield* Effect.provide(runtime.deploy(program, { keep: 'forever' }), layer)
+          yield* ran(toy.create('t-1', { flags: { at }, requestId: 'c', sender: tester }))
+        }))
+      const deaf: Program<T> = {
+        ...program,
+        update: (message, meta) => message._tag === 'Unknown' ? defect('nobody handles Unknown') : program.update(message, meta),
+      }
+      expect((yield* check(deaf, { limit: all })).active).toEqual({ checked: 1, failing: 0, failed: [] })
+      // The deploy then handles that message, and the entity suspends on it.
+      yield* process({}, (runtime) =>
+        Effect.gen(function*() {
+          const { layer } = yield* hands({ holds: true })
+          const toy = yield* ran(Effect.provide(runtime.deploy(deaf, { keep: 'forever' }), layer))
+          expect(yield* toy.suspended).toMatchObject([{ id: 't-1', on: { _tag: 'Message' } }])
+        }))
+    })))
+
   test('gives as Activation an operation under way that the new program changes, or delivers otherwise', () =>
     database(Effect.gen(function*() {
       const at = yield* DateTime.now

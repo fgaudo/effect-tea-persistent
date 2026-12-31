@@ -109,6 +109,12 @@ the rate are the ride's **flags**, which `init` turns into the first state. The 
 for the ride. A time is stored as `Schema.DateTimeUtcFromMillis`, since
 everything stored encodes to JSON.
 
+**A field that a value may lack is a `Schema.optionalKey`, with `exactOptionalPropertyTypes` on in `tsconfig.json`.** The
+option is no part of `strict`. With it the compiler refuses a field set to `undefined`, which JSON does not hold, and
+refuses `Schema.optional` in a program. A project that leaves the option off writes `Schema.optional` instead. A field
+set to `undefined` is then stored as left out, and the next step reads it so. Without the option an `optionalKey` set to
+`undefined` compiles too, and is a defect.
+
 Each case is named for what is under way, as effect-tea names the states of a screen. `Unlocking` says that the
 ride is asking the bike to unlock, and `Docking` that it is asking the bike to dock. A reader of the states knows
 what the ride does without reading `update`.
@@ -899,7 +905,9 @@ const rows = yield* parcels.query({
 
 **A page starts after the last row of the page before.** `after` takes that row, or its `id` and `indexes` alone. So a
 boundary gives its client those two values, and the client sends them back for the next page. The first page has no
-`after`. Every criterion of `where` holds of each row found.
+`after`. Every criterion of `where` holds of each row found. A row that a step or a `reindex` moves between two pages
+may be given twice, or not at all. So a program that must handle every row once asks for the pages while no `reindex`
+runs, and orders them by an index that no step changes, or by no index, which orders them by id.
 
 **A row whose index is null holds no value.** `<> null` finds the rows that hold a value, and `= null` those that hold
 none. A comparison with any other value, `<> 7` included, leaves out the rows that hold none. Ordered by the index,

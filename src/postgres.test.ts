@@ -12,12 +12,13 @@ import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
+import * as Logger from 'effect/Logger'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { Migrator, SqlClient, SqlError, Statement } from 'effect/sql'
 import * as Machine from './machine.ts'
 import { index, InvariantDefect, noWork, operation, type Program } from './program.ts'
-import { launch } from './runtime.ts'
+import { type Handle, launch } from './runtime.ts'
 import { batch, createTables, migrate, storage, type Writer } from './storage.ts'
 import { database, pool, server } from './storage.test_databases.ts'
 import { writable } from './storage.test_writes.ts'
@@ -327,6 +328,54 @@ describe('a page of the read model', () => {
     }))
 })
 
+// The host of a process that vanished sends nothing, and the server keeps its session until it learns of it.
+describe('a step whose session hangs in its transaction', () => {
+  /** Runs `body` beside a step of `a` that hangs, given a runtime launched before, on a role whose idle transactions end so. */
+  const beside = (
+    timeout: string,
+    body: (url: string, sql: SqlClient.SqlClient, older: Handle<T>) => Effect.Effect<unknown, unknown, Scope.Scope>,
+  ) =>
+  (url: string, sql: SqlClient.SqlClient) =>
+    Effect.gen(function*() {
+      const role = yield* roleWithSchema(sql)
+      yield* sql.unsafe(`ALTER ROLE ${role} SET idle_in_transaction_session_timeout = '${timeout}'`)
+      const older = yield* (yield* on(yield* connect(as(url, role)))(launch())).deploy(ranked, { keep: 'forever' })
+      const hung = yield* connect(as(url, role))
+      const held = yield* Deferred.make<void>()
+      yield* Effect.forkScoped(Effect.exit(storage(ranked, hung).writing(null, 'a', () =>
+        Effect.andThen(Deferred.succeed(held, undefined), Effect.never))))
+      yield* Deferred.await(held)
+      yield* body(as(url, role), sql, older)
+    })
+
+  onServer('holds up a launch, which warns of it, and neither the older server nor the launch once it ends', beside('0', (url, sql, older) =>
+    Effect.gen(function*() {
+      const logged: Array<string> = []
+      const logger = Logger.make(({ message }) => void logged.push(String(message)))
+      const launching = yield* Effect.forkScoped(
+        Effect.scoped(on(yield* connect(url))(launch())).pipe(Effect.provide(Logger.layer([logger]))),
+      )
+      yield* waitingOnLocks(sql, 1)
+      // The first of the two waits behind the launch until it gives up its first wait.
+      for (const id of ['b', 'c']) {
+        expect(yield* Effect.timeout(older.create(id, { requestId: 'c', sender: null }), '4 seconds')).toEqual({ _tag: 'Created' })
+      }
+      expect(launching.pollUnsafe()).toBeUndefined()
+      expect(logged.length).toBeGreaterThan(0)
+      for (const line of logged) expect(line).toContain('the launch waits for a transaction of the runtime that is still open')
+      yield* sql`SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+        WHERE datname = current_database() AND state = 'idle in transaction'`
+      yield* Effect.timeout(Fiber.join(launching), '20 seconds')
+    })))
+
+  onServer('holds up neither a launch nor its entity once idle_in_transaction_session_timeout ends it', beside('500ms', (url) =>
+    Effect.gen(function*() {
+      const runtime = yield* Effect.timeout(on(yield* connect(url))(launch()), '20 seconds')
+      const handle = yield* runtime.deploy(ranked, { keep: 'forever' })
+      expect(yield* handle.create('a', { requestId: 'c', sender: null })).toEqual({ _tag: 'Created' })
+    })))
+})
+
 describe('a role whose search_path is set by ALTER ROLE', () => {
   onServer('every connection of the pool finds the tables of the runtime in the role’s schema', (url, sql) =>
     Effect.gen(function*() {
@@ -544,18 +593,10 @@ describe('the migrations of createTables', () => {
       expect(yield* launches(times(10, url))).toEqual(times(10, null))
     }))
 
-  /** `url`, whose sessions begin with `path` as their `search_path`. */
-  const under = (url: string, path: string) => {
-    const located = new URL(url)
-    located.searchParams.set('options', `-c search_path=${path}`)
-    return located.toString()
-  }
-
   onServer('launches at once in two schemas make the tables of each', (url, sql) =>
     Effect.gen(function*() {
-      yield* sql`CREATE SCHEMA one`
-      yield* sql`CREATE SCHEMA two`
-      expect(yield* launches(['one', 'two', 'one', 'two'].map((path) => under(url, path)))).toEqual(times(4, null))
+      const [one, two] = [as(url, yield* roleWithSchema(sql)), as(url, yield* roleWithSchema(sql))]
+      expect(yield* launches([one, two, one, two])).toEqual(times(4, null))
     }))
 
   /** The URL of a new role that logs in and makes nothing, given the rows of every table the owner makes from then on. */

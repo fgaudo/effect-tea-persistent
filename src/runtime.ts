@@ -264,10 +264,12 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
 
 /**
  * Launches the runtime on the client. It creates the tables of the storage where there are none, and holds the database
- * from then on: it waits for the steps under way of an older launch, whose process then steps nothing more. It dies on
- * tables of another release of the library. `createTables` migrates those of an older one, and a launch never does. A
- * retry or a sweep that is no positive integer of milliseconds is the launcher's defect, and so is a drain that is no
- * non-negative one.
+ * from then on: it waits for the steps under way of an older launch, whose process then steps nothing more. On PostgreSQL
+ * it waits a second at a time, for as long as it takes, and logs a warning after each. It dies there, and creates no
+ * tables, where its role may write those of another schema than the first of its `search_path`. It dies on tables of
+ * another release of the library. `createTables` migrates those of an older one, and a launch never does. A retry or a
+ * sweep that is no positive integer of milliseconds is the launcher's defect, and so is a drain that is no non-negative
+ * one.
  */
 export const launch = (options: LaunchOptions = {}): Effect.Effect<Runtime, never, SqlClient.SqlClient | Scope.Scope> =>
   launchProbed(options)
