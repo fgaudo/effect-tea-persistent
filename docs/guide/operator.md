@@ -288,7 +288,9 @@ one that acts at most once, since it cannot tell whether the operation acted. A 
 under way as not known. **A planned stop** avoids it. It is an option of `launch`: with `drain: { millis: 10_000 }`,
 the closing of the scope the runtime was launched in waits up to ten seconds for the at-most-once operations under
 way. The timers and the sweep stop first, and fire again in the next process. An operation that may run again is not
-waited for. Whatever still runs after the wait stops as in a crash.
+waited for. Whatever still runs after the wait stops as in a crash. An at-most-once operation that waits for a suspended
+entity holds the closing for the whole ten seconds, unless the entity is resumed meanwhile. So an operator looks at
+[`suspended`](#finding-the-suspended-entities) before the deploy.
 
 The runtime serves calls while it waits, and refuses a `deploy`. **It starts no operation from then on.** One that a call
 or a completion asks for is stored, and the next process starts it, so an email asked for during the wait is sent, once,
@@ -362,20 +364,22 @@ client. PostgreSQL needs nothing of this.
 
 ## How often a wait is tried again
 
-The runtime tries three things again by itself: an operation's `send` or `create` whose receiver has no reply yet, since
-the receiver is suspended or its program is not deployed; a transaction of its own that failed in the database, as a
-deadlock; and a timer or a restart of an entity that another process, as one being replaced, or a `reindex` holds.
+The runtime tries two things again by itself: a transaction of its own that failed in the database, as a deadlock; and a
+timer or a restart of an entity that another process, as one being replaced, or a `reindex` holds.
 **`retry` of `launch` is the time between two tries**, `{ millis: 50 }` by default:
 
 ```ts
-// The ride asks again every second, not every 50 ms, while its bike has no reply.
+// A transaction that failed in the database is tried again after a second, not after 50 ms.
 const runtime = yield* launch({ retry: { millis: 1_000 } })
 ```
 
-Each operation that waits tries by itself, and each try is a transaction. So a long suspension that holds up many entities is a steady load, which a longer `retry`
-lightens. Its cost is a delay after a failure of the database, since the transaction waits that long before its next
-try. A `resume` or a deploy in the same process ends the wait of a `send` at once, whatever the `retry`. The option
-has nothing to do with a runner's own retries of a service, which `Effect.retry` makes inside the runner.
+Each operation whose transaction failed tries by itself. So a longer `retry` spares a database that is in trouble, and its
+cost is that the work goes on later once the database answers again. The option has nothing to do with a runner's own
+retries of a service, which `Effect.retry` makes inside the runner.
+
+**An operation that waits for a suspended entity costs nothing while it waits.** Its `send` is tried again once
+the entity is resumed, and on no clock. A `send` or a `create` to a program that is not deployed is tried again once the
+program is deployed. So a bike may stay suspended for days, with a hundred rides that wait to unlock it.
 
 ## Tables made by their owner
 

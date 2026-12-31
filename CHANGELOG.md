@@ -19,6 +19,11 @@ entities. A release that migrates them is deployed as
   the entity where its own work brought the field.
 - On PostgreSQL a `launch` beside a step whose session hangs no longer stops the server that it is to replace. It logs a
   warning and tries again, until the session ends.
+- An operation whose `send` meets a suspended entity waits for the resumption, and no longer tries at every `retry` of
+  `launch`. An operation whose `send` or `create` names a program that is not deployed waits for the deploy alike. Each
+  try was a transaction, so one suspended entity that many operations waited for slowed the whole server. A process
+  that a newer launch replaced may so learn of it later than before, at its next sweep, where nothing else of it writes.
+- In a rehearsal, a run whose send fails in the database ends with that failure, and not with `Unanswered`.
 
 ## 0.1.0
 

@@ -254,7 +254,7 @@ test('a bike suspended holds up the ride that waits to unlock it, until the bike
     }))
 
     yield* Effect.scoped(Effect.gen(function*() {
-      // The ride asks again every second, not every 50 ms, while its bike has no reply.
+      // A transaction that failed in the database is tried again after a second, not after 50 ms.
       const runtime = yield* launch({ retry: { millis: 1_000 } })
       const bikes = yield* runtime.deploy(careless, { keep: 'forever' })
       const rides = yield* Effect.provide(runtime.deploy(ride, { keep: 'forever' }), services)

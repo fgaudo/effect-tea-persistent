@@ -1024,8 +1024,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a send of a run in a rehearsal takes no turn',
     file: rehearse,
-    from: 'turn: (attempt) => turn(mine, Effect.suspend(() => Deferred.isDoneUnsafe(life.cut) ? Effect.interrupt : attempt))',
-    to: 'turn: (attempt) => Effect.suspend(() => Deferred.isDoneUnsafe(life.cut) ? Effect.interrupt : attempt)',
+    from: 'turn(mine, Effect.suspend(() => Deferred.isDoneUnsafe(life.cut) ? Effect.interrupt : attempt))',
+    to: 'Effect.suspend(() => Deferred.isDoneUnsafe(life.cut) ? Effect.interrupt : attempt)',
     killedBy: [
       ['src/rehearse.turns.test.ts', 'a run by a key > runs the work under the key beside a run whose sends replace it, in any order of the fibers'],
     ],
@@ -1584,7 +1584,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: 'runs',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a resumption begun before the hold is given Suspended waits for that step, and the hold is then answered'],
-      ['src/runtime.talk.test.ts', 'a hold whose inventory a commit given as failed resumed sends again at the retry, and is answered'],
+      ['src/runtime.talk.test.ts', 'a hold whose inventory a commit given as failed resumed is answered, with no move of the clock'],
     ],
   },
   {
@@ -1704,10 +1704,10 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: "an operation's end that fails in the database is lost",
+    name: "an operation's end that fails in the database is taken for one that died",
     file: process,
-    from: 'Effect.andThen(() => ended(event))',
-    to: 'Effect.asVoid',
+    from: 'again(p, finish(p, d, id, run, event))',
+    to: 'finish(p, d, id, run, event)',
     killedBy: [
       ['src/runtime.talk.test.ts', 'an operation whose end fails in the database is recorded at the retry'],
       ['src/runtime.launch.test.ts', 'a drain waits for the end of an at-most-once operation whose step fails in the database, and records it at the retry'],
@@ -1999,11 +1999,47 @@ export const mutations: ReadonlyArray<Mutation> = [
   },
   {
     name: 'a send that fails in the database ends the run',
-    file: process,
-    from: 'return Effect.map(orRetried(attempt(d)), ',
-    to: 'return Effect.map(attempt(d), ',
+    file: runtime,
+    from: 'turn: (attempt) => Process.again(p, attempt)',
+    to: 'turn: (attempt) => attempt',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a hold whose transaction of the inventory fails in the database sends again at the retry, unsuspended'],
+    ],
+  },
+  {
+    name: 'a step of a run that fails in the database is taken again before the retry',
+    file: process,
+    from: 'Effect.andThen(retried(cause), Effect.sleep(`${p.retry} millis`)).pipe(',
+    to: 'Effect.andThen(retried(cause), Effect.sleep(`${p.retry / 2} millis`)).pipe(',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'a hold whose every commit is given as failed sends again at each retry of 50 ms by default, and not sooner'],
+    ],
+  },
+  {
+    name: 'the wait of a send for the retry is not ended by the stop',
+    file: runtime,
+    from: 'turn: (attempt) => Process.again(p, attempt)',
+    to: 'turn: (attempt) => Effect.uninterruptible(Process.again(p, attempt))',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'a closing ends at once a hold that waits for the retry in a region no interruption reaches'],
+    ],
+  },
+  {
+    name: 'a run of a rehearsal tells its runner that a send failed in the database',
+    file: rehearse,
+    from: '              Process.failedInDatabase,\n',
+    to: '              () => false,\n',
+    killedBy: [
+      ['src/rehearse.test.ts', 'a rehearsal is a host of the process the runtime runs > a run whose send fails in the database ends with that failure, and its runner is told nothing'],
+    ],
+  },
+  {
+    name: 'a send to a suspended receiver is tried again at each retry',
+    file: runtime,
+    from: 'wait: (_, taken) => Process.moved(taken) }',
+    to: 'wait: (_, taken) => Effect.race(Process.moved(taken), Effect.sleep(`${retry} millis`)) }',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'a hold that waits for its suspended inventory tries once, while nothing is resumed or deployed'],
     ],
   },
   // The timers, the restarts and the sweep.
@@ -2092,8 +2128,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a commit given as failed owes its entity no step',
     file: process,
-    from: 'reached ? change(p, (open) => owe(open(d), id, atOnce)) : Effect.void',
-    to: 'Effect.void',
+    from: 'change(p, (open) => owe(open(d), id, atOnce)),',
+    to: 'Effect.void,',
     killedBy: [
       ['src/runtime.test.ts', 'a droppable operation dropped by a step whose commit was given as failed stops with no other step'],
       ['src/runtime.test.ts', 'an operation started by a step whose commit was given as failed runs with no other step, and settled waits'],
@@ -2103,10 +2139,28 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a transaction that fails before its commit is owed a step',
     file: process,
-    from: 'reached ? change(p, (open) => owe(open(d), id, atOnce)) : Effect.void',
-    to: 'change(p, (open) => owe(open(d), id, atOnce))',
+    from: 'reached === undefined ? Effect.void : Effect.andThen(',
+    to: 'reached === undefined ? change(p, (open) => owe(open(d), id, atOnce)) : Effect.andThen(',
     killedBy: [
       ['src/runtime.test.ts', 'a resumption that fails in the database leaves the death it stepped to the next transaction'],
+    ],
+  },
+  {
+    name: 'a resumption whose commit is given as failed ends the wait of no sender',
+    file: process,
+    from: 'reached.woken ? tell(p.resumed) : Effect.void',
+    to: 'Effect.void',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'a hold whose inventory a commit given as failed resumed is answered, with no move of the clock'],
+    ],
+  },
+  {
+    name: 'any commit given as failed ends the wait of each sender',
+    file: process,
+    from: 'reached.woken ? tell(p.resumed) : Effect.void',
+    to: 'tell(p.resumed)',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'a hold that waits for its suspended inventory tries once, while nothing is resumed or deployed'],
     ],
   },
   {
@@ -2512,7 +2566,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     killedBy: [
       ['src/machine.test.ts', 'a new program > a timer it changes is armed again, as new work'],
       ['src/machine.test.ts', 'passivation > a restart with only timers under way arms them again, in their incarnations, and changes nothing stored'],
-      ['src/runtime.talk.test.ts', 'a hold whose inventory a commit given as failed resumed sends again at the retry, and is answered'],
+      ['src/runtime.talk.test.ts', 'a hold whose inventory a commit given as failed resumed is answered, with no move of the clock'],
     ],
   },
   {

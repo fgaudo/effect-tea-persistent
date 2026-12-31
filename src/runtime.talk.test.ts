@@ -1,16 +1,18 @@
 /**
  * Entities that talk on the runtime of `runtime.ts`, which the histories of one entity do not reach: the
  * booking and the inventory of `src/fixtures/`. An operation's request is sent in a transaction of the receiver,
- * on the sender's fiber, and a request with no reply yet is sent again after the retry. Each test runs on SQLite and
+ * on the sender's fiber, and a request with no reply yet waits for a resumption or a deploy. Each test runs on SQLite and
  * on PostgreSQL.
  */
 import { expect, test } from 'bun:test'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
+import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
+import * as Fiber from 'effect/Fiber'
 import * as Logger from 'effect/Logger'
 import * as Schema from 'effect/Schema'
 import * as Scheduler from 'effect/Scheduler'
@@ -35,7 +37,7 @@ import {
 } from './program.ts'
 import { storage } from './storage.ts'
 import { counted, counter } from './runtime.test_counter.ts'
-import { launchProbed, type LaunchOptions, type Probed } from './runtime.ts'
+import { launchProbed, type Probed } from './runtime.ts'
 import { onEach } from './storage.test_databases.ts'
 import { clientOf, dialects, failure, onTestClock, quiet } from './runtime.test_shared.ts'
 
@@ -43,7 +45,7 @@ const organizer = { _tag: 'Organizer' } as const
 const gig = { flags: { capacity: 10 }, requestId: 'c-gig', sender: organizer }
 const b1 = { flags: { customer: 'ann', event: 'gig', seats: 3 }, requestId: 'c-b1', sender: { _tag: 'Customer', id: 'ann' } } as const
 
-/** A retry so long that a hold answered within a test was woken by something other than the clock. */
+/** A retry so long that no step a run takes again after a failure of the database ends within a test. */
 const hour = { retry: { millis: 3_600_000 } }
 
 /** A process: a runtime launched in a scope of its own, which `die` closes as a crash does. */
@@ -105,7 +107,7 @@ test('a hold the suspended inventory has no reply to is answered once an operato
     yield* die
   })), 60_000)
 
-// The sweep deletes what was kept for work that has ended. The hold has not ended: it waits for its retry.
+// The sweep deletes what was kept for work that has ended. The hold has not ended: it waits for the resumption.
 // Who may act: the sweep, in a wait.
 test('a sweep while a hold waits for its suspended inventory deletes nothing of the hold, which a resumption answers', () =>
   run(Effect.gen(function*() {
@@ -165,18 +167,76 @@ test('a resumption begun before the hold is given Suspended waits for that step,
     yield* die
   })))
 
-/**
- * A hold to an inventory resumed by a step whose commit is given as failed, in a process launched with `options`,
- * which sends the hold again after `millis` and not before. The process acts on nothing of such a commit, so nothing
- * tells the hold of the resumption.
- */
-const resumedUntold = (millis: number, options?: LaunchOptions) =>
+/** Whether the fiber is of a run of `marked`, and not of the waker, which steps the inventory too. */
+const byHold = Context.Reference<boolean>('test/byHold', { defaultValue: () => false })
+
+/** The runner of the booking's hold, without its types. */
+const holding = booking.operations.Hold as unknown as { run: (...given: ReadonlyArray<unknown>) => Effect.Effect<unknown> }
+
+/** The booking, with `around` its hold. */
+const wrapped = (around: (hold: Effect.Effect<unknown>) => Effect.Effect<unknown>) => ({
+  ...booking,
+  operations: {
+    ...booking.operations,
+    Hold: { ...holding, run: (...given: ReadonlyArray<unknown>) => around(holding.run(...given)) },
+  },
+}) as unknown as typeof booking
+
+/** The booking, whose hold sends under `byHold`. */
+const marked = wrapped((hold) => Effect.provideService(hold, byHold, true))
+
+/** The time of each try of a hold of `marked` that reached its commit, and a probe that adds them and runs `probe`. */
+const triesOf = (probe: NonNullable<Probed['probe']>) => {
+  const tries: Array<number> = []
+  const counts: NonNullable<Probed['probe']> = (point, entity) =>
+    Effect.gen(function*() {
+      if (point === 'BeforeCommit' && entity.name === 'Inventory' && (yield* byHold)) {
+        tries.push(yield* Clock.currentTimeMillis)
+      }
+      yield* probe(point, entity)
+    })
+  return { tries, probe: counts }
+}
+
+// Each try is a transaction of the inventory, so tries on a clock would slow the whole process for as long as the
+// inventory is suspended.
+test('a hold that waits for its suspended inventory tries once, while nothing is resumed or deployed', () =>
+  run(Effect.gen(function*() {
+    const losing = { now: false }
+    yield* gigBefore
+    const { tries, probe } = triesOf((point, entity) =>
+      Effect.suspend(() => {
+        if (point !== 'AfterCommit' || entity.name !== 'Booking' || !losing.now) return Effect.void
+        losing.now = false
+        return Effect.die(failure)
+      }))
+    const { deploy, die } = yield* launched({ sweep: 'none', probe })
+    const inventories = yield* deploy(breakable({ now: true }))
+    const bookings = yield* deploy(marked)
+    yield* bookings.create('b1', b1)
+    yield* quiet
+    expect((yield* inventories.suspended).map(({ waiting }) => waiting.length)).toEqual([1])
+    expect(tries).toEqual([0])
+    yield* TestClock.adjust(60_000)
+    yield* quiet
+    // A commit given as failed that resumed nothing tells the hold nothing either.
+    losing.now = true
+    const cancel = { requestId: 'cancel', sender: { _tag: 'Customer', id: 'ann' } } as const
+    expect(Exit.isFailure(yield* Effect.exit(bookings.send('b1', { _tag: 'CancelRequested' }, cancel)))).toBe(true)
+    yield* quiet
+    expect(losing.now).toBe(false)
+    expect(tries).toEqual([0])
+    yield* die
+  })))
+
+// The process acts on nothing of a commit given as failed. The clock never moves, so only the failure itself tells the
+// hold to send again, and its send reads what became of the commit.
+test('a hold whose inventory a commit given as failed resumed is answered, with no move of the clock', () =>
   run(Effect.gen(function*() {
     const broken = { now: true }
     const losing = { now: false }
     yield* gigBefore
     const { deploy, die } = yield* launched({
-      ...options,
       probe: (point, entity) =>
         Effect.suspend(() => {
           if (point !== 'AfterCommit' || entity.name !== 'Inventory' || !losing.now) return Effect.void
@@ -188,51 +248,73 @@ const resumedUntold = (millis: number, options?: LaunchOptions) =>
     const bookings = yield* deploy(booking)
     yield* bookings.create('b1', b1)
     yield* quiet
+    expect(yield* statusOf(bookings.read('b1'))).toBe('Holding')
     broken.now = false
     losing.now = true
     expect(Exit.isFailure(yield* Effect.exit(inventories.resume('gig')))).toBe(true)
     yield* quiet
     expect(losing.now).toBe(false)
-    yield* TestClock.adjust(millis - 1)
+    expect(yield* statusOf(bookings.read('b1'))).toBe('Held')
+    expect(yield* availableIn(inventories.read('gig'))).toBe(7)
+    yield* die
+  })))
+
+test('a hold whose every commit is given as failed sends again at each retry of 50 ms by default, and not sooner', () =>
+  run(Effect.gen(function*() {
+    const losing = { now: false }
+    const { tries, probe } = triesOf((point, entity) =>
+      Effect.suspend(() => losing.now && point === 'AfterCommit' && entity.name === 'Inventory' ? Effect.die(failure) : Effect.void))
+    const { deploy, die } = yield* launched({ sweep: 'none', probe })
+    const inventories = yield* deploy(inventory)
+    const bookings = yield* deploy(marked)
+    yield* inventories.create('gig', gig)
+    losing.now = true
+    yield* bookings.create('b1', b1)
     yield* quiet
-    expect(yield* statusOf(bookings.read('b1'))).toBe('Holding')
+    expect(tries).toEqual([0])
+    yield* TestClock.adjust(49)
+    yield* quiet
+    expect(tries).toEqual([0])
     yield* TestClock.adjust(1)
+    yield* quiet
+    expect(tries).toEqual([0, 50])
+    yield* TestClock.adjust(50)
+    yield* quiet
+    expect(tries).toEqual([0, 50, 100])
+    expect(yield* statusOf(bookings.read('b1'))).toBe('Holding')
+    losing.now = false
+    yield* TestClock.adjust(50)
     yield* quiet
     expect(yield* statusOf(bookings.read('b1'))).toBe('Held')
     expect(yield* availableIn(inventories.read('gig'))).toBe(7)
     yield* die
-  }))
+  })))
 
-test('a hold whose inventory a commit given as failed resumed sends again at the retry, and is answered', () =>
-  resumedUntold(100, { retry: { millis: 100 } }))
-
-test('a hold whose inventory a commit given as failed resumed sends again at the retry of 50 ms by default', () =>
-  resumedUntold(50))
-
-// The hold waits for its retry in the older process. Its send at the retry is the older process's next step, which
-// is refused. The newer launch has run the hold again at its deploy, under the same request, so the seats are held
-// once.
+// The hold waits in the older process, which learns of the newer launch at its next write, here that of its sweep. The
+// newer launch has run the hold again at its deploy, under the same request, so the seats are held once.
 // Who may act: a newer launch, in a wait.
-test('a hold that waits for its retry across a newer launch is refused at the retry, and the newer process holds the seats once', () =>
+test('a hold that waits across a newer launch sends nothing more, and the newer process holds the seats once', () =>
   run(Effect.gen(function*() {
     const broken = { now: true }
     yield* gigBefore
-    const older = yield* launched()
+    const older = yield* launched({ sweep: { millis: 1_000 } })
     yield* older.deploy(breakable(broken))
     const before = yield* older.deploy(booking)
     yield* before.create('b1', b1)
     yield* quiet
-    const newer = yield* launched(hour)
+    const newer = yield* launched({ sweep: 'none' })
     const inventories = yield* newer.deploy(inventory)
     const bookings = yield* newer.deploy(booking)
     yield* quiet
     expect(yield* statusOf(bookings.read('b1'))).toBe('Holding')
-    expect(Exit.isSuccess(yield* Effect.exit(before.readAfter('b1', 0)))).toBe(true)
-    // The older process's hold sends again, which stops its process: a reading that would wait there is refused.
-    // An hour of the newer one's retry has not passed.
-    yield* TestClock.adjust(50)
+    // A reading of the older process that waits is refused once that process has stopped.
+    const waiting = yield* Effect.forkChild(Effect.exit(before.readAfter('b1', 1)))
+    yield* TestClock.adjust(999)
     yield* quiet
-    expect(Exit.isSuccess(yield* Effect.exit(before.readAfter('b1', 0)))).toBe(false)
+    expect(waiting.pollUnsafe()).toBeUndefined()
+    yield* TestClock.adjust(1)
+    yield* quiet
+    expect(Exit.isFailure(yield* Fiber.join(waiting))).toBe(true)
     broken.now = false
     expect(yield* inventories.resume('gig')).toEqual({ _tag: 'Resumed' })
     yield* quiet
@@ -297,6 +379,29 @@ test('a hold whose transaction of the inventory fails in the database sends agai
     expect(yield* statusOf(bookings.read('b1'))).toBe('Held')
     expect(yield* availableIn(inventories.read('gig'))).toBe(7)
     yield* die
+  })))
+
+// A runner may send in such a region, as one that acquires a resource. The clock never moves, so nothing but the stop
+// ends the wait.
+// Who may act: the closing of the scope, in a wait.
+test('a closing ends at once a hold that waits for the retry in a region no interruption reaches', () =>
+  run(Effect.gen(function*() {
+    let fails = false
+    const { deploy, die } = yield* launched({
+      ...hour,
+      probe: (point, entity) =>
+        Effect.suspend(() => fails && point === 'BeforeCommit' && entity.name === 'Inventory' ? Effect.die(failure) : Effect.void),
+    })
+    const inventories = yield* deploy(inventory)
+    const bookings = yield* deploy(wrapped(Effect.uninterruptible))
+    yield* inventories.create('gig', gig)
+    fails = true
+    yield* bookings.create('b1', b1)
+    yield* quiet
+    expect(yield* statusOf(bookings.read('b1'))).toBe('Holding')
+    const closing = yield* Effect.forkChild(die)
+    yield* quiet
+    expect(closing.pollUnsafe()).toBeDefined()
   })))
 
 /**

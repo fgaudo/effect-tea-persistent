@@ -731,7 +731,7 @@ test('a deploy and its waker at each yield of the deploy: a restart of an entity
     }))), 120_000)
 
 // A deploy of a second program changes what the process holds for every program: its deployments, and the signal
-// that a sender's retry waits on. It reads and writes nothing of the entity that the step holds.
+// that a send with no reply waits on. It reads and writes nothing of the entity that the step holds.
 // Who may act: a deploy, at a step.
 test('a deploy at each yield of a step: a second program is deployed, and both programs are served', () =>
   swept(crossings({}, (w) =>

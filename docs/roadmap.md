@@ -77,8 +77,9 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 143 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. No user
-has reported anything yet. A report of a user is read before the next step begins, and a bug it shows is fixed first.
+Steps 110 to 143 are done, and step 146. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag
+`v0.1.0`. No user has reported anything yet. A report of a user is read before the next step begins, and a bug it shows
+is fixed first.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
 the one of 2026-12-14, which was to release nothing until Effect marks that module stable. These facts are new:
@@ -100,30 +101,7 @@ is unstable too, and the owner published it under the same range.
 No step publishes, since the owner does. The steps that follow add what an operator misses. A step names another as a
 dependency only where it needs it.
 
-- **Step 146. Let a run wait for a suspended receiver by the signal alone.** (Opus 5.6 · high) It depends on nothing,
-  and comes before step 144, whose spans it would else multiply.
-  - A run whose receiver is suspended sends again at every `retry`, 50 ms by default, until an operator resumes the
-    entity. Each try is a transaction, so one suspended entity slows the whole process. On 2026-12-31, on SQLite in a
-    file, a caller that paused 5 ms after each send made 330 sends in 4 s where no run waited. It made 85 beside 10
-    runs that waited for one entity, 17 beside 100, and 5 beside 900. A tracer was given 1,172 spans in 5 s for one
-    run.
-  - A resumption or a deploy in the process of the run tells `resumed`, which ends the wait. One resumption tells
-    nobody: that whose commit was given as failed. So `lost` of `owned` tells `resumed` too. The try that follows
-    takes the owner and the lock, and so reads what became of the commit.
-  - A try that itself failed in the database waits for `retry` alone, and no signal ends that wait. Its own lost
-    commit would else end it at once. In a copy whose commits all failed, one run then tried 5,597 times in a second,
-    and not 40.
-  - A process that a newer launch replaced learns of it at its next write. The tries at each `retry` told it within 50
-    ms where a run waited. It then learns by its sweep, as an older process with no such run does already, and under
-    `'none'` by any other write. The run waits meanwhile and does nothing, and the newer process runs it again. Where
-    such a process is stopped with a `drain`, an at-most-once run that waits holds its closing for the whole time. The
-    test `a hold that waits for its retry across a newer launch is refused at the retry` of `runtime.talk.test.ts`
-    changes so.
-  - It is done when a test counts one try of a run while nothing is resumed or deployed, and another sees a run
-    answered after a resumption whose commit was given as failed, with no time passed. A third counts the tries while
-    every commit fails, one for each `retry`. `docs/design.md`, the doc of `retry` and `CHANGELOG.md` say how a run
-    waits, and the measure above is taken again.
-- **Step 144. Build the spans and the metrics.** (Opus 5.6 · high) It depends on step 146. It builds [What the runtime
+- **Step 144. Build the spans and the metrics.** (Opus 5.6 · high) It depends on nothing. It builds [What the runtime
   records](design.md#what-the-runtime-records) as [What a span adds to a step](design.md#what-a-span-adds-to-a-step)
   says.
   - A prototype of the spans alone passed every test of `src/`, the crossings too. It opened them by `Effect.withSpan`

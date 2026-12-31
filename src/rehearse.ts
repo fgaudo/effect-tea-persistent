@@ -66,8 +66,8 @@ export class EntitySuspended extends Error {
 
 /**
  * The defect of a run whose receiver has no reply yet, since it is suspended or its program is not deployed. The
- * runtime sends again after its retry, and a rehearsal would wait for ever, so the run ends with this defect, beside
- * its runner, and no step records it.
+ * runtime sends again after the resumption or the deploy, and a rehearsal would wait for ever, so the run ends with this
+ * defect, beside its runner, and no step records it.
  */
 export class Unanswered extends Error {
   readonly _tag = 'Unanswered'
@@ -864,7 +864,14 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
         const life: Life = { key, teller: mine, began, cut: Deferred.makeUnsafe<void>() }
         const sends: Process.Sends = {
           // A run that is cut sends nothing more. A fiber that a runner left sends on once the run has ended.
-          turn: (attempt) => turn(mine, Effect.suspend(() => Deferred.isDoneUnsafe(life.cut) ? Effect.interrupt : attempt)),
+          // A test may make the database fail, by `world.sql`. The runtime would send again for as long as it does. Here
+          // the run ends with that failure, beside its runner, which the runtime tells nothing.
+          turn: (attempt) =>
+            Effect.catchCauseIf(
+              turn(mine, Effect.suspend(() => Deferred.isDoneUnsafe(life.cut) ? Effect.interrupt : attempt)),
+              Process.failedInDatabase,
+              (cause) => Effect.as(Deferred.failCause(unanswered, cause), Option.none()),
+            ),
           wait: (receiver, taken) =>
             Effect.suspend(() => {
               const reason = process.deployments.has(receiver)

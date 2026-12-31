@@ -15,6 +15,7 @@ import * as Option from 'effect/Option'
 import * as Scheduler from 'effect/Scheduler'
 import * as Schema from 'effect/Schema'
 import * as SchemaTransformation from 'effect/SchemaTransformation'
+import { SqlError } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import fc from 'fast-check'
 import { booking } from './fixtures/booking.ts'
@@ -2639,6 +2640,30 @@ describe('a rehearsal is a host of the process the runtime runs', () => {
         yield* Effect.exit(sender.run('ask'))
         expect(yield* sender.projection).toBeNull()
         expect(yield* sender.underWay('ask')).not.toBeNull()
+      })
+    ))
+
+  // The runtime sends again until the database answers, and its runner is told of no failure. A rehearsal that did so
+  // would never end, since the test mends the database after the run alone.
+  test('a run whose send fails in the database ends with that failure, and its runner is told nothing', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const receiver = yield* world.create(box, 'b')
+        const sender = yield* world.create(
+          asker(() => send(Box, 'b', put, 'put').pipe(Effect.map(({ _tag }) => _tag), Effect.catchDefect(() => Effect.succeed('a defect')))),
+          'a',
+        )
+        // The receiver's step alone fails, so that the sender's would store what its runner was told.
+        yield* world.sql`CREATE TRIGGER fails BEFORE UPDATE ON effecttea_entities WHEN NEW.name = 'Box'
+          BEGIN SELECT RAISE(ABORT, 'the disk is gone'); END`
+        const ran = yield* Effect.exit(sender.run('ask'))
+        expect(Exit.isFailure(ran) && SqlError.isSqlError(Cause.squash(ran.cause))).toBe(true)
+        yield* world.sql`DROP TRIGGER fails`
+        expect(yield* sender.projection).toBeNull()
+        expect(yield* sender.suspension).toBeNull()
+        yield* sender.run('ask')
+        expect(yield* sender.projection).toBe('Accepted')
+        expect(yield* receiver.projection).toBe(1)
       })
     ))
 

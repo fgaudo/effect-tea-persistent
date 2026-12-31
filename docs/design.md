@@ -224,10 +224,10 @@ An operation sends to another entity with `send(receiver, id, message, name)`, a
   stored. A rejected creation and a `NotFound` are kept for it alike, though another creator made the entity since. A
   run that builds another message under a used name is given the first reply, so a completion that reports what it
   sent builds it from the stored value and the replies. An operation that talks only to entities acts once.
-- **A receiver that cannot answer is waited for.** A suspended receiver is waited for until its resumption, and a
-  program not deployed until its deploy. The run sends again every `retry` of the launch, 50 ms by default, and
-  sooner where the resumption or the deploy is in its own process. A receiver's transaction that fails is sent again.
-  The stop of the process interrupts a send in whatever region it stands, and is given to no runner as a defect.
+- **A receiver that cannot answer is waited for.** The run sends again once a suspended receiver is resumed, or once a
+  program not deployed is deployed. It tries on no clock, since each try is a transaction, and an entity may stay suspended
+  for days. A receiver's transaction that fails in the database is sent again after `retry`. The stop of the process
+  interrupts a send in whatever region it stands, and is given to no runner as a defect.
 - **A receiver's defect is the run's.** The run dies of it, and its entity suspends, unless its runner handles the defect.
 
 A receiver is named by its program or by a reference, `reference<typeof inventory>('Inventory')`, which an
@@ -707,7 +707,7 @@ SQLite needs no server, and gives a rehearsal its own database in milliseconds. 
 - **Failures.** A transaction that fails in the database, as a deadlock, is tried again after the launch's `retry`, by
   whoever owns it: a sender, an operation's fiber at its end, or the waker. Each is logged as a warning. The waker also
   tries again after `retry` a timer or a restart of an entity that another process or a `reindex` holds. A commit given
-  as failed may have committed, and its event tried again is ignored. The process acts on nothing of such a commit, so
+  as failed may have committed, and its event tried again is ignored. The process starts nothing of such a commit, so
   the waker owes the entity a step with no event, on what was stored. A closing leaves it to the next process.
 - **A session that hangs** in a step, as where its host vanished, holds its entity until PostgreSQL ends the session. The
   library ends none, since the server has a limit for it, which [the operator's
@@ -744,10 +744,12 @@ restarted, or not deployed. A process deploys a name once, so a new version, a f
 
 **A planned stop** is the closing of a runtime launched with `drain: { millis }`. The timers and the sweeps stop first.
 The closing then waits, up to `millis`, for the at-most-once operations under way, so that a deploy gives none of them
-`unknown`. The next process runs any other again. What runs when the wait ends, or without `drain`, stops as in a crash.
-So does a step of the runtime's own that has not committed, so no transaction left open holds a closing. The closing
-waits for what a runner does in a region that no interruption reaches, save for a `send` or a `create` of `./program`. A
-scope that a fiber closes within a transaction of the client waits for nothing, as a finalizer may need its connection.
+`unknown`. An at-most-once operation that waits for a suspended entity holds the closing for the whole `millis`, unless
+the entity is resumed meanwhile. The next process runs any other again. What runs when the wait ends, or without `drain`,
+stops as in a crash. So does a step of the runtime's own that has not committed, so no transaction left open holds a
+closing. The closing waits for what a runner does in a region that no interruption reaches, save for a `send` or a
+`create` of `./program`. A scope that a fiber closes within a transaction of the client waits for nothing, as a finalizer
+may need its connection.
 
 **A process that closes starts no operation**, so a drain ends beside callers that never pause. It serves calls, and the
 next process starts the operations they store, an at-most-once one too, since none of them ran. A deploy is the
@@ -1065,14 +1067,16 @@ finalizers stand before any interruption. The wakers and the sweeps live in one 
 operations in a second. One finalizer closes the first, drains, and closes the second.
 
 **A commit given as failed owes its entity a step.** It may have committed a run to start or to stop, and its caller may
-never step the entity again. The step owed reads what is stored, under the owner, and the machine starts what the process
-does not hold. An entity leaves the steps owed at the next commit of a step that met what was owed once it held the lock,
-whoever began the step, or once its owed step dies. What is owed later may be for what that step did not read. Either end
-tells the entity's readings, which the lost commit did not. The entities a deploy restarts are steps owed too, read and
-taken by the waker, so a deploy whose caller gives up leaves them restarted. The deploy waits for them, and dies of what
-a restart died of. A run's end whose step failed is not owed: the run's fiber takes the step again after `retry`, since
-a drain waits for that end once the waker has stopped. Where that step dies, as on a row no version reads, the log says
-so and no wait counts the run. The process keeps the run, or the machine would start another.
+never step the entity again. The step owed reads what is stored, under the owner, and the machine starts what the
+process does not hold. An entity leaves the steps owed at the next commit of a step that met what was owed once it held
+the lock, whoever began the step, or once its owed step dies. What is owed later may be for what that step did not read.
+Either end tells the entity's readings, which the lost commit did not. A lost commit that resumed the entity tells the
+sends that wait too. Each sends again under the owner and the lock, and so reads what became of the commit. The entities
+a deploy restarts are steps owed too, read and taken by the waker, so a deploy whose caller gives up leaves them
+restarted. The deploy waits for them, and dies of what a restart died of. A run's end whose step failed is not owed: the
+run's fiber takes the step again after `retry`, since a drain waits for that end once the waker has stopped. Where that
+step dies, as on a row no version reads, the log says so and no wait counts the run. The process keeps the run, or the
+machine would start another.
 
 **`until` is the wait of every call**, and of a drain. It refuses a transaction of the client. Once the process has
 stopped, it gives what the call says, in the place of a check that the stop made fail: a send ends interrupted, a
@@ -1095,7 +1099,7 @@ closes. A commit's projection, timer and resumption are no facts, so the act on 
 **The process has two hosts, the runtime of [`src/runtime.ts`](../src/runtime.ts) and a rehearsal, and a host decides
 only when.** It gives the process the time, and takes whole jobs from it: a round, the run of an operation and the step
 of its end. The runtime takes a round at each time its clock gives, and a rehearsal where the test moves the time. The
-runtime tries a send at once, and again after `retry` or a resumption. A rehearsal tries it in its turn, and ends a run
+runtime tries a send at once, and again after a resumption or a deploy. A rehearsal tries it in its turn, and ends a run
 given no reply. No runner is called once the process has dropped its run, or has stopped, so none is after `unknown`.
 
 **A round** takes a share of the steps owed, reads a page of the entities with a timer due, and fires one timer of each.
@@ -1156,7 +1160,7 @@ a transaction left open.
   changes none.
 - **After the commit**: the step is stored, and the process has not acted on it yet. The process does not hold its
   runs, still holds the ends it stepped, and has told no waker, sender or reading. The entity's next step waits.
-- **In a wait**: a reading waits for a step, a sender for its retry, or `settled` for the process.
+- **In a wait**: a reading waits for a step, a sender for a resumption, or `settled` for the process.
 - **In the drain**: the closing has stopped the timers and the sweeps, starts no operation, refuses a deploy, and waits.
 - **Once closed**: the scope has closed. A deploy and a step are refused, and a fork runs nothing.
 - **Beside an open transaction**: a `runtime.transaction` holds the lock of an entity, for as long as its caller likes.
@@ -1177,7 +1181,7 @@ pool.
 | The waker                | crossings       | crossings          | crossings        | `read`, `runtime`        | no entry           | no entry         | `transaction.pool`         |
 | The sweep                | crossings       | crossings          | crossings        | `talk`                   | no entry           | no entry         | `transaction.pool`         |
 | A deploy                 | crossings       | crossings          | crossings        | `talk`                   | `launch`           | `launch`         | `transaction.pool`         |
-| The closing of the scope | crossings       | crossings          | crossings        | `read`, `launch`         | `launch`           | no entry         | `transaction`, `transaction.pool` |
+| The closing of the scope | crossings       | crossings          | crossings        | `read`, `talk`, `launch` | `launch`           | no entry         | `transaction`, `transaction.pool` |
 | A newer launch           | crossings       | crossings          | crossings        | `read`, `talk`, `launch` | `launch`           | `launch`         | `transaction.pool`         |
 | A transaction            | crossings       | crossings          | crossings        | `transaction`            | `transaction.pool` | `transaction`    | `transaction.pool`         |
 

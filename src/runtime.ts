@@ -31,10 +31,10 @@ export {
 /** What a launch takes. */
 export interface LaunchOptions {
   /**
-   * How long the runtime waits before it tries again an operation's send to a receiver that has no reply yet, a
-   * transaction that failed in the database, and a timer or a restart of an entity that another process or a `reindex`
-   * holds: a positive integer of milliseconds, 50 by default. A receiver resumed in this process, or a deploy of its
-   * program, ends the wait of a send sooner.
+   * How long the runtime waits before it tries again a transaction that failed in the database, and a timer or a
+   * restart of an entity that another process or a `reindex` holds: a positive integer of milliseconds, 50 by default.
+   * An operation's `send` to a suspended entity is tried again on no clock, but once the entity is resumed. So is a
+   * `send` or a `create` to a program that is not deployed, once it is deployed.
    */
   readonly retry?: Readonly<{ millis: number }>
   /**
@@ -192,10 +192,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
       stop: () => [clocking, working].forEach(({ state }) =>
         state._tag === 'Open' && [...state.backing].forEach((fiber) => fiber.interruptUnsafe())),
     })
-    const sends: Process.Sends = {
-      turn: (attempt) => attempt,
-      wait: (_, taken) => Effect.race(Process.moved(taken), Effect.sleep(`${retry} millis`)),
-    }
+    const sends: Process.Sends = { turn: (attempt) => Process.again(p, attempt), wait: (_, taken) => Process.moved(taken) }
     // One finalizer closes the two scopes in its order, whatever order the launcher's scope runs its finalizers in. The
     // timers and the sweeps stop first, so that the wait is for what already runs. A reading that waits runs on its
     // caller's fiber, which `halt` interrupts.

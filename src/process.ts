@@ -456,7 +456,10 @@ export interface Process {
    * what `settled`, a drain and a deploy wait on.
    */
   readonly changed: Signal
-  /** Told when an entity is resumed or a program deployed: what a sender's retry waits on. */
+  /**
+   * Told when an entity is resumed, by a commit given as failed too, or a program deployed. Nothing else ends the wait of
+   * a send with no reply, so whatever takes an entity out of its suspension tells it.
+   */
   readonly resumed: Signal
   /** Told when the process stops, closed or replaced: what ends a reading that waits. */
   readonly stopped: Signal
@@ -688,7 +691,8 @@ const owned = <T extends Types, A>(
     const entity: Address = { name: d.program.name, id }
     const address = addressText(entity)
     const runs = runsOf(p, entity)
-    let reached = false // A failure once the transaction reached its commit is a commit given as failed.
+    // What a transaction that reached its commit did: a failure from then on is a commit given as failed.
+    let reached: Stepped<T, A> | undefined
     let kept: Stepped<T, A> | undefined
     let met: Owed | undefined
     const stepped = (to: Writer<T>) => Effect.gen(function*() {
@@ -700,11 +704,15 @@ const owned = <T extends Types, A>(
       const done = yield* stepping(p, d, id, to, runs, all)
       yield* p.probe('BeforeCommit', entity)
       yield* p.sql.afterCommit(Effect.sync(() => void (kept = done)))
-      reached = true
+      reached = done
       return done
     })
-    // The caller of a commit given as failed may never step the entity again, so a round owes it a step.
-    const lost = Effect.suspend(() => reached ? change(p, (open) => owe(open(d), id, atOnce)) : Effect.void)
+    // The caller of a commit given as failed may never step the entity again, so a round owes it a step. A run that waits
+    // for a resumption sends again, and its send takes the owner and the lock, so it reads what became of the commit.
+    const lost = Effect.suspend(() => reached === undefined ? Effect.void : Effect.andThen(
+      change(p, (open) => owe(open(d), id, atOnce)),
+      reached.woken ? tell(p.resumed) : Effect.void,
+    ))
     // What the process does for what the transaction stored is one synchronous act, so that no other fiber changes
     // the process between a check and the change it guards. It starts and stops no fiber: its host does.
     const acted = ({ outputs, ended, stored, woken, published }: Stepped<T, A>) => Effect.suspend(() => {
@@ -1071,19 +1079,23 @@ export const finish = <T extends Types>(
 
 /** How a host takes the sends of a run. */
 export type Sends = Readonly<{
-  /** Takes one attempt of a send, a step of its receiver. A rehearsal takes it under the lock of its world. */
-  turn: <A>(attempt: Effect.Effect<A>) => Effect.Effect<A>
+  /**
+   * Takes one attempt of a send, a step of its receiver, which gives no value where the receiver has no reply. The runtime
+   * takes one that fails in the database `again`. A rehearsal takes it once, under the lock of its world, and ends the run.
+   */
+  turn: <A>(attempt: Effect.Effect<Option.Option<A>>) => Effect.Effect<Option.Option<A>>
   /**
    * How long a send with no reply waits before it sends again, given the receiver's program and the mark of `resumed`
-   * taken before the send. The runtime waits for its retry, or for a resumption or a deploy. A rehearsal ends the run.
+   * taken before the send. The runtime waits for a resumption or a deploy. A rehearsal ends the run.
    */
   wait: (receiver: string, taken: Mark) => Effect.Effect<void>
 }>
 
 /**
  * One life of the run `run` of an operation: its runner, and the step of its end. The run takes a step that fails in the
- * database again after `retry` by itself, and not by the waker, which a drain has stopped. The end is a fact of the
- * process from then on, so another step may step it meanwhile. A run its host interrupts, as a step dropped it or as the process stops, records nothing.
+ * database again by itself, and not by the waker, which a drain has stopped. The end is a fact of the process from then
+ * on, so another step may step it meanwhile. A run its host interrupts, as a step dropped it or as the process stops,
+ * records nothing.
  */
 export const life = <T extends Types>(
   p: Process,
@@ -1093,11 +1105,8 @@ export const life = <T extends Types>(
   run: Held,
   sends: Sends,
 ): Effect.Effect<void, never, ServicesOf<T>> => {
-  const ended = (event: Machine.Event<T>): Effect.Effect<void> =>
-    Effect.catchCauseIf(Effect.asVoid(finish(p, d, id, run, event)), failedInDatabase, (cause) =>
-      Effect.andThen(retried(cause), Effect.sleep(`${p.retry} millis`)).pipe(Effect.andThen(() => ended(event))))
   return Effect.flatMap(ran(p, d, id, started, run, sends), (event) =>
-    alone(p, d, id, 'the end of an operation', ended(event), () =>
+    alone(p, d, id, 'the end of an operation', Effect.asVoid(again(p, finish(p, d, id, run, event))), () =>
       change(p, (open) => {
         open(p)
         run.stuck = true
@@ -1105,7 +1114,7 @@ export const life = <T extends Types>(
 }
 
 /** Whether `cause` is a statement or a commit that failed, which the storage gives as a defect of `SqlError`. */
-const failedInDatabase = (cause: Cause.Cause<never>) => SqlError.isSqlError(Cause.squash(cause))
+export const failedInDatabase = (cause: Cause.Cause<never>) => SqlError.isSqlError(Cause.squash(cause))
 
 /** `call`, a call of a handle, with a failure of the database that passes as its error, and any other as it is. */
 const answering = <A>(call: Effect.Effect<A>): Effect.Effect<A, Unavailable> =>
@@ -1153,6 +1162,14 @@ const asking = <T extends Types>(p: Process, { writing, ...readings }: Storage<T
     [name, Effect.isEffect(reading) ? asks(reading) : (...given: ReadonlyArray<unknown>) => asks(reading(...given))])
   return { writing, ...Object.fromEntries(asked) } as Storage<T>
 }
+
+/**
+ * `one`, a step that a run takes, taken again `retry` after each failure in the database. The clock alone ends that wait,
+ * since nothing tells the process that the database answers again.
+ */
+export const again = <A>(p: Process, one: Effect.Effect<A>): Effect.Effect<A> =>
+  Effect.catchCauseIf(one, failedInDatabase, (cause) =>
+    Effect.andThen(retried(cause), Effect.sleep(`${p.retry} millis`)).pipe(Effect.andThen(() => again(p, one))))
 
 /** What `effect` gives, or null where it fails in the database, which is logged as `retried` says. */
 const orRetried = <A>(effect: Effect.Effect<A>, what?: string): Effect.Effect<A | null> =>
@@ -1306,9 +1323,9 @@ export const resume = <T extends Types>(p: Process, d: Deployment<T>, id: string
 /**
  * What one run of an operation sends with. Its request is the run's, with the name the operation gives, so a run
  * after a crash sends the same requests and is given the stored replies. A receiver that is suspended, or whose
- * program is not deployed, has no reply, and neither has a transaction that failed in the database: the run then
- * waits as its host says, and sends again. A receiver whose program dies on the message, or at the creation, gives its
- * defect to the run. The run dies of it unless its runner handles it, and its entity then suspends.
+ * program is not deployed, has no reply, and neither has a transaction that failed in the database: its host says what
+ * the run then does. A receiver whose program dies on the message, or at the creation, gives its defect to the run. The
+ * run dies of it unless its runner handles it, and its entity then suspends.
  */
 const entitiesOf = (
   p: Process,
@@ -1341,11 +1358,10 @@ const entitiesOf = (
     until(
       p,
       [p.resumed],
+      // A commit that failed may have committed, and the attempt sent again is then given the reply it stored.
       turn(Effect.suspend((): Effect.Effect<Option.Option<A>> => {
         const d = p.deployments.get(program.name)
-        if (d === undefined) return Effect.succeedNone
-        // A commit that failed may have committed, and the attempt sent again is then given the reply it stored.
-        return Effect.map(orRetried(attempt(d)), (answer) => answer === null ? Option.none() : Option.some(answer))
+        return d === undefined ? Effect.succeedNone : Effect.map(attempt(d), Option.fromNullOr)
       })),
       () => Effect.interrupt,
       (taken) => wait(program.name, taken),
