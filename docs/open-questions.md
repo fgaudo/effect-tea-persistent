@@ -88,20 +88,6 @@ No question waits for the owner.
   - a program whose new read model must hold steps that no row of the outbox holds;
   - whether such a record is the outbox written at every step, or a table of its own;
   - what the record costs a step: a row more in each transaction, and the message stored for every step.
-- **A reading of one snapshot beside a step, on a pool of PostgreSQL.** `inspect`, `suspended` and each entity of
-  `check` read their rows in `snapshot` of `src/storage/held.ts`, which begins at `REPEATABLE READ` on PostgreSQL, so
-  that a step that commits meanwhile is read whole or not at all. A page of `query` beside a step is tested on the
-  CI's server, in `src/postgres.test.ts`, and no test runs those three readings beside a step on a server.
-  - A test of `src/postgres.test.ts` that holds a step between two of its statements while `inspect` reads the
-    entity, and finds the step read whole or not at all, would decide it.
-- **Orders of the storage no test holds.** Two premises of the read model rest on an order of the code that no test
-  fails without. Every event writes its row of the read model in the same transaction, and a caller is answered only once
-  its step has committed, so a read after the answer finds the row. And `reindex` passes over an entity whose
-  projection's encoding dies, as it passes over one whose state or index dies, which `src/storage.test.ts` tests. It
-  would be decided by:
-  - a test that checks after each history that every row of the read model is the projection of the stored state,
-    and a test that reads after an answer while the commit is held;
-  - a test of `src/storage.test.ts` whose projection's schema refuses to encode a state.
 - **The replies and the answers of ended runs, left to the sweep.** The step that ends a run deletes what other entities
   stored for it, in `effecttea_replies` and `effecttea_answers`, by an index of the sender on each. The sweep deletes
   the same rows where that step missed them. The sweep alone would take out two deletions of each operation, the two
@@ -147,14 +133,6 @@ No question waits for the owner.
   beside the next step. It would be decided by:
   - whether a runner may be declared droppable and act in its finalizer, which no type and no check refuses;
   - whether a step waits for the finalizers of the operations it drops, at the cost of a wait in its transaction.
-- **A wait whose operation, run again, sends elsewhere.** A step that answers an operation `Suspended` stores its
-  wait, and `suspended` lists it while the run that sent holds, by `waitingOf` of `src/storage/entities.ts`. An
-  operation run again after a crash keeps its incarnation, and may send to another entity than the first time, since
-  what it sends is its own effect's. Its wait stays listed under the first receiver until that receiver's suspension
-  ends. No test reaches the case yet. It would be decided by:
-  - a test of the runtime whose operation sends to one entity, crashes, and sends to another once run again;
-  - whether an operator is misled by such a wait, or reads it as the history of the run;
-  - whether a run's wait could be dropped by the run's next send, at the cost of a write per send.
 - **A run that closes the scope of its own runtime.** The closing waits for the fibers of the runs, the one that asked
   for it among them. So a runner that closes the scope after its first yield hangs the closing for ever, as a fiber of
   Effect that closes a scope it lives in. A review showed it on 2026-12-24, before and after step 89. It would be
@@ -231,13 +209,6 @@ No question waits for the owner.
 - **Two idempotency keys with one digest.** The digest of a key is its SHA-256, so two keys that share a digest would
   reach a service as one request. The 256 bits of SHA-256 leave the collision out.
   - A collision of SHA-256 found in public would decide it, with a move to another function.
-- **An `Entities` a runner keeps from another run.** A droppable runner whose services hold `Entities` does not
-  compile, and the runtime gives `Entities` only to a run of an operation. A runner can still keep an `Entities` of
-  another run in a variable, which no type sees. `entitiesOf` of `src/process.ts` reads whether the run is droppable
-  from the run that made the `Entities`, so a droppable runner that sends through a kept one would not die, and would
-  send under the other run's key.
-  - A test of a droppable runner that sends through an `Entities` kept in a variable would show what the runtime
-    does, and whether the guide warns of it.
 - **One projection for every reader.** A program has one projection, which the staff, the customers and the outbox all
   read, and an index reads nothing else. In the trials of 2026-12-25 the names of leaseholders, and of the staff who
   acted, stood in it, since the staff read them, and so in the rows of the outbox. Each boundary picked by hand the

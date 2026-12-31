@@ -97,18 +97,11 @@ chose on 2026-12-13, a tilde over a caret. It starts at 4.2.2, which mends bug 2
 a user by a release of the library. The driver `@effect/sql-sqlite-node`, an optional peer that `./testing` imports,
 is unstable too, and the owner published it under the same range.
 
-No step publishes, since the owner does. What is correct comes before what is new, so the steps that follow first hold
-0.1.0 to its promises, and then add what an operator misses. A step names another as a dependency only where it needs it.
+No step publishes, since the owner does. The steps that follow add what an operator misses. A step names another as a
+dependency only where it needs it.
 
-- **Step 142. Hold by a test what no test holds.** (Opus 5.6 · high) It depends on nothing, and first reads the first run of
-  `nightly.yml`, which had not run by the end of step 141.
-  - It takes four questions of `open-questions.md`: a reading of one snapshot beside a step, which a server of PostgreSQL
-    alone shows, orders of the storage no test holds, a wait whose operation, run again, sends elsewhere, and an
-    `Entities` a runner keeps from another run. The last two ask for a choice too, and not for a test alone.
-  - A bug that a test shows joins `bugs.md` with its `test.failing`, and has a step of its own before 143.
-  - It is done when each has left the file: by a test that fails without the rule it holds, by a bug, or by a sentence of
-    the design or of the guide that says what was chosen, with its reason.
-- **Step 143. Design the spans and the metrics.** (Opus 5.6 · xhigh, a hard design) It depends on nothing.
+- **Step 143. Design the spans and the metrics.** (Opus 5.6 · xhigh, a hard design) It depends on nothing, and first
+  reads the first run of `nightly.yml`, which had not run by the end of step 142.
   - They waited for the release. An operator of 0.1.0 has the logs, `suspended` and `inspect`, and no measure of the
     steps, of the operations or of the timers that are late.
   - It reads what was built before the restart, `git show

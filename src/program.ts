@@ -1270,7 +1270,7 @@ export const RequestId: Schema.Codec<string> = Schema.String.check(
 /**
  * The service through which an operation sends messages to other entities, as its own entity. The runtime
  * provides it to each run of an operation, filling in the request from that run: its entity, key and incarnation,
- * with the name the operation gives.
+ * with the name the operation gives. One kept past its run still sends as that run, and may apply a message twice.
  */
 export class Entities extends Context.Service<Entities, {
   /** Sends an inbound message to another entity, as `send` does. */

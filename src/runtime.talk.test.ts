@@ -22,7 +22,7 @@ import { inventory } from './fixtures/inventory.ts'
 import {
   create,
   defect,
-  type Entities,
+  Entities,
   operation,
   program,
   type Program,
@@ -758,3 +758,132 @@ test('the waits of runs that ended leave the storage while their receiver is sus
       // One operation is under way at most. A run may have asked since the sweep.
       expect((yield* waits).length).toBeLessThanOrEqual(2)
     })).pipe(Effect.provide([clientOf(dialect), Logger.layer([])])))), 60_000)
+
+/**
+ * Asks the shop that `to` names, and runs on for ever once it is answered or has given up its send after `patience`. One
+ * that `dies` dies as it gives up. `met` hears how each send ended.
+ */
+const wanderer = (to: { now: string }, met: Array<string>, patience: number, dies: boolean) =>
+  program({
+    state: Schema.Struct({}),
+    flags: Schema.Null,
+    inbound: Schema.Never,
+    internal: Schema.Never,
+    operation: Schema.TaggedStruct('Reserve', {}),
+    projection: Schema.Null,
+  })({
+    name: 'Wanderer',
+    keys: ['reserve'],
+    init: () => ({}),
+    update: () => (state) => state,
+    work: () => ({ reserve: { _tag: 'Reserve' } as const }),
+    operations: {
+      Reserve: operation(() =>
+        Effect.suspend(() => send(shop, to.now, { _tag: 'Reserve' }, 'reserve')).pipe(
+          Effect.map(({ _tag }): string => _tag),
+          Effect.timeoutOrElse({ duration: patience, orElse: () => Effect.succeed('gave up') }),
+          Effect.flatMap((how) => {
+            met.push(how)
+            return dies ? Effect.die(new Error('no answer')) : Effect.never
+          }),
+        )),
+    },
+    project: () => null,
+  })
+
+// A wait is the history of a run that its entity holds. To take it out as the run goes on would cost each send a write.
+for (const by of ['gives up its send', 'dies as it gives up its send', 'sends elsewhere once a crash ran it again'] as const) {
+  test(`an operation that ${by} is listed by the suspension it met, until the resumption`, () =>
+    run(Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      const to = { now: 'broken' }
+      const met: Array<string> = []
+      const crashes = by === 'sends elsewhere once a crash ran it again'
+      const dies = by === 'dies as it gives up its send'
+      const wandering = wanderer(to, met, crashes ? 3_600_000 : 1_000, dies)
+      const listed = Effect.map(storage(shop, sql).suspended, (found) =>
+        found.map(({ id, waiting }) => [id, waiting.map(({ entity, incarnation }) => [entity.id, incarnation])]))
+      // The bell of a shop created rings at once, and suspends it. The mended shop has no bell.
+      const before = yield* launched(hour)
+      yield* (yield* before.deploy(shop)).create('broken', { requestId: 'c' })
+      yield* quiet
+      yield* (yield* before.deploy(wandering)).create('w', { requestId: 'c' })
+      yield* quiet
+      expect(met).toEqual([])
+      expect(yield* listed).toEqual([['broken', [['w', 1]]]])
+      if (!crashes) yield* TestClock.adjust(2_000)
+      yield* quiet
+      expect(met).toEqual(crashes ? [] : ['gave up'])
+      expect((yield* storage(wandering, sql).suspended).length).toBe(dies ? 1 : 0)
+      expect(yield* listed).toEqual([['broken', [['w', 1]]]])
+      yield* before.die
+      to.now = 'open'
+      const { deploy, die } = yield* launched(hour)
+      const shops = yield* deploy({ ...shop, update: () => (state) => state, work: () => ({}) })
+      yield* shops.create('open', { requestId: 'c' })
+      if (crashes) yield* deploy(wandering)
+      yield* quiet
+      expect(met).toEqual(crashes ? ['Accepted'] : ['gave up'])
+      expect(yield* listed).toEqual([['broken', [['w', 1]]]])
+      expect(yield* shops.resume('broken')).toEqual({ _tag: 'Resumed' })
+      expect(yield* sql`SELECT * FROM effecttea_waiting`).toEqual([])
+      yield* die
+    })))
+}
+
+/** Keeps who signed it. */
+const guestbook = program({
+  state: Schema.Struct({ signed: Schema.Array(Schema.String) }),
+  flags: Schema.Null,
+  inbound: Schema.TaggedStruct('Sign', {}),
+  projection: Schema.Array(Schema.String),
+})({
+  name: 'Guestbook',
+  keys: [],
+  init: () => ({ signed: [] }),
+  update: (_, { from }) => ({ signed }) => ({ signed: [...signed, from?._tag === 'Entity' ? from.entity.id : 'a caller'] }),
+  work: () => ({}),
+  project: ({ signed }) => signed,
+})
+
+// No type and no check sees an `Entities` that a runner reads from a variable. Its request is the run's that it was given
+// to, as one of a fiber that a run left, so the runtime tells neither who sends nor by which delivery.
+test('a droppable operation that sends by the Entities of another run sends as that run, and does not die', () =>
+  run(Effect.gen(function*() {
+    let kept: Entities['Service'] | undefined
+    const visitor = program({
+      state: Schema.Struct({ keeps: Schema.Boolean, done: Schema.Boolean }),
+      flags: Schema.Boolean,
+      inbound: Schema.Never,
+      internal: Schema.TaggedStruct('Done', {}),
+      operation: Schema.TaggedUnion({ Keep: {}, Sign: {} }),
+      projection: Schema.Boolean,
+    })({
+      name: 'Visitor',
+      keys: ['visit'],
+      init: (keeps) => ({ keeps, done: false }),
+      update: () => (state) => ({ ...state, done: true }),
+      work: ({ keeps, done }) => (done ? {} : { visit: { _tag: keeps ? 'Keep' : 'Sign' } as const }),
+      operations: {
+        Keep: operation(() =>
+          Effect.map(Effect.service(Entities), (entities) => {
+            kept = entities
+            return { _tag: 'Done' } as const
+          })),
+        Sign: operation.droppable(() =>
+          Effect.as(Effect.suspend(() => kept!.send(guestbook, 'g', { _tag: 'Sign' }, 'sign')), { _tag: 'Done' } as const)),
+      },
+      project: ({ done }) => done,
+    })
+    const { deploy, die } = yield* launched()
+    const books = yield* deploy(guestbook)
+    const visitors = yield* deploy(visitor)
+    yield* books.create('g', { requestId: 'c' })
+    yield* visitors.create('keeper', { requestId: 'c', flags: true })
+    yield* quiet
+    yield* visitors.create('sender', { requestId: 'c', flags: false })
+    yield* quiet
+    expect((yield* visitors.read('sender'))?.projection).toBe(true)
+    expect((yield* books.read('g'))?.projection).toEqual(['keeper'])
+    yield* die
+  })))

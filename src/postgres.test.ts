@@ -16,6 +16,7 @@ import * as Logger from 'effect/Logger'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { Migrator, SqlClient, SqlError, Statement } from 'effect/sql'
+import { check } from './check.ts'
 import * as Machine from './machine.ts'
 import { index, InvariantDefect, noWork, operation, type Program } from './program.ts'
 import { type Handle, launch } from './runtime.ts'
@@ -326,6 +327,75 @@ describe('a page of the read model', () => {
         )
       expect(yield* pageWhileMoved(url, sql, repeatable)).toEqual(['b'])
     }))
+})
+
+// A step commits between two statements of a reading, at each place in turn. The step suspends the entity, or takes it out
+// of its suspension, and so writes every table that the reading reads.
+describe('a reading of several statements beside a step', () => {
+  const asking: Program<T> = {
+    ...ranked,
+    work: ({ last }) => (last === 'asking' ? { ask: { _tag: 'Ask' } } : noWork),
+    project: () => '1',
+  }
+  const ask = {
+    key: { name: 'ask' },
+    incarnation: 1,
+    work: { _tag: 'Operation', operation: { _tag: 'Ask' } },
+    delivery: 'Idempotent',
+    due: null,
+  } as const
+  const asks = { entity: { state: { last: 'asking' }, creation }, keys: [ask], incarnations: 1 } as const
+  /** The step that suspends `r`, with a message in its mailbox and the wait of `s`, and the step of its resumption. */
+  const suspends = written({
+    entity: { state: { last: 'idle' }, creation },
+    incarnations: 1,
+    gone: [ask.key],
+    queued: [{ message: 'one', key: ask.key, incarnation: 1 }],
+    suspension: { on: { _tag: 'Message' }, cause: 'broken' },
+    waits: [{ asked: { name: 'Ranked', id: 's', key: ask.key, incarnation: 1 }, name: 'want' }],
+  })
+  const resumes = written({ ...asks, handled: 1, woken: true })
+
+  const readings: Readonly<Record<string, (sql: SqlClient.SqlClient) => Effect.Effect<unknown>>> = {
+    inspect: (sql) => writable(asking, sql).inspect('r'),
+    suspended: (sql) => writable(asking, sql).suspended,
+    check: (sql) => on(sql)(check(asking, { limit: all })),
+  }
+
+  for (const [name, reading] of Object.entries(readings)) {
+    onServer(`${name} reads a step that commits between two of its statements whole, or not at all`, (url, sql) =>
+      Effect.gen(function*() {
+        yield* on(sql)(createTables([]))
+        const other = writable(asking, yield* connect(url))
+        yield* other.write('r', { ...created(), ...asks }, 0)
+        yield* other.write('s', { ...created(), ...asks }, 0)
+        /** What the reading gives, as text, with `step` committed before its statement `at`, and how many it runs. */
+        const read = (at: number, step: Machine.Written) =>
+          Effect.gen(function*() {
+            let selects = 0
+            const stepping: Statement.Transformer = (statement) =>
+              statement.compile()[0].trimStart().startsWith('SELECT') && ++selects === at
+                ? Effect.as(Effect.provideService(other.write('r', step, 0), Statement.CurrentTransformer, undefined), statement)
+                : Effect.succeed(statement)
+            const given = yield* Effect.provideService(reading(sql), Statement.CurrentTransformer, stepping)
+            return { given: JSON.stringify(given), selects }
+          })
+        const alone = Effect.map(read(0, resumes), ({ given }) => given)
+        const { given: resumed, selects } = yield* read(0, resumes)
+        yield* other.write('r', suspends, 0)
+        const suspended = yield* alone
+        expect(suspended).not.toBe(resumed)
+        expect(selects).toBeGreaterThan(1)
+        const wholes = [resumed, suspended]
+        for (let at = 1; at <= selects; at++) {
+          for (const [step, after] of [[resumes, resumed], [suspends, suspended]] as const) {
+            expect(wholes).toContain((yield* read(at, step)).given)
+            // The step has committed, whatever the reading beside it gave.
+            expect(yield* alone).toBe(after)
+          }
+        }
+      }))
+  }
 })
 
 // The host of a process that vanished sends nothing, and the server keeps its session until it learns of it.

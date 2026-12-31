@@ -167,6 +167,11 @@ two things. The suspension that holds up the most entities is the one to fix fir
 whose customers wait, here Ann, whose bike does not unlock. A caller's `send` is not listed, since a caller is
 answered `Suspended` and does not wait.
 
+An operation is listed until its entity lets it go or the suspended entity is resumed, whichever comes first. So one may
+be listed that waits no more. It gave up its send, as by `Effect.timeout`, or a crash ran it again and it sent to
+another entity. It may also have died of the time that ran out. Its own entity is then suspended too, and needs a
+resumption of its own.
+
 Once the bike is resumed, the ride's request is answered, and the ride goes on with no act of the operator on it.
 
 ## Reading one before deciding

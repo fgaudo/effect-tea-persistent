@@ -1351,6 +1351,24 @@ test('reindex passes over a state a migration or the schema dies on, and fails o
       expect(Exit.isFailure(exit) && Cause.squash(exit.cause) instanceof SyntaxError).toBe(true)
     }).pipe(Effect.orDie)))
 
+// The projection of a state is encoded as the row is computed, so one that does not encode is the program's too.
+test('reindex passes over a state whose projection does not encode, names it, and writes the rest', () =>
+  database((sql) =>
+    Effect.gen(function*() {
+      const first = writable(receiver, sql)
+      for (const id of ['a', 'b', 'c']) {
+        yield* first.write(id, created({ entity: { state: { last: id === 'b' ? '' : id }, creation } }), 0)
+      }
+      const strict: Program<T> = { ...receiver, schemas: { ...receiver.schemas, projection: Schema.NonEmptyString } }
+      const after = writable(strict, sql)
+      const reindexed = yield* pageOf(after, '')
+      expect(reindexed.written).toBe(2)
+      expect(reindexed.failed.map(({ id }) => id)).toEqual(['b'])
+      expect(reindexed.failed[0]?.cause).toContain('projection')
+      expect((yield* after.query({ limit: all })).map(({ id, projection }) => [id, projection]))
+        .toEqual([['a', 'a'], ['b', 'start'], ['c', 'c']])
+    }).pipe(Effect.orDie)))
+
 test('a query by an index the program does not declare dies, naming it', () =>
   database((sql) =>
     Effect.gen(function*() {

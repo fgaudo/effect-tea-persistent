@@ -14,7 +14,7 @@ import { rowOf } from './projections.ts'
 import { batch, type Guard, keyOfRow, keyRow, Rows, senderRow, suspendedOn, unguarded } from './rows.ts'
 
 /**
- * An operation of another entity whose `send` waits for the entity's resumption: its run, and the name it sent under.
+ * An operation of another entity whose `send` met the entity's suspension: its run, and the name it sent under.
  */
 export type Waiting = Readonly<{ entity: Address; key: Key; incarnation: number; name: string }>
 
@@ -30,7 +30,7 @@ export type Suspended = Readonly<{
   cause: string
   /** When the entity suspended, by the runtime's clock. */
   since: DateTime.Utc
-  /** The operations that wait for its resumption, and whose run still holds. */
+  /** The operations that met its suspension and that their entities still hold, though one may have given up its send. */
   waiting: ReadonlyArray<Waiting>
 }>
 

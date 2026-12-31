@@ -1929,6 +1929,27 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
+    name: 'a reading of PostgreSQL reads each statement from a snapshot of its own',
+    file: tables,
+    from: "snapshot: 'BEGIN ISOLATION LEVEL REPEATABLE READ'",
+    to: "snapshot: 'BEGIN ISOLATION LEVEL READ COMMITTED'",
+    killedBy: [
+      ['src/postgres.test.ts', 'a page of the read model > a page read in its own transaction gives a row once though a step moves it between its parts'],
+      ['src/postgres.test.ts', 'a reading of several statements beside a step > inspect reads a step that commits between two of its statements whole, or not at all'],
+      ['src/postgres.test.ts', 'a reading of several statements beside a step > suspended reads a step that commits between two of its statements whole, or not at all'],
+      ['src/postgres.test.ts', 'a reading of several statements beside a step > check reads a step that commits between two of its statements whole, or not at all'],
+    ],
+  },
+  {
+    name: 'a step writes its row of the read model once it has committed',
+    file: entities,
+    from: 'if (written.shown !== null) yield* row(id, written.shown, written.published !== null)',
+    to: 'if (written.shown !== null) yield* sql.afterCommit(Effect.orDie(Effect.asVoid(row(id, written.shown, written.published !== null))))',
+    killedBy: [
+      ['src/runtime.unavailable.test.ts', 'a send whose commit loses its answer is given Unavailable, and its retry the reply stored, applied once'],
+    ],
+  },
+  {
     name: 'a reading of SQLite takes the one writer',
     file: tables,
     from: "snapshot: 'BEGIN' }",

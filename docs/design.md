@@ -91,6 +91,11 @@ The library checks nothing of the rules below. A rule that no type and no defect
 - **A copy of the database never runs beside the original**, and none is put back under a process that runs. A copy has
   the [id](#databases) of the original, so a service would answer the act of one by the act of the other. It holds an
   older number of the launch too, so a process that goes on may not learn that a newer launch replaced it.
+- **A run sends by its own `Entities`, before it ends.** One kept in a variable, in a cache or by a fiber left behind
+  still sends as the run that was given it, and the receiver reads that run's entity as the sender. Once that run's work
+  has ended, no reply is kept for it. The runtime sends again where a commit loses its answer, and the message is then
+  applied twice. Such a send is not refused for that, not even a droppable operation's, since a service that a run made
+  may serve after it. A name that the same `Entities` already used with the receiver is refused, as within one run.
 - **A body with a `transaction` within writes its rows from one fiber.** The `transaction` within may fail alone, and
   then undoes what another fiber wrote meanwhile. The outer transaction commits without that row, and nobody is told.
 
@@ -167,7 +172,7 @@ ends with an internal message, and expected failures become messages.
 - **A droppable operation**, `operation.droppable`, acts on nothing, as a computation or a read. A step may drop it
   or change it while it runs: the runtime interrupts it and waits for none of its finalizers, and a change starts it
   anew. It sends to no entity, since a request acts on its receiver. A runner whose services hold `Entities` does
-  not compile, and one that escapes the type dies.
+  not compile, and one that sends by them past the type dies.
 
 **A timer** delivers one internal message, and may be dropped in any state. `timer(at, message)` keeps the message's
 literal tag, which `work` checks. A timer due between two milliseconds, past the last date of a `DateTime`, or at a time
@@ -412,7 +417,10 @@ are disarmed, and nothing is handled until an operator resumes the entity.
   The retry that finds the entity resumed applies the message. A stored reply is given, suspended or not.
 
 `suspended` lists the suspended entities from storage, the oldest first, with the message, the cause, the time, and
-the operations of other entities that wait. Nobody is told on a clock: a deployment that wants an alarm reads it.
+the operations of other entities that wait. An operation that met the suspension is listed until its entity lets it go
+or the suspended entity is resumed, whichever comes first. So one that gave up its send is still listed, and so is one
+that a crash ran again and that sent elsewhere. To take it out would cost each send a write. Nobody is told on a clock:
+a deployment that wants an alarm reads it.
 `resume` answers `Resumed`, `StillSuspended` with the new cause, `NotSuspended` or `NotFound`, each for the
 operator's own event. `inspect(id)` gives the stored state, mailbox, work and suspension, from one snapshot, and
 activates nothing. An entity not stored is `null`, and a row no migration reads is a defect of `inspect`.
