@@ -66,9 +66,9 @@ change is welcome where it makes the API right.
 The workflow [`.claude/workflows/roadmap.js`](.claude/workflows/roadmap.js) does the open steps of the roadmap in
 their order, and asks no one. An agent does a step on the model and effort the step names. An agent that did not
 write the step then reviews its commits against the step's "It is done when", the checks and the values, before the
-next step begins. Opus reviews a step, and Fable one that the roadmap marks a hard design, before the steps that build
-it. A finding is mended by a new commit and reviewed again. The run stops when a step is not done by its third agent
-or fails its third review, or when no open step can be done without the owner.
+next step begins. Opus reviews at `high`, and at `xhigh` a step that the roadmap marks a hard design, before the steps
+that build it. A finding is mended by a new commit and reviewed again. The run stops when a step is not done by its
+third agent or fails its third review, or when no open step can be done without the owner.
 
 ## The rules of work
 

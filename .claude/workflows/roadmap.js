@@ -236,17 +236,17 @@ while (step !== null && run.stopped === null && run.done.length + run.waiting.le
     continue
   }
 
-  // Fable reviews a hard design, which is a step of its own, so that the review comes before the steps that build it.
-  // Opus reviews any other step, one at xhigh or written by Fable too. Each reviews at high.
-  const reviewer = step.design ? 'fable' : 'opus'
+  // Opus reviews every step, one written by Fable too: at xhigh a hard design, and at high any other. A design is a step
+  // of its own, so that its review comes before the steps that build it.
+  const effort = step.design ? 'xhigh' : 'high'
   let review = null
   for (let round = 1; round <= REVIEWS_OF_A_STEP; round++) {
     const last = round === REVIEWS_OF_A_STEP
     review = await agent(reviewing(step, base, { ...work, decisions }, last), {
       label: `${name}: review ${round}`,
       phase: 'Review',
-      model: reviewer,
-      effort: 'high',
+      model: 'opus',
+      effort,
       schema: REVIEW,
     })
     if (!review || review.pass || last) break
