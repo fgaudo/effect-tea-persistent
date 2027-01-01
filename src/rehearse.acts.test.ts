@@ -14,6 +14,7 @@ import * as Logger from 'effect/Logger'
 import * as Option from 'effect/Option'
 import * as Scheduler from 'effect/Scheduler'
 import * as Schema from 'effect/Schema'
+import { type SqlClient, SqlError } from 'effect/sql'
 import {
   create,
   defect,
@@ -32,6 +33,7 @@ import {
 import { EntitySuspended, type Member, rehearse, Unanswered, type Watch, watched, type World } from './rehearse.ts'
 import { failure, start, together } from './rehearse.test_shared.ts'
 import { batch } from './storage.ts'
+import { desk, World as Acting } from './runtime.test_desk.ts'
 import { scheduled } from './runtime.test_scheduler.ts'
 
 const minute = 60_000
@@ -1015,4 +1017,80 @@ describe('the member of an entity that exists', () => {
         expect(Exit.isFailure(yield* Effect.exit(one.projection))).toBe(true)
         expect(yield* one.state).toEqual({ holds: 1 })
       })))
+})
+
+// A trigger of the application's own on a table that it reads fails a step so, and the runtime then takes the step again.
+describe('a step that the database fails, and that no call of the test asked for', () => {
+  const fail = (sql: SqlClient.SqlClient) =>
+    sql`CREATE TRIGGER fails BEFORE UPDATE ON effecttea_entities BEGIN SELECT RAISE(ABORT, 'the disk is gone'); END`
+  const mend = (sql: SqlClient.SqlClient) => sql`DROP TRIGGER fails`
+  const isTold = (exit: Exit.Exit<unknown, unknown>) => SqlError.isSqlError(failure(exit))
+  const alarm = { _tag: 'AlarmSet', at: DateTime.makeUnsafe(10) } as const
+
+  // Bug 249.
+  for (const act of ['advance', 'fire', 'restart', 'transaction'] as const) {
+    test.failing(`is told by the ${act} that it is a part of`, () =>
+      together((world) =>
+        Effect.gen(function*() {
+          const one = yield* world.create(desk, 'd')
+          const desks = yield* world.handle(desk, { keep: 'forever' })
+          yield* one.send(alarm)
+          yield* one.send({ _tag: 'MailRequested' })
+          // The call within the transaction draws no incarnation, and the step after it does.
+          yield* act === 'transaction'
+            ? world.sql`CREATE TRIGGER fails BEFORE UPDATE ON effecttea_entities WHEN NEW.incarnations > OLD.incarnations
+                BEGIN SELECT RAISE(ABORT, 'the disk is gone'); END`
+            : fail(world.sql)
+          const exit = yield* Effect.exit<unknown, unknown, never>(
+            act === 'advance'
+              ? world.advance(20)
+              : act === 'fire'
+              ? one.fire('alarm')
+              : act === 'restart'
+              ? world.restart
+              : world.transaction(desks.send('d', { _tag: 'ChargeRequested' }, { requestId: 'r' })),
+          )
+          yield* mend(world.sql)
+          expect(isTold(exit)).toBe(true)
+        })
+      ))
+  }
+
+  // Bug 249. The runtime fires the timer a retry later. A rehearsal passed it, and fired it at the advance after the next.
+  for (const act of ['advance', 'fire'] as const) {
+    test.failing(`leaves its timer to the next ${act}, which tells that it fired`, () =>
+      together((world) =>
+        Effect.gen(function*() {
+          const one = yield* world.create(desk, 'd')
+          yield* one.send(alarm)
+          const acting = Effect.suspend((): Effect.Effect<unknown> => act === 'advance' ? world.advance(5) : one.fire('alarm'))
+          yield* world.advance(5)
+          yield* fail(world.sql)
+          const first = yield* Effect.exit(acting)
+          yield* mend(world.sql)
+          expect(isTold(first)).toBe(true)
+          expect(yield* acting).toBe(act === 'advance' ? undefined : 'Delivered')
+          expect((yield* one.state).rang).toBe(1)
+        })
+      ))
+  }
+
+  // Bug 250. The fiber waits on, and the run that left it has ended, so the next act is the one to tell it.
+  test.failing('is told by the next act, where a fiber that a runner left sent', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        yield* world.create(boxed(), 'b')
+        const one = yield* world.create(desk, 'd')
+        yield* one.send({ _tag: 'ChargeRequested' })
+        const goes = yield* Deferred.make<void>()
+        const late = Effect.andThen(Deferred.await(goes), send(Box, 'b', put, 'late')) as Effect.Effect<unknown>
+        const act = () => Effect.asVoid(Effect.forkDetach(late))
+        expect(yield* Effect.provideService(one.run('charge'), Acting, { act })).toBe('Delivered')
+        yield* fail(world.sql)
+        yield* Deferred.succeed(goes, undefined)
+        yield* Effect.replicateEffect(Effect.yieldNow, 200, { discard: true })
+        yield* mend(world.sql)
+        expect(isTold(yield* Effect.exit(one.state))).toBe(true)
+      })
+    ))
 })

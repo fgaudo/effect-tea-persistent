@@ -16,33 +16,26 @@ ten bugs are open.
 
 ## Next
 
-The six hunts of 2026-12-22 to 2026-12-24 found 81 bugs, the seventh 13, the eighth 4 and the ninth, of 2026-12-27, 3.
-The tenth, of 2026-12-27 too, found 5. All are fixed. The eleventh, of 2027-01-01, waits for step 147,
-which analyses its report. The measure of a hunt is no bug above Low, and no regression. The seventh did not meet it, by
-three Medium bugs, nor the eighth, by the regressions 233 and 236, nor the tenth, by the regression 241. All five bugs
-of the tenth are Low.
+The six hunts of 2026-12-22 to 2026-12-24 found 81 bugs, the seventh 13, the eighth 4, the ninth 3 and the tenth, of
+2026-12-27, 5. All are fixed. The eleventh, of 2027-01-01, found 12, which are open, and steps 148 to 151 fix them. The
+measure of a hunt is no bug above Low, and no regression. The eleventh did not meet it, by the Medium bugs 246 and 247,
+and by the regressions 246, 250, 251 and 257. Of the ones before it the ninth alone met it.
 
-Of the twelve bugs of the eighth, the ninth and the tenth hunt eight are what an earlier fix left. 233 and 236 are regressions of the fix of
-227, and 234 stood in the same lines. 235 and 238 are 221 by another way in, and so are 242, 244 and 245 of 239, 194 and
-240. The other two of the tenth, 241 and 243, are what `c32c814` left, by which an older server learns that a newer
-release migrated the tables.
+**What the eleventh says of the changes before it.** It read the first features since the release, and each of three
+left a regression: the guard of a launch, the field that is `undefined`, and the spans. The fourth came of the change
+that has a send wait by a signal alone. No release holds the four. The other eight are older, or came whole with the
+metrics.
 
-No eleventh hunt came before the release, though the tenth did not meet its measure. Its regression is in how an older
-server meets a newer release. Two reviewers searched that whole, and found 241 and 243. Step 137 fixed them and
-242 by a change of a line each, and that search then found nothing. Step 138 changed the rehearsal, which no server
-runs. Random runners, each cut or not, were then answered alike on both hosts. The eleventh hunt followed the next
-changes of what the runtime does after these two steps.
-
-| Class | Before | Tenth hunt | What let the tenth through |
-| ----- | ------ | ---------- | -------------------------- |
-| A rule stands in one way in, and another way in lacks it | 189, 190, 195, 201, 204, 209, 212, 221, 223, 224, 229, 235, 238, 239, 240 | 242, 244, 245 | A process that had stopped refused a call after its wait, and not before it. A send of `Entities` alone asked whether its run was cut. A service gave a run the context of the scenario |
+| Class | Before | Eleventh hunt | What let the eleventh through |
+| ----- | ------ | ------------- | ----------------------------- |
+| A rule stands in one way in, and another way in lacks it | 189, 190, 195, 201, 204, 209, 212, 221, 223, 224, 229, 235, 238, 239, 240, 242, 244, 245 | 248, 249, 252 | The end of a transaction told its host of a step with no question whether the process had stopped. The sends of a run alone told a failure of the database. The guard of a launch named a table that may go |
 | An end is written by each way to end | 194, 199, 207, 213, 222, 228, 233, 236 | | |
-| A wait is right only beside a quiet process | 192, 203, 206, 208, 218, 219, 220, 226, 227, 234 | | |
-| One value has two readings | 193, 197, 198, 216, 230 | | |
-| A failure crosses a border and loses what it says | 196, 200, 211, 214, 217 | 241, 243 | A write used a table that may go before it read whether the process was replaced, and the end of a transaction read it after one kind of failure alone |
+| A wait is right only beside a quiet process | 192, 203, 206, 208, 218, 219, 220, 226, 227, 234 | 247, 255 | One signal told every send that waits of every resumption. A launch bounded its wait by one of the three limits that end it |
+| One value has two readings | 193, 197, 198, 216, 230 | 257 | An `undefined` that the schema wrote was read as one that the program left |
+| A failure crosses a border and loses what it says | 196, 200, 211, 214, 217, 241, 243 | 250, 253, 254, 256 | A failure was given to a run that had ended. PostgreSQL says by one answer that a schema does not exist and that a role may not use it. A reason named no way out for one of its two readers. The driver knows no code for a server that takes no writes |
 | A write lacks a guard that the gate gives | 191, 225, 231 | | |
 | One act reads at two moments | 210, 215 | | |
-| None | 202, 205 | | |
+| None | 202, 205 | 246, 251 | A line of the log is an event of the span it is written in, and a run lasts as long as an outage. The guard asked for another right than the one that a launch needs |
 
 Several of these bugs are regressions of fixes that joined two things which look alike and ask different questions. So
 a step joins only what asks one question.
@@ -51,22 +44,22 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed for a user, and `bun run typecheck`, `bun test`,
 `bun run links` and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail.
 `docs/design.md` and the code of the runtime are at their budgets, which a step raises where no line there can go
-without a loss. The next number is 148.
+without a loss. The next number is 153.
 
 Four trials began from a need, two on 2026-12-25 and two on 2026-12-26, at `6f864b6`. Agents that did not know the
-library built an application each from the documents alone. The first two would not adopt it, since a step committed with
-no row of the application, which `runtime.transaction` answers since. The last two would choose it once it is published
-and stable. What weighed most against it then was the data held twice, which [the guide's page on
-rows](guide/rows.md#rows-and-entities-in-one-query) answers since 2026-12-27. The promises were read against the tests on
-2026-12-25, and what changed since on 2026-12-27.
+library built an application each from the documents alone. The first two would not adopt it, since a step committed
+with no row of the application, which `runtime.transaction` answers since. The last two would choose it once it is
+published and stable. What weighed most against it then was the data held twice, which [the guide's page on
+rows](guide/rows.md#rows-and-entities-in-one-query) answers since 2026-12-27. The promises were read against the tests
+on 2026-12-25, and what changed since on 2026-12-27.
 
 The fixes of the bugs of the seventh and the eighth hunt left four rules for a step that changes a fiber or a guard. The
 owner asked for causes mended, for no patch that only closes a finding, and for no change likely to bring new bugs.
 
 - Its review cuts what the step changes at each yield, and asks for the cut some yields before the moment it aims at,
   since an interruption takes as many to arrive.
-- It slows one of the two fibers, by `Scheduler.MaxOpsBeforeYield` at 1, and then the other. Two fibers of one speed keep
-  one order. A search with the wrong one slowed passed on the code that has bug 233.
+- It slows one of the two fibers, by `Scheduler.MaxOpsBeforeYield` at 1, and then the other. Two fibers of one speed
+  keep one order. A search with the wrong one slowed passed on the code that has bug 233.
 - The step runs all the mutations, since a new guard may do the work of an older one, whose test then holds it no more.
 - The test of a bug may hold less than the fix.
 
@@ -78,9 +71,9 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 146 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag
-`v0.1.0`. No user has reported anything yet. A report of a user is read before the next step begins, and a bug it shows
-is fixed first.
+Steps 110 to 147 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. Version
+0.2.0 is not published, and comes after steps 148 to 152. No user has reported anything yet. A report of a user is read
+before the next step begins, and a bug it shows is fixed first.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
 the one of 2026-12-14, which was to release nothing until Effect marks that module stable. These facts are new:
@@ -101,24 +94,80 @@ is unstable too, and the owner published it under the same range.
 
 No step publishes, since the owner does. A step names another as a dependency only where it needs it.
 
-- **Step 147. Analyse the report of the eleventh hunt.** It waits for the owner, who names its model and effort. The
-  report is [`2027-01-01-hunt.md`](reports/2027-01-01-hunt.md), of the commit `c66ce0e`, with the tests of its findings in five
-  patches beside it. It holds fifteen findings, and the reviewers' suspicions and notes.
-  - The step follows the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md), under its section What the step that
-    analyses the report does. It says whether the hunt met its measure, which was no bug above Low, and no regression.
-  - The reviewers graded two findings Medium, process-1 and process-2. They hold four for regressions: process-1, core-1,
-    storage-1 and rehearsal-2. No release holds those four.
-  - storage-2 is in the older of two releases, so no release after 0.2.0 can mend it in a server of 0.2.0.
-  - The CI of `main` is red at `c66ce0e`, by a test of `examples/parcel/telemetry.test.ts` alone, as the report says. The
-    step mends that test first.
-  - The review of step 144 attacked four things in vain, for the skill's list Attacked, and held. It cut a send that
-    suspends at each of its yields, dropped a run at each of 60 turns after its start, held entities on a server while a
-    deploy restarts them, and had a tracer throw at each of its calls. Nothing was lost or done twice.
-  - The same review left one thing so, which the skill's list Chosen so does not name yet. A logger of the
-    application's that throws as a suspension is logged fails the step after its act. The entity is then passed over, as
-    one whose step died, and a deploy that restarts it dies. No logger of Effect's throws.
-  - The step is done when each finding, suspicion and note of the report is decided, and has its bug, its question, its
-    choice or its step, and when the report and its patches are deleted.
+Each change of steps 148 to 151 was tried in a copy, and its patch is in
+[`spikes/eleventh-hunt`](../spikes/eleventh-hunt), by the number of its step. A patch is a start, and was reviewed as a
+part of this plan alone. It changes no document and no text of `scripts/mutations.ts`, and its step deletes it. With the
+four the 21 tests of the bugs pass. So does the whole suite, on SQLite, on PGlite and on a server of PostgreSQL 18, but
+for the texts that the mutations quote, the budget of the lines and three tests of `src/storage.test.ts` that step 150
+names.
+
+- **Step 148. The process tells a wait, a span and a metric only what is theirs.** (Opus 5.6 · high) It fixes 246, 247
+  and 248, and depends on nothing.
+  - **247.** Each entity that the process holds in memory has a signal of its own for its resumption, beside the one
+    that its readings wait on. A send waits first for the deploy of its program, which the process tells, and then holds
+    its receiver and waits for that signal. So an act on one entity wakes the sends to it alone. With the patch the
+    resumption of 400 entities, with a run that waits for each, took 0.4 s and 800 transactions on SQLite, against 6.3 s
+    and 25,829. On a server it took 0.7 s.
+  - **246.** The warning of a try that failed is logged beside the span of the fiber, by one function of
+    `src/telemetry.ts`. The span of each try tells its failure already. With the patch 50 runs in an outage stayed at 14
+    MB.
+  - **248.** The end of a transaction asks whether the process has stopped before it tells its host of a call, as a step
+    does. The sentence of `docs/design.md` stays: to count such a suspension would be a second rule, for a commit that
+    the next process tells of by `suspended`.
+  - A send that waits now holds its receiver in `entities` of the process, and the start of a drain asks the owner of
+    each entity there. The step measures that with 10,000 runs that wait.
+  - The four rules above for a step that changes a fiber hold for 247. The step runs again the searches of the hunt,
+    `src/hunt.process.test_stress.ts`, `_relaunch.ts` and `_drop.ts`, from the patch
+    `docs/reports/2027-01-01-hunt.process.patch` at `ca28fab`. On the copy a minute of each, and 5,025 orders of drawn
+    worlds, found nothing.
+- **Step 149. A rehearsal tells each failure of the database.** (Opus 5.6 · high) It fixes 249 and 250, and depends on
+  step 148, which changes the same lines.
+  - The process tells its host of each failure of the database after which it will take a step again, by one more
+    function beside `passed`. The runtime logs it, as today. A rehearsal has the act or the run that the step is a part
+    of fail with it, as with a suspension. An act that moves the time stops there, as at a loop.
+  - The step that failed is taken again by the next act that moves the time, that steps its entity, or that is a
+    transaction, a restart or a deploy. `world.advance(0)` is enough. The runtime takes it once `retry` has passed, and
+    no time passes in a rehearsal until the test says so. An act that only reads sees the entity as it was left: after a
+    restart that failed, `pending` finds no work until then. `docs/design.md` says so, and a test holds it. To have a
+    reading take it first would fail the reading too, for as long as the database fails.
+  - A send of a fiber that a runner left is told by the next act. Nothing then tells the fiber that the database answers
+    again, so it sends again only once its receiver is resumed. The skill `bug-hunt` then says so under Chosen so. The
+    patch asks whether the run of the fiber goes on. A send that fails after its runner has ended, and before its run
+    has, may still be told by no one, and the step closes that.
+  - `docs/design.md`, under Testing, says what an act does where the database fails a step of it.
+- **Step 150. A launch asks for what a launch needs, and says what is wrong.** (Opus 5.6 · high) It fixes 251 to 256,
+  and depends on nothing. It comes before 0.2.0, since no later release mends 252 in a server that runs.
+  - **251 and 252.** The guard asks whether the role may use the schema and may update a column of `effecttea_launch`.
+    That is what a launch does there, in a table that no release renames.
+  - **253.** Where the path names no schema that the role may use, one reason says what is asked of it: a schema that
+    exists, `USAGE` on it, and the tables, which its owner makes with `createTables`.
+  - **254.** The launch still dies, since a role without the grants may be the application's own, whose owner forgot
+    them. Its reason names a third way out beside the two of today: a path of its own schema alone. `docs/design.md`,
+    under The tables, says that a launch dies where a schema further on the path holds the tables, and then that tables
+    which the role may not write stop nothing. The second sentence is then said of a schema that the path does not name.
+  - **255.** The transaction in which a launch waits sets `statement_timeout` and `transaction_timeout` to none for
+    itself, as it sets `lock_timeout`. A server before PostgreSQL 17 has no `transaction_timeout`, so the statement asks
+    `pg_settings` for the names. The step runs it on PostgreSQL 16 too, or says that it did not.
+  - **256.** `passing` holds `25006`. A database that its host made read-only for a full disk then gives `Unavailable`
+    too, and a caller that tries again loses nothing by it. The list of `docs/design.md` and the guide name the case.
+  - Three tests of `src/storage.test.ts` change: two hold the reasons whole, and one grants the `INSERT` that the guard
+    asked for.
+- **Step 151. A value that its schema writes as `undefined` is no field left out.** (Opus 5.6 · high) It fixes 257, and
+  depends on nothing.
+  - `encode` leaves out a field only where the value holds that field as `undefined` itself. Any other `undefined` is a
+    defect again, as it was before `2c0e566`. So the program writes `None` as `null`, by the `onNoneEncoding` of that
+    schema, and the guide says so beside `Schema.optional`.
+  - A field that is `undefined` within an `Option`, or under a name that the schema changes, is then refused too, since
+    the value does not hold it there by that name. To refuse it loses nothing in silence. `CHANGELOG.md` promises under
+    0.2.0 that such a field is left out, and the step narrows that line.
+  - It runs again the search of the hunt on `encode`, random values against a model written apart, with schemas that
+    write `undefined` of their own.
+- **Step 152. Hunt for bugs in what steps 148 to 151 changed.** (Opus 5.6 · high) It depends on these four, and comes
+  before the owner publishes 0.2.0. Each of the last four hunts found what the changes before it had left, and step 148
+  changes how a send waits, which is the class with the most bugs after the first.
+  - Two reviewers do it: one reads the process, the runtime and the rehearsal, and one the storage and the pure core.
+    Each reads the changes since `c66ce0e` first.
+  - It is done as the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md) says, with its report committed.
 
 ## Later
 

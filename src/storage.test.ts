@@ -2092,3 +2092,83 @@ test('the outbox is keyed by name, id and step, with no other index, and its int
         ['written_at', 'bigint'],
       ])
     }).pipe(Effect.orDie)))
+
+describe('a role of PostgreSQL beside tables that it did not make', () => {
+  type As = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
+
+  /** Runs `body` on one session, with the name of a new role and with what runs an effect as that role. */
+  const given = (body: (sql: SqlClient.SqlClient, role: string, as: As) => Effect.Effect<unknown, unknown, SqlClient.SqlClient>) => () =>
+    Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      const role = `effecttea_beside_${process.pid}`
+      yield* sql.unsafe(`CREATE ROLE ${role}`)
+      const as: As = (effect) =>
+        Effect.ensuring(Effect.andThen(Effect.orDie(sql.unsafe(`SET ROLE ${role}`)), effect), Effect.orDie(sql`RESET ROLE`))
+      const gone = Effect.andThen(sql.unsafe(`DROP OWNED BY ${role} CASCADE`), sql.unsafe(`DROP ROLE ${role}`))
+      yield* Effect.ensuring(body(sql, role, as), Effect.orDie(gone))
+    }).pipe(Effect.provide(session), Effect.orDie, Effect.runPromise)
+
+  const grant = (sql: SqlClient.SqlClient, schema: string, role: string) =>
+    sql.unsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${schema} TO ${role}`)
+
+  // Bug 251. A role that was shut out of a schema by `REVOKE USAGE` keeps the grants of its rows.
+  test.failing('makes its own where it may not use the schema of the others, though it has the grants of their rows', given((sql, role, as) =>
+    Effect.gen(function*() {
+      yield* sql`CREATE SCHEMA elsewhere`
+      yield* sql`SET search_path TO elsewhere`
+      yield* tablesForLaunch
+      yield* grant(sql, 'elsewhere', role)
+      yield* sql.unsafe(`CREATE SCHEMA runtime AUTHORIZATION ${role}`)
+      yield* sql`SET search_path TO runtime`
+      expect(yield* diesWith(as(tablesForLaunch))).toBeNull()
+      expect((yield* objectsIn(sql, 'runtime')).length).toBeGreaterThan(16)
+    })))
+
+  // Bug 251. Such a role serves the tables where its `search_path` names them, since a launch updates that column alone.
+  test.failing('makes none where it may launch on the others by grants of columns', given((sql, role, as) =>
+    Effect.gen(function*() {
+      yield* tablesForLaunch
+      yield* sql.unsafe(`GRANT SELECT, UPDATE (newest) ON effecttea_launch TO ${role}`)
+      yield* sql.unsafe(`CREATE SCHEMA runtime AUTHORIZATION ${role}`)
+      yield* sql`SET search_path TO runtime`
+      expect(yield* diesWith(as(tablesForLaunch))).toContain("the client's role may write those of 'public'")
+      expect(yield* objectsIn(sql, 'runtime')).toEqual([])
+    })))
+
+  // Bug 252. A later release may give another name to each table but `effecttea_migrations` and `effecttea_launch`.
+  test.failing('makes none where a newer release gave those that it may write other names', given((sql) =>
+    Effect.gen(function*() {
+      yield* tablesForLaunch
+      yield* sql`ALTER TABLE effecttea_entities RENAME TO effecttea_shards`
+      yield* sql`CREATE SCHEMA typo`
+      yield* sql`SET search_path TO typo`
+      expect(yield* diesWith(tablesForLaunch)).toContain("the client's role may write those of 'public'")
+      expect(yield* objectsIn(sql, 'typo')).toEqual([])
+    })))
+
+  // Bug 253. PostgreSQL leaves a schema that the role may not use out of its path, as one that does not exist.
+  for (const made of [true, false]) {
+    test.failing(`is told that it may not use its schema, and of createTables, where the tables are ${made ? '' : 'not '}made`, given((sql, role, as) =>
+      Effect.gen(function*() {
+        yield* sql`CREATE SCHEMA app`
+        yield* sql`SET search_path TO app`
+        if (made) yield* tablesForLaunch
+        yield* grant(sql, 'app', role)
+        const died = yield* diesWith(as(tablesForLaunch))
+        expect(died).toContain("names no schema that the client's role may use")
+        expect(died).toContain('createTables')
+      })))
+  }
+
+  // Bug 254. An application beside one whose tables are in `public` has a schema of its own, and the default path. The way
+  // out is a path of that schema alone.
+  test.failing('is told to name its own schema alone, where the search_path names theirs after it', given((sql, role, as) =>
+    Effect.gen(function*() {
+      yield* tablesForLaunch
+      yield* sql.unsafe(`CREATE SCHEMA runtime AUTHORIZATION ${role}`)
+      yield* sql`SET search_path TO runtime, public`
+      expect(yield* diesWith(as(tablesForLaunch))).toContain("to 'runtime' alone")
+      yield* sql`SET search_path TO runtime`
+      expect(yield* diesWith(as(tablesForLaunch))).toBeNull()
+    })))
+})

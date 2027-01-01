@@ -206,9 +206,9 @@ export interface Member<T extends Types> extends Acts<T> {
    * fails beside its runner, which is told nothing, and the operation stays under way. A restart or a deploy during the
    * run interrupts it, and leaves its operation under way too. So does a test that interrupts it, unless the run had
    * recorded its end. A run cut so stores nothing more by a send, a handle or a transaction, from its finalizers either, as
-   * in the runtime. A droppable operation that a step drops meanwhile goes on to its end, and its message is dropped,
-   * while the runtime would interrupt it. It fails the test when the work under `pending` is not an operation running in
-   * that incarnation.
+   * in the runtime. What it does by a member or by `World.create` is the test's own act, and is stored. A droppable
+   * operation that a step drops meanwhile goes on to its end, and its message is dropped, while the runtime would
+   * interrupt it. It fails the test when the work under `pending` is not an operation running in that incarnation.
    */
   readonly run: {
     (pending: Pending): Effect.Effect<'Delivered' | 'Dropped', never, ServicesOf<T>>

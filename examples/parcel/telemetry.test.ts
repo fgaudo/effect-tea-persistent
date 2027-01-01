@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import * as ConfigProvider from 'effect/ConfigProvider'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Metric from 'effect/Metric'
 import { launch } from '@fgaudo/effect-tea-persistent'
 import { defect } from '@fgaudo/effect-tea-persistent/program'
 import { depot } from './depot.ts'
@@ -107,4 +108,5 @@ test('a collector is sent the trace, the count and the log of a parcel that stop
     expect(stuck?.map((point) => [attribute(point.attributes, 'program'), point.asDouble])).toEqual([['Parcel', 1], ['Depot', 0]])
 
     expect(JSON.stringify(bodies.get('/v1/logs'))).toContain("Parcel 'p-1' is suspended")
-  }))))
+    // Every test of one process counts in Effect's own registry, so this one has a registry of its own.
+  })).pipe(Effect.provideService(Metric.MetricRegistry, new Map()))))

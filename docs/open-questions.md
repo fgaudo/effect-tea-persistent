@@ -118,6 +118,11 @@ No question waits for the owner.
   limit and no warning. A launch bounds its own wait, in `raise` of `src/storage/tables.ts`. It would be decided by:
   - whether the lock is asked for a second at a time, as a launch asks for its own;
   - whether an index made by `CREATE INDEX CONCURRENTLY`, which needs no such lock, can be made outside a transaction.
+- **A span of Effect's own client that does not end.** In 6 of 672 random runs of the eleventh hunt a span named `sqlite`
+  was still open once the scope had closed. No span of the library was. It would be decided by:
+  - the seeds of `src/hunt.process.test_stress.ts`, in the patch of the process beside the report of that hunt, at
+    `ca28fab`. They would show whether a statement that is interrupted leaves its span open with no runtime beside it, which
+    is then Effect's to mend.
 - **How long the oldest run of an operation is under way.** The gauge of the runs under way tells an operator of a run that
   never ends only where few others run beside it, and nothing names its entity. A run's age would tell of one among
   many. It would be a gauge computed as it is read, which `Metric.registerUnsafe` of Effect gives, an unstable member. It

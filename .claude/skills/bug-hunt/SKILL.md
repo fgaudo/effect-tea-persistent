@@ -173,8 +173,24 @@ It opens no bug, fixes none, and plans no step. It leaves the three lists below 
   failure of the callback.
 - Two runs of one `pending` at once, in a rehearsal, may apply a message twice. The runtime calls no runner twice at once
   in one process.
-- Two corners are left alone: a state nested at the very edge of the stack, and `-Number.MAX_VALUE` in an index on
-  SQLite 3.46.1, which reads it as `-Infinity`.
+- Three corners are left alone: a state nested at the very edge of the stack, `-Number.MAX_VALUE` in an index on SQLite
+  3.46.1, which reads it as `-Infinity`, and a rehearsal moved past the last date, whose next act dies of it.
+- An act of a member and `world.create` are the test's own, whoever calls them, so a run that was cut stores by them. They
+  stand for the world outside, whose acts no process of the runtime refuses. A double of a boundary acts by a handle.
+- Two runs may be under way at once in a rehearsal, and one may call a service that the other made. The context of that
+  call holds both runs, so the call may be of either. What it suspends fails the one that began last.
+- A tracer or a logger of the application's that throws as the runtime records a step fails that step after its act. Its
+  entity is then passed over, as one whose step died, and a deploy that restarts it dies. None of Effect's throws.
+- A step that is owed for two things links the last of them alone.
+- The gauge of the runs under way falls once the fiber of the run has ended. So it may stand for a moment after another
+  step has stored the end.
+- A suspension keeps the name and the message of what was thrown, since a cause may hold a client or a response. So the
+  cause of a value that is no error, or of an error with no message, may say little. The operator's page says so.
+- A limit that the role sets on its sessions holds for the library too, save while a launch waits for a step of the
+  older one. So the second of two first launches dies under a short `lock_timeout` or `statement_timeout`, and finds the
+  tables made once it is run again.
+- A launch dies where the `search_path` names a schema before the one that holds the tables, whether its role may write
+  them or not, and for `pg_catalog` too. A role without the grants may be the application's own, whose owner forgot them.
 
 ## Alike, and kept apart
 
@@ -191,7 +207,7 @@ where the reason does not cover the difference.
 
 ## Attacked, and held
 
-The fifth to the tenth hunts attacked these.
+The fifth to the eleventh hunts attacked these.
 
 - `check` against the deploy and the `resume` after it, on 36,000 entities of random versions.
 - 11,000 orders of runs beside the acts of a rehearsal.
@@ -232,6 +248,22 @@ The fifth to the tenth hunts attacked these.
   part of it on the three databases.
 - Random worlds of the machine with every delivery, and a runner that a deploy turns droppable, 25,500, against a model of
   the tables. Eight of nine mutants fell. The ninth, `take` that forgets no run it dropped, falls to `src/machine.test.ts`.
-- Programs written with the names of the three entries alone, one of 60 states among them, against the types.
+- Programs written with the names of the three entries alone, one of 60 states among them, against the types. All the
+  examples with `declaration: true`, read by a second project.
+- Each way in which a suspension ends, or its signal is lost: senders beside receivers that suspend, with commits given as
+  failed, calls cut up to 200 yields after their start, and sessions killed, 12,000 seeds on SQLite and 2,500 on a server.
+  The same with four processes in a row, 3,600. A signal taken out failed 1 of 549 alone, so that search is weak on it.
+- Droppable runs changed and dropped at random, 3,378 seeds.
+- A send that suspends cut at each of its yields, a run dropped at each of 60 turns after its start, entities held on a
+  server while a deploy restarts them, and a tracer that throws at each of its calls.
+- Launches under random roles and paths against what the server answers, 500 cases, and given up at 160 moments of their
+  wait. Launches, sessions that hold the lock, `createTables` and callers at once, 611 launches and 76,778 messages, and
+  788 launches behind a pooler that gives each transaction another session.
+- A rehearsal against the one of `3f348b1`, 6,400 random scenarios with restarts, crashes, transactions and a database that
+  fails. Runs cut whose sends suspend, fail or both, 3,960. A deferred constraint that fails as `world.transaction` commits.
+- An older process after each of 34 renames of a migration, by 13 acts, 442 cases on each database.
+- `encode` against a model, 300,000 values with `undefined` in every place. Programs with fields that are `undefined` against
+  the same with them left out, 60,000 pairs on the machine and 1,500 pairs of versions on the runtime.
 
-Never run: PostgreSQL 17, which only the CI has, and SQLite 3.46.1 beside the whole library.
+Never run: PostgreSQL 17, which only the CI has, SQLite 3.46.1 beside the whole library, PgBouncer itself, and a real
+standby or failover, which `default_transaction_read_only` stood for.

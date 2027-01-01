@@ -992,3 +992,32 @@ test('a droppable operation that sends by the Entities of another run sends as t
     expect((yield* books.read('g'))?.projection).toEqual(['keeper'])
     yield* die
   })))
+
+// Bug 247. Each try is a transaction, so an operator who resumes many entities one by one would pay for each pair of them.
+for (const act of ['another inventory is resumed', 'another program is deployed'] as const) {
+  test.failing(`a hold that waits for its suspended inventory sends nothing as ${act}`, () =>
+    run(Effect.gen(function*() {
+      const before = yield* launched()
+      const stored = yield* before.deploy(inventory)
+      for (const id of ['gig', 'ball']) yield* stored.create(id, gig)
+      yield* before.die
+      const broken = { now: true }
+      const { tries, probe } = triesOf(() => Effect.void)
+      const { deploy, die } = yield* launched({ sweep: 'none', probe })
+      const inventories = yield* deploy(breakable(broken))
+      const bookings = yield* deploy(marked)
+      yield* bookings.create('b1', b1)
+      yield* bookings.create('b2', { ...b1, flags: { ...b1.flags, event: 'ball' } })
+      yield* quiet
+      expect(tries.length).toBe(2)
+      broken.now = false
+      const resumes = act === 'another inventory is resumed'
+      if (resumes) yield* inventories.resume('ball')
+      else yield* deploy(counter(() => Effect.as(Effect.void, counted)))
+      yield* quiet
+      // The hold whose own inventory is resumed sends again, and the other does not.
+      expect(tries.length).toBe(resumes ? 3 : 2)
+      expect((yield* inventories.suspended).map(({ id }) => id)).toEqual(resumes ? ['gig'] : ['ball', 'gig'])
+      yield* die
+    })))
+}

@@ -3,8 +3,11 @@
  * lacks, classes, and an operation under way whose schema gained or lost a field.
  */
 import { describe, expect, test } from 'bun:test'
+import * as Cause from 'effect/Cause'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { check } from './check.ts'
 import {
@@ -295,3 +298,40 @@ test('a reason that a version drops is given to no migration after it', () =>
     expect(yield* asked([drops])).toEqual({ _tag: 'Rejected', reason: null })
     expect(yield* asked([drops, renames])).toEqual({ _tag: 'Rejected', reason: null })
   })))
+
+// Bug 257. `OptionFromNullishOr` writes `None` as `undefined`, which an optional field takes. Left out, as a field that is
+// `undefined` is, it would be read as no change of the email by the runner, and by whoever reads the outbox.
+test.failing('a value of an optional field that its schema writes as undefined is refused, and not stored as left out', () => {
+  type Change = Readonly<{ _tag: 'Change'; email?: Option.Option<string>; within?: Option.Option<Omit<Change, '_tag' | 'within'>> }>
+  const email = Schema.optional(Schema.OptionFromNullishOr(Schema.String))
+  const Change = Schema.TaggedStruct('Change', {
+    email,
+    within: Schema.optional(Schema.OptionFromNullOr(Schema.Struct({ email }))),
+  }) as unknown as Schema.Codec<Change, Json>
+  const contact = program({
+    state: Schema.Struct({ changes: Schema.Int }),
+    flags: Schema.Null,
+    inbound: Change,
+    projection: Schema.Int,
+  })({
+    name: 'Contact',
+    keys: [],
+    init: () => ({ changes: 0 }),
+    update: () => ({ changes }) => ({ changes: changes + 1 }),
+    project: ({ changes }) => changes,
+  })
+  return onHostClock(Effect.gen(function*() {
+    const contacts = yield* (yield* launch()).deploy(contact, { keep: 'forever', outbox: true })
+    yield* contacts.create('c', { requestId: 'c' })
+    const sent = (fields: Omit<Change, '_tag'>, requestId: string) =>
+      Effect.exit(contacts.send('c', { _tag: 'Change', ...fields }, { requestId }))
+    for (const [at, fields] of [{ email: undefined } as {}, { email: Option.some('ann@example.com') }].entries()) {
+      expect(yield* sent(fields, `r${at}`)).toEqual(Exit.succeed({ _tag: 'Accepted' }))
+    }
+    const none = { email: Option.none() }
+    for (const [at, fields] of [none, { within: Option.some(none) }].entries()) {
+      const cleared = yield* sent(fields, `n${at}`)
+      expect(Exit.isFailure(cleared) && Cause.pretty(cleared.cause)).toContain('encodes to what JSON does not hold')
+    }
+  }))
+})

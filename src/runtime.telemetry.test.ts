@@ -830,3 +830,50 @@ test.skipIf(server === undefined)('each of many entities that another session ho
     expect((yield* desks.read('d0'))?.projection.rang).toBe(1)
     yield* newer.stop
   }), ['pg']), 20_000)
+
+// Bug 246. Effect's default loggers write each line of the log on the span of its fiber too. That of a send is the span of
+// its run, which lasts as long as the outage.
+test.failing('the span of a run keeps nothing for each try of a send that fails in the database', () =>
+  watched((seen) => Effect.gen(function*() {
+    const database = { down: true, tries: 0 }
+    const { runtime, stop } = yield* process({
+      retry: { millis: 1 },
+      probe: (point, { name }) =>
+        Effect.suspend(() => {
+          if (!database.down || point !== 'BeforeCommit' || name !== 'Desk') return Effect.void
+          database.tries++
+          return Effect.die(dropped())
+        }),
+    })
+    database.down = false
+    yield* (yield* deployed(runtime)).create('d', { requestId: 'c' })
+    const clerks = yield* runtime.deploy(clerk, { keep })
+    database.down = true
+    yield* clerks.create('c', { requestId: 'c' })
+    yield* once(() => database.tries >= 50)
+    database.down = false
+    yield* runtime.settled
+    expect(seen.spans.find(({ name }) => name === 'Clerk.run.Ask')?.events).toEqual([])
+    yield* stop
+  }).pipe(Effect.provide(Logger.layer([Logger.tracerLogger]))), ['sqlite']))
+
+// Bug 248. The transaction commits after the closing, as it may, and its suspension is the next process's to tell.
+test.failing('no process counts or logs the suspension of a transaction that commits once the process has stopped', () =>
+  watched((seen) => Effect.gen(function*() {
+    const older = yield* process()
+    yield* (yield* deployed(older.runtime)).create('d', { requestId: 'c' })
+    yield* older.stop
+    const { runtime, stop } = yield* process()
+    const desks = yield* deployed(runtime, undefined, careless)
+    const called = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    const joining = yield* Effect.forkChild(Effect.exit(runtime.transaction(
+      Effect.andThen(added(desks), Effect.andThen(Deferred.succeed(called, undefined), Deferred.await(release))),
+    )))
+    yield* Deferred.await(called)
+    yield* stop
+    yield* Deferred.succeed(release, undefined)
+    expect(Exit.isSuccess(yield* Fiber.join(joining))).toBe(true)
+    expect((yield* desks.suspended).length).toBe(1)
+    expect({ counted: seen.metric('effecttea.suspensions'), lines: seen.lines }).toEqual({ counted: {}, lines: [] })
+  })))

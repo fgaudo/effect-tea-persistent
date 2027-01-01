@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import { noWork, program } from './program.ts'
 import { launch, Unavailable } from './runtime.ts'
 import { dialects } from './runtime.test_shared.ts'
-import { client, onEach } from './storage.test_databases.ts'
+import { client, onEach, session } from './storage.test_databases.ts'
 import { type Drop, droppedBy } from './storage.test_wire.ts'
 
 /** A count of the messages applied, so that a message applied twice shows. */
@@ -240,3 +240,16 @@ test('each call of a handle fails with Unavailable where the failure passes, and
         }
       })).pipe(Effect.provide(client(dialect))),
     )), 30_000)
+
+// Bug 256. A server that failed over refuses each write for a while, as the standby that it has become.
+test.failing('a call that PostgreSQL refuses as it takes no writes fails with Unavailable, and its retry is applied', () =>
+  Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const sql = yield* SqlClient.SqlClient
+    const counters = yield* (yield* launch()).deploy(counter, { keep: 'forever' })
+    yield* counters.create('c', { requestId: 'creation' })
+    yield* sql`SET default_transaction_read_only = on`
+    const refused = yield* Effect.exit(counters.send('c', add, { requestId: 'add' }))
+    yield* sql`SET default_transaction_read_only = off`
+    expect(yield* counters.send('c', add, { requestId: 'add' })).toEqual({ _tag: 'Accepted' })
+    expect(thrown(refused)).toBe('Unavailable')
+  })).pipe(Effect.provide(session))))

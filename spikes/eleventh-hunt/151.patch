@@ -1,0 +1,38 @@
+diff --git a/src/program.ts b/src/program.ts
+index 306b441..b05d8bc 100644
+--- a/src/program.ts
++++ b/src/program.ts
+@@ -146,14 +146,18 @@ export const refusalOf = (cause: unknown): string => thrownText(cause, (error) =
+  * A value without the fields that are `undefined`, which `JSON.stringify` leaves out. `Schema.optional` encodes such a
+  * field as it is. An element of an array stays, since `JSON.stringify` writes it as `null`.
+  */
+-const withoutUndefined = (value: unknown): unknown =>
+-  Array.isArray(value)
+-    ? value.map(withoutUndefined)
+-    : isPlainRecord(value)
++const withoutUndefined = (encoded: unknown, value: unknown): unknown => {
++  const of = (field: string | number) => (value as Readonly<Record<string | number, unknown>> | null | undefined)?.[field]
++  const isUnset = (field: string) => of(field) === undefined && Object.hasOwn(Object(value), field)
++  return Array.isArray(encoded)
++    ? encoded.map((held, at) => withoutUndefined(held, of(at)))
++    : isPlainRecord(encoded)
+     ? Object.fromEntries(
+-      Object.entries(value).flatMap(([field, held]) => held === undefined ? [] : [[field, withoutUndefined(held)]]),
++      Object.entries(encoded).flatMap(([field, held]) =>
++        held === undefined && isUnset(field) ? [] : [[field, withoutUndefined(held, of(field))]]),
+     )
+-    : value
++    : encoded
++}
+ 
+ /**
+  * A value encoded by its schema, as a runtime writes it: one the schema refuses, or that encodes to what JSON
+@@ -169,7 +173,7 @@ export const encode = <A>(codec: Schema.Codec<A, Json>, value: A, what: string):
+   }
+   // The copy is made only where a value needs it, since a state may be large.
+   if (isJson(encoded)) return encoded as Json
+-  const written = withoutUndefined(encoded)
++  const written = withoutUndefined(encoded, value)
+   if (!isJson(written)) throw new InvariantDefect({ reason: `the ${what} encodes to what JSON does not hold` })
+   return written as Json
+ }

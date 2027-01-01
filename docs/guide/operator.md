@@ -135,8 +135,9 @@ expect(suspension?.cause).toContain('a start email was sent after the ride')
 ```
 
 `suspended` lists the program's suspended entities, the longest suspended first. Each gives what it died `on`: an
-internal message, an operation with its key and incarnation, or its activation. It gives the cause, as rendered when
-the entity suspended, and `since` when. Its `waiting` is the subject of the next section. It reads what is stored, so it lists an entity this process does not hold too.
+internal message, an operation with its key and incarnation, or its activation. It gives `since` when, and
+the cause: the name and the message of what was thrown. So an error that a runner may die of needs a message that says what
+failed. Its `waiting` is the subject of the next section. It reads what is stored, so it lists an entity this process does not hold too.
 
 **Nobody is told on a clock.** A sender waits as long as it takes. As an entity is suspended the runtime raises a counter
 and logs an error, which reads `Parcel 'p-1' is suspended` with the cause. It says nothing after that. So a deployment

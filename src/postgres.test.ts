@@ -111,8 +111,10 @@ const all = 1_000
 const onServer = (
   name: string,
   body: (url: string, sql: SqlClient.SqlClient) => Effect.Effect<unknown, unknown, Scope.Scope>,
+  // `fails` marks the test of an open bug, which passes while the bug holds.
+  now: 'passes' | 'fails' = 'passes',
 ) =>
-  test.skipIf(server === undefined)(name, () =>
+  (server === undefined ? test.skip : now === 'fails' ? test.failing : test)(name, () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const url = yield* database(server ?? '')
       return yield* body(url, yield* connect(url))
@@ -444,6 +446,17 @@ describe('a step whose session hangs in its transaction', () => {
       const handle = yield* runtime.deploy(ranked, { keep: 'forever' })
       expect(yield* handle.create('a', { requestId: 'c', sender: null })).toEqual({ _tag: 'Created' })
     })))
+
+  // Bug 255. The server ends the wait of the launch by a limit of its role, and not by the one that the launch sets. A server
+  // before PostgreSQL 17 has no `transaction_timeout`.
+  for (const limit of ['statement_timeout', 'transaction_timeout']) {
+    onServer(`holds up a launch whose role has a ${limit} shorter than its wait, and does not end it`, beside('3s', (url, sql) =>
+      Effect.gen(function*() {
+        yield* sql.unsafe(`ALTER ROLE ${new URL(url).username} SET ${limit} = '500ms'`)
+        const exit = yield* Effect.exit(Effect.timeout(Effect.scoped(on(yield* connect(url))(launch())), '20 seconds'))
+        expect(Exit.isSuccess(exit)).toBe(true)
+      })), 'fails')
+  }
 })
 
 describe('a role whose search_path is set by ALTER ROLE', () => {
