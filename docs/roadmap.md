@@ -17,18 +17,18 @@ ten bugs are open.
 ## Next
 
 The six hunts of 2026-12-22 to 2026-12-24 found 81 bugs, the seventh 13, the eighth 4, the ninth 3, the tenth, of
-2026-12-27, 5, and the eleventh, of 2027-01-01, 12. All are fixed. The twelfth, of the same day, found 3, which are open,
-and steps 154 and 155 fix them. The measure of a hunt is no bug above Low, and no regression. The twelfth did not meet
-it, by the regression of 258 alone. Of the ones before it the ninth alone met it.
+2026-12-27, 5, and the eleventh, of 2027-01-01, 12. All are fixed. The twelfth, of the same day, found 3. Step 154 fixed
+258 and 259, and step 155 fixes 260, which is open. The measure of a hunt is no bug above Low, and no regression. The
+twelfth did not meet it, by the regression of 258 alone. Of the ones before it the ninth alone met it.
 
 **What the twelfth says of the changes before it.** It read the fixes of the eleventh. No bug of the process, of the
 runtime or of the machine showed, and the three that it found are Low. The regression is in a rehearsal, and no release
 holds it. An act may stop between two pages of timers since `ae6c96b`, which covered one of the three ways to take the
 step that the act left. The other two bugs are as old as 0.1.0, and a sentence written since promises otherwise.
 
-**No hunt follows before 0.2.0.** Step 154 changes a rehearsal, which no server runs, and takes out more of the process
-than it adds. Step 155 changes one query of a launch. The review of each repeats the search of the hunt that found its
-bugs, which is beside its patch. The next hunt reads the next change of what the runtime does.
+**No hunt follows before 0.2.0.** Step 154 changed a rehearsal, which no server runs, and took a count out of the
+process. Step 155 changes one query of a launch. Each repeats the search of the hunt that found its bugs, and that of
+step 155 is beside its patch. The next hunt reads the next change of what the runtime does.
 
 | Class | Before | Twelfth hunt | What let the twelfth through |
 | ----- | ------ | ------------ | ---------------------------- |
@@ -75,8 +75,8 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 153 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. Version
-0.2.0 is not published, and comes after steps 154 and 155. No user has reported anything yet. A report of a user is read
+Steps 110 to 154 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. Version
+0.2.0 is not published, and comes after step 155. No user has reported anything yet. A report of a user is read
 before the next step begins, and a bug it shows is fixed first.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
@@ -98,40 +98,11 @@ is unstable too, and the owner published it under the same range.
 
 No step publishes, since the owner does. A step names another as a dependency only where it needs it.
 
-Each change of steps 154 and 155 was tried in a copy. Its patch is in [`spikes/twelfth-hunt`](../spikes/twelfth-hunt), by
-the number of its step, with the mutations that it moves, and with the tests of its bugs as each a `test`. The search is
-a patch beside it, which adds files to `src/` and makes the pages small, and which the step takes back once it has run.
-A patch is a start, and was reviewed as a part of this plan alone. It changes no document, and its step deletes it.
+The change of step 155 was tried in a copy. Its patch is in [`spikes/twelfth-hunt`](../spikes/twelfth-hunt), with the
+mutations that it moves, and with the test of its bug as a `test`. The search is a patch beside it, which adds a file to
+`src/`, and which the step takes back once it has run. A patch is a start, and was reviewed as a part of this plan alone.
+It changes no document, and its step deletes it. It still applies after step 154.
 
-- **Step 154. An act of a rehearsal begins its own rounds, and a run that has ended calls no runner.** (Opus 5.6 · high)
-  It fixes 258 and 259, and depends on nothing.
-  - **258.** The page that the rounds have reached outlives the act that stopped there, and any act may come after it. So
-    an act that moves the time begins from the first page. To count the timers in the two other ways in, as the hunt
-    proposed, would leave the rule to each way in that is added later.
-  - **The count of a timer that an owed step fires then goes**, in `round` of `src/process.ts`. No rehearsal needs it
-    any more. On the runtime a pass that read an entity as due is followed by another one after `retry`, which finds its
-    next timer.
-  - **`armed` of `src/rehearse.ts` stays as it is**, kept from one round to the next. An owed step may arm a timer that
-    is due at once, for an entity on a page that the rounds have read. The first draft of the patch forgot it at each
-    round, and passed that timer, as the review of this plan showed. A test of `src/rehearse.acts.test.ts` holds it
-    since.
-  - **259.** A `run` of an operation whose end is kept takes the step of that end, and calls no runner, as the runtime
-    does. To forget the end where its step fails, as the hunt proposed, would call an at-most-once runner twice.
-  - An end is kept alike whether a `run` or an `answer` gave it. So a `run` after an `answer` that the database failed
-    stores that answer, and calls no runner. Of a runner that died, the second `run` stores the death, and fails with
-    `EntitySuspended`.
-  - A step of the entity between the two runs still takes the end along, as on the runtime. The second `run` then fails
-    the test, since no operation is under way.
-  - `docs/design.md`, under Testing, and the comment of `World.sql` say these things in place of "To run the operation
-    again calls its runner again". That stays true of a run whose own send the database failed, which has no end.
-    `CHANGELOG.md` says under 0.2.0 that such a `run` calls its runner no more, since a test that passes on 0.1.0 may
-    fail.
-  - Its search is three files, which play random scenarios whose writes fail. `hunt.fuzz.rehearsal.ts` compares each
-    with the same scenario and no failure. `hunt.fuzz.told.ts` looks for a failure that is not told once, and for a
-    message applied twice. `hunt.fuzz.timers.ts` looks for a timer that fires late, among many entities and beside
-    versions that move timers. The patch passed 4,700 scenarios of the first, 10,700 of the second and 7,200 of the
-    third. Without it the first failed within 1,100, in each of three runs. The third failed 24 of 7,374 on the first
-    draft, and is the only one to see its fault.
 - **Step 155. A launch asks about the schemas of its path in one place.** (Opus 5.6 · high) It fixes 260, and depends on
   nothing. It comes before 0.2.0, since a patch may not refuse a launch that lived.
   - `historyMade` of `src/storage/tables.ts` is where a launch, a `createTables` and a `check` look for the tables. It
@@ -145,8 +116,7 @@ A patch is a start, and was reviewed as a part of this plan alone. It changes no
     holds the tables.
   - Its search, `hunt.roles.ts`, draws roles, grants and paths on a server, against what the design says. The patch gave
     the same answer in 2,200 of 2,200. The step runs it on the server that `POSTGRES_URL` names, in a database of its own.
-  - The patch adds four lines to the storage, as many as step 154 takes out of the process. Done first, this step raises
-    the budget.
+  - The patch adds four lines to the storage, and the budget has room for three since step 154.
 
 ## Later
 

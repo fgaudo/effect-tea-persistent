@@ -363,7 +363,7 @@ export interface Deployment<T extends Types> {
   next: number | null
   /** The id a round reads the due timers past, so that the first entities by id hold back no other. */
   cursor: string
-  /** What the rounds fired and read as due since the one that read the first page. */
+  /** What the rounds read as due since the one that read the first page, and the timers they fired of these. */
   pass: { fired: number; ready: number }
   /** The entities whose step or fire died, as on a row no migration reads, each with what it died of. */
   readonly passed: ReadonlyMap<string, Cause.Cause<never>>
@@ -1560,8 +1560,8 @@ const isLater = <T extends Types>(p: Process, d: Deployment<T>, id: string, now:
 }
 
 /**
- * What the rounds did since the one that read the first page, this one the last: the timers they fired, and the
- * entities they read as due. `next` is the time of the next timer. `more` says that this round left a page to read, or
+ * What the rounds did since the one that read the first page, this one the last: the entities they read as due, and the
+ * timers they fired of these. `next` is the time of the next timer. `more` says that this round left a page to read, or
  * a step owed to take.
  */
 export type Round = Readonly<{ fired: number; ready: number; next: number | null; more: boolean }>
@@ -1582,11 +1582,8 @@ export const round = <T extends Types>(
     d.next = null
     const { pass } = d
     // The timers fire between two shares of the restarts, and while the reading of what to restart fails. One that an owed
-    // step fires counts too, as its entity may have another due, on a page that this pass has read already.
-    const left = yield* owing(p, d, share, (id, timer) => {
-      pass.fired++
-      each(id, timer)
-    })
+    // step fires is not counted: another one due of its entity is read by this pass, or by the one after `retry`.
+    const left = yield* owing(p, d, share, each)
     const now = DateTime.toEpochMillis(yield* p.now)
     const due = yield* Telemetry.silent(orRetried(p, dueOf(d, now, d.cursor), 'a reading of the due timers'))
     if (due === null) return null

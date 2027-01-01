@@ -24,24 +24,11 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 ## The list
 
-The twelfth hunt, of 2027-01-01, found bugs 258 to 260 at `63dd628`. The number of a bug stands above its test. The steps
-of the [roadmap](roadmap.md) that fix them say what their cause is. The half of 258 by a `send` is a regression that no
-release holds.
+The twelfth hunt, of 2027-01-01, found bugs 258 to 260 at `63dd628`. The number of a bug stands above its test. The step
+of the [roadmap](roadmap.md) that fixes 260 says what its cause is. 258 and 259 are fixed.
 
 ### Low
 
-- **258. An `advance` of a rehearsal passes a timer that is due, where the act before it stopped between two pages of
-  timers.** Each entity of the first page has two timers due at one time, and the database fails their steps, so the act
-  stops past that page. A `transaction` or a `send` then takes the step that is owed, and fires one of the two. The next
-  act goes on from the second page, and the time passes the other timer. It takes 256 entities of one program, a whole
-  page. Step 154 fixes it. The tests are two of `src/rehearse.acts.test.ts`, whose names begin with `leaves the other
-  timer of its entity due at its time`.
-- **259. In a rehearsal, a `run` called again after the database failed its end may apply its message twice.** The
-  process keeps the end of the first run, as on the runtime, and any step of the entity takes that end along. The
-  receivers then forget the replies that they kept for the run. So what the runner sends when it is called again is
-  applied a second time. The runtime takes the step of the end again, and calls no runner twice. 0.1.0 has the bug too.
-  Step 154 fixes it. The test is `is taken again by a run of its operation, which calls no runner twice`, of
-  `src/rehearse.acts.test.ts`.
 - **260. On PostgreSQL a launch serves older tables in silence, where its `search_path` names first a schema whose
   tables its role may not use.** An application that moved its tables to another schema, and left the old ones behind,
   meets it once the grant of `USAGE` is lost, as after a restore. The server starts on the old tables, and their timers

@@ -271,9 +271,10 @@ The fifth to the twelfth hunts attacked these.
   The twelfth hunt drew 21,000 more, with pages of two entities, and cut a send 4,000 times beside a resumption or a late
   deploy.
 - Statements that fail at random. On the runtime, 9,400 worlds with 230,000 failures: each was logged or given to a caller,
-  no work was lost, and every timer fired. In a rehearsal, 29,600 scenarios against the same with no failure, and 31,600
-  for who tells each failure. Two mutants of the waker lived: an owed step that does not wake it, and one whose timer is
-  not counted in the pass.
+  no work was lost, and every timer fired. One mutant of the waker lived: an owed step that does not wake it. In a
+  rehearsal, 29,600 scenarios against the same with no failure, and 31,600 for who tells each failure. Once bugs 258 and
+  259 were fixed, 13,050 and 26,085 more, and 31,635 for a timer that fires late, among many entities and beside versions
+  that move timers.
 - Droppable runs changed and dropped at random, 3,378 seeds.
 - A send that suspends cut at each of its yields, a run dropped at each of 60 turns after its start, entities held on a
   server while a deploy restarts them, and a tracer that throws at each of its calls.

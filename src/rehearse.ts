@@ -298,12 +298,14 @@ export interface World {
    */
   readonly transaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | Unavailable, R>
   /**
-   * The world's database, a SQLite in memory, for the application's own tables and for a boundary that writes them. A test
-   * may have it fail a step, as by a trigger. The act or the run that the step is a part of then fails with that failure,
-   * save a run whose runner was given it by a call of a handle. An act that moves the time stops there. A step that the
-   * test asked for, as by `send`, `answer` or the end of a `run`, is the test's to ask for again. Any other, as that of a
-   * timer, is taken by the next act that moves the time, as `advance(0)`, or that steps its entity, and by a transaction.
-   * A restart or the deploy of a new version takes that of an operation alone, since neither fires a timer.
+   * The world's database, a SQLite in memory, for the application's own tables and for a boundary that writes them. A
+   * test may have it fail a step, as by a trigger. The act or the run that the step is a part of then fails with that
+   * failure, save a run whose runner was given it by a call of a handle. An act that moves the time stops there. A step
+   * that the test asked for, as by `send`, `answer` or the end of a `run`, is the test's to ask for again. Where the
+   * database failed the end of an operation, a `run` of it stores that end and calls no runner, or drops it with
+   * `{ crash: true }`. Any other step, as that of a timer, is taken by the next act that moves the time, as
+   * `advance(0)`, or that steps its entity, and by a transaction. A restart or the deploy of a new version takes that of
+   * an operation alone, and fires no timer.
    */
   readonly sql: SqlClient.SqlClient
 }
@@ -732,6 +734,12 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
       // are counted, since another act may take a fall off the list as soon as it is there.
       const before = stops
       const stopped = () => stops > before
+      // An act that stopped between two pages left the rounds there, and another act may since have left a timer due on a
+      // page before. So each act reads from the first page.
+      for (const d of process.deployments.values()) {
+        d.cursor = ''
+        d.pass = { fired: 0, ready: 0 }
+      }
       while (true) {
         let again = false
         let next = Infinity
@@ -746,8 +754,8 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
           if (done.fired > 0 || done.more) again = true
           next = Math.min(next, done.next ?? Infinity)
         }
-        // A step may arm a timer that the rounds have read past: a step of a round, as where a new version moves a timer
-        // later, or one after an act that a loop ended between two pages. So the time moves no further than such a timer.
+        // A step may arm a timer that the rounds have read past: one of a round, as where a new version moves a timer
+        // later, or one that is owed, whose entity lies on an earlier page. So the time moves no further than such a timer.
         if (again) continue
         next = Math.min(next, armed)
         armed = Infinity
@@ -927,10 +935,13 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
           Effect.provideService(key, true),
           Effect.updateContext(alone),
         )
+        // The process keeps an end whose step the database failed, whether a run or an `answer` gave it. So that step is
+        // taken again, and no runner is called, as on the runtime.
+        const { end } = started.run
         // The run lives on a fiber of its own, and this is the one place that cuts it, whatever asks for it: its life is
         // over first, so that the finalizers of its runner send nothing. A runner that ended by itself was not cut, and
         // a fiber it left may still send, as in the runtime.
-        const exit = yield* Effect.uninterruptibleMask((restore) =>
+        const exit = end !== null ? Exit.succeed(end) : yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function*() {
             going.add(life)
             // Forks from the scenario's context: the world alone is given its client, so it holds no transaction of it.

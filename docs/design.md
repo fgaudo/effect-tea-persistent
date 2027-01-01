@@ -603,11 +603,14 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
 - **A step that the database fails**, as by a trigger of the application's, fails the act or the run that it is a part of,
   with that failure. A call of a handle gives it to the runner that made the call, as on the runtime, and the run goes
   on. An act that moves the time stops there, or the time would pass the timer that the step was to fire.
-  - A step that the test asked for, as by `send`, `answer` or the end of a `run`, is the test's to ask for again. To run
-    the operation again calls its runner again. The runtime takes any other step again after `retry`, and here no time
-    passes until the test says so. So it is taken by the next act that moves the time, as `advance(0)`, or that steps
-    its entity, and by a transaction. A restart or the deploy of a new version takes that of an operation alone, since
-    neither fires a timer.
+  - A step that the test asked for, as by `send`, `answer` or the end of a `run`, is the test's to ask for again. An end
+    that a `run` or an `answer` gave is kept, as on the runtime. So to run the operation again stores that end and calls
+    no runner, which could send twice. With `{ crash: true }` it drops that end instead, as the process dies. Any other
+    step of the entity stores it too, and leaves nothing to run. A run that fails as the database failed a send of its
+    own has no end, and to run its operation again calls its runner.
+  - Any step that the test did not ask for is taken again by the runtime after `retry`, and here no time passes until
+    the test says so. So it is taken by the next act that moves the time, as `advance(0)`, or that steps its entity, and
+    by a transaction. A restart or the deploy of a new version takes that of an operation alone, and fires no timer.
   - An act that only reads sees the entity as it was left: after a restart that failed, `pending` finds no work. Were it
     to take the step, no reading would be served for as long as the database fails.
 - **The programs** a world runs are those its test names, as by `create` or `handle`, since the runtime deploys

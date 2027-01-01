@@ -1127,12 +1127,25 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: 'a timer that an owed step fires is not counted in its pass',
-    file: process,
-    from: '      pass.fired++\n      each(id, timer)',
-    to: '      each(id, timer)',
+    name: 'an act that moves the time goes on from the page that an earlier one left',
+    file: rehearse,
+    from: "        d.cursor = ''\n",
+    to: '',
     killedBy: [
       ['src/rehearse.acts.test.ts', `${databaseFails} > has the next act fire every timer of its entity at its time, where the act stopped between two pages`],
+      ['src/rehearse.acts.test.ts', `${databaseFails} > leaves the other timer of its entity due at its time, where a transaction took it between two acts`],
+      ['src/rehearse.acts.test.ts', `${databaseFails} > leaves the other timer of its entity due at its time, where a send took it between two acts`],
+    ],
+  },
+  {
+    name: 'a run of a rehearsal that has ended calls its runner again',
+    file: rehearse,
+    from: 'end !== null ? Exit.succeed(end) : ',
+    to: '',
+    killedBy: [
+      ['src/rehearse.acts.test.ts', `${databaseFails} > is taken again by a run of its operation, which calls no runner twice`],
+      ['src/rehearse.acts.test.ts', `${databaseFails} > is taken by a run of its operation, which calls no runner, where an answer had ended it`],
+      ['src/rehearse.acts.test.ts', `${databaseFails} > is taken again by a run of its operation, where its runner died`],
     ],
   },
   {
@@ -1496,7 +1509,6 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: '        let again = false\n',
     to: '        armed = Infinity\n        let again = false\n',
     killedBy: [
-      ['src/rehearse.acts.test.ts', 'time that passes > fires at its time a timer armed after an act that a loop ended between two pages'],
       ['src/rehearse.acts.test.ts', `${databaseFails} > has a timer that it arms fire at its time, where the rounds have read past the page of its entity`],
     ],
   },

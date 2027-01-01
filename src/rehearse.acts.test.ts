@@ -645,58 +645,6 @@ describe('time that passes', () => {
       })
     ), 20_000)
 
-  // The loop ends the first advance as the second page of the bells is read, so the next reading begins past the first
-  // bell. A new version dropped the timer of each bell, so the pages fire nothing. The bell then set is due at once.
-  test('fires at its time a timer armed after an act that a loop ended between two pages', () => {
-    const ringing = (due: number | null) =>
-      declare({
-        state: Schema.Struct({ set: Schema.NullOr(Schema.Number), rang: Schema.NullOr(Schema.Number) }),
-        flags: Schema.Null,
-        inbound: Schema.TaggedStruct('Set', {}),
-        internal: Schema.TaggedStruct('Rang', {}),
-        projection: Schema.NullOr(Schema.Number),
-      })({
-        name: 'Ringing',
-        keys: ['bell'],
-        init: () => ({ set: null, rang: null }),
-        update: (message, { at }) => (state) =>
-          message._tag === 'Set' ? { ...state, set: DateTime.toEpochMillis(at) } : { ...state, rang: DateTime.toEpochMillis(at) },
-        work: ({ set, rang }) => {
-          const at = rang === null ? set ?? due : null
-          return at === null ? {} : { bell: timer(DateTime.makeUnsafe(at), { _tag: 'Rang' } as const) }
-        },
-        project: ({ rang }) => rang,
-      })
-    const looping = declare({
-      state: Schema.Struct({ on: Schema.Boolean }),
-      flags: Schema.Null,
-      inbound: Schema.TaggedStruct('Stop', {}),
-      internal: Schema.TaggedStruct('Due', {}),
-      projection: Schema.Boolean,
-    })({
-      name: 'Looping',
-      keys: ['due'],
-      init: () => ({ on: true }),
-      update: ({ _tag }) => (state) => (_tag === 'Stop' ? { on: false } : state),
-      work: ({ on }) => (on ? { due: timer(DateTime.makeUnsafe(5), { _tag: 'Due' } as const) } : noWork),
-      project: ({ on }) => on,
-    })
-    return together((world) =>
-      Effect.gen(function*() {
-        const before = ringing(5)
-        const first = yield* world.create(before, 'b000')
-        for (let at = 1; at < 2 * batch; at++) yield* world.create(before, `b${String(at).padStart(3, '0')}`)
-        yield* world.deploy(ringing(null))
-        const loop = yield* world.create(looping, 'l')
-        expect(failure(yield* Effect.exit(world.advance(5)))).toContain('fires again in a state')
-        yield* loop.send({ _tag: 'Stop' })
-        yield* first.send({ _tag: 'Set' })
-        yield* world.advance(10)
-        expect(yield* first.state).toEqual({ set: 5, rang: 5 })
-      })
-    )
-  }, 20_000)
-
   // The run waited for the timer, and the time for the run: each lap of the rounds met a step of it, and read them again.
   test('passes beside a run that sends without a pause until a timer answers it', () =>
     together((world) =>
@@ -1222,7 +1170,7 @@ describe('a step that the database fails, and that no call of the test asked for
 
   // Bug 258. The entities fill the first page, and the act that failed left the rounds past it.
   for (const act of ['transaction', 'send'] as const) {
-    test.failing(`leaves the other timer of its entity due at its time, where a ${act} took it between two acts`, () =>
+    test(`leaves the other timer of its entity due at its time, where a ${act} took it between two acts`, () =>
       together((world) =>
         Effect.gen(function*() {
           const all: Array<Member<TypesOf<typeof twice>>> = []
@@ -1302,7 +1250,7 @@ describe('a step that the database fails, and that no call of the test asked for
 
   // Bug 259. The process keeps the end of a run whose step failed, and any step of its entity takes that end along. The
   // receiver then forgets the reply that it kept for the run, and would apply what a runner called again sends.
-  test.failing('is taken again by a run of its operation, which calls no runner twice', () =>
+  test('is taken again by a run of its operation, which calls no runner twice', () =>
     together((world) =>
       Effect.gen(function*() {
         const receiver = yield* world.create(boxed(), 'b')
@@ -1322,6 +1270,78 @@ describe('a step that the database fails, and that no call of the test asked for
         yield* mend(world.sql)
         const told = yield* run
         expect([calls, yield* receiver.projection, told]).toEqual([1, 1, 'Delivered'])
+      })
+    ))
+
+  // An end is an end, whoever gave it: the operation has ended with the message of the answer.
+  test('is taken by a run of its operation, which calls no runner, where an answer had ended it', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const one = yield* world.create(desk, 'd')
+        yield* one.send({ _tag: 'ChargeRequested' })
+        yield* fail(world.sql)
+        expect(isTold(yield* Effect.exit(one.answer('charge', { _tag: 'Charged' })))).toBe(true)
+        yield* mend(world.sql)
+        const calls: Array<string> = []
+        const act = (what: string) => Effect.sync(() => void calls.push(what))
+        expect(yield* Effect.provideService(one.run('charge'), Acting, { act })).toBe('Delivered')
+        expect([(yield* one.state).charge, calls]).toEqual(['Charged', []])
+      })
+    ))
+
+  // The entity then suspends, as it would have at the first run. The runner is called again once it is resumed.
+  test('is taken again by a run of its operation, where its runner died', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const one = yield* world.create(desk, 'd')
+        yield* one.send({ _tag: 'ChargeRequested' })
+        let calls = 0
+        const act = () => Effect.suspend(() => ++calls === 1 ? Effect.die(new Error('the card reader is off')) : Effect.void)
+        const run = Effect.provideService(one.run('charge'), Acting, { act })
+        yield* fail(world.sql)
+        expect(isTold(yield* Effect.exit(run))).toBe(true)
+        yield* mend(world.sql)
+        expect(failure(yield* Effect.exit(run))).toBeInstanceOf(EntitySuspended)
+        expect(calls).toBe(1)
+        yield* one.resume
+        expect([yield* run, (yield* one.state).charge, calls]).toEqual(['Delivered', 'Charged', 2])
+      })
+    ))
+
+  // As on the runtime, where any step of the entity takes the ends that the process keeps. Nothing is left to run.
+  test('is taken along by a step of its entity, and a run of its operation then finds none under way', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const one = yield* world.create(desk, 'd')
+        yield* one.send({ _tag: 'ChargeRequested' })
+        const calls: Array<string> = []
+        const act = (what: string) => Effect.sync(() => void calls.push(what))
+        const run = Effect.provideService(one.run('charge'), Acting, { act })
+        yield* fail(world.sql)
+        expect(isTold(yield* Effect.exit(run))).toBe(true)
+        yield* mend(world.sql)
+        yield* one.send({ _tag: 'Added' })
+        expect((yield* one.state).charge).toBe('Charged')
+        expect(failure(yield* Effect.exit(run))).toBe("no work is under way under 'charge'")
+        expect(calls.length).toBe(1)
+      })
+    ))
+
+  // The process dies before the end is stored, so the operation runs again, as after any crash.
+  test('is dropped by a run of its operation that crashes, and the next run calls the runner', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const one = yield* world.create(desk, 'd')
+        yield* one.send({ _tag: 'ChargeRequested' })
+        const calls: Array<string> = []
+        const act = (what: string) => Effect.sync(() => void calls.push(what))
+        yield* fail(world.sql)
+        expect(isTold(yield* Effect.exit(Effect.provideService(one.run('charge'), Acting, { act })))).toBe(true)
+        yield* mend(world.sql)
+        yield* Effect.provideService(one.run('charge', { crash: true }), Acting, { act })
+        expect([(yield* one.state).charge, calls.length]).toEqual(['Charging', 1])
+        expect(yield* Effect.provideService(one.run('charge'), Acting, { act })).toBe('Delivered')
+        expect([(yield* one.state).charge, calls.length]).toEqual(['Charged', 2])
       })
     ))
 

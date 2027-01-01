@@ -38,6 +38,9 @@ entities. A release that migrates them is deployed as
 - In a rehearsal, a step that the database fails, as by a trigger of the application's, fails the act or the run that it
   is a part of. An `advance`, a `fire`, a `restart` or a `transaction` went on and told nothing, so a test that was green
   may now fail. A run whose send the database failed ended with `Unanswered`, and ends with that failure.
+- In a rehearsal, a `run` of an operation that has ended, where the database failed the step of that end, stores the end
+  and calls no runner. It called the runner again, and a message that the runner sent could be applied twice. A test that
+  waits for that second call may now fail.
 
 ## 0.1.0
 
