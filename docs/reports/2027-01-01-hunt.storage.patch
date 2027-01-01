@@ -1,0 +1,210 @@
+diff --git a/src/hunt.storage.test.ts b/src/hunt.storage.test.ts
+new file mode 100644
+index 0000000..6db03f6
+--- /dev/null
++++ b/src/hunt.storage.test.ts
+@@ -0,0 +1,204 @@
++/** What the eleventh hunt found in the storage. Each test runs on the server that `POSTGRES_URL` names. */
++import { describe, expect, test } from 'bun:test'
++import * as Cause from 'effect/Cause'
++import * as Context from 'effect/Context'
++import * as Deferred from 'effect/Deferred'
++import * as Effect from 'effect/Effect'
++import * as Exit from 'effect/Exit'
++import * as Fiber from 'effect/Fiber'
++import * as Layer from 'effect/Layer'
++import * as Logger from 'effect/Logger'
++import type * as Scope from 'effect/Scope'
++import { SqlClient } from 'effect/sql'
++import { launch, Unavailable } from './runtime.ts'
++import { first as note } from './runtime.test_note.ts'
++import { later } from './runtime.test_release.ts'
++import { createTables } from './storage.ts'
++import { database, pool, server } from './storage.test_databases.ts'
++
++const onServer = (
++  name: string,
++  body: (url: string, sql: SqlClient.SqlClient) => Effect.Effect<unknown, unknown, Scope.Scope>,
++) =>
++  test.skipIf(server === undefined)(name, () =>
++    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
++      const url = yield* database(server ?? '')
++      return yield* body(url, yield* connect(url))
++    })).pipe(Effect.provide(Logger.layer([])), Effect.orDie)), 60_000)
++
++/** A pool of its own to the database at `url`, as another process opens one, for the scope. */
++const connect = (url: string, options: Parameters<typeof pool>[1] = {}) =>
++  Effect.map(Layer.build(pool(url, options)), (context) => Context.get(context, SqlClient.SqlClient))
++
++const on = (sql: SqlClient.SqlClient) => <A, E, R>(effect: Effect.Effect<A, E, R>) =>
++  Effect.provideService(effect, SqlClient.SqlClient, sql)
++
++let roles = 0
++
++/** A role that logs in, with a schema of its own, and the URL by which it does. */
++const roleWithSchema = (url: string, sql: SqlClient.SqlClient) =>
++  Effect.map(
++    Effect.acquireRelease(
++      Effect.gen(function*() {
++        const role = `hunt_role_${process.pid}_${roles++}`
++        yield* sql.unsafe(`CREATE ROLE ${role} LOGIN PASSWORD '${role}'`)
++        yield* sql.unsafe(`CREATE SCHEMA ${role} AUTHORIZATION ${role}`)
++        return role
++      }),
++      (role) => Effect.ignore(Effect.andThen(sql.unsafe(`DROP OWNED BY ${role} CASCADE`), sql.unsafe(`DROP ROLE ${role}`))),
++    ),
++    (role) => {
++      const located = new URL(url)
++      located.username = role
++      located.password = role
++      return { role, url: located.toString() }
++    },
++  )
++
++/** What a launch by `sql` dies of, or `launched`. */
++const launched = (sql: SqlClient.SqlClient, starts: Effect.Effect<unknown, never, SqlClient.SqlClient | Scope.Scope> = launch()) =>
++  Effect.map(Effect.exit(Effect.scoped(on(sql)(starts))), (exit) =>
++    Exit.isSuccess(exit) ? 'launched' : String(Cause.squash(exit.cause)))
++
++/** How many tables of the runtime stand in each schema. */
++const sets = (sql: SqlClient.SqlClient) =>
++  Effect.map(sql<{ schema: string }>`SELECT schemaname AS schema FROM pg_tables WHERE tablename = 'effecttea_launch' ORDER BY 1`, (rows) =>
++    rows.map(({ schema }) => schema))
++
++const insert = (schema: string) => `INSERT INTO ${schema}.effecttea_entities (name, id, state, version, creation, incarnations)
++  VALUES ('Note', 'probe', '{}', 1, '{}', 0)`
++
++/** Whether the role of `sql` may write the table of the entities in `schema`, as the server answers a write. */
++const writes = (sql: SqlClient.SqlClient, schema: string) =>
++  Effect.map(Effect.exit(sql.withTransaction(Effect.andThen(sql.unsafe(insert(schema)), Effect.fail('undone')))), (exit) =>
++    Exit.isFailure(exit) && Cause.squash(exit.cause) === 'undone')
++
++describe('the tables that a launch makes beside another set', () => {
++  onServer('a launch makes its tables where its role may reach no table of the other schema', (url, sql) =>
++    Effect.gen(function*() {
++      yield* sql`CREATE SCHEMA elsewhere`
++      yield* on(yield* connect(url, { maxConnections: 1, startupParameters: { search_path: 'elsewhere' } }))(createTables([]))
++      const { role, url: mine } = yield* roleWithSchema(url, sql)
++      yield* sql.unsafe(`ALTER ROLE ${role} SET search_path = ${role}`)
++      // What a role keeps once it is shut out of a schema by `REVOKE USAGE`.
++      yield* sql.unsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA elsewhere TO ${role}`)
++      const client = yield* connect(mine)
++      expect(yield* writes(client, 'elsewhere')).toBe(false)
++      expect(yield* launched(client)).toBe('launched')
++    }))
++
++  onServer('a launch makes no tables beside those that its role may write by a grant of the columns', (url, sql) =>
++    Effect.gen(function*() {
++      yield* sql`CREATE SCHEMA elsewhere`
++      yield* on(yield* connect(url, { maxConnections: 1, startupParameters: { search_path: 'elsewhere' } }))(createTables([]))
++      const { role, url: mine } = yield* roleWithSchema(url, sql)
++      yield* sql.unsafe(`ALTER ROLE ${role} SET search_path = elsewhere`)
++      yield* sql.unsafe(`GRANT USAGE ON SCHEMA elsewhere TO ${role}`)
++      const tables = yield* sql<{ name: string; columns: string }>`
++        SELECT table_name AS name, string_agg(quote_ident(column_name), ', ') AS columns
++        FROM information_schema.columns WHERE table_schema = 'elsewhere' GROUP BY 1`
++      for (const { name, columns } of tables) {
++        yield* sql.unsafe(`GRANT SELECT, DELETE, INSERT (${columns}), UPDATE (${columns}) ON elsewhere.${name} TO ${role}`)
++      }
++      // The role serves the tables by those grants.
++      const good = yield* connect(mine)
++      yield* Effect.scoped(Effect.gen(function*() {
++        const notes = yield* (yield* on(good)(launch())).deploy(note, { keep: 'forever' })
++        expect(yield* notes.create('n', { requestId: 'c' })).toEqual({ _tag: 'Created' })
++      }))
++      yield* sql.unsafe(`ALTER ROLE ${role} SET search_path = ${role}`)
++      expect(yield* launched(yield* connect(mine))).toContain(`the client's role may write those of 'elsewhere'`)
++      expect(yield* sets(sql)).toEqual(['elsewhere'])
++    }))
++
++  onServer('a launch makes no tables beside those that a newer release migrated, whatever it names its own', (url, sql) =>
++    Effect.gen(function*() {
++      const newer = yield* Effect.promise(() => later('ALTER TABLE effecttea_entities RENAME TO effecttea_shards'))
++      yield* on(sql)(createTables([]))
++      yield* on(sql)(newer.createTables([]))
++      yield* sql`CREATE SCHEMA typo`
++      const wrong = yield* connect(url, { startupParameters: { search_path: 'typo' } })
++      expect(yield* launched(wrong)).toContain(`the client's role may write those of 'public'`)
++      expect(yield* sets(sql)).toEqual(['public'])
++    }))
++
++  onServer('tables that the role may not write stop no launch, under the default search_path', (url, sql) =>
++    Effect.gen(function*() {
++      yield* on(sql)(createTables([]))
++      const { url: mine } = yield* roleWithSchema(url, sql)
++      const client = yield* connect(mine)
++      expect(yield* writes(client, 'public')).toBe(false)
++      expect(yield* launched(client)).toBe('launched')
++    }))
++})
++
++// A role shut out of the schema of its own tables, as where `GRANT USAGE` was forgotten beside the grants of the rows.
++describe('a launch whose role may not use the schema of the tables', () => {
++  const shut = (url: string, sql: SqlClient.SqlClient, made: boolean) =>
++    Effect.gen(function*() {
++      yield* sql`CREATE SCHEMA app`
++      if (made) yield* on(yield* connect(url, { maxConnections: 1, startupParameters: { search_path: 'app' } }))(createTables([]))
++      const { role, url: mine } = yield* roleWithSchema(url, sql)
++      yield* sql.unsafe(`ALTER ROLE ${role} SET search_path = app`)
++      yield* sql.unsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA app TO ${role}`)
++      return yield* launched(yield* connect(mine))
++    })
++  onServer('is not told that the schema does not exist', (url, sql) =>
++    Effect.gen(function*() {
++      expect(yield* shut(url, sql, true)).not.toContain('the search_path names no schema that exists')
++    }))
++  onServer('is told of createTables where the owner has not made the tables', (url, sql) =>
++    Effect.gen(function*() {
++      expect(yield* shut(url, sql, false)).toContain('createTables')
++    }))
++})
++
++// A server that fails over serves for a while as the standby that it has become, or is asked before it is promoted. It
++// refuses each write with 25006, as a database whose transactions are read-only does.
++describe('a server that refuses writes for a second', () => {
++  onServer('gives Unavailable to a call, which succeeds once the server takes writes', (url, sql) =>
++    Effect.gen(function*() {
++      const admin = yield* connect(server!)
++      const name = new URL(url).pathname.slice(1)
++      const notes = yield* (yield* on(yield* connect(url))(launch())).deploy(note, { keep: 'forever' })
++      yield* notes.create('n', { requestId: 'c' })
++      const turn = (readOnly: boolean) =>
++        Effect.gen(function*() {
++          yield* admin.unsafe(`ALTER DATABASE ${name} SET default_transaction_read_only = ${readOnly ? 'on' : 'off'}`)
++          yield* admin`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = ${name}`
++          // The sessions that the server ended are found dead first, each by a statement.
++          for (let at = 0; at < 20; at++) yield* Effect.exit(notes.read('n'))
++        })
++      const set = notes.send('n', { _tag: 'Set', value: 'b' }, { requestId: 's' })
++      yield* turn(true)
++      const exit = yield* Effect.exit(set)
++      yield* turn(false)
++      expect(yield* set).toEqual({ _tag: 'Accepted' })
++      const thrown = Exit.isFailure(exit) ? Cause.squash(exit.cause) : null
++      expect(thrown instanceof Unavailable ? 'Unavailable' : String(thrown)).toBe('Unavailable')
++    }))
++})
++
++describe('a launch that waits', () => {
++  const beside = (setting: string) => (url: string, sql: SqlClient.SqlClient) =>
++    Effect.gen(function*() {
++      yield* on(sql)(createTables([]))
++      const { role, url: mine } = yield* roleWithSchema(url, sql)
++      yield* sql.unsafe(`ALTER ROLE ${role} SET search_path = public`)
++      yield* sql.unsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${role}`)
++      yield* sql.unsafe(`ALTER ROLE ${role} SET ${setting}`)
++      const held = yield* Deferred.make<void>()
++      const step = yield* Effect.forkScoped(sql.withTransaction(Effect.gen(function*() {
++        yield* sql`SELECT pg_advisory_xact_lock_shared(hashtextextended('effecttea_launch', 'effecttea_launch'::regclass::oid::bigint))`
++        yield* Deferred.succeed(held, undefined)
++        yield* Effect.sleep('3 seconds')
++      })))
++      yield* Deferred.await(held)
++      expect(yield* launched(yield* connect(mine))).toBe('launched')
++      yield* Fiber.join(step)
++    })
++  onServer('waits for the step under a statement_timeout of a second', beside(`statement_timeout = '1s'`))
++  onServer('waits for the step under a statement_timeout of half a second', beside(`statement_timeout = '500ms'`))
++  onServer('waits for the step under a lock_timeout of a tenth of a second', beside(`lock_timeout = '100ms'`))
++  onServer('waits for the step under a lock_timeout of a minute', beside(`lock_timeout = '1min'`))
++})

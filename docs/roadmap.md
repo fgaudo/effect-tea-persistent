@@ -17,11 +17,12 @@ ten bugs are open.
 ## Next
 
 The six hunts of 2026-12-22 to 2026-12-24 found 81 bugs, the seventh 13, the eighth 4 and the ninth, of 2026-12-27, 3.
-The tenth, of 2026-12-27 too, found 5. All are fixed. The measure of a hunt is no bug above Low, and no regression. The
-seventh did not meet it, by three Medium bugs, nor the eighth, by the regressions 233 and 236, nor the tenth, by the
-regression 241. All five bugs of the tenth are Low.
+The tenth, of 2026-12-27 too, found 5. All are fixed. The eleventh, of 2027-01-01, waits for step 147,
+which analyses its report. The measure of a hunt is no bug above Low, and no regression. The seventh did not meet it, by
+three Medium bugs, nor the eighth, by the regressions 233 and 236, nor the tenth, by the regression 241. All five bugs
+of the tenth are Low.
 
-Of the twelve bugs of the last three hunts eight are what an earlier fix left. 233 and 236 are regressions of the fix of
+Of the twelve bugs of the eighth, the ninth and the tenth hunt eight are what an earlier fix left. 233 and 236 are regressions of the fix of
 227, and 234 stood in the same lines. 235 and 238 are 221 by another way in, and so are 242, 244 and 245 of 239, 194 and
 240. The other two of the tenth, 241 and 243, are what `c32c814` left, by which an older server learns that a newer
 release migrated the tables.
@@ -29,8 +30,8 @@ release migrated the tables.
 No eleventh hunt came before the release, though the tenth did not meet its measure. Its regression is in how an older
 server meets a newer release. Two reviewers searched that whole, and found 241 and 243. Step 137 fixed them and
 242 by a change of a line each, and that search then found nothing. Step 138 changed the rehearsal, which no server
-runs. Random runners, each cut or not, were then answered alike on both hosts. The next hunt follows the next change of
-what the runtime does after these two steps, and is step 145.
+runs. Random runners, each cut or not, were then answered alike on both hosts. The eleventh hunt followed the next
+changes of what the runtime does after these two steps.
 
 | Class | Before | Tenth hunt | What let the tenth through |
 | ----- | ------ | ---------- | -------------------------- |
@@ -50,7 +51,7 @@ A step that fixes bugs is done when their tests are each a `test` in the file of
 entries have left `bugs.md`, `docs/design.md` says what changed for a user, and `bun run typecheck`, `bun test`,
 `bun run links` and `bun run mutations` pass. A step takes out each fix in a copy and sees its test fail.
 `docs/design.md` and the code of the runtime are at their budgets, which a step raises where no line there can go
-without a loss. The next number is 147.
+without a loss. The next number is 148.
 
 Four trials began from a need, two on 2026-12-25 and two on 2026-12-26, at `6f864b6`. Agents that did not know the
 library built an application each from the documents alone. The first two would not adopt it, since a step committed with
@@ -77,7 +78,7 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 144 are done, and step 146. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag
+Steps 110 to 146 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag
 `v0.1.0`. No user has reported anything yet. A report of a user is read before the next step begins, and a bug it shows
 is fixed first.
 
@@ -100,19 +101,24 @@ is unstable too, and the owner published it under the same range.
 
 No step publishes, since the owner does. A step names another as a dependency only where it needs it.
 
-- **Step 145. Hunt for bugs in what the runtime does since the tenth hunt.** (Opus 5.6 · high) It depends on nothing.
-  Step 141 changed the launch and what `encode` takes, and step 146 how a run waits for a suspended receiver. On
-  PostgreSQL the launch dies where its role may write the tables of another schema, and waits for the lock of the
-  database a second at a time.
-  - Step 144 put each step, each run and each call in a span, in `src/telemetry.ts`, which `src/process.ts` opens. A step
-    owed keeps whether its entity was found held and what left it owed, across each `owe`. The end of a run that a step
-    dropped before its fiber was interrupted is no longer stepped.
-  - The review of step 144 cut a send that suspends at each of its yields, dropped a run at each of 60 turns after its
-    start, held entities on a server while a deploy restarts them, and had a tracer throw at each of its calls. It found
-    nothing lost or done twice. A logger of the application's that throws as a suspension is logged fails the step after
-    its act. The entity is then passed over, as one whose step died, and a deploy that restarts it dies. That is left so,
-    since no logger of Effect's throws.
-  - It is done as the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md) says, with its report committed.
+- **Step 147. Analyse the report of the eleventh hunt.** It waits for the owner, who names its model and effort. The
+  report is [`2027-01-01-hunt.md`](reports/2027-01-01-hunt.md), of the commit `c66ce0e`, with the tests of its findings in five
+  patches beside it. It holds fifteen findings, and the reviewers' suspicions and notes.
+  - The step follows the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md), under its section What the step that
+    analyses the report does. It says whether the hunt met its measure, which was no bug above Low, and no regression.
+  - The reviewers graded two findings Medium, process-1 and process-2. They hold four for regressions: process-1, core-1,
+    storage-1 and rehearsal-2. No release holds those four.
+  - storage-2 is in the older of two releases, so no release after 0.2.0 can mend it in a server of 0.2.0.
+  - The CI of `main` is red at `c66ce0e`, by a test of `examples/parcel/telemetry.test.ts` alone, as the report says. The
+    step mends that test first.
+  - The review of step 144 attacked four things in vain, for the skill's list Attacked, and held. It cut a send that
+    suspends at each of its yields, dropped a run at each of 60 turns after its start, held entities on a server while a
+    deploy restarts them, and had a tracer throw at each of its calls. Nothing was lost or done twice.
+  - The same review left one thing so, which the skill's list Chosen so does not name yet. A logger of the
+    application's that throws as a suspension is logged fails the step after its act. The entity is then passed over, as
+    one whose step died, and a deploy that restarts it dies. No logger of Effect's throws.
+  - The step is done when each finding, suspicion and note of the report is decided, and has its bug, its question, its
+    choice or its step, and when the report and its patches are deleted.
 
 ## Later
 

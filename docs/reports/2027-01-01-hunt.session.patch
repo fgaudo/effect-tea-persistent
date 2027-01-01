@@ -1,0 +1,60 @@
+diff --git a/src/hunt.session.test.ts b/src/hunt.session.test.ts
+new file mode 100644
+index 0000000..824abbb
+--- /dev/null
++++ b/src/hunt.session.test.ts
+@@ -0,0 +1,54 @@
++/** What the session of the eleventh hunt showed. Each test runs on the server that `POSTGRES_URL` names. */
++import { expect, test } from 'bun:test'
++import * as Cause from 'effect/Cause'
++import * as Context from 'effect/Context'
++import * as Deferred from 'effect/Deferred'
++import * as Effect from 'effect/Effect'
++import * as Exit from 'effect/Exit'
++import * as Fiber from 'effect/Fiber'
++import * as Layer from 'effect/Layer'
++import * as Logger from 'effect/Logger'
++import type * as Scope from 'effect/Scope'
++import { SqlClient } from 'effect/sql'
++import { launch } from './runtime.ts'
++import { database, pool, server } from './storage.test_databases.ts'
++
++const onServer = (
++  name: string,
++  body: (url: string, sql: SqlClient.SqlClient) => Effect.Effect<unknown, unknown, Scope.Scope>,
++) =>
++  test.skipIf(server === undefined)(name, () =>
++    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
++      const url = yield* database(server ?? '')
++      return yield* body(url, yield* connect(url))
++    })).pipe(Effect.provide(Logger.layer([])), Effect.orDie)), 60_000)
++
++/** A pool of its own to the database at `url`, as another process opens one, for the scope. */
++const connect = (url: string, options: Parameters<typeof pool>[1] = {}) =>
++  Effect.map(Layer.build(pool(url, options)), (context) => Context.get(context, SqlClient.SqlClient))
++
++const on = (sql: SqlClient.SqlClient) => <A, E, R>(effect: Effect.Effect<A, E, R>) =>
++  Effect.provideService(effect, SqlClient.SqlClient, sql)
++
++/** What a launch by `sql` dies of, or `launched`. */
++const launched = (sql: SqlClient.SqlClient, starts: Effect.Effect<unknown, never, SqlClient.SqlClient | Scope.Scope> = launch()) =>
++  Effect.map(Effect.exit(Effect.scoped(on(sql)(starts))), (exit) =>
++    Exit.isSuccess(exit) ? 'launched' : String(Cause.squash(exit.cause)))
++
++// The first launch is played by a transaction that makes the list of the migrations, as `Migrator` does, and is undone.
++for (const wait of ['0', '100ms']) {
++  onServer(`a launch waits for another that makes the tables, under a lock_timeout of ${wait}`, (url, sql) =>
++    Effect.gen(function*() {
++      const made = yield* Deferred.make<void>()
++      const first = yield* Effect.forkScoped(Effect.exit(sql.withTransaction(Effect.gen(function*() {
++        yield* sql`CREATE TABLE effecttea_migrations (
++          migration_id integer PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now(), name varchar(255) NOT NULL)`
++        yield* Deferred.succeed(made, undefined)
++        yield* Effect.sleep('2 seconds')
++        yield* Effect.fail('undone')
++      }))))
++      yield* Deferred.await(made)
++      expect(yield* launched(yield* connect(url, { startupParameters: { lock_timeout: wait } }))).toBe('launched')
++      yield* Fiber.join(first)
++    }))
++}
