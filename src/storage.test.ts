@@ -2180,6 +2180,37 @@ describe('a role of PostgreSQL beside tables that it did not make', () => {
       })))
   }
 
+  /** Two sets of tables, in `public` and then in `app`, whose rows the role may write, with no `USAGE` on `app`. */
+  const twoSets = (sql: SqlClient.SqlClient, role: string) =>
+    Effect.gen(function*() {
+      yield* tablesForLaunch
+      yield* sql`CREATE SCHEMA app`
+      yield* sql`SET search_path TO app`
+      yield* createTables([])
+      for (const schema of ['public', 'app']) yield* grant(sql, schema, role)
+    })
+
+  // Bug 260. An application that moved its tables to `app`, and left the old ones in `public`, lost the grant on `app`.
+  test.failing('is told that it may not use the schema that its search_path names before other tables', given((sql, role, as) =>
+    Effect.gen(function*() {
+      yield* twoSets(sql, role)
+      yield* sql`SET search_path TO app, public`
+      for (const call of [tablesMade, tablesForLaunch, createTables([])]) {
+        const died = yield* diesWith(as(call))
+        expect(died).toContain("the search_path names 'app', with tables of the runtime, and the client's role has no USAGE there")
+      }
+    })))
+
+  // PostgreSQL passes over nothing there, since the first schema of the path holds tables that the role may use.
+  test('runs on the tables that its search_path names first, whatever a later schema holds', given((sql, role, as) =>
+    Effect.gen(function*() {
+      yield* twoSets(sql, role)
+      yield* sql`SET search_path TO public, app`
+      expect(yield* diesWith(as(tablesForLaunch))).toBeNull()
+      yield* sql.unsafe(`GRANT USAGE ON SCHEMA app TO ${role}`)
+      expect(yield* diesWith(as(tablesForLaunch))).toBeNull()
+    })))
+
   // Bug 254. An application beside one whose tables are in `public` has a schema of its own, and the default path. The way
   // out is a path of that schema alone.
   test('is told to name its own schema alone, where the search_path names theirs after it', given((sql, role, as) =>

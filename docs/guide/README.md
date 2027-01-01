@@ -113,7 +113,7 @@ everything stored encodes to JSON.
 option is no part of `strict`. With it the compiler refuses a field set to `undefined`, which JSON does not hold, and
 refuses `Schema.optional` in a program. A project that leaves the option off writes `Schema.optional` instead. A field
 set to `undefined` is then stored as left out, and the next step reads it so. Without the option an `optionalKey` set to
-`undefined` compiles too, and is a defect.
+`undefined` compiles too, and is a defect. So is an `undefined` within the value of a `Schema.Json`.
 
 An `Option` in such a field is written as `null` where it is `None`, by `Schema.OptionFromNullOr`, or by
 `Schema.OptionFromNullishOr` with `{ onNoneEncoding: null }`. Where the schema writes `None` as `undefined`, storing the

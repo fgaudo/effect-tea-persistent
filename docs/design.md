@@ -260,12 +260,12 @@ The runtime writes JSON through the program's schemas in its own tables, each ro
 
 - **Names.** Every object of the runtime is named with the fixed prefix `effecttea_`, so an application's tables are
   never taken for its own, and an application gives no such name. A launch where an object holds one of the runtime's
-  names dies, and leaves nothing. On PostgreSQL the runtime makes every object in the first schema of the
-  `search_path` that the role may use, and no statement names a schema. A launch dies where a schema further on holds
-  the tables, since the database cannot tell a schema put in front on purpose from one made by chance. Where those are
-  another application's, its `search_path` names its own schema alone. A launch dies too where the path names no schema
-  that the role may use, as one that does not exist, or where one that it names holds the tables and gives the role no
-  `USAGE`. PostgreSQL passes over such a schema in silence, to one where the launch would make empty tables.
+  names dies, and leaves nothing. On PostgreSQL the runtime makes every object in the first schema of the `search_path`
+  that the role may use, and no statement names a schema. A launch dies where that schema holds no tables and one
+  further on does, since nothing tells a schema put in front on purpose from one made by chance. Where those are another
+  application's, its `search_path` names its own schema alone. A launch dies too where the path names no schema that the
+  role may use, as one that does not exist, and where one that holds tables gives the role no `USAGE`, unless the tables
+  that the launch finds come first. PostgreSQL passes over such a schema in silence, to older tables or to none.
 - **A launch makes no tables beside those that its role may write.** Where the first schema holds none, and the role may
   write those of another schema, it dies. A `search_path` changed by mistake would else start a server that looks sound
   and serves no entity it had. `createTables` makes that second set, since an operator asks for it, and logs a warning.
@@ -605,8 +605,9 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
   on. An act that moves the time stops there, or the time would pass the timer that the step was to fire.
   - A step that the test asked for, as by `send`, `answer` or the end of a `run`, is the test's to ask for again. To run
     the operation again calls its runner again. The runtime takes any other step again after `retry`, and here no time
-    passes until the test says so. So it is taken by the next act that moves the time, as `advance(0)`, or that steps its
-    entity, and by a transaction, a restart or the deploy of a new version.
+    passes until the test says so. So it is taken by the next act that moves the time, as `advance(0)`, or that steps
+    its entity, and by a transaction. A restart or the deploy of a new version takes that of an operation alone, since
+    neither fires a timer.
   - An act that only reads sees the entity as it was left: after a restart that failed, `pending` finds no work. Were it
     to take the step, no reading would be served for as long as the database fails.
 - **The programs** a world runs are those its test names, as by `create` or `handle`, since the runtime deploys

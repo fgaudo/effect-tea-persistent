@@ -1044,6 +1044,34 @@ describe('a step that the database fails, and that no call of the test asked for
   const isTold = (exit: Exit.Exit<unknown, unknown>) => SqlError.isSqlError(failure(exit))
   const alarm = { _tag: 'AlarmSet', at: DateTime.makeUnsafe(10) } as const
 
+  /** The acts that may follow one whose step the database failed, each of which passes no time. */
+  const following = (world: World, one: Member<TypesOf<typeof desk>>) => ({
+    advance: world.advance(0),
+    send: one.send({ _tag: 'Added' }),
+    transaction: world.transaction(Effect.void) as Effect.Effect<unknown>,
+    restart: world.restart,
+    deploy: world.deploy(desk),
+  })
+
+  /** Holds two timers due at the time of `alarm`, and lists the times of the steps that they fired in. */
+  const twice = declare({
+    state: Schema.Array(Schema.Number),
+    flags: Schema.Null,
+    inbound: Schema.TaggedStruct('Touch', {}),
+    internal: Schema.Null,
+    projection: Schema.Int,
+  })({
+    name: 'Twice',
+    keys: ['one', 'other'],
+    init: () => [],
+    update: (message, { at }) => (state) => message === null ? [...state, DateTime.toEpochMillis(at)] : state,
+    work: ({ length }) => ({
+      ...(length < 1 ? { one: timer(alarm.at, null) } : {}),
+      ...(length < 2 ? { other: timer(alarm.at, null) } : {}),
+    }),
+    project: ({ length }) => length,
+  })
+
   // Bug 249.
   for (const act of ['advance', 'fire', 'restart', 'transaction'] as const) {
     test(`is told by the ${act} that it is a part of`, () =>
@@ -1128,15 +1156,27 @@ describe('a step that the database fails, and that no call of the test asked for
             expect((yield* one.state).mail).toBe('Sending')
             expect(yield* one.underWay('mail')).toBeNull()
           }
-          const acts: Readonly<Record<typeof act, Effect.Effect<unknown>>> = {
-            advance: world.advance(0),
-            send: one.send({ _tag: 'Added' }),
-            transaction: world.transaction(Effect.void) as Effect.Effect<unknown>,
-            restart: world.restart,
-            deploy: world.deploy(desk),
-          }
-          yield* acts[act]
+          yield* following(world, one)[act]
           expect((yield* one.state).mail).toBe('Unsure')
+        })
+      ))
+  }
+
+  // A process that begins anew owes the steps of the operations alone. It fires no timer by itself, as no rehearsal does.
+  for (const act of ['advance', 'send', 'transaction', 'restart', 'deploy'] as const) {
+    const leaves = act === 'restart' || act === 'deploy'
+    test(`is ${leaves ? 'left to the act after' : 'taken by'} the next ${act}, where it was to fire a timer`, () =>
+      together((world) =>
+        Effect.gen(function*() {
+          const one = yield* world.create(desk, 'd')
+          yield* one.send(alarm)
+          yield* fail(world.sql)
+          expect(isTold(yield* Effect.exit(world.advance(10)))).toBe(true)
+          yield* mend(world.sql)
+          yield* following(world, one)[act]
+          expect((yield* one.state).rang).toBe(leaves ? 0 : 1)
+          yield* world.advance(0)
+          expect((yield* one.state).rang).toBe(1)
         })
       ))
   }
@@ -1169,23 +1209,6 @@ describe('a step that the database fails, and that no call of the test asked for
   test('has the next act fire every timer of its entity at its time, where the act stopped between two pages', () =>
     together((world) =>
       Effect.gen(function*() {
-        const twice = declare({
-          state: Schema.Array(Schema.Number),
-          flags: Schema.Null,
-          inbound: Schema.TaggedStruct('Touch', {}),
-          internal: Schema.Null,
-          projection: Schema.Int,
-        })({
-          name: 'Twice',
-          keys: ['one', 'other'],
-          init: () => [],
-          update: (message, { at }) => (state) => message === null ? [...state, DateTime.toEpochMillis(at)] : state,
-          work: ({ length }) => ({
-            ...(length < 1 ? { one: timer(alarm.at, null) } : {}),
-            ...(length < 2 ? { other: timer(alarm.at, null) } : {}),
-          }),
-          project: ({ length }) => length,
-        })
         for (let at = 0; at < batch - 1; at++) yield* world.create(twice, `a-${at}`)
         const last = yield* world.create(twice, 'b')
         yield* world.sql`UPDATE effecttea_entities SET state = '{}' WHERE id <> 'b'`
@@ -1196,6 +1219,69 @@ describe('a step that the database fails, and that no call of the test asked for
         expect(yield* last.state).toEqual([10, 10])
       })
     ))
+
+  // Bug 258. The entities fill the first page, and the act that failed left the rounds past it.
+  for (const act of ['transaction', 'send'] as const) {
+    test.failing(`leaves the other timer of its entity due at its time, where a ${act} took it between two acts`, () =>
+      together((world) =>
+        Effect.gen(function*() {
+          const all: Array<Member<TypesOf<typeof twice>>> = []
+          for (let at = 0; at < batch; at++) all.push(yield* world.create(twice, `a-${at}`))
+          yield* fail(world.sql)
+          yield* Effect.exit(world.advance(10))
+          yield* mend(world.sql)
+          yield* act === 'transaction'
+            ? world.transaction(Effect.void) as Effect.Effect<unknown>
+            : Effect.forEach(all, (one) => one.send({ _tag: 'Touch' }), { discard: true })
+          yield* world.advance(20)
+          expect(yield* all[0]!.state).toEqual([10, 10])
+        })
+      ))
+  }
+
+  // The deploy fails, so each entity that holds a mail is owed the step that tells its `unknown`. The act takes a share of
+  // these steps, reads a page, and takes the last one. Its entity comes before the page, where no timer fires, as the new
+  // version moved each. The timer that the step arms is due at once. The entities whose timer moved fill two pages, so that
+  // another round follows the one that takes the last step.
+  test('has a timer that it arms fire at its time, where the rounds have read past the page of its entity', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const watch = (due: number) =>
+          declare({
+            state: Schema.Struct({ kind: Schema.Literals(['moved', 'quiet', 'asks']), told: Schema.Boolean, rang: Schema.Array(Schema.Number) }),
+            flags: Schema.Literals(['moved', 'quiet', 'asks']),
+            inbound: Schema.TaggedStruct('Touch', {}),
+            internal: Schema.TaggedUnion({ Rang: {}, Mailed: {} }),
+            operation: Schema.TaggedStruct('Mail', {}),
+            projection: Schema.Boolean,
+          })({
+            name: 'Watch',
+            keys: ['bell', 'mail'],
+            init: (kind) => ({ kind, told: false, rang: [] }),
+            update: (message, { at }) => (state) =>
+              message._tag === 'Rang'
+                ? { ...state, rang: [...state.rang, DateTime.toEpochMillis(at)] }
+                : message._tag === 'Mailed' ? { ...state, told: true } : state,
+            work: ({ kind, told, rang }) => {
+              const bell = (at: number) => rang.length > 0 ? {} : { bell: timer(DateTime.makeUnsafe(at), { _tag: 'Rang' } as const) }
+              return kind === 'moved' ? bell(due) : !told ? { mail: { _tag: 'Mail' } as const } : kind === 'asks' ? bell(0) : {}
+            },
+            operations: {
+              Mail: operation.atMostOnce(() => Effect.succeed({ _tag: 'Mailed' } as const), () => ({ _tag: 'Mailed' }) as const),
+            },
+            project: ({ told }) => told,
+          })
+        const before = watch(0)
+        for (let at = 10; at < 26; at++) yield* world.create(before, `a${at}`, { flags: 'quiet' })
+        const last = yield* world.create(before, 'a26', { flags: 'asks' })
+        for (let at = 0; at <= 2 * batch; at++) yield* world.create(before, `b${at}`, { flags: 'moved' })
+        yield* fail(world.sql)
+        expect(isTold(yield* Effect.exit(world.deploy(watch(40))))).toBe(true)
+        yield* mend(world.sql)
+        yield* world.advance(20)
+        expect((yield* last.state).rang).toEqual([0])
+      })
+    ), 20_000)
 
   // The step is the test's own, so nothing owes it. Time alone does not deliver the end, and another step of the entity does.
   test('is asked for again by the test, where the test asked for it', () =>
@@ -1211,6 +1297,31 @@ describe('a step that the database fails, and that no call of the test asked for
         expect((yield* one.state).mail).toBe('Sending')
         expect(yield* one.answer('mail', { _tag: 'Mailed' })).toBe('Delivered')
         expect((yield* one.state).mail).toBe('Sent')
+      })
+    ))
+
+  // Bug 259. The process keeps the end of a run whose step failed, and any step of its entity takes that end along. The
+  // receiver then forgets the reply that it kept for the run, and would apply what a runner called again sends.
+  test.failing('is taken again by a run of its operation, which calls no runner twice', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const receiver = yield* world.create(boxed(), 'b')
+        const one = yield* world.create(desk, 'd')
+        yield* one.send({ _tag: 'ChargeRequested' })
+        let calls = 0
+        const act = () =>
+          Effect.asVoid(Effect.andThen(
+            Effect.suspend(() => ++calls === 1 ? Effect.void : Effect.asVoid(one.send({ _tag: 'Added' }))),
+            send(Box, 'b', put, 'put'),
+          )) as Effect.Effect<void>
+        const run = Effect.provideService(one.run('charge'), Acting, { act })
+        // It fails the step of the end alone, which drops the key of the operation.
+        yield* world.sql`CREATE TRIGGER fails BEFORE DELETE ON effecttea_entity_keys
+          BEGIN SELECT RAISE(ABORT, 'the disk is gone'); END`
+        expect(isTold(yield* Effect.exit(run))).toBe(true)
+        yield* mend(world.sql)
+        const told = yield* run
+        expect([calls, yield* receiver.projection, told]).toEqual([1, 1, 'Delivered'])
       })
     ))
 

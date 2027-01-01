@@ -25,6 +25,9 @@ No question waits for the owner.
     ends (`57P01`, or `25P03` by a time limit) fails by an `SqlError` whose `isRetryable` is false. So a boundary written as [the
     guide](guide/rows.md#running-the-transaction-again) says does not run that transaction again, where a call of a handle
     in the same place gives `Unavailable`. The eighth hunt saw it 7 times in 2,100 transactions with sessions killed.
+  - So it is with `25006`, the code of a server that takes no writes, as after a failover. A transaction whose first
+    statement is a call of a handle fails with `Unavailable`, and one whose first statement writes the application's own
+    row fails by that `SqlError`.
 - **A commit that PGlite's driver gives as done, and that stored nothing.** PostgreSQL rolls back the commit of a
   transaction whose statement failed. `@effect/sql-pg` 4.2.2 gives that commit as failed, and `@effect/sql-pglite`
   4.2.2 as done. No step rests on it, and the end of a `runtime.transaction` fails on both, since it reads the launch.

@@ -519,10 +519,13 @@ export const drawn: fc.Arbitrary<World> = fc.array(
  * order fibers each in its own way. A run released may suspend its entity, which another act then finds suspended or
  * not, and a message sent again may be applied the second time alone. Two messages to one entity commute unless both
  * write its value, or both change its work, since the incarnations of its runs are drawn in their order. On a server a
- * `reindex` may hold an entity as its timer comes due, which then fires later than on a host where nothing holds it.
+ * `reindex` may hold an entity as its timer comes due, which then fires later than on a host where nothing holds it. So it
+ * commutes with no act that may arm a timer, as a `Retry` of an alarm that a suspended entity did not take.
  */
 const commute = (acts: ReadonlyArray<Forked>): boolean => {
-  const arms = acts.some((one) => one.act === 'Send' && one.say._tag === 'Alarm')
+  const said = acts.flatMap((one): ReadonlyArray<Readonly<{ say: Said }>> =>
+    one.act === 'Joined' ? one.sends : one.act === 'Send' || one.act === 'Reuse' ? [one] : [])
+  const arms = said.some(({ say }) => say._tag === 'Alarm') || acts.some(({ act }) => act === 'Retry')
   if (arms && acts.some(({ act }) => act === 'Reindex')) return false
   const changing = acts.filter(({ act }) => act !== 'Wait' && act !== 'Reindex' && act !== 'Sweep')
   if (changing.length < 2) return true

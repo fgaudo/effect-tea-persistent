@@ -1497,6 +1497,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     to: '        armed = Infinity\n        let again = false\n',
     killedBy: [
       ['src/rehearse.acts.test.ts', 'time that passes > fires at its time a timer armed after an act that a loop ended between two pages'],
+      ['src/rehearse.acts.test.ts', `${databaseFails} > has a timer that it arms fire at its time, where the rounds have read past the page of its entity`],
     ],
   },
   {

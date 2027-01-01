@@ -302,8 +302,8 @@ export interface World {
    * may have it fail a step, as by a trigger. The act or the run that the step is a part of then fails with that failure,
    * save a run whose runner was given it by a call of a handle. An act that moves the time stops there. A step that the
    * test asked for, as by `send`, `answer` or the end of a `run`, is the test's to ask for again. Any other, as that of a
-   * timer, is taken by the next act that moves the time, as `advance(0)`, or that steps its entity, and by a transaction,
-   * a restart or the deploy of a new version.
+   * timer, is taken by the next act that moves the time, as `advance(0)`, or that steps its entity, and by a transaction.
+   * A restart or the deploy of a new version takes that of an operation alone, since neither fires a timer.
    */
   readonly sql: SqlClient.SqlClient
 }
