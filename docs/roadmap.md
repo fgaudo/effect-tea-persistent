@@ -17,9 +17,9 @@ ten bugs are open.
 ## Next
 
 The six hunts of 2026-12-22 to 2026-12-24 found 81 bugs, the seventh 13, the eighth 4, the ninth 3, the tenth, of
-2026-12-27, 5, and the eleventh, of 2027-01-01, 12. All are fixed. The twelfth, of the same day, found 3. Step 154 fixed
-258 and 259, and step 155 fixes 260, which is open. The measure of a hunt is no bug above Low, and no regression. The
-twelfth did not meet it, by the regression of 258 alone. Of the ones before it the ninth alone met it.
+2026-12-27, 5, the eleventh, of 2027-01-01, 12, and the twelfth, of the same day, 3. All are fixed. The measure of a hunt
+is no bug above Low, and no regression. The twelfth did not meet it, by the regression of 258 alone. Of the ones before
+it the ninth alone met it.
 
 **What the twelfth says of the changes before it.** It read the fixes of the eleventh. No bug of the process, of the
 runtime or of the machine showed, and the three that it found are Low. The regression is in a rehearsal, and no release
@@ -27,8 +27,8 @@ holds it. An act may stop between two pages of timers since `ae6c96b`, which cov
 step that the act left. The other two bugs are as old as 0.1.0, and a sentence written since promises otherwise.
 
 **No hunt follows before 0.2.0.** Step 154 changed a rehearsal, which no server runs, and took a count out of the
-process. Step 155 changes one query of a launch. Each repeats the search of the hunt that found its bugs, and that of
-step 155 is beside its patch. The next hunt reads the next change of what the runtime does.
+process. Step 155 changed what a launch asks of its `search_path`. Each repeated the search of the hunt that found its
+bugs. The next hunt reads the next change of what the runtime does.
 
 | Class | Before | Twelfth hunt | What let the twelfth through |
 | ----- | ------ | ------------ | ---------------------------- |
@@ -75,9 +75,10 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 154 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. Version
-0.2.0 is not published, and comes after step 155. No user has reported anything yet. A report of a user is read
-before the next step begins, and a bug it shows is fixed first.
+Steps 110 to 155 are done, and no step is open. The owner published version 0.1.0 on 2026-12-31, from the commit of the
+tag `v0.1.0`. Version 0.2.0 is not published, and comes next, as [`CONTRIBUTING.md`](../CONTRIBUTING.md#making-a-release)
+says. No user has reported anything yet. A report of a user is read before the next step begins, and a bug it shows is
+fixed first.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
 the one of 2026-12-14, which was to release nothing until Effect marks that module stable. These facts are new:
@@ -97,26 +98,6 @@ a user by a release of the library. The driver `@effect/sql-sqlite-node`, an opt
 is unstable too, and the owner published it under the same range.
 
 No step publishes, since the owner does. A step names another as a dependency only where it needs it.
-
-The change of step 155 was tried in a copy. Its patch is in [`spikes/twelfth-hunt`](../spikes/twelfth-hunt), with the
-mutations that it moves, and with the test of its bug as a `test`. The search is a patch beside it, which adds a file to
-`src/`, and which the step takes back once it has run. A patch is a start, and was reviewed as a part of this plan alone.
-It changes no document, and its step deletes it. It still applies after step 154.
-
-- **Step 155. A launch asks about the schemas of its path in one place.** (Opus 5.6 · high) It fixes 260, and depends on
-  nothing. It comes before 0.2.0, since a patch may not refuse a launch that lived.
-  - `historyMade` of `src/storage/tables.ts` is where a launch, a `createTables` and a `check` look for the tables. It
-    asks there for a schema of the path that holds tables and gives the role no `USAGE`, unless the tables that it finds
-    come first. `apart`, which only a launch that finds no tables reaches, asks no more.
-  - **The code is mended, and not the sentence.** A server on older tables rings their timers and runs their operations
-    again, and nothing tells it.
-  - An application whose path names first the schema of another application, which its role may not use, runs on 0.1.0 and
-    is then refused. The reason names the way out, a path of its own schema alone. `CHANGELOG.md` says so under 0.2.0,
-    where its line speaks today of a `launch` that makes tables. The operator's page names the case, under The schema that
-    holds the tables.
-  - Its search, `hunt.roles.ts`, draws roles, grants and paths on a server, against what the design says. The patch gave
-    the same answer in 2,200 of 2,200. The step runs it on the server that `POSTGRES_URL` names, in a database of its own.
-  - The patch adds four lines to the storage, and the budget has room for three since step 154.
 
 ## Later
 

@@ -604,6 +604,13 @@ on one database take a role and a schema each**, and the `search_path` of each r
 `ALTER ROLE rental_server SET search_path = rental`. Each has tables of its own, and is moved to a new release by itself.
 The default path names `public` too, and a first launch dies where `public` holds the tables of another application.
 
+**A launch dies where the path names first a schema whose tables its role may not use.** PostgreSQL passes over a schema
+on which the role lacks `USAGE`, as one that does not exist. Take an application that moved its tables to the schema
+`rental`, and left the old ones in `public`, under the path `rental, public`. Once a restore loses the grant on `rental`,
+a server would start on the old tables, ring their timers and run their operations again. So the launch dies, and names
+`rental`, and `createTables` and `check` die alike. The owner of the schema grants `USAGE` again. Where the schema is
+another application's, the operator takes it out of the path, which then names this application's own schema alone.
+
 **A launch makes no tables beside those that its role may write.** A `search_path` changed by mistake may name a schema without the
 tables. A server that made them there would look sound, and serve no entity it had. So the launch dies where its role may
 write the tables of another schema, and names that schema. The operator sets the `search_path` back. Where one role is

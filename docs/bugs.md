@@ -24,14 +24,4 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 ## The list
 
-The twelfth hunt, of 2027-01-01, found bugs 258 to 260 at `63dd628`. The number of a bug stands above its test. The step
-of the [roadmap](roadmap.md) that fixes 260 says what its cause is. 258 and 259 are fixed.
-
-### Low
-
-- **260. On PostgreSQL a launch serves older tables in silence, where its `search_path` names first a schema whose
-  tables its role may not use.** An application that moved its tables to another schema, and left the old ones behind,
-  meets it once the grant of `USAGE` is lost, as after a restore. The server starts on the old tables, and their timers
-  and operations run again. `createTables` and `check` pass over the schema alike. 0.1.0 has the bug too. Step 155 fixes
-  it. The test is `is told that it may not use the schema that its search_path names before other tables`, of
-  `src/storage.test.ts`.
+No bug is open.

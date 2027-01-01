@@ -326,24 +326,44 @@ const migrating = (upgrades: boolean): Effect.Effect<void, never, SqlClient.SqlC
 }).pipe(Effect.orDie)
 
 /**
- * Whether `effecttea_migrations` is made. On PostgreSQL it dies where the table is in a schema further on the
- * `search_path` than the first that the role may use, in which a launch would make a set of empty tables.
+ * Whether `effecttea_migrations` is made, in the first schema of the `search_path` that the role may use. On PostgreSQL it
+ * dies where a schema further on holds it, before which a launch would make a set of empty tables.
+ *
+ * PostgreSQL passes over a schema that the role may not use, as one that does not exist. So this reads the names of the
+ * path itself, and dies where such a schema holds tables that the path names before any others, which a launch would miss.
  */
 const historyMade = (sql: SqlClient.SqlClient) =>
   Effect.gen(function*() {
     if (dialectOf(sql) === 'sqlite') return (yield* sql`PRAGMA table_info(effecttea_migrations)`).length > 0
-    const [found] = yield* sql<{ first: string | null; holder: string | null }>`
-      SELECT current_schema() AS first,
-        (SELECT nspname FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
-         WHERE pg_class.oid = to_regclass('effecttea_migrations')) AS holder
+    const [found] = yield* sql<{ first: string | null; holder: string | null; shut: string | null }>`
+      SELECT current_schema() AS first, holder, (
+        WITH path AS (
+          SELECT at, CASE name WHEN '$user' THEN current_user ELSE name::name END AS name
+          FROM (
+            SELECT at, coalesce(replace(part[1], '""', '"'), lower(part[2] COLLATE "C")) AS name
+            FROM regexp_matches(current_setting('search_path'), '"((?:[^"]|"")*)"|([^",[:space:]][^,[:space:]]*)', 'g')
+              WITH ORDINALITY AS found (part, at)
+          ) AS named
+        )
+        SELECT string_agg(DISTINCT '''' || nspname || '''', ', ')
+        FROM path JOIN pg_namespace ON nspname = path.name JOIN pg_class ON relnamespace = pg_namespace.oid
+        WHERE relname = 'effecttea_launch' AND NOT has_schema_privilege(pg_namespace.oid, 'USAGE')
+          AND NOT EXISTS (SELECT FROM path AS before WHERE before.name = holder AND before.at < path.at)
+      ) AS shut
+      FROM (SELECT (SELECT nspname FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
+        WHERE pg_class.oid = to_regclass('effecttea_migrations')) AS holder) AS held
     `
-    const { first, holder } = found!
+    const { first, holder, shut } = found!
+    // Asked first, since the next refusal would send the operator to tables that the path names after these.
+    if (first !== null && shut !== null) {
+      defect(`the search_path names ${shut}, with tables of the runtime, and the client's role has no USAGE there: ` +
+        `the owner of the schema grants it, or, where the tables are another application's, the search_path ` +
+        `names this application's own schema alone`)
+    }
     if (holder !== null && holder !== first) {
-      defect(
-        `the tables are in the schema '${holder}', and the search_path names '${first}' before it, where a launch ` +
-          `would make tables of its own: set the role's search_path to the schema that holds the tables, or move ` +
-          `the tables into '${first}', or, where they are another application's, set it to '${first}' alone`,
-      )
+      defect(`the tables are in the schema '${holder}', and the search_path names '${first}' before it, where a launch ` +
+        `would make tables of its own: set the role's search_path to the schema that holds the tables, or move ` +
+        `the tables into '${first}', or, where they are another application's, set it to '${first}' alone`)
     }
     return holder !== null
   })
@@ -356,40 +376,22 @@ const historyMade = (sql: SqlClient.SqlClient) =>
  * launches at once see no set of each other, and make both, since neither has lost any entity.
  *
  * It asks for what a launch does there: it uses the schema, and updates `effecttea_launch`, which no release renames.
- *
- * PostgreSQL leaves a schema that the role may not use out of the path, as one that does not exist, and a launch would
- * make its tables in the next one. So the guard reads the names of the path itself, and dies where such a schema holds a
- * set, as `historyMade` does where the role may use it.
  */
 const apart = (sql: SqlClient.SqlClient, asked: boolean) =>
   Effect.gen(function*() {
     if (dialectOf(sql) === 'sqlite') return
-    const [found] = yield* sql<{ here: string | null; there: string | null; shut: string | null }>`
-      WITH path AS (
-        SELECT coalesce(replace(part[1], '""', '"'), lower(part[2] COLLATE "C")) AS name
-        FROM regexp_matches(current_setting('search_path'), '"((?:[^"]|"")*)"|([^",[:space:]][^,[:space:]]*)', 'g') AS part
-      ), held AS (
-        SELECT pg_class.oid, nspname, '''' || nspname || '''' AS shown, has_schema_privilege(pg_namespace.oid, 'USAGE') AS usable
-        FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
-        WHERE relname = 'effecttea_launch' AND nspname IS DISTINCT FROM current_schema()
-      )
-      SELECT current_schema() AS here,
-        string_agg(shown, ', ' ORDER BY nspname) FILTER (WHERE usable AND has_any_column_privilege(oid, 'UPDATE')) AS there,
-        string_agg(shown, ', ' ORDER BY nspname) FILTER (WHERE NOT usable AND nspname IN (
-          SELECT CASE name WHEN '$user' THEN current_user ELSE name::name END FROM path)) AS shut
-      FROM held
+    const [found] = yield* sql<{ here: string | null; there: string | null }>`
+      SELECT current_schema() AS here, string_agg('''' || nspname || '''', ', ' ORDER BY nspname) AS there
+      FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
+      WHERE relname = 'effecttea_launch' AND nspname IS DISTINCT FROM current_schema()
+        AND has_schema_privilege(pg_namespace.oid, 'USAGE') AND has_any_column_privilege(pg_class.oid, 'UPDATE')
     `
-    const { here, there, shut } = found!
+    const { here, there } = found!
     if (here === null) {
       defect(`the search_path names no schema that the client's role may use` +
         (there === null ? '' : `, and the role may write the tables of ${there}`) +
         `: set it to the schema of the tables, which has to exist, and on which the role needs USAGE. The owner of the ` +
         `schema makes the tables with createTables`)
-    }
-    if (shut !== null) {
-      defect(`the search_path names ${shut}, with tables of the runtime, and the client's role has no USAGE there: ` +
-        `the owner of the schema grants it, or, where the tables are another application's, the search_path ` +
-        `names the schema '${here}' alone`)
     }
     if (there === null) return
     const beside = `the schema '${here}', the first of the search_path, holds no tables of the runtime, and the ` +

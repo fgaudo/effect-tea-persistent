@@ -4359,7 +4359,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a launch dies where another application holds tables of its own',
     file: tables,
-    from: " AND has_any_column_privilege(oid, 'UPDATE')",
+    from: " AND has_any_column_privilege(pg_class.oid, 'UPDATE')",
     to: '',
     killedBy: [
       ['src/storage.test.ts', 'on PostgreSQL a launch makes its tables where another schema holds tables that its role may not write'],
@@ -4368,8 +4368,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a launch dies beside tables whose schema its role may not use',
     file: tables,
-    from: "has_schema_privilege(pg_namespace.oid, 'USAGE')",
-    to: 'true',
+    from: "AND has_schema_privilege(pg_namespace.oid, 'USAGE')",
+    to: '',
     killedBy: [
       ['src/storage.test.ts', 'a role of PostgreSQL beside tables that it did not make > makes its own where it may not use the schema of the others, though it has the grants of their rows'],
     ],
@@ -4386,8 +4386,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a launch looks for the tables of another schema by a name that a release may change',
     file: tables,
-    from: "WHERE relname = 'effecttea_launch'",
-    to: "WHERE relname = 'effecttea_entities'",
+    from: "WHERE relname = 'effecttea_launch' AND nspname",
+    to: "WHERE relname = 'effecttea_entities' AND nspname",
     killedBy: [
       ['src/storage.test.ts', 'a role of PostgreSQL beside tables that it did not make > makes none where a newer release gave those that it may write other names'],
     ],
@@ -4395,11 +4395,39 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a launch makes tables past a schema of its path that holds them and that its role may not use',
     file: tables,
-    from: 'if (shut !== null) {',
+    from: 'if (first !== null && shut !== null) {',
     to: 'if (false) {',
     killedBy: [
+      ['src/storage.test.ts', 'a role of PostgreSQL beside tables that it did not make > is told that it may not use the schema that its search_path names before other tables'],
       ['src/storage.test.ts', 'a role of PostgreSQL beside tables that it did not make > is told that it may not use the schema that holds the tables, where its search_path is app, public'],
       ['src/storage.test.ts', 'a role of PostgreSQL beside tables that it did not make > is told that it may not use the schema that holds the tables, where its search_path is public, app'],
+    ],
+  },
+  {
+    name: 'a launch names the tables that its path names after those that its role may not use',
+    file: tables,
+    from: 'if (first !== null && shut !== null) {',
+    to: 'if (first !== null && shut !== null && (holder === null || holder === first)) {',
+    killedBy: [
+      ['src/storage.test.ts', 'a role of PostgreSQL beside tables that it did not make > is told so before it is told of the other tables, where a schema with none stands between them'],
+    ],
+  },
+  {
+    name: 'a launch looks for the tables that its role may not use by a name that a release may change',
+    file: tables,
+    from: "WHERE relname = 'effecttea_launch' AND NOT",
+    to: "WHERE relname = 'effecttea_entities' AND NOT",
+    killedBy: [
+      ['src/storage.test.ts', 'a role of PostgreSQL beside tables that it did not make > is told that it may not use the schema whose tables a newer release gave other names'],
+    ],
+  },
+  {
+    name: 'a launch dies of a schema that its path names after the tables that it finds',
+    file: tables,
+    from: 'AND NOT EXISTS (SELECT FROM path AS before WHERE before.name = holder AND before.at < path.at)',
+    to: '',
+    killedBy: [
+      ['src/storage.test.ts', 'a role of PostgreSQL beside tables that it did not make > runs on the tables that its search_path names first, whatever a later schema holds'],
     ],
   },
   {

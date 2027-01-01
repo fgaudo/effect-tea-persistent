@@ -18,9 +18,12 @@ entities. A release that migrates them is deployed as
 - On PostgreSQL a `launch` dies where the first schema of its `search_path` holds no tables of the runtime, and its role
   may write those of another schema. It made an empty set there before, and the server served none of the entities stored.
   Where one role is meant to have two sets of tables, run `createTables` once under the new `search_path`.
-- On PostgreSQL a `launch` that makes tables dies where its `search_path` names another schema that holds tables of the
-  runtime, and on which its role lacks `USAGE`. It made an empty set there before. Where those tables are another
-  application's, the `search_path` names the schema of its own alone, as the reason now says.
+- On PostgreSQL a `launch` dies where its `search_path` names a schema that holds tables of the runtime and on which its
+  role lacks `USAGE`, unless the tables that it may use come first. So do `createTables` and `check`. PostgreSQL passes over
+  such a schema, so the server ran on the tables of a later one, or on an empty set that it made. The owner of the schema
+  grants `USAGE`. Where those tables are another application's, set the `search_path` to your application's own schema
+  alone. So an application whose path names the other schema first, and which ran on 0.1.0, changes its path before this
+  release.
 - On PostgreSQL a call that the server refuses since it takes no writes, as after a failover, fails with `Unavailable`. It
   was a defect.
 - A field that a program sets to `undefined`, as `Schema.optional` lets it where TypeScript runs without

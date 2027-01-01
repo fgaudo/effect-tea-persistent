@@ -2191,7 +2191,7 @@ describe('a role of PostgreSQL beside tables that it did not make', () => {
     })
 
   // Bug 260. An application that moved its tables to `app`, and left the old ones in `public`, lost the grant on `app`.
-  test.failing('is told that it may not use the schema that its search_path names before other tables', given((sql, role, as) =>
+  test('is told that it may not use the schema that its search_path names before other tables', given((sql, role, as) =>
     Effect.gen(function*() {
       yield* twoSets(sql, role)
       yield* sql`SET search_path TO app, public`
@@ -2199,6 +2199,29 @@ describe('a role of PostgreSQL beside tables that it did not make', () => {
         const died = yield* diesWith(as(call))
         expect(died).toContain("the search_path names 'app', with tables of the runtime, and the client's role has no USAGE there")
       }
+    })))
+
+  // To be told of `public` there, and to set the path to it, would serve the older tables.
+  test('is told so before it is told of the other tables, where a schema with none stands between them', given((sql, role, as) =>
+    Effect.gen(function*() {
+      yield* twoSets(sql, role)
+      yield* sql.unsafe(`CREATE SCHEMA runtime AUTHORIZATION ${role}`)
+      for (const path of ['app, runtime, public', 'runtime, app, public']) {
+        yield* sql`SELECT set_config('search_path', ${path}, false)`
+        const died = yield* diesWith(as(tablesForLaunch))
+        expect(died).toContain("the search_path names 'app', with tables of the runtime")
+        // `public` may hold this application's tables as well, so the reason proposes no empty schema by its name.
+        expect(died).not.toContain("'runtime'")
+      }
+    })))
+
+  // Bug 252. A later release may give another name to each table but `effecttea_migrations` and `effecttea_launch`.
+  test('is told that it may not use the schema whose tables a newer release gave other names', given((sql, role, as) =>
+    Effect.gen(function*() {
+      yield* twoSets(sql, role)
+      yield* sql`ALTER TABLE app.effecttea_entities RENAME TO effecttea_shards`
+      yield* sql`SET search_path TO app, public`
+      expect(yield* diesWith(as(tablesForLaunch))).toContain("the search_path names 'app', with tables of the runtime")
     })))
 
   // PostgreSQL passes over nothing there, since the first schema of the path holds tables that the role may use.
