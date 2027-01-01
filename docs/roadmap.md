@@ -17,9 +17,9 @@ ten bugs are open.
 ## Next
 
 The six hunts of 2026-12-22 to 2026-12-24 found 81 bugs, the seventh 13, the eighth 4, the ninth 3 and the tenth, of
-2026-12-27, 5. All are fixed. The eleventh, of 2027-01-01, found 12. Steps 148 to 150 fixed 246 to 256, and step 151
-fixes 257, which is open. The measure of a hunt is no bug above Low, and no regression. The eleventh did not meet it, by
-the Medium bugs 246 and 247, and by the regressions 246, 250, 251 and 257. Of the ones before it the ninth alone met it.
+2026-12-27, 5. The eleventh, of 2027-01-01, found 12. All are fixed, those of the eleventh by steps 148 to 151. The
+measure of a hunt is no bug above Low, and no regression. The eleventh did not meet it, by the Medium bugs 246 and 247,
+and by the regressions 246, 250, 251 and 257. Of the ones before it the ninth alone met it.
 
 **What the eleventh says of the changes before it.** It read the first features since the release, and each of three
 left a regression: the guard of a launch, the field that is `undefined`, and the spans. The fourth came of the change
@@ -71,9 +71,9 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 150 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. Version
-0.2.0 is not published, and comes after steps 151 and 152. No user has reported anything yet. A report of a user is read
-before the next step begins, and a bug it shows is fixed first.
+Steps 110 to 151 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. Version
+0.2.0 is not published, and comes after step 152. No user has reported anything yet. A report of a user is read before
+the next step begins, and a bug it shows is fixed first.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
 the one of 2026-12-14, which was to release nothing until Effect marks that module stable. These facts are new:
@@ -94,24 +94,12 @@ is unstable too, and the owner published it under the same range.
 
 No step publishes, since the owner does. A step names another as a dependency only where it needs it.
 
-The change of step 151 was tried in a copy, and its patch is in
-[`spikes/eleventh-hunt`](../spikes/eleventh-hunt). A patch is a start, and was reviewed as a part of this plan alone.
-Steps 148 to 150 each found a fault in their own, so a patch is read as a draft. It changes no document and no text of
-`scripts/mutations.ts`, and its step deletes it.
-
-- **Step 151. A value that its schema writes as `undefined` is no field left out.** (Opus 5.6 · high) It fixes 257, and
-  depends on nothing.
-  - `encode` leaves out a field only where the value holds that field as `undefined` itself. Any other `undefined` is a
-    defect again, as it was before `2c0e566`. So the program writes `None` as `null`, by the `onNoneEncoding` of that
-    schema, and the guide says so beside `Schema.optional`.
-  - A field that is `undefined` within an `Option`, or under a name that the schema changes, is then refused too, since
-    the value does not hold it there by that name. To refuse it loses nothing in silence. `CHANGELOG.md` promises under
-    0.2.0 that such a field is left out, and the step narrows that line.
-  - It runs again the search of the hunt on `encode`, random values against a model written apart, with schemas that
-    write `undefined` of their own.
-- **Step 152. Hunt for bugs in what steps 148 to 151 changed.** (Opus 5.6 · high) It depends on these four, and comes
+- **Step 152. Hunt for bugs in what steps 148 to 151 changed.** (Opus 5.6 · high) It depends on nothing, and comes
   before the owner publishes 0.2.0. Each of the last four hunts found what the changes before it had left, and step 148
   changes how a send waits, which is the class with the most bugs after the first.
+  - Each patch that the analysis of the eleventh hunt had drafted for the four held a fault of its own. That of step 151
+    told a field left `undefined` by its name in what the schema wrote, and the envelope of an operation moves each name.
+    So `encode` takes the fields out of the value, encodes it again, and refuses two encodings that differ.
   - Two reviewers do it: one reads the process, the runtime and the rehearsal, and one the storage and the pure core.
     Each reads the changes since `c66ce0e` first.
   - It is done as the skill [`bug-hunt`](../.claude/skills/bug-hunt/SKILL.md) says, with its report committed.

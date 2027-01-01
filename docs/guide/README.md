@@ -115,6 +115,10 @@ refuses `Schema.optional` in a program. A project that leaves the option off wri
 set to `undefined` is then stored as left out, and the next step reads it so. Without the option an `optionalKey` set to
 `undefined` compiles too, and is a defect.
 
+An `Option` in such a field is written as `null` where it is `None`, by `Schema.OptionFromNullOr`, or by
+`Schema.OptionFromNullishOr` with `{ onNoneEncoding: null }`. Where the schema writes `None` as `undefined`, storing the
+value is a defect. Left out, a `None` that clears an email would be read as an email left as it was.
+
 Each case is named for what is under way, as effect-tea names the states of a screen. `Unlocking` says that the
 ride is asking the bike to unlock, and `Docking` that it is asking the bike to dock. A reader of the states knows
 what the ride does without reading `update`.

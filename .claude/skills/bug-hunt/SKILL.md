@@ -141,6 +141,10 @@ It opens no bug, fixes none, and plans no step. It leaves the three lists below 
 - A `send` within an `Effect.tx` commits at once, and is made again as that transaction runs again.
 - A launch with a migration to run waits for a `pg_dump`, as the lock of `Migrator` asks.
 - A migration that gives `undefined` under a field, past the types, is refused, though the schema would drop the field.
+- `encode` refuses a value with a field left `undefined` where that field lies within any other object than a record, an
+  array or an instance of a class of Schema. To copy any object broke a `BigDecimal`, which holds itself. It refuses too
+  one where a schema writes as `null` another such field, as `Schema.toCodecJson` does, since to keep that null takes a
+  comparison of the two encodings that no user has asked for. Each is told, and nothing is lost.
 - A deploy that makes an index waits for a transaction left open, and each step that changes a state waits behind it.
 - An entity that no version reads is logged again at each transaction that calls it, since each of them fails.
 - A droppable run that a step drops goes on to its end in a rehearsal, where the test runs it.
@@ -268,8 +272,10 @@ The fifth to the eleventh hunts attacked these.
 - A rehearsal against the one of `3f348b1`, 6,400 random scenarios with restarts, crashes, transactions and a database that
   fails. Runs cut whose sends suspend, fail or both, 3,960. A deferred constraint that fails as `world.transaction` commits.
 - An older process after each of 34 renames of a migration, by 13 acts, 442 cases on each database.
-- `encode` against a model, 300,000 values with `undefined` in every place. Programs with fields that are `undefined` against
-  the same with them left out, 60,000 pairs on the machine and 1,500 pairs of versions on the runtime.
+- `encode` against a model, 300,000 values with `undefined` in every place. The same after bug 257, by 360,000 random
+  schemas that rename fields, are classes, lie in an envelope, and write `undefined` or `null` of their own. Programs
+  with fields that are `undefined` against the same with them left out, 60,000 pairs on the machine and 1,500 pairs of
+  versions on the runtime.
 
 Never run: PostgreSQL 17, which only the CI has, SQLite 3.46.1 beside the whole library, PgBouncer itself, and a real
 standby or failover, which `default_transaction_read_only` stood for.

@@ -165,6 +165,49 @@ test('a field set to undefined is stored as left out, and read so by the step af
   }))
 })
 
+// An operation and a timer are stored within an envelope of the library's, and a timer is told by a symbol.
+test('a timer whose message has a field left undefined fires, and an operation with such fields runs', () => {
+  const note = Schema.optional(Schema.String)
+  const Left = Schema.Struct({ note, operation: note }) as unknown as Schema.Codec<Readonly<{ note?: string; operation?: string }>, Json>
+  const left = { note: undefined, operation: undefined } as {}
+  const given: Array<unknown> = []
+  const alarm = program({
+    state: Schema.Struct({ rung: Schema.Int, stored: Schema.Int }),
+    flags: Schema.Null,
+    inbound: Schema.TaggedStruct('Never', {}),
+    internal: Schema.Union([Schema.TaggedStruct('Ring', { left: Left }), Schema.TaggedStruct('Stored', {})]),
+    operation: Schema.TaggedStruct('Store', { left: Left }),
+    projection: Schema.Struct({ rung: Schema.Int, stored: Schema.Int }),
+  })({
+    name: 'Alarm',
+    keys: ['ring', 'store'],
+    init: () => ({ rung: 0, stored: 0 }),
+    update: (message) => (state) => {
+      given.push(message)
+      return message._tag === 'Ring' ? { ...state, rung: 1 } : { ...state, stored: 1 }
+    },
+    work: ({ rung, stored }) => ({
+      ...(rung === 0 && { ring: timer(at, { _tag: 'Ring', left }) }),
+      ...(stored === 0 && { store: { _tag: 'Store', left } }),
+    }),
+    operations: {
+      Store: operation((work) => Effect.sync(() => {
+        given.push(work)
+        return { _tag: 'Stored' } as const
+      })),
+    },
+    project: (state) => state,
+  })
+  return onHostClock(Effect.gen(function*() {
+    const handle = yield* (yield* launch()).deploy(alarm, { keep: 'forever' })
+    yield* handle.create('a', { requestId: 'c' })
+    yield* quiet
+    expect((yield* handle.read('a'))?.projection).toEqual({ rung: 1, stored: 1 })
+    expect(given).toContainEqual({ _tag: 'Ring', left: {} })
+    expect(given).toContainEqual({ _tag: 'Store', left: {} })
+  }))
+})
+
 test('a program whose state, operation, message and reason are classes is given instances, after a restart too', () => {
   class Idle extends Schema.TaggedClass<Idle>()('Idle', {}) {}
   class Busy extends Schema.TaggedClass<Busy>()('Busy', { task: Schema.String }) {}
@@ -299,9 +342,9 @@ test('a reason that a version drops is given to no migration after it', () =>
     expect(yield* asked([drops, renames])).toEqual({ _tag: 'Rejected', reason: null })
   })))
 
-// Bug 257. `OptionFromNullishOr` writes `None` as `undefined`, which an optional field takes. Left out, as a field that is
+// `OptionFromNullishOr` writes `None` as `undefined`, which an optional field takes. Left out, as a field that is
 // `undefined` is, it would be read as no change of the email by the runner, and by whoever reads the outbox.
-test.failing('a value of an optional field that its schema writes as undefined is refused, and not stored as left out', () => {
+test('a value of an optional field that its schema writes as undefined is refused, and not stored as left out', () => {
   type Change = Readonly<{ _tag: 'Change'; email?: Option.Option<string>; within?: Option.Option<Omit<Change, '_tag' | 'within'>> }>
   const email = Schema.optional(Schema.OptionFromNullishOr(Schema.String))
   const Change = Schema.TaggedStruct('Change', {

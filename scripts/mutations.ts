@@ -4483,7 +4483,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a field that is undefined is a defect',
     file: program,
-    from: 'const written = withoutUndefined(encoded)',
+    from: 'const written = encodedOf(() => withoutUnset(value))',
     to: 'const written = encoded',
     killedBy: [
       ['src/program.test.ts', 'a field that is undefined is left out, as JSON.stringify leaves it, and an element of an array is refused'],

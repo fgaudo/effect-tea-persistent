@@ -274,7 +274,10 @@ The runtime writes JSON through the program's schemas in its own tables, each ro
 - **What JSON holds.** A schema whose encoded side is no JSON does not compile: a time is
   `Schema.DateTimeUtcFromMillis`. A value that encodes to `NaN`, `Infinity` or an array with a hole is a defect. Inbound
   messages and flags are used as given, and are their caller's defect, whatever the entity holds, if they do not encode.
-  A field that is `undefined`, as `Schema.optional` may encode one, is left out, as `JSON.stringify` leaves it.
+  A field that the program leaves `undefined`, as `Schema.optional` lets it, is left out of a record, an array's element
+  or an instance of a class of Schema. Within any other object, as an `Option`, it is a defect. An `undefined` that the
+  schema writes is a defect too, as `None` by `Schema.OptionFromNullishOr`: left out, it would read as a field never set.
+  So is a field left out beside one that a schema writes as `null`, as `Schema.toCodecJson` writes an `undefined`.
 - **What is stored comes back the same.** A step decodes what it encoded of the state, new work, its own work's message,
   a reason and the projection, and goes on with that value, as after a crash: `-0` is `0`, and a field its schema lacks
   is gone. A value its schema does not decode back, as a date past the last one, that comes back with another JSON, or

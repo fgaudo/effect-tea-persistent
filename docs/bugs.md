@@ -24,15 +24,4 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 
 ## The list
 
-The eleventh hunt, of 2027-01-01, found bugs 246 to 257 at `c66ce0e`. The number of a bug stands above its test. The
-steps of the [roadmap](roadmap.md) that fix them say what their cause is. 246 to 256 are fixed. 257 is
-a regression that no release holds.
-
-### Low
-
-- **257. A value of an optional field that its schema writes as `undefined` is stored as left out, and comes back as
-  another.** `Schema.optional(Schema.OptionFromNullishOr(…))` writes `None` so. A change that clears an email then
-  reaches its runner, and the outbox, as one that leaves it. `encode` of `src/program.ts` drops each `undefined` of what
-  the schema wrote, and cannot tell it from a field that the program left `undefined`. Only a project without
-  `exactOptionalPropertyTypes` meets it. Step 151 fixes it. The test is `a value of an optional field that its schema
-  writes as undefined is refused, and not stored as left out`, of `src/program.values.test.ts`.
+No bug is open.

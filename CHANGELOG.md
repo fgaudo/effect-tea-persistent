@@ -23,9 +23,12 @@ entities. A release that migrates them is deployed as
   application's, the `search_path` names the schema of its own alone, as the reason now says.
 - On PostgreSQL a call that the server refuses since it takes no writes, as after a failover, fails with `Unavailable`. It
   was a defect.
-- A field that is `undefined`, as `Schema.optional` lets one be where TypeScript runs without
+- A field that a program sets to `undefined`, as `Schema.optional` lets it where TypeScript runs without
   `exactOptionalPropertyTypes`, is stored as left out. It was a defect, which failed the call of a caller, and suspended
-  the entity where its own work brought the field.
+  the entity where its own work brought the field. It still is one where the field lies within any other object than a
+  record, an array or an instance of a class of Schema, as within an `Option` or a `Map`. It is one too where the schema
+  itself writes the `undefined`, as `Schema.OptionFromNullishOr` writes `None`, and where a schema writes as `null` another
+  field left `undefined`, as `Schema.toCodecJson` does.
 - On PostgreSQL a `launch` beside a step whose session hangs no longer stops the server that it is to replace. It logs a
   warning and tries again, until the session ends, whatever `statement_timeout` or `transaction_timeout` its role has.
 - An operation whose `send` meets a suspended entity waits for the resumption, and no longer tries at every `retry` of

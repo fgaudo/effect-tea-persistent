@@ -5,12 +5,16 @@
  * answers the messages of its runner.
  */
 import { expect, test } from 'bun:test'
+import * as BigDecimal from 'effect/BigDecimal'
+import * as Chunk from 'effect/Chunk'
 import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Match from 'effect/Match'
+import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
+import * as SchemaGetter from 'effect/SchemaGetter'
 import fc from 'fast-check'
 import {
   Answer,
@@ -81,6 +85,88 @@ test('a field that is undefined is left out, as JSON.stringify leaves it, and an
   const written = encode(any, { a: undefined, b: [{ c: undefined, d: 1 }], e: { f: undefined } }, 'value')
   expect(written).toStrictEqual({ b: [{ d: 1 }], e: {} })
   expect(() => encode(any, { a: undefined, b: [undefined] }, 'value')).toThrow('the value encodes to what JSON does not hold')
+})
+
+test('a field left undefined is told from one that its schema writes so, whatever name or class the schema gives it', () => {
+  const Cleared = Schema.optional(Schema.OptionFromNullishOr(Schema.String))
+  const note = Schema.optional(Schema.String)
+  const written = (schema: unknown, value: unknown) => encode(schema as Schema.Codec<unknown, Json>, value, 'value')
+  const notJson = 'the value encodes to what JSON does not hold'
+
+  // `toString` is a name that every object holds, and that what is written here holds of itself no more.
+  const Renamed = Schema.Struct({ cleared: Cleared, toString: note })
+    .pipe(Schema.encodeKeys({ cleared: 'email', toString: 'remark' }))
+  expect(written(Renamed, { cleared: undefined, toString: undefined })).toStrictEqual({})
+  expect(() => written(Renamed, { cleared: Option.none(), toString: undefined })).toThrow(notJson)
+  class Change extends Schema.TaggedClass<Change>()('Change', { cleared: Cleared, note, count: Schema.Int }) {
+    get double(): number {
+      return this.count * 2
+    }
+  }
+  expect(written(Schema.Array(Change), [new Change({ cleared: undefined, note: undefined, count: 1 } as never)]))
+    .toStrictEqual([{ _tag: 'Change', count: 1 }])
+  expect(() => written(Change, new Change({ cleared: Option.none(), note: undefined, count: 1 } as never))).toThrow(notJson)
+
+  // `Unset` writes as null what is left undefined. Taken out beside `note`, the null would be lost, and the value is refused.
+  const Unset = Schema.optional(Schema.Null.pipe(Schema.decodeTo(Schema.Undefined, {
+    decode: SchemaGetter.transform(() => undefined),
+    encode: SchemaGetter.transform(() => null),
+  })))
+  expect(written(Schema.Struct({ unset: Unset }), { unset: undefined })).toStrictEqual({ unset: null })
+  expect(() => written(Schema.Struct({ unset: Unset, note }), { unset: undefined, note: undefined })).toThrow(notJson)
+  // Each of the two is written under the name of the other, so the name of an `undefined` does not say whose it is.
+  const Swapped = Schema.Struct({ cleared: Cleared, unset: Unset }).pipe(Schema.encodeKeys({ cleared: 'unset', unset: 'cleared' }))
+  expect(() => written(Swapped, { cleared: Option.none(), unset: undefined })).toThrow(notJson)
+})
+
+test('a value beside a field left undefined is encoded as it is, a Date, a BigDecimal, a Chunk and a getter too', () => {
+  const note = Schema.optional(Schema.String)
+  const Seen = Schema.Struct({
+    note,
+    since: Schema.Date.pipe(Schema.encodeTo(Schema.Finite, {
+      decode: SchemaGetter.transform((millis: number) => new Date(millis)),
+      encode: SchemaGetter.transform((date: Date) => date.getTime()),
+    })),
+    at: Schema.DateTimeUtcFromMillis,
+    price: Schema.BigDecimalFromString,
+    list: Schema.toCodecJson(Schema.Chunk(Schema.Int)),
+    within: Schema.OptionFromNullOr(Schema.Struct({ note })),
+    held: Schema.Struct({ note, count: Schema.Int }),
+  })
+  const value = {
+    note: undefined,
+    since: new Date(5),
+    at: DateTime.makeUnsafe(7),
+    // Each of the two holds itself.
+    price: BigDecimal.fromStringUnsafe('12.5'),
+    list: Chunk.make(1, 2),
+    within: Option.some({ note: 'a' }),
+    held: {
+      note: undefined,
+      get count() {
+        return 1
+      },
+    },
+  }
+  const codec = Seen as unknown as Schema.Codec<unknown, Json>
+  expect(encode(codec, value, 'value')).toStrictEqual({
+    since: 5,
+    at: 7,
+    price: '12.5',
+    list: [1, 2],
+    within: { note: 'a' },
+    held: { count: 1 },
+  })
+  // The value is used as given, and no field of it goes.
+  expect(Object.keys(value)).toContain('note')
+  // An Option is none of the objects that lose a field, so the value is refused.
+  const unset = { ...value, within: Option.some({ note: undefined }) }
+  expect(() => encode(codec, unset, 'value')).toThrow('the value encodes to what JSON does not hold')
+
+  // A field that the schema lacks is left out too, and what it holds may go round.
+  const round: Record<string, unknown> = { note: undefined }
+  round['self'] = round
+  expect(() => encode(Schema.Struct({ note }) as unknown as Schema.Codec<unknown, Json>, round, 'value')).toThrow(InvariantDefect)
 })
 
 test('what encode gives is read back from its text as it was, and every value of JSON is let through', () => {

@@ -143,34 +143,54 @@ export const textOf = (cause: unknown): string => thrownText(cause, (error) => `
 export const refusalOf = (cause: unknown): string => thrownText(cause, (error) => error.message.split('\n')[0]!)
 
 /**
- * A value without the fields that are `undefined`, which `JSON.stringify` leaves out. `Schema.optional` encodes such a
- * field as it is. An element of an array stays, since `JSON.stringify` writes it as `null`.
+ * A value without the fields that its program left `undefined`, of a record, of an instance of a class of Schema, and of
+ * the elements of an array. Any other object stays the one it is: a copy of a `Date` is no `Date`, and a `BigDecimal`
+ * holds itself. A symbol stays, as the one of a timer.
  */
-const withoutUndefined = (value: unknown): unknown =>
-  Array.isArray(value)
-    ? value.map(withoutUndefined)
-    : isPlainRecord(value)
-    ? Object.fromEntries(
-      Object.entries(value).flatMap(([field, held]) => held === undefined ? [] : [[field, withoutUndefined(held)]]),
-    )
-    : value
+const withoutUnset = (value: unknown): unknown => {
+  if (typeof value !== 'object' || value === null) return value
+  if (Array.isArray(value)) {
+    const elements = value.map(withoutUnset)
+    return elements.some((held, at) => held !== value[at]) ? elements : value
+  }
+  if (!isPlainRecord(value) && !Schema.isSchema(value.constructor)) return value
+  const fields: Record<string, PropertyDescriptor> = Object.getOwnPropertyDescriptors(value)
+  let isCopied = false
+  for (const field of Object.keys(fields)) {
+    const described = fields[field]!
+    if (!('value' in described)) continue
+    const held = withoutUnset(described.value)
+    if (held !== undefined && held === described.value) continue
+    isCopied = true
+    if (held === undefined) delete fields[field]
+    else described.value = held
+  }
+  return isCopied ? Object.create(Object.getPrototypeOf(value), fields) : value
+}
 
 /**
  * A value encoded by its schema, as a runtime writes it: one the schema refuses, or that encodes to what JSON
- * does not hold as it is, cannot be stored, and is a defect. `what` names it in the defect. A field that is `undefined`
- * is left out.
+ * does not hold as it is, cannot be stored, and is a defect. `what` names it in the defect. A field that the program left
+ * `undefined` is left out. One that the schema itself writes as `undefined`, as `Schema.OptionFromNullishOr` writes
+ * `None`, is a defect, since left out it would be read as a field that the program left.
  */
 export const encode = <A>(codec: Schema.Codec<A, Json>, value: A, what: string): Json => {
-  let encoded: unknown
-  try {
-    encoded = madeOnce(encoders, codec, () => Schema.encodeSync(codec as Schema.Codec<unknown, unknown>))(value)
-  } catch (cause) {
-    throw new InvariantDefect({ reason: `the ${what} does not encode: ${refusalOf(cause)}` })
+  const encodedOf = (given: () => unknown): unknown => {
+    try {
+      return madeOnce(encoders, codec, () => Schema.encodeSync(codec as Schema.Codec<unknown, unknown>))(given())
+    } catch (cause) {
+      throw new InvariantDefect({ reason: `the ${what} does not encode: ${refusalOf(cause)}` })
+    }
   }
-  // The copy is made only where a value needs it, since a state may be large.
+  const encoded = encodedOf(() => value)
+  // The value is copied and encoded again only where it needs to be, since a state may be large.
   if (isJson(encoded)) return encoded as Json
-  const written = withoutUndefined(encoded)
-  if (!isJson(written)) throw new InvariantDefect({ reason: `the ${what} encodes to what JSON does not hold` })
+  // The fields go from the value, where the program left them: what the schema wrote does not say whose an `undefined`
+  // is. The two encodings are one text, or the schema wrote something in the place of a field that went.
+  const written = encodedOf(() => withoutUnset(value))
+  if (!isJson(written) || JSON.stringify(written) !== JSON.stringify(encoded)) {
+    throw new InvariantDefect({ reason: `the ${what} encodes to what JSON does not hold` })
+  }
   return written as Json
 }
 
