@@ -25,20 +25,11 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 ## The list
 
 The eleventh hunt, of 2027-01-01, found bugs 246 to 257 at `c66ce0e`. The number of a bug stands above its test. The
-steps of the [roadmap](roadmap.md) that fix them say what their cause is. 246, 247 and 248 are fixed. 250, 251 and 257
-are regressions that no release holds, but for the half of 251 on grants of columns, which 0.1.0 has too.
+steps of the [roadmap](roadmap.md) that fix them say what their cause is. 246 to 250 are fixed. 251 and 257 are
+regressions that no release holds, but for the half of 251 on grants of columns, which 0.1.0 has too.
 
 ### Low
 
-- **249. An `advance`, a `fire`, a `restart` or a `transaction` of a rehearsal tells no one that a step of its own
-  failed in the database.** The step is left for later, as the runtime's waker leaves it, and the act goes on: the time
-  passes the timer, or `fire` is answered `Dropped`. An application that puts a trigger of its own on
-  `effecttea_projections` meets it: the trigger fails a step, and the rehearsal is green. `23df4ad` mended the sends of
-  a run, and nothing else. Step 149 fixes it. The tests are six of `src/rehearse.acts.test.ts`, under `a step that the
-  database fails, and that no call of the test asked for`.
-- **250. A send of a fiber that a runner left is told to no one, where the database fails it in a rehearsal.** Its
-  failure goes to the run, which has ended. A warning told it before `23df4ad`. Step 149 fixes it. The test is the last
-  of that group.
 - **251. The guard of a launch asks whether its role may insert into `effecttea_entities`, which is not what a launch
   does.** So a launch dies beside tables whose schema its role may not use, as one that `REVOKE USAGE` shut out and that
   keeps its old grants. And it makes empty tables beside those that its role may write by grants of columns. The guard

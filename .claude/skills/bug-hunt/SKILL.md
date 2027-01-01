@@ -94,6 +94,10 @@ It opens no bug, fixes none, and plans no step. It leaves the three lists below 
   reply fails no act, since its run has ended. By a handle it sends after a restart too, where the runtime refuses it. A
   rehearsal knows of what run a call is by the context of its fiber alone. The test has that context too where it calls a
   service that the run made, and a refusal would fail it.
+- A send of such a fiber that the database fails is told by the next act, and is made again only once its receiver is
+  resumed. Nothing tells the fiber that the database answers again, and no time passes for it.
+- An act that moves the time may tell twice of one entity whose step the database fails again: once as the step is owed,
+  and once as its timer is due.
 - An `effect` of a `transaction` within that waits for a call or a reading of a fiber outside it ends only as its caller
   gives it up.
 - The end of a `runtime.transaction` waits for a savepoint that a fiber left open, until its caller gives the
@@ -110,7 +114,8 @@ It opens no bug, fixes none, and plans no step. It leaves the three lists below 
   transaction asked for meanwhile waits for that end, the process ends though the caller gives the act up while it waits
   for its turn, and no process begins once the scenario has ended. None of it is promised. A run that the end of its
   process cuts, and that records an end or sends, is a bug still.
-- An act or a run of a rehearsal interrupted just as it fails has told its suspension, and `Effect.timeout` drops it.
+- An act or a run of a rehearsal interrupted just as it fails has told its suspension, and `Effect.timeout` drops it. A
+  run interrupted just as the database fails its send may tell that failure twice, by its exit and by the next act.
 - The drain of a stopped process waits for the steps under way, one that waits for a transaction left open among them,
   and `drain` bounds it. So a drain may last its whole time with no operation under way. A drain that told the two apart
   would need a fact of its own, where bugs 192, 203 and 218 came from the waits of a closing.

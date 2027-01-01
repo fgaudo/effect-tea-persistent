@@ -27,7 +27,9 @@ entities. A release that migrates them is deployed as
   `launch`. An operation whose `send` or `create` names a program that is not deployed waits for the deploy alike. Each
   try was a transaction, so one suspended entity that many operations waited for slowed the whole server. A process
   that a newer launch replaced may so learn of it later than before, at its next sweep, where nothing else of it writes.
-- In a rehearsal, a run whose send fails in the database ends with that failure, and not with `Unanswered`.
+- In a rehearsal, a step that the database fails, as by a trigger of the application's, fails the act or the run that it
+  is a part of. An `advance`, a `fire`, a `restart` or a `transaction` went on and told nothing, so a test that was green
+  may now fail. A run whose send the database failed ended with `Unanswered`, and ends with that failure.
 
 ## 0.1.0
 

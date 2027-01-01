@@ -450,6 +450,8 @@ export interface Process {
   readonly stepped: (d: Deployment<any>, id: string, told: Telemetry.Told) => Effect.Effect<void>
   /** Hears that a round passed an entity over, as its step or its fire died, in the act that makes it a fact. */
   readonly passed: (entity: Address, cause: Cause.Cause<never>) => void
+  /** Hears that `what` failed in the database, with no caller to hear of it. The process takes it again after `retry`. */
+  readonly failed: (cause: Cause.Cause<never>, what: string) => Effect.Effect<void>
   /** Interrupts the fibers of the process, and waits for none: the fiber that calls it may be one of them. */
   readonly stop: () => void
   // The types of each deployment are those of its program, which a map by name cannot say.
@@ -496,7 +498,7 @@ const refused = (p: Process, what: string): Effect.Effect<never> =>
  */
 export const make = (
   given:
-    & Pick<Process, 'sql' | 'retry' | 'now' | 'probe' | 'perform' | 'stepped' | 'passed' | 'stop'>
+    & Pick<Process, 'sql' | 'retry' | 'now' | 'probe' | 'perform' | 'stepped' | 'passed' | 'failed' | 'stop'>
     & Partial<Pick<Process, 'database'>>,
 ): Effect.Effect<Process> => Effect.map(Effect.provideService(raise, SqlClient.SqlClient, given.sql), ({ newest, database }) => ({
   database,
@@ -1192,10 +1194,6 @@ const answering = <A>(call: Effect.Effect<A>): Effect.Effect<A, Unavailable> =>
     return again ? Effect.fail(new Unavailable({ cause: thrown })) : Effect.failCause(cause)
   })
 
-/** Logs a transaction, or another reading, that failed in the database and is tried again, with its cause. */
-const retried = (cause: Cause.Cause<never>, what = 'a transaction') =>
-  Telemetry.aside(Effect.logWarning(`${what} failed in the database; it is tried again after the retry`, cause))
-
 /**
  * Dies of `Replaced` where the process was replaced, and stops it. It takes no lock, and so waits for no write: a reading
  * that died of a migration read what is committed, and the number raised with it. It asks nothing within a transaction of
@@ -1237,11 +1235,11 @@ const asking = <T extends Types>(p: Process, { writing, ...readings }: Storage<T
  */
 export const again = <A>(p: Process, one: Effect.Effect<A>): Effect.Effect<A> =>
   Effect.catchCauseIf(one, failedInDatabase, (cause) =>
-    Effect.andThen(retried(cause), Effect.sleep(`${p.retry} millis`)).pipe(Effect.andThen(() => again(p, one))))
+    Effect.andThen(p.failed(cause, 'a transaction'), Effect.sleep(`${p.retry} millis`)).pipe(Effect.andThen(() => again(p, one))))
 
-/** What `effect` gives, or null where it fails in the database, which is logged as `retried` says. */
-const orRetried = <A>(effect: Effect.Effect<A>, what?: string): Effect.Effect<A | null> =>
-  Effect.catchCauseIf(effect, failedInDatabase, (cause) => Effect.as(retried(cause, what), null))
+/** What `effect` gives, or null where it fails in the database, which the host hears under the name `what`. */
+const orRetried = <A>(p: Process, effect: Effect.Effect<A>, what: string): Effect.Effect<A | null> =>
+  Effect.catchCauseIf(effect, failedInDatabase, (cause) => Effect.as(p.failed(cause, what), null))
 
 /**
  * `Handle.readAfter`: the reading of the entity `id` once its step is past `after`. It holds the entity's signal
@@ -1496,7 +1494,7 @@ const guarded = <T extends Types, A>(
 ): Effect.Effect<A | undefined> => {
   const isHeld = (cause: Cause.Cause<never>) => Cause.squash(cause) instanceof Taken
   const stepped = Effect.catchCauseIf(effect, (cause) => failedInDatabase(cause) || isHeld(cause), (cause) =>
-    Effect.flatMap(Effect.andThen(isHeld(cause) ? Effect.void : retried(cause), p.now), (now) => {
+    Effect.flatMap(Effect.andThen(isHeld(cause) ? Effect.void : p.failed(cause, 'a transaction'), p.now), (now) => {
       const from = DateTime.toEpochMillis(now) + p.retry
       // Another step may have paid what was owed since this one let the entity go. Owed again, it would wake no one.
       const taken = isHeld(cause) ? { taken: true } : {}
@@ -1520,12 +1518,18 @@ const guarded = <T extends Types, A>(
 /**
  * Takes the steps a deployment owes: first to each entity whose state holds an operation, which runs again the
  * operations a crash interrupted, and then after each commit given as failed. It takes at most `most` steps, and gives
- * whether it left one to the next round. A step that fails in the database stays owed, and is taken after `retry`.
+ * whether it left one to the next round. A step that fails in the database stays owed, and is taken after `retry`. `each`
+ * is given each timer that a step fired.
  */
-export const owing = <T extends Types>(p: Process, d: Deployment<T>, most = Infinity): Effect.Effect<boolean> =>
+export const owing = <T extends Types>(
+  p: Process,
+  d: Deployment<T>,
+  most = Infinity,
+  each: (id: string, timer: Machine.Due) => void = () => {},
+): Effect.Effect<boolean> =>
   Effect.gen(function*() {
     if (d.restarts === null) {
-      const found = yield* Telemetry.silent(orRetried(d.storage.interrupted, 'a reading of the operations to restart'))
+      const found = yield* Telemetry.silent(orRetried(p, d.storage.interrupted, 'a reading of the operations to restart'))
       if (found === null) return false
       yield* change(p, (open) => {
         for (const id of found) owe(open(d), id, atOnce)
@@ -1540,7 +1544,8 @@ export const owing = <T extends Types>(p: Process, d: Deployment<T>, most = Infi
       if (tries.has(id) || isLater(p, d, id, now)) continue
       if (taken === most) return true
       tries.add(id)
-      yield* guarded(p, d, id, tried(p, d, id))
+      const rang = yield* guarded(p, d, id, tried(p, d, id))
+      if (rang !== undefined) each(id, rang)
       // One that found the entity held took nothing. Counted, a share of these alone would have the next round begin at once.
       if (d.owed.get(id) !== owed) taken++
     }
@@ -1575,13 +1580,17 @@ export const round = <T extends Types>(
     // The time slept until is cleared before the reading, so that a step of another entity that commits its timer
     // after the reading's snapshot tells the waker, whatever the time of the round before.
     d.next = null
-    // The timers fire between two shares of the restarts, and while the reading of what to restart fails.
-    const left = yield* owing(p, d, share)
+    const { pass } = d
+    // The timers fire between two shares of the restarts, and while the reading of what to restart fails. One that an owed
+    // step fires counts too, as its entity may have another due, on a page that this pass has read already.
+    const left = yield* owing(p, d, share, (id, timer) => {
+      pass.fired++
+      each(id, timer)
+    })
     const now = DateTime.toEpochMillis(yield* p.now)
-    const due = yield* Telemetry.silent(orRetried(dueOf(d, now, d.cursor), 'a reading of the due timers'))
+    const due = yield* Telemetry.silent(orRetried(p, dueOf(d, now, d.cursor), 'a reading of the due timers'))
     if (due === null) return null
     d.cursor = due.after
-    const pass = d.pass
     pass.ready += due.ready.length
     if (due.after === '') d.pass = { fired: 0, ready: 0 }
     for (const id of due.ready) {

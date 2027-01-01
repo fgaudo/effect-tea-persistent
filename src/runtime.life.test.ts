@@ -13,6 +13,7 @@ import * as Fiber from 'effect/Fiber'
 import * as Schema from 'effect/Schema'
 import * as Scope from 'effect/Scope'
 import { SqlClient, Statement } from 'effect/sql'
+import { TestClock } from 'effect/testing'
 import { create, type Entities, InvariantDefect, noWork, operation, program, reference, send, timer } from './program.ts'
 import { launch, type Runtime } from './runtime.ts'
 import { counted, counter } from './runtime.test_counter.ts'
@@ -74,6 +75,19 @@ const interruptedCounter = Effect.gen(function*() {
   yield* counters.send('c', { _tag: 'Go' }, { requestId: 'go' })
   yield* Scope.close(scope, Exit.void)
 })
+
+// A step owed at once was owed from 0, which is later than this clock, and so waited for a retry that no one let pass.
+test('a launch one millisecond before 1970 restarts at once the entities that hold an operation', () =>
+  run(() => Effect.gen(function*() {
+    yield* TestClock.setTime(-1)
+    const mail = post('Mail', () => Effect.never)
+    const scope = yield* Scope.make()
+    const older = yield* (yield* Effect.provideService(launch(), Scope.Scope, scope)).deploy(mail, { keep })
+    yield* older.create('m', { requestId: 'create', flags: { left: 1 } })
+    yield* Scope.close(scope, Exit.void)
+    const mails = yield* (yield* launch()).deploy(mail, { keep })
+    expect((yield* mails.read('m'))?.projection).toEqual(['Unknown'])
+  }).pipe(Effect.provide(TestClock.layer()))))
 
 // The waker begins another round at once while a timer fired in the last one, and that round fires `bad` again.
 test('a fire that fails in the database is tried again after the retry, though another entity catches up', () =>

@@ -192,6 +192,9 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
         return context === undefined ? Effect.void : Telemetry.recorded(context, { name: d.program.name, id }, told)
       },
       passed: () => {},
+      // Beside the span of a run, which would keep a line for each try of an outage.
+      failed: (cause, what) =>
+        Telemetry.aside(Effect.logWarning(`${what} failed in the database; it is tried again after the retry`, cause)),
       // A set that is closed has interrupted its fibers. Its iterator throws in Effect 4.2.2, so the state is read:
       // https://github.com/Effect-TS/effect/issues/12403
       stop: () => [clocking, working].forEach(({ state }) =>

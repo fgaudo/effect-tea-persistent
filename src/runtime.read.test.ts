@@ -325,6 +325,7 @@ test('a reading interrupted as it waits leaves nothing in the process, and anoth
       perform: () => {},
       stepped: () => Effect.void,
       passed: () => {},
+      failed: () => Effect.void,
       stop: () => {},
     })
     const notes = Process.handleOf(process, yield* Process.deployed(process, first, false), undefined)

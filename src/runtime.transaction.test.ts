@@ -1697,6 +1697,7 @@ test('what a host does at the end of a transaction is done once, before the call
       perform: () => {},
       stepped: () => Effect.void,
       passed: () => {},
+      failed: () => Effect.void,
       stop: () => {},
     })
     for (const end of [Effect.void, Effect.fail('no')]) {
@@ -1721,6 +1722,7 @@ test('a process that a newer launch replaced refuses a call that steps and a tra
       perform: ({ _tag }) => void jobs.push(_tag),
       stepped: () => Effect.void,
       passed: () => {},
+      failed: () => Effect.void,
       stop: () => {},
     })
     const d = yield* Process.deployed(process, note, false)

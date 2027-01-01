@@ -297,7 +297,14 @@ export interface World {
    * before. What `effect` leaves to the client's `afterCommit` runs after the act, and its calls are acts of their own.
    */
   readonly transaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | Unavailable, R>
-  /** The world's database, a SQLite in memory, for the application's own tables and for a boundary that writes them. */
+  /**
+   * The world's database, a SQLite in memory, for the application's own tables and for a boundary that writes them. A test
+   * may have it fail a step, as by a trigger. The act or the run that the step is a part of then fails with that failure,
+   * save a run whose runner was given it by a call of a handle. An act that moves the time stops there. A step that the
+   * test asked for, as by `send`, `answer` or the end of a `run`, is the test's to ask for again. Any other, as that of a
+   * timer, is taken by the next act that moves the time, as `advance(0)`, or that steps its entity, and by a transaction,
+   * a restart or the deploy of a new version.
+   */
   readonly sql: SqlClient.SqlClient
 }
 
@@ -340,8 +347,11 @@ type Life = {
 /** How many worlds were made, which tells apart the runs of two worlds, as where a runner of one rehearses another. */
 let worlds = 0
 
-/** An entity that fell in a turn of `by`: a step suspended it, a round passed it over, or it `loops`. */
-type Fall = Readonly<{ entity: Address; cause: Cause.Cause<never>; loops: boolean; by: Teller }>
+/**
+ * What fell in a turn of `by`: an entity that a step suspended, that a round passed over or that loops, or a step that the
+ * database failed, which names no entity.
+ */
+type Fall = Readonly<{ entity: Address | null; cause: Cause.Cause<never>; by: Teller }>
 
 /** How many timers an entity arms, each due no later than one that fired, until a rehearsal says they never end. */
 const mostArmed = 1_000
@@ -452,8 +462,12 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
   // What fell and no one has told, and who takes the turn under way.
   let fallen: Array<Fall> = []
   let teller: Teller = { over: true }
-  const fell = (entity: Address, cause: Cause.Cause<never>, loops = false) =>
-    void fallen.push({ entity, cause, loops, by: teller })
+  // How many falls an act that moves the time stops at: a loop, and a step that the database failed.
+  let stops = 0
+  const fell = (entity: Address | null, cause: Cause.Cause<never>, isStop = false) => {
+    if (isStop) stops++
+    fallen.push({ entity, cause, by: teller })
+  }
   const strict = makeStrict()
   // The request ids the test named, which a drawn one never is.
   const named = new Set<string>()
@@ -476,7 +490,8 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
     Process.make({
       sql,
       database,
-      retry: 1,
+      // A step that failed is taken by the next act: no time passes for it.
+      retry: 0,
       now: Effect.sync(() => DateTime.makeUnsafe(now)),
       probe: watch.probe ?? (() => Effect.void),
       perform: () => {},
@@ -496,6 +511,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
         return Effect.void
       },
       passed: (entity, cause) => fell(entity, cause),
+      failed: (cause) => Effect.sync(() => fell(null, cause, true)),
       stop: () => {},
     })
   let process = yield* making()
@@ -556,7 +572,7 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
       const mine: Teller = { over: false }
       return Effect.flatMap(Effect.exit(restore(turns(mine))), (exit) => {
         const told = ({ by }: Fall) => by === mine || also(by)
-        const said = ({ by, entity }: Fall) => by === mine && Exit.isSuccess(exit) && says(exit.value, entity)
+        const said = ({ by, entity }: Fall) => by === mine && entity !== null && Exit.isSuccess(exit) && says(exit.value, entity)
         const answers = () => Exit.isSuccess(exit) && fallen.filter(told).every(said)
         const take = (which: (fall: Fall) => boolean) => {
           mine.over = true
@@ -587,7 +603,8 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
               if (falls === undefined) return tell
               const own = Exit.isFailure(exit) ? exit.cause : Cause.empty
               const thrown = Cause.squash(own)
-              const again = thrown instanceof EntitySuspended && falls.some(({ entity }) => isSame(entity, thrown.entity))
+              const again = thrown instanceof EntitySuspended &&
+                falls.some(({ entity }) => entity !== null && isSame(entity, thrown.entity))
               const causes = falls.map(({ cause }): Cause.Cause<E> => cause)
               return Effect.failCause([...causes, again ? Cause.empty : own].reduce((all, one) => Cause.combine(all, one)))
             },
@@ -703,23 +720,27 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
    * Fires the timers of the world due by `until`, in the order of their times, and moves the time to `until`. The
    * timers due by the time reached fire at it, by rounds of the process, as the waker takes them: one timer of each
    * entity in a round, each entity's in the machine's order. `each` hears each timer fired. An entity that fell holds
-   * back no other, and one that loops ends the act, since the time would never pass.
+   * back no other, and one that loops ends the act, since the time would never pass. So does a step that the database
+   * failed, as the time would pass the timer that it was to fire.
    */
   const fireBy = (until: number, each: (entity: Address, timer: Machine.Due) => void = () => {}): Effect.Effect<void> =>
     Effect.gen(function*() {
       // A process that closes takes no round, as a runtime stops its wakers first. A round there fires no timer, and may
       // find the same one due without end.
       if (process.phase === 'Closing') return void (now = Math.max(now, until))
-      const looping = () => fallen.some(({ loops, by }) => loops && by === teller)
+      // What fell before stops nothing here: an interrupted act left it, or it is of an earlier act of the same run. They
+      // are counted, since another act may take a fall off the list as soon as it is there.
+      const before = stops
+      const stopped = () => stops > before
       while (true) {
         let again = false
         let next = Infinity
         for (const d of [...process.deployments.values()]) {
           const done = yield* Process.round(process, d, (id, timer) => {
             each({ name: d.program.name, id }, timer)
-            return looping()
+            return stopped()
           })
-          if (looping()) return
+          if (stopped()) return
           if (done === null) continue
           // `fired` counts from the first page of the entities due, whose next timers are read once the last page is.
           if (done.fired > 0 || done.more) again = true
@@ -868,13 +889,18 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
         const sends: Process.Sends = {
           // A run that is cut sends nothing more. A fiber that a runner left sends on once the run has ended.
           // A test may make the database fail, by `world.sql`. The runtime would send again for as long as it does. Here
-          // the run ends with that failure, beside its runner, which the runtime tells nothing.
+          // the run ends with that failure, beside its runner, which the runtime tells nothing. It falls too, as the
+          // runner may have ended, and nothing then hears of `unanswered`. `telling` joins the two, which are one failure.
           turn: (attempt) =>
-            Effect.catchCauseIf(
-              turn(mine, Effect.suspend(() => Deferred.isDoneUnsafe(life.cut) ? Effect.interrupt : attempt)),
+            turn(mine, Effect.catchCauseIf(
+              Effect.suspend(() => Deferred.isDoneUnsafe(life.cut) ? Effect.interrupt : attempt),
               Process.failedInDatabase,
-              (cause) => Effect.as(Deferred.failCause(unanswered, cause), Option.none()),
-            ),
+              (cause) => Effect.sync(() => {
+                fell(null, cause)
+                Deferred.doneUnsafe(unanswered, Exit.failCause(cause))
+                return Option.none()
+              }),
+            )),
           wait: (receiver, taken) =>
             Effect.suspend(() => {
               const reason = process.deployments.has(receiver)

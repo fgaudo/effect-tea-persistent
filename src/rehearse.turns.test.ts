@@ -173,14 +173,13 @@ describe('a run by a key', () => {
 })
 
 describe('an act that the test interrupts', () => {
-  test('is done whole, so that the next one finds no timer passed over', () => {
+  test('is done whole, so that the next one finds every timer fired', () => {
     const held = holding('b000')
     return Effect.runPromise(watched(start, { probe: held.probe }, (world) =>
       Effect.gen(function*() {
         const ids = Array.from({ length: batch }, (_, at) => `b${String(at).padStart(3, '0')}`)
         const bells = yield* Effect.forEach(ids, (id) => world.create(alarm, id))
         yield* givingUp(held, world.advance(5))
-        yield* world.advance(5)
         const rang = yield* Effect.forEach(bells, (one) => one.projection)
         expect([...new Set(rang)]).toEqual([5])
       })))

@@ -351,6 +351,7 @@ test('settled waits for a run that a step started beside its look, before the st
       },
       stepped: () => Effect.void,
       passed: () => {},
+      failed: () => Effect.void,
       stop: () => {},
     })
     const deployment = yield* Process.deployed(process, counter(() => Effect.never), false)

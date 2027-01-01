@@ -37,6 +37,9 @@ const deployChecked = `    yield* writing(p, d, null, (to) => to.indexed)
       if (p.phase !== 'Running') return defect(\`the runtime closes, and does not deploy '\${program.name}'\`)
       if (p.deployments.has(program.name)) return`
 
+/** The tests of `rehearse` in a database that fails a step. */
+const databaseFails = 'a step that the database fails, and that no call of the test asked for'
+
 export const mutations: ReadonlyArray<Mutation> = [
   // The checks of a key.
   {
@@ -1016,8 +1019,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a send of a run in a rehearsal takes no turn',
     file: rehearse,
-    from: 'turn(mine, Effect.suspend(() => Deferred.isDoneUnsafe(life.cut) ? Effect.interrupt : attempt))',
-    to: 'Effect.suspend(() => Deferred.isDoneUnsafe(life.cut) ? Effect.interrupt : attempt)',
+    from: 'turn(mine, Effect.catchCauseIf(',
+    to: 'Effect.suspend(() => Effect.catchCauseIf(',
     killedBy: [
       ['src/rehearse.turns.test.ts', 'a run by a key > runs the work under the key beside a run whose sends replace it, in any order of the fibers'],
     ],
@@ -1028,7 +1031,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: 'lock.withPermit(Effect.uninterruptible(Effect.suspend(',
     to: 'lock.withPermit(Effect.flatten(Effect.sync(',
     killedBy: [
-      ['src/rehearse.turns.test.ts', 'an act that the test interrupts > is done whole, so that the next one finds no timer passed over'],
+      ['src/rehearse.turns.test.ts', 'an act that the test interrupts > is done whole, so that the next one finds every timer fired'],
     ],
   },
   {
@@ -1089,19 +1092,73 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
+    name: 'a rehearsal tells no one of a step that the database failed',
+    file: rehearse,
+    from: 'failed: (cause) => Effect.sync(() => fell(null, cause, true))',
+    to: 'failed: () => Effect.void',
+    killedBy: ['advance', 'fire', 'restart', 'transaction'].map((act) =>
+      ['src/rehearse.acts.test.ts', `${databaseFails} > is told by the ${act} that it is a part of`]),
+  },
+  {
+    name: 'the time of a rehearsal passes a step that the database failed',
+    file: rehearse,
+    from: 'fell(null, cause, true)',
+    to: 'fell(null, cause)',
+    killedBy: [
+      ['src/rehearse.acts.test.ts', `${databaseFails} > ends the act that moves the time at the time of its timer`],
+    ],
+  },
+  {
+    name: 'a step that the database failed in a rehearsal waits for the time to pass',
+    file: rehearse,
+    from: 'retry: 0,',
+    to: 'retry: 1,',
+    killedBy: [
+      ['src/rehearse.acts.test.ts', `${databaseFails} > is taken by the next advance, and by no act that reads`],
+    ],
+  },
+  {
+    name: 'a timer that an owed step fires is heard by no one',
+    file: process,
+    from: 'if (rang !== undefined) each(id, rang)',
+    to: 'void rang',
+    killedBy: [
+      ['src/rehearse.acts.test.ts', `${databaseFails} > leaves its timer to the next fire, which tells that it fired`],
+    ],
+  },
+  {
+    name: 'a timer that an owed step fires is not counted in its pass',
+    file: process,
+    from: '      pass.fired++\n      each(id, timer)',
+    to: '      each(id, timer)',
+    killedBy: [
+      ['src/rehearse.acts.test.ts', `${databaseFails} > has the next act fire every timer of its entity at its time, where the act stopped between two pages`],
+    ],
+  },
+  {
+    name: 'a send that the database fails in a rehearsal is told to its run alone, which may have heard its runner end',
+    file: rehearse,
+    from: '                fell(null, cause)\n',
+    to: '                if (!going.has(life)) fell(null, cause)\n',
+    killedBy: [
+      ['src/rehearse.acts.test.ts', `${databaseFails} > is told once, by the run or by the next act, at whatever moment a fiber that the runner left sends`],
+    ],
+  },
+  {
     name: 'a loop that an interrupted act met ends the rounds of the next',
     file: rehearse,
-    from: 'loops && by === teller',
-    to: 'loops',
+    from: 'stops > before',
+    to: 'stops > 0',
     killedBy: [
       ['src/rehearse.turns.test.ts', 'an act that the test interrupts > ends no later advance by the loop it met'],
+      ['src/rehearse.acts.test.ts', `${databaseFails} > ends no later act of the same runner`],
     ],
   },
   {
     name: 'a resumption that leaves the entity suspended drops what another turn suspended',
     file: rehearse,
-    from: 'by === mine && Exit.isSuccess(exit) && says(exit.value, entity)',
-    to: 'Exit.isSuccess(exit) && says(exit.value, entity)',
+    from: 'by === mine && entity !== null &&',
+    to: 'entity !== null &&',
     killedBy: [
       ['src/rehearse.turns.test.ts', 'a suspension that a send of a run caused > fails the run, though a resumption leaves the entity suspended meanwhile'],
     ],
@@ -2028,8 +2085,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a step of a run that fails in the database is taken again before the retry',
     file: process,
-    from: 'Effect.andThen(retried(cause), Effect.sleep(`${p.retry} millis`)).pipe(',
-    to: 'Effect.andThen(retried(cause), Effect.sleep(`${p.retry / 2} millis`)).pipe(',
+    from: 'Effect.sleep(`${p.retry} millis`)).pipe(',
+    to: 'Effect.sleep(`${p.retry / 2} millis`)).pipe(',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a hold whose every commit is given as failed sends again at each retry of 50 ms by default, and not sooner'],
     ],
@@ -2083,8 +2140,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the waker keeps the time it slept until while it reads',
     file: process,
-    from: "    d.next = null\n    // The timers fire",
-    to: '    // The timers fire',
+    from: "    d.next = null\n    const { pass } = d",
+    to: '    const { pass } = d',
     killedBy: [
       ['src/runtime.test.ts', 'fires a timer that a step arms while the waker reads what is due'],
     ],
@@ -2092,7 +2149,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a reading of the due timers that fails ends the waker',
     file: process,
-    from: "orRetried(dueOf(d, now, d.cursor), 'a reading of the due timers')",
+    from: "orRetried(p, dueOf(d, now, d.cursor), 'a reading of the due timers')",
     to: 'dueOf(d, now, d.cursor)',
     killedBy: [
       ['src/runtime.test.ts', 'a reading of what is due that fails in the database is read again at the retry'],
@@ -2113,7 +2170,7 @@ export const mutations: ReadonlyArray<Mutation> = [
     from: 'const atOnce = -Infinity',
     to: 'const atOnce = 0',
     killedBy: [
-      ['src/rehearse.test.ts', 'a rehearsal is a host of the process the runtime runs > a restart one millisecond before 1970 steps the entities that hold an operation'],
+      ['src/runtime.life.test.ts', 'a launch one millisecond before 1970 restarts at once the entities that hold an operation'],
     ],
   },
   {
@@ -3027,8 +3084,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the restarts are all taken before a timer fires',
     file: process,
-    from: 'owing(p, d, share)',
-    to: 'owing(p, d)',
+    from: 'owing(p, d, share, ',
+    to: 'owing(p, d, Infinity, ',
     killedBy: [
       ['src/runtime.test.ts', 'a timer due at a deploy fires while the deploy still restarts other entities'],
     ],
@@ -4436,7 +4493,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   },
   {
     name: 'the warning of a try that failed is kept on the span of its run',
-    file: process,
+    file: runtime,
     from: 'Telemetry.aside(Effect.logWarning(`${what} failed in the database; it is tried again after the retry`, cause))',
     to: 'Effect.logWarning(`${what} failed in the database; it is tried again after the retry`, cause)',
     killedBy: [
@@ -4464,8 +4521,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the reading of the due timers begins a trace',
     file: process,
-    from: 'Telemetry.silent(orRetried(dueOf(d, now, d.cursor), \'a reading of the due timers\'))',
-    to: 'orRetried(dueOf(d, now, d.cursor), \'a reading of the due timers\')',
+    from: 'Telemetry.silent(orRetried(p, dueOf(d, now, d.cursor), \'a reading of the due timers\'))',
+    to: 'orRetried(p, dueOf(d, now, d.cursor), \'a reading of the due timers\')',
     killedBy: [
       ['src/runtime.telemetry.test.ts', 'nothing that the runtime does by itself is under the span of the deploy, and what it does for no entity has none'],
     ],
@@ -4473,8 +4530,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the reading of the operations to restart begins a trace',
     file: process,
-    from: 'Telemetry.silent(orRetried(d.storage.interrupted, \'a reading of the operations to restart\'))',
-    to: 'orRetried(d.storage.interrupted, \'a reading of the operations to restart\')',
+    from: 'Telemetry.silent(orRetried(p, d.storage.interrupted, \'a reading of the operations to restart\'))',
+    to: 'orRetried(p, d.storage.interrupted, \'a reading of the operations to restart\')',
     killedBy: [
       ['src/runtime.telemetry.test.ts', 'nothing that the runtime does by itself is under the span of the deploy, and what it does for no entity has none'],
     ],

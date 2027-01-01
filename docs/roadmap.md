@@ -17,10 +17,10 @@ ten bugs are open.
 ## Next
 
 The six hunts of 2026-12-22 to 2026-12-24 found 81 bugs, the seventh 13, the eighth 4, the ninth 3 and the tenth, of
-2026-12-27, 5. All are fixed. The eleventh, of 2027-01-01, found 12. Step 148 fixed 246 to 248, and steps 149 to 151
-fix the nine that are open. The measure of a hunt is no bug above Low, and no regression. The eleventh did not meet it,
-by the Medium bugs 246 and 247, and by the regressions 246, 250, 251 and 257. Of the ones before it the ninth alone met
-it.
+2026-12-27, 5. All are fixed. The eleventh, of 2027-01-01, found 12. Steps 148 and 149 fixed 246 to 250, and steps
+150 and 151 fix the seven that are open. The measure of a hunt is no bug above Low, and no regression. The eleventh did
+not meet it, by the Medium bugs 246 and 247, and by the regressions 246, 250, 251 and 257. Of the ones before it the
+ninth alone met it.
 
 **What the eleventh says of the changes before it.** It read the first features since the release, and each of three
 left a regression: the guard of a launch, the field that is `undefined`, and the spans. The fourth came of the change
@@ -72,8 +72,8 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 148 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. Version
-0.2.0 is not published, and comes after steps 149 to 152. No user has reported anything yet. A report of a user is read
+Steps 110 to 149 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. Version
+0.2.0 is not published, and comes after steps 150 to 152. No user has reported anything yet. A report of a user is read
 before the next step begins, and a bug it shows is fixed first.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
@@ -95,28 +95,13 @@ is unstable too, and the owner published it under the same range.
 
 No step publishes, since the owner does. A step names another as a dependency only where it needs it.
 
-Each change of steps 149 to 151 was tried in a copy, and its patch is in
+Each change of steps 150 and 151 was tried in a copy, and its patch is in
 [`spikes/eleventh-hunt`](../spikes/eleventh-hunt), by the number of its step. A patch is a start, and was reviewed as a
-part of this plan alone. Step 148 found two faults in its own patch, so a patch is read as a draft. It changes no
-document and no text of `scripts/mutations.ts`, and its step deletes it. With the first four patches the 21 tests of the
-bugs passed. So did the whole suite, on SQLite, on PGlite and on a server of PostgreSQL 18, but for the texts that the
-mutations quote, the budget of the lines and three tests of `src/storage.test.ts` that step 150 names.
+part of this plan alone. Step 148 found two faults in its own patch, and step 149 one, so a patch is read as a draft. It
+changes no document and no text of `scripts/mutations.ts`, and its step deletes it. With the first four patches the 21
+tests of the bugs passed. So did the whole suite, on SQLite, on PGlite and on a server of PostgreSQL 18, but for the
+texts that the mutations quote, the budget of the lines and three tests of `src/storage.test.ts` that step 150 names.
 
-- **Step 149. A rehearsal tells each failure of the database.** (Opus 5.6 · high) It fixes 249 and 250, and depends on
-  nothing.
-  - The process tells its host of each failure of the database after which it will take a step again, by one more
-    function beside `passed`. The runtime logs it, as today. A rehearsal has the act or the run that the step is a part
-    of fail with it, as with a suspension. An act that moves the time stops there, as at a loop.
-  - The step that failed is taken again by the next act that moves the time, that steps its entity, or that is a
-    transaction, a restart or a deploy. `world.advance(0)` is enough. The runtime takes it once `retry` has passed, and
-    no time passes in a rehearsal until the test says so. An act that only reads sees the entity as it was left: after a
-    restart that failed, `pending` finds no work until then. `docs/design.md` says so, and a test holds it. To have a
-    reading take it first would fail the reading too, for as long as the database fails.
-  - A send of a fiber that a runner left is told by the next act. Nothing then tells the fiber that the database answers
-    again, so it sends again only once its receiver is resumed. The skill `bug-hunt` then says so under Chosen so. The
-    patch asks whether the run of the fiber goes on. A send that fails after its runner has ended, and before its run
-    has, may still be told by no one, and the step closes that.
-  - `docs/design.md`, under Testing, says what an act does where the database fails a step of it.
 - **Step 150. A launch asks for what a launch needs, and says what is wrong.** (Opus 5.6 · high) It fixes 251 to 256,
   and depends on nothing. It comes before 0.2.0, since no later release mends 252 in a server that runs.
   - **251 and 252.** The guard asks whether the role may use the schema and may update a column of `effecttea_launch`.

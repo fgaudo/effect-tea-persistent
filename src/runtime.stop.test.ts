@@ -117,6 +117,7 @@ test('a process that stopped acts on no commit that answers late', () =>
       perform: (job) => void jobs.push(job),
       stepped: () => Effect.void,
       passed: () => {},
+      failed: () => Effect.void,
       stop: () => {},
     })
     const d = yield* Process.deployed(p, mailer, false)

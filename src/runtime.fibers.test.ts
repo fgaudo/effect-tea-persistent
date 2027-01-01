@@ -367,6 +367,7 @@ test('a thousand sends given up while they wait for the owner of their entity le
       perform: () => {},
       stepped: () => Effect.void,
       passed: () => {},
+      failed: () => Effect.void,
       stop: () => {},
     })
     const deployment = yield* Process.deployed(process, counter(() => Effect.never), false)

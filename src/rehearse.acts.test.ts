@@ -1046,7 +1046,7 @@ describe('a step that the database fails, and that no call of the test asked for
 
   // Bug 249.
   for (const act of ['advance', 'fire', 'restart', 'transaction'] as const) {
-    test.failing(`is told by the ${act} that it is a part of`, () =>
+    test(`is told by the ${act} that it is a part of`, () =>
       together((world) =>
         Effect.gen(function*() {
           const one = yield* world.create(desk, 'd')
@@ -1075,7 +1075,7 @@ describe('a step that the database fails, and that no call of the test asked for
 
   // Bug 249. The runtime fires the timer a retry later. A rehearsal passed it, and fired it at the advance after the next.
   for (const act of ['advance', 'fire'] as const) {
-    test.failing(`leaves its timer to the next ${act}, which tells that it fired`, () =>
+    test(`leaves its timer to the next ${act}, which tells that it fired`, () =>
       together((world) =>
         Effect.gen(function*() {
           const one = yield* world.create(desk, 'd')
@@ -1092,8 +1092,130 @@ describe('a step that the database fails, and that no call of the test asked for
       ))
   }
 
+  // The time would pass the timer that failed, so the act stops at it, and a timer due later is left too.
+  test('ends the act that moves the time at the time of its timer', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const one = yield* world.create(desk, 'd')
+        const later = yield* world.create(desk, 'e')
+        yield* one.send(alarm)
+        yield* later.send({ _tag: 'AlarmSet', at: DateTime.makeUnsafe(15) })
+        yield* world.sql`CREATE TRIGGER fails BEFORE UPDATE ON effecttea_entities WHEN NEW.id = 'd'
+          BEGIN SELECT RAISE(ABORT, 'the disk is gone'); END`
+        expect(isTold(yield* Effect.exit(world.advance(20)))).toBe(true)
+        expect((yield* later.state).rang).toBe(0)
+        yield* mend(world.sql)
+        // The time stands at 10, where the alarm of the first is due.
+        yield* world.advance(4)
+        expect([(yield* one.state).rang, (yield* later.state).rang]).toEqual([1, 0])
+        yield* world.advance(1)
+        expect((yield* later.state).rang).toBe(1)
+      })
+    ))
+
+  // No time passes for the step that is owed, so an act that only reads finds the entity as the restart left it.
+  for (const act of ['advance', 'send', 'transaction', 'restart', 'deploy'] as const) {
+    test(`is taken by the next ${act}, and by no act that reads`, () =>
+      together((world) =>
+        Effect.gen(function*() {
+          const one = yield* world.create(desk, 'd')
+          yield* one.send({ _tag: 'MailRequested' })
+          yield* fail(world.sql)
+          expect(isTold(yield* Effect.exit(world.restart))).toBe(true)
+          yield* mend(world.sql)
+          // The process holds no run of the mail yet, whose `unknown` the step that failed was to deliver.
+          for (let times = 0; times < 2; times++) {
+            expect((yield* one.state).mail).toBe('Sending')
+            expect(yield* one.underWay('mail')).toBeNull()
+          }
+          const acts: Readonly<Record<typeof act, Effect.Effect<unknown>>> = {
+            advance: world.advance(0),
+            send: one.send({ _tag: 'Added' }),
+            transaction: world.transaction(Effect.void) as Effect.Effect<unknown>,
+            restart: world.restart,
+            deploy: world.deploy(desk),
+          }
+          yield* acts[act]
+          expect((yield* one.state).mail).toBe('Unsure')
+        })
+      ))
+  }
+
+  // The acts of a runner fail its run, and what one of them met is told at its end. So the next one starts afresh.
+  test('ends no later act of the same runner', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const one = yield* world.create(desk, 'd')
+        yield* one.send(alarm)
+        yield* one.send({ _tag: 'ChargeRequested' })
+        const rang: Array<number> = []
+        const act = () =>
+          Effect.gen(function*() {
+            yield* fail(world.sql)
+            yield* world.advance(10)
+            yield* mend(world.sql)
+            yield* world.advance(0)
+            yield* one.send({ _tag: 'AlarmSet', at: DateTime.makeUnsafe(15) })
+            yield* world.advance(5)
+            rang.push((yield* one.state).rang)
+          }).pipe(Effect.orDie)
+        expect(isTold(yield* Effect.exit(Effect.provideService(one.run('charge'), Acting, { act })))).toBe(true)
+        expect(rang).toEqual([2])
+      })
+    ))
+
+  // A page holds `batch` entities. The act stops past the first page, where no timer fired: most of its entities are passed
+  // over, since the program does not read them, and the database fails the steps of the rest.
+  test('has the next act fire every timer of its entity at its time, where the act stopped between two pages', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const twice = declare({
+          state: Schema.Array(Schema.Number),
+          flags: Schema.Null,
+          inbound: Schema.TaggedStruct('Touch', {}),
+          internal: Schema.Null,
+          projection: Schema.Int,
+        })({
+          name: 'Twice',
+          keys: ['one', 'other'],
+          init: () => [],
+          update: (message, { at }) => (state) => message === null ? [...state, DateTime.toEpochMillis(at)] : state,
+          work: ({ length }) => ({
+            ...(length < 1 ? { one: timer(alarm.at, null) } : {}),
+            ...(length < 2 ? { other: timer(alarm.at, null) } : {}),
+          }),
+          project: ({ length }) => length,
+        })
+        for (let at = 0; at < batch - 1; at++) yield* world.create(twice, `a-${at}`)
+        const last = yield* world.create(twice, 'b')
+        yield* world.sql`UPDATE effecttea_entities SET state = '{}' WHERE id <> 'b'`
+        yield* fail(world.sql)
+        yield* Effect.exit(world.advance(20))
+        yield* mend(world.sql)
+        yield* world.advance(20)
+        expect(yield* last.state).toEqual([10, 10])
+      })
+    ))
+
+  // The step is the test's own, so nothing owes it. Time alone does not deliver the end, and another step of the entity does.
+  test('is asked for again by the test, where the test asked for it', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const one = yield* world.create(desk, 'd')
+        yield* world.advance(0)
+        yield* one.send({ _tag: 'MailRequested' })
+        yield* fail(world.sql)
+        expect(isTold(yield* Effect.exit(one.answer('mail', { _tag: 'Mailed' })))).toBe(true)
+        yield* mend(world.sql)
+        yield* world.advance(0)
+        expect((yield* one.state).mail).toBe('Sending')
+        expect(yield* one.answer('mail', { _tag: 'Mailed' })).toBe('Delivered')
+        expect((yield* one.state).mail).toBe('Sent')
+      })
+    ))
+
   // Bug 250. The fiber waits on, and the run that left it has ended, so the next act is the one to tell it.
-  test.failing('is told by the next act, where a fiber that a runner left sent', () =>
+  test('is told by the next act, where a fiber that a runner left sent', () =>
     together((world) =>
       Effect.gen(function*() {
         yield* world.create(boxed(), 'b')
@@ -1110,4 +1232,30 @@ describe('a step that the database fails, and that no call of the test asked for
         expect(isTold(yield* Effect.exit(one.state))).toBe(true)
       })
     ))
+
+  // Bug 250. Its run hears of no failure from the end of the runner on. That is some 17 yields before the run itself has
+  // ended, where a send is some 250 long. So the runner goes on for 200, and the fiber begins its send at each fifth yield.
+  test('is told once, by the run or by the next act, at whatever moment a fiber that the runner left sends', async () => {
+    const yields = (times: number) => Effect.replicateEffect(Effect.yieldNow, times, { discard: true })
+    const tellers = new Set<string>()
+    for (let after = 0; after < 250; after += 5) {
+      await yielding(1, (world) =>
+        Effect.gen(function*() {
+          yield* world.create(boxed(), 'b')
+          const one = yield* world.create(desk, 'd')
+          yield* one.send({ _tag: 'ChargeRequested' })
+          yield* world.sql`CREATE TRIGGER fails BEFORE UPDATE ON effecttea_entities WHEN NEW.name = 'Box'
+            BEGIN SELECT RAISE(ABORT, 'the disk is gone'); END`
+          const late = Effect.andThen(yields(after), send(Box, 'b', put, 'late')) as Effect.Effect<unknown>
+          const act = () => Effect.andThen(Effect.forkDetach(late), yields(200))
+          const ran = yield* Effect.exit(Effect.provideService(one.run('charge'), Acting, { act }))
+          yield* yields(1_000)
+          const next = yield* Effect.exit(one.state)
+          const told = [ran, next].map((exit: Exit.Exit<unknown>) => Exit.isFailure(exit) ? exit.cause.reasons.length : 0)
+          expect([after, ...told.sort()]).toEqual([after, 0, 1])
+          tellers.add(isTold(ran) ? 'the run' : 'the next act')
+        }))
+    }
+    expect([...tellers].sort()).toEqual(['the next act', 'the run'])
+  }, 60_000)
 })

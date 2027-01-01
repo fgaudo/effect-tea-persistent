@@ -593,6 +593,15 @@ timer, advances time, restarts and deploys. An act, or a send of a run, holds th
   An act that fails by itself too gives both causes. An act or a run that ends by an interruption alone, as one given up
   or cut, tells none, since its caller may drop its exit. The next act, or the scenario's end, then tells it. A
   suspension is told once, so a caller that drops the answer or the failure it was given hides the suspension.
+- **A step that the database fails**, as by a trigger of the application's, fails the act or the run that it is a part of,
+  with that failure. A call of a handle gives it to the runner that made the call, as on the runtime, and the run goes
+  on. An act that moves the time stops there, or the time would pass the timer that the step was to fire.
+  - A step that the test asked for, as by `send`, `answer` or the end of a `run`, is the test's to ask for again. To run
+    the operation again calls its runner again. The runtime takes any other step again after `retry`, and here no time
+    passes until the test says so. So it is taken by the next act that moves the time, as `advance(0)`, or that steps its
+    entity, and by a transaction, a restart or the deploy of a new version.
+  - An act that only reads sees the entity as it was left: after a restart that failed, `pending` finds no work. Were it
+    to take the step, no reading would be served for as long as the database fails.
 - **The programs** a world runs are those its test names, as by `create` or `handle`, since the runtime deploys
   nothing by itself. A run that sends to any other program has no reply, as one that sends to a suspended entity. The
   run then fails, its runner is told nothing, and its operation stays under way, where the runtime would send again.
@@ -1110,7 +1119,8 @@ closes. A commit's projection, timer and resumption are no facts, so the act on 
 only when.** It gives the process the time, and takes whole jobs from it: a round, the run of an operation and the step
 of its end. The runtime takes a round at each time its clock gives, and a rehearsal where the test moves the time. The
 runtime tries a send at once, and again after a resumption or a deploy. A rehearsal tries it in its turn, and ends a run
-given no reply. No runner is called once the process has dropped its run, or has stopped, so none is after `unknown`.
+given no reply. A failure of the database that no caller hears is logged by the runtime, and told by an act of a
+rehearsal. No runner is called once the process has dropped its run, or has stopped, so none is after `unknown`.
 
 **A round** takes a share of the steps owed, reads a page of the entities with a timer due, and fires one timer of each.
 So the restarts of a deploy hold back no timer, an entity whose timers catch up holds back no other, and the next round
