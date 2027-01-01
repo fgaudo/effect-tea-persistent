@@ -4346,17 +4346,118 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a launch dies where another application holds tables of its own',
     file: tables,
-    from: "AND has_table_privilege(pg_class.oid, 'INSERT')",
+    from: " AND has_any_column_privilege(oid, 'UPDATE')",
     to: '',
     killedBy: [
       ['src/storage.test.ts', 'on PostgreSQL a launch makes its tables where another schema holds tables that its role may not write'],
     ],
   },
   {
+    name: 'a launch dies beside tables whose schema its role may not use',
+    file: tables,
+    from: "has_schema_privilege(pg_namespace.oid, 'USAGE')",
+    to: 'true',
+    killedBy: [
+      ['src/storage.test.ts', 'a role of PostgreSQL beside tables that it did not make > makes its own where it may not use the schema of the others, though it has the grants of their rows'],
+    ],
+  },
+  {
+    name: 'a launch makes tables beside those that its role may write by grants of columns',
+    file: tables,
+    from: 'has_any_column_privilege(',
+    to: 'has_table_privilege(',
+    killedBy: [
+      ['src/storage.test.ts', 'a role of PostgreSQL beside tables that it did not make > makes none where it may launch on the others by grants of columns'],
+    ],
+  },
+  {
+    name: 'a launch looks for the tables of another schema by a name that a release may change',
+    file: tables,
+    from: "WHERE relname = 'effecttea_launch'",
+    to: "WHERE relname = 'effecttea_entities'",
+    killedBy: [
+      ['src/storage.test.ts', 'a role of PostgreSQL beside tables that it did not make > makes none where a newer release gave those that it may write other names'],
+    ],
+  },
+  {
+    name: 'a launch makes tables past a schema of its path that holds them and that its role may not use',
+    file: tables,
+    from: 'if (shut !== null) {',
+    to: 'if (false) {',
+    killedBy: [
+      ['src/storage.test.ts', 'a role of PostgreSQL beside tables that it did not make > is told that it may not use the schema that holds the tables, where its search_path is app, public'],
+      ['src/storage.test.ts', 'a role of PostgreSQL beside tables that it did not make > is told that it may not use the schema that holds the tables, where its search_path is public, app'],
+    ],
+  },
+  {
+    name: 'a launch reads no schema of the name of its role in its path',
+    file: tables,
+    from: "CASE name WHEN '$user' THEN current_user ELSE name::name END",
+    to: 'name',
+    killedBy: [
+      ['src/storage.test.ts', 'a role of PostgreSQL beside tables that it did not make > is told that it may not use the schema that holds the tables, where its search_path is "$user", public'],
+    ],
+  },
+  {
+    name: 'a launch reads a quoted name of its path as it is written',
+    file: tables,
+    from: 'replace(part[1], \'""\', \'"\')',
+    to: 'part[1]',
+    killedBy: [
+      ['src/storage.test.ts', 'a role of PostgreSQL beside tables that it did not make > is told that it may not use the schema that holds the tables, where its search_path is "$user", "odd, ""Name"'],
+    ],
+  },
+  {
+    name: 'a launch reads a name of its path with no quotes as it is written',
+    file: tables,
+    from: 'lower(part[2] COLLATE "C")',
+    to: 'part[2]',
+    killedBy: [
+      ['src/storage.test.ts', 'a role of PostgreSQL beside tables that it did not make > is told that it may not use the schema that holds the tables, where its search_path is APP, public'],
+    ],
+  },
+  {
+    name: 'a launch on a path of no schema it may use is told so only beside tables it may write',
+    file: tables,
+    from: 'if (here === null) {',
+    to: 'if (here === null && there !== null) {',
+    killedBy: [
+      ['src/storage.test.ts', 'a role of PostgreSQL beside tables that it did not make > is told that it may not use its schema, and of createTables, where the tables are made'],
+      ['src/storage.test.ts', 'a role of PostgreSQL beside tables that it did not make > is told that it may not use its schema, and of createTables, where the tables are not made'],
+    ],
+  },
+  {
+    name: 'the statement_timeout of its role ends a launch that waits',
+    file: tables,
+    from: "'statement_timeout', ",
+    to: '',
+    killedBy: [
+      ['src/postgres.test.ts', 'a step whose session hangs in its transaction > holds up a launch whose role has a statement_timeout shorter than its wait, and does not end it'],
+    ],
+  },
+  {
+    name: 'the transaction_timeout of its role ends a launch that waits',
+    file: tables,
+    from: ", 'transaction_timeout'",
+    to: '',
+    killedBy: [
+      ['src/postgres.test.ts', 'a step whose session hangs in its transaction > holds up a launch whose role has a transaction_timeout shorter than its wait, and does not end it'],
+    ],
+  },
+  {
+    name: 'a server that takes no writes is no failure that passes',
+    file: tables,
+    from: "['25006', ",
+    to: '[',
+    killedBy: [
+      ['src/runtime.unavailable.test.ts', 'a call that PostgreSQL refuses as it takes no writes fails with Unavailable, and its retry is applied'],
+    ],
+  },
+  {
     name: 'a launch waits for the lock of the database for as long as another holds it',
     file: tables,
-    from: "Effect.asVoid(sql`SET LOCAL lock_timeout = '1s'`)",
-    to: 'Effect.void',
+    from: "THEN '1s' ELSE '0' END",
+    to: "THEN '0' ELSE '0' END",
     killedBy: [
       ['src/postgres.test.ts', 'a step whose session hangs in its transaction > holds up a launch, which warns of it, and neither the older server nor the launch once it ends'],
     ],

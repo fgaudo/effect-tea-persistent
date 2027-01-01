@@ -25,34 +25,11 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 ## The list
 
 The eleventh hunt, of 2027-01-01, found bugs 246 to 257 at `c66ce0e`. The number of a bug stands above its test. The
-steps of the [roadmap](roadmap.md) that fix them say what their cause is. 246 to 250 are fixed. 251 and 257 are
-regressions that no release holds, but for the half of 251 on grants of columns, which 0.1.0 has too.
+steps of the [roadmap](roadmap.md) that fix them say what their cause is. 246 to 256 are fixed. 257 is
+a regression that no release holds.
 
 ### Low
 
-- **251. The guard of a launch asks whether its role may insert into `effecttea_entities`, which is not what a launch
-  does.** So a launch dies beside tables whose schema its role may not use, as one that `REVOKE USAGE` shut out and that
-  keeps its old grants. And it makes empty tables beside those that its role may write by grants of columns. The guard
-  is `apart` of `src/storage/tables.ts`. Step 150 fixes it. The two tests, and those of the next three bugs, are in
-  `src/storage.test.ts`, under `a role of PostgreSQL beside tables that it did not make`.
-- **252. A launch makes empty tables beside a set that a newer release migrated, where that release gave
-  `effecttea_entities` another name.** It is bug 241 in a second place, since `apart` looks for that table. It takes a
-  wrong `search_path` too. No later release can mend it in a server of 0.2.0 that runs, so step 150 fixes it before that
-  release.
-- **253. A launch whose role may not use the schema of its tables is told a false reason, or none.** PostgreSQL leaves
-  such a schema out of the path. So the launch says that the `search_path` names no schema that exists, or dies of a
-  bare `SqlError` where the tables are not made. An owner who forgets `GRANT USAGE` meets it. Step 150 fixes it.
-- **254. A launch that finds the tables of another application further on its `search_path` is told two ways out, both
-  wrong for it.** An application with a schema of its own, on the default path, meets it beside one whose tables are in
-  `public`. The way out is a path that names its own schema alone. Step 150 fixes it.
-- **255. A launch whose role has a `statement_timeout` or a `transaction_timeout` of a second or less dies where it
-  should wait for a step.** The launch bounds its wait by `lock_timeout` alone, in `raise` of `src/storage/tables.ts`,
-  and the server ends the wait by the other limit first. Step 150 fixes it. The tests are two of `src/postgres.test.ts`,
-  which a server alone runs, and their names end with `shorter than its wait, and does not end it`.
-- **256. A call that PostgreSQL refuses by `25006`, as it takes no writes, is a defect, and not `Unavailable`.** A
-  server that failed over answers so until the address moves or the new one is promoted. `passing` of
-  `src/storage/tables.ts` lacks the code. Step 150 fixes it. The test is `a call that PostgreSQL refuses as it takes no
-  writes fails with Unavailable, and its retry is applied`, of `src/runtime.unavailable.test.ts`.
 - **257. A value of an optional field that its schema writes as `undefined` is stored as left out, and comes back as
   another.** `Schema.optional(Schema.OptionFromNullishOr(…))` writes `None` so. A change that clears an email then
   reaches its runner, and the outbox, as one that leaves it. `encode` of `src/program.ts` drops each `undefined` of what

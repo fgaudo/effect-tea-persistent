@@ -196,6 +196,7 @@ It opens no bug, fixes none, and plans no step. It leaves the three lists below 
   tables made once it is run again.
 - A launch dies where the `search_path` names a schema before the one that holds the tables, whether its role may write
   them or not, and for `pg_catalog` too. A role without the grants may be the application's own, whose owner forgot them.
+- A server that takes no writes gives `Unavailable` for as long as it does, though a person made it read-only for good.
 
 ## Alike, and kept apart
 

@@ -18,11 +18,16 @@ entities. A release that migrates them is deployed as
 - On PostgreSQL a `launch` dies where the first schema of its `search_path` holds no tables of the runtime, and its role
   may write those of another schema. It made an empty set there before, and the server served none of the entities stored.
   Where one role is meant to have two sets of tables, run `createTables` once under the new `search_path`.
+- On PostgreSQL a `launch` that makes tables dies where its `search_path` names another schema that holds tables of the
+  runtime, and on which its role lacks `USAGE`. It made an empty set there before. Where those tables are another
+  application's, the `search_path` names the schema of its own alone, as the reason now says.
+- On PostgreSQL a call that the server refuses since it takes no writes, as after a failover, fails with `Unavailable`. It
+  was a defect.
 - A field that is `undefined`, as `Schema.optional` lets one be where TypeScript runs without
   `exactOptionalPropertyTypes`, is stored as left out. It was a defect, which failed the call of a caller, and suspended
   the entity where its own work brought the field.
 - On PostgreSQL a `launch` beside a step whose session hangs no longer stops the server that it is to replace. It logs a
-  warning and tries again, until the session ends.
+  warning and tries again, until the session ends, whatever `statement_timeout` or `transaction_timeout` its role has.
 - An operation whose `send` meets a suspended entity waits for the resumption, and no longer tries at every `retry` of
   `launch`. An operation whose `send` or `create` names a program that is not deployed waits for the deploy alike. Each
   try was a transaction, so one suspended entity that many operations waited for slowed the whole server. A process

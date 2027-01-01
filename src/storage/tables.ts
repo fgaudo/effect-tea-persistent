@@ -203,8 +203,13 @@ export const sealed = (sql: SqlClient.SqlClient, launch: number) =>
 export const raise: Effect.Effect<Readonly<{ newest: number; database: string }>, never, SqlClient.SqlClient> = Effect.gen(function*() {
   const sql = yield* client
   const pg = dialectOf(sql) === 'pg'
-  // Set once the list of the migrations is read, since the wait for a migration under way holds up no step.
-  const bounded = pg ? Effect.asVoid(sql`SET LOCAL lock_timeout = '1s'`) : Effect.void
+  // Set once the list of the migrations is read, since the wait for a migration under way holds up no step. A shorter
+  // limit of the role would end the launch in place of its wait. PostgreSQL has a `transaction_timeout` from 17 on.
+  const bounded = pg
+    ? Effect.asVoid(sql`
+      SELECT set_config(name, CASE name WHEN 'lock_timeout' THEN '1s' ELSE '0' END, true)
+      FROM pg_settings WHERE name IN ('lock_timeout', 'statement_timeout', 'transaction_timeout')`)
+    : Effect.void
   // SQLite gives a wait for its writer past the client's `busyTimeout` by the same tag, and its launch dies of it.
   const heldUp = (error: unknown) => pg && SqlError.isSqlError(error) && error.reason._tag === 'LockTimeoutError'
   const raising = transaction(sql, Effect.andThen(Effect.andThen(readable(sql), bounded), raised(sql)))
@@ -231,15 +236,17 @@ const raised = (sql: SqlClient.SqlClient) => {
 
 /**
  * The codes of the failures of PostgreSQL that pass and that Effect's driver gives as unknown, for no retry: a server
- * out of memory (53200) or of connections (53300), a session ended by a time limit (25P03, 25P04, 57P05), and a server
- * that stops (57P01), that crashed (57P02) or that starts (57P03). https://github.com/Effect-TS/effect/issues/12268
- * reports 53300 and 57P03, which may leave this set once a release answers it.
+ * out of memory (53200) or of connections (53300), a session ended by a time limit (25P03, 25P04, 57P05), a server that
+ * takes no writes, as one that failed over (25006), and one that stops (57P01), that crashed (57P02) or that starts
+ * (57P03). https://github.com/Effect-TS/effect/issues/12268 reports 53300 and 57P03, which may leave this set once a
+ * release answers it.
  */
-const passing = new Set<unknown>(['25P03', '25P04', '53200', '53300', '57P01', '57P02', '57P03', '57P05'])
+const passing = new Set<unknown>(['25006', '25P03', '25P04', '53200', '53300', '57P01', '57P02', '57P03', '57P05'])
 
 /**
  * Whether `thrown` is a failure of the database that passes, so that the same call may succeed later: what Effect
- * says may be retried, and the codes of `passing`. A full disk waits for a person on both dialects, and does not pass.
+ * says may be retried, and the codes of `passing`. A full disk waits for a person on both dialects, and does not pass,
+ * save where the host of the server made it read-only for that, which PostgreSQL tells as a failover.
  */
 export const passes = (thrown: unknown): boolean =>
   SqlError.isSqlError(thrown) &&
@@ -320,7 +327,7 @@ const migrating = (upgrades: boolean): Effect.Effect<void, never, SqlClient.SqlC
 
 /**
  * Whether `effecttea_migrations` is made. On PostgreSQL it dies where the table is in a schema further on the
- * `search_path` than the first that exists, in which a launch would make a set of empty tables.
+ * `search_path` than the first that the role may use, in which a launch would make a set of empty tables.
  */
 const historyMade = (sql: SqlClient.SqlClient) =>
   Effect.gen(function*() {
@@ -335,43 +342,63 @@ const historyMade = (sql: SqlClient.SqlClient) =>
       defect(
         `the tables are in the schema '${holder}', and the search_path names '${first}' before it, where a launch ` +
           `would make tables of its own: set the role's search_path to the schema that holds the tables, or move ` +
-          `the tables into '${first}'`,
+          `the tables into '${first}', or, where they are another application's, set it to '${first}' alone`,
       )
     }
     return holder !== null
   })
 
 /**
- * Asks, before a first set of tables is made in a schema of PostgreSQL, whether the role may write a set that another
+ * Asks, before a first set of tables is made in a schema of PostgreSQL, whether the role may launch on a set that another
  * schema holds. Such a set is likely the application's own, which a changed `search_path` no longer names, and a server
  * on empty tables would look sound and serve none of its entities. So a launch dies. `createTables` is the act that makes
- * a second set for one role, and logs a warning. A set that the role may not write is another application's. Two first
+ * a second set for one role, and logs a warning. A set that the role may not launch on is another application's. Two first
  * launches at once see no set of each other, and make both, since neither has lost any entity.
+ *
+ * It asks for what a launch does there: it uses the schema, and updates `effecttea_launch`, which no release renames.
+ *
+ * PostgreSQL leaves a schema that the role may not use out of the path, as one that does not exist, and a launch would
+ * make its tables in the next one. So the guard reads the names of the path itself, and dies where such a schema holds a
+ * set, as `historyMade` does where the role may use it.
  */
 const apart = (sql: SqlClient.SqlClient, asked: boolean) =>
   Effect.gen(function*() {
     if (dialectOf(sql) === 'sqlite') return
-    const others = yield* sql<{ here: string | null; there: string }>`
-      SELECT current_schema() AS here, nspname AS there
-      FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
-      WHERE relname = 'effecttea_entities' AND nspname IS DISTINCT FROM current_schema()
-        AND has_table_privilege(pg_class.oid, 'INSERT')
-      ORDER BY nspname
+    const [found] = yield* sql<{ here: string | null; there: string | null; shut: string | null }>`
+      WITH path AS (
+        SELECT coalesce(replace(part[1], '""', '"'), lower(part[2] COLLATE "C")) AS name
+        FROM regexp_matches(current_setting('search_path'), '"((?:[^"]|"")*)"|([^",[:space:]][^,[:space:]]*)', 'g') AS part
+      ), held AS (
+        SELECT pg_class.oid, nspname, '''' || nspname || '''' AS shown, has_schema_privilege(pg_namespace.oid, 'USAGE') AS usable
+        FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
+        WHERE relname = 'effecttea_launch' AND nspname IS DISTINCT FROM current_schema()
+      )
+      SELECT current_schema() AS here,
+        string_agg(shown, ', ' ORDER BY nspname) FILTER (WHERE usable AND has_any_column_privilege(oid, 'UPDATE')) AS there,
+        string_agg(shown, ', ' ORDER BY nspname) FILTER (WHERE NOT usable AND nspname IN (
+          SELECT CASE name WHEN '$user' THEN current_user ELSE name::name END FROM path)) AS shut
+      FROM held
     `
-    if (others.length === 0) return
-    const { here } = others[0]!
-    const there = others.map((other) => `'${other.there}'`).join(', ')
+    const { here, there, shut } = found!
     if (here === null) {
-      defect(`the search_path names no schema that exists, and the client's role may write the tables of ${there}: set ` +
-        `the search_path to the schema that holds the entities of this application`)
+      defect(`the search_path names no schema that the client's role may use` +
+        (there === null ? '' : `, and the role may write the tables of ${there}`) +
+        `: set it to the schema of the tables, which has to exist, and on which the role needs USAGE. The owner of the ` +
+        `schema makes the tables with createTables`)
     }
-    const found = `the schema '${here}', the first of the search_path, holds no tables of the runtime, and the ` +
+    if (shut !== null) {
+      defect(`the search_path names ${shut}, with tables of the runtime, and the client's role has no USAGE there: ` +
+        `the owner of the schema grants it, or, where the tables are another application's, the search_path ` +
+        `names the schema '${here}' alone`)
+    }
+    if (there === null) return
+    const beside = `the schema '${here}', the first of the search_path, holds no tables of the runtime, and the ` +
       `client's role may write those of ${there}`
     if (!asked) {
-      defect(`${found}: set the search_path to the schema that holds the entities of this application, or make tables ` +
+      defect(`${beside}: set the search_path to the schema that holds the entities of this application, or make tables ` +
         `apart from those with createTables`)
     }
-    yield* Effect.logWarning(`${found}: createTables makes tables apart from those, with no entity`)
+    yield* Effect.logWarning(`${beside}: createTables makes tables apart from those, with no entity`)
   })
 
 /** The migrations the database records, by the names of `migrations`, in their order. */

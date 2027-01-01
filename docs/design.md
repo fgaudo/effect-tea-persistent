@@ -261,12 +261,16 @@ The runtime writes JSON through the program's schemas in its own tables, each ro
 - **Names.** Every object of the runtime is named with the fixed prefix `effecttea_`, so an application's tables are
   never taken for its own, and an application gives no such name. A launch where an object holds one of the runtime's
   names dies, and leaves nothing. On PostgreSQL the runtime makes every object in the first schema of the
-  `search_path`, and no statement names a schema. A launch dies where a schema further on holds the tables, since the
-  database cannot tell a schema put in front on purpose from one made by chance.
+  `search_path` that the role may use, and no statement names a schema. A launch dies where a schema further on holds
+  the tables, since the database cannot tell a schema put in front on purpose from one made by chance. Where those are
+  another application's, its `search_path` names its own schema alone. A launch dies too where the path names no schema
+  that the role may use, as one that does not exist, or where one that it names holds the tables and gives the role no
+  `USAGE`. PostgreSQL passes over such a schema in silence, to one where the launch would make empty tables.
 - **A launch makes no tables beside those that its role may write.** Where the first schema holds none, and the role may
   write those of another schema, it dies. A `search_path` changed by mistake would else start a server that looks sound
   and serves no entity it had. `createTables` makes that second set, since an operator asks for it, and logs a warning.
-  Tables that the role may not write are another application's, and stop nothing.
+  The role may write a set where it may launch on it: it may use the schema, and update `effecttea_launch`, whose name no
+  release changes. Any other set, in a schema that the path does not name, is another application's, and stops nothing.
 - **What JSON holds.** A schema whose encoded side is no JSON does not compile: a time is
   `Schema.DateTimeUtcFromMillis`. A value that encodes to `NaN`, `Infinity` or an array with a hole is a defect. Inbound
   messages and flags are used as given, and are their caller's defect, whatever the entity holds, if they do not encode.
@@ -723,13 +727,16 @@ SQLite needs no server, and gives a rehearsal its own database in milliseconds. 
   library ends none, since the server has a limit for it, which [the operator's
   page](guide/operator.md#a-session-that-hangs) advises. A launch waits for such a step too, a second at a time, since
   the steps of the older launch that begin meanwhile wait behind it, and the end of a `runtime.transaction` fails. After
-  each second it logs a warning and lets them pass, and it asks again five seconds later.
+  each second it logs a warning and lets them pass, and it asks again five seconds later. A `statement_timeout` or a
+  `transaction_timeout` of its role does not end that wait.
 - **A caller's call is not tried again**, since only the boundary knows how long its caller waits. It fails with
   `Unavailable` where the failure passes, and dies of any other, as a full disk. A failure passes where the same call
   may succeed later with nobody's help. It is one Effect's `SqlError` calls retryable, as a dropped connection, a
-  deadlock or a lock waited for too long, or a server of PostgreSQL that restarts, ends a session, or is out of memory
-  or of connections. The call may have been applied, so a `create` or a `send` is called again under the same request
-  id, within the `keep`. A `resume` called again may be answered `NotSuspended`.
+  deadlock or a lock waited for too long, or a server of PostgreSQL that restarts, ends a session, takes no writes, or
+  is out of memory or of connections. A server takes no writes for a while after a failover. One that its host made
+  read-only, as for a full disk, answers alike, and gives `Unavailable` too until a person mends it. The call may have
+  been applied, so a `create` or a `send` is called again under the same request id, within the `keep`. A `resume`
+  called again may be answered `NotSuspended`.
 - **A caller may give up its call**, as by `Effect.timeout`, whatever the call waits for: another step, a connection or
   a transaction left open. The call may have been applied, as one that failed with `Unavailable`, and is called again
   alike. A `create`, a `send` or a `resume` given up before its commit stores nothing, so a caller that allows less than

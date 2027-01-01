@@ -792,7 +792,8 @@ request ids it drew before. So the `keep` is the longest time it may be away. `m
 arrives, and a message that must say when something happened holds that time itself.
 
 **A call that failed for now fails with `Unavailable`**, the one error in the types of a handle. The connection
-dropped, or the server restarts, and the same call may succeed later. Or a newer process was launched on the
+dropped, or the server restarts, and the same call may succeed later. Or PostgreSQL takes no writes, as for a while
+after a failover, or for as long as its host keeps it read-only for a full disk. Or a newer process was launched on the
 database, as by a deploy, and serves the request sent again. The runtime does not try the call again, since only the
 boundary knows how long its caller waits. The call may have been applied, since the answer to its commit may be what
 was lost. So the boundary answers that its caller may retry, as `503` over HTTP, and the caller sends the same request

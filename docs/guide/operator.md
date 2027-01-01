@@ -558,7 +558,8 @@ made after it, as [the page on rows](rows.md#what-such-a-query-must-know) says. 
 client, and dies within one. The test takes the server's role with `SET ROLE` on `@effect/sql-pglite`, a PostgreSQL in
 memory with one session.
 
-Under such a role, a launch before the owner has made the tables dies, and names `createTables`. **So does the deploy of a program with an index
+Under such a role, a launch before the owner has made the tables dies, and names `createTables`. It dies too where the role
+lacks `USAGE` on the schema of the tables, and names that grant. **So does the deploy of a program with an index
 the owner has not made**, with a defect that names the index and the program. The owner runs `createTables` with the
 program, and the server starts again. A row stored before a new index holds no value for it until a step that changes
 the state writes the row, or [`reindex`](schemas.md#how-a-stored-row-is-read) does, which the server's role may run.
@@ -599,7 +600,9 @@ before `launch`. It then cannot go back to the older release.
 ## The schema that holds the tables
 
 On PostgreSQL the runtime's tables are in the first schema of the `search_path` of the server's role. **Two applications
-on one database take a role and a schema each.** Each has tables of its own, and is moved to a new release by itself.
+on one database take a role and a schema each**, and the `search_path` of each role names its own schema alone, as by
+`ALTER ROLE rental_server SET search_path = rental`. Each has tables of its own, and is moved to a new release by itself.
+The default path names `public` too, and a first launch dies where `public` holds the tables of another application.
 
 **A launch makes no tables beside those that its role may write.** A `search_path` changed by mistake may name a schema without the
 tables. A server that made them there would look sound, and serve no entity it had. So the launch dies where its role may
@@ -618,7 +621,8 @@ step, or the network between the two breaks, PostgreSQL may keep the session ope
 meanwhile, and **a new launch waits for that session**. It logs a warning every few seconds, and the older server goes on
 serving the other entities. At each try its steps pause for up to a second, and a `runtime.transaction` that ends in that
 second fails with `Unavailable`. The operator stops a launch that waits before starting another one, since the older of
-two may take the database last.
+two may take the database last. A `statement_timeout` or a `transaction_timeout` of the server's role does not end the
+wait of a launch.
 
 Two other acts wait for such a session with no limit and no warning: a `createTables` that migrates the tables, and a
 deploy or a `createTables` that makes a new index. While one waits for an index, the steps that change a projection wait

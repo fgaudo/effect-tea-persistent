@@ -17,10 +17,9 @@ ten bugs are open.
 ## Next
 
 The six hunts of 2026-12-22 to 2026-12-24 found 81 bugs, the seventh 13, the eighth 4, the ninth 3 and the tenth, of
-2026-12-27, 5. All are fixed. The eleventh, of 2027-01-01, found 12. Steps 148 and 149 fixed 246 to 250, and steps
-150 and 151 fix the seven that are open. The measure of a hunt is no bug above Low, and no regression. The eleventh did
-not meet it, by the Medium bugs 246 and 247, and by the regressions 246, 250, 251 and 257. Of the ones before it the
-ninth alone met it.
+2026-12-27, 5. All are fixed. The eleventh, of 2027-01-01, found 12. Steps 148 to 150 fixed 246 to 256, and step 151
+fixes 257, which is open. The measure of a hunt is no bug above Low, and no regression. The eleventh did not meet it, by
+the Medium bugs 246 and 247, and by the regressions 246, 250, 251 and 257. Of the ones before it the ninth alone met it.
 
 **What the eleventh says of the changes before it.** It read the first features since the release, and each of three
 left a regression: the guard of a launch, the field that is `undefined`, and the spans. The fourth came of the change
@@ -72,8 +71,8 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 149 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. Version
-0.2.0 is not published, and comes after steps 150 to 152. No user has reported anything yet. A report of a user is read
+Steps 110 to 150 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. Version
+0.2.0 is not published, and comes after steps 151 and 152. No user has reported anything yet. A report of a user is read
 before the next step begins, and a bug it shows is fixed first.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
@@ -95,30 +94,11 @@ is unstable too, and the owner published it under the same range.
 
 No step publishes, since the owner does. A step names another as a dependency only where it needs it.
 
-Each change of steps 150 and 151 was tried in a copy, and its patch is in
-[`spikes/eleventh-hunt`](../spikes/eleventh-hunt), by the number of its step. A patch is a start, and was reviewed as a
-part of this plan alone. Step 148 found two faults in its own patch, and step 149 one, so a patch is read as a draft. It
-changes no document and no text of `scripts/mutations.ts`, and its step deletes it. With the first four patches the 21
-tests of the bugs passed. So did the whole suite, on SQLite, on PGlite and on a server of PostgreSQL 18, but for the
-texts that the mutations quote, the budget of the lines and three tests of `src/storage.test.ts` that step 150 names.
+The change of step 151 was tried in a copy, and its patch is in
+[`spikes/eleventh-hunt`](../spikes/eleventh-hunt). A patch is a start, and was reviewed as a part of this plan alone.
+Steps 148 to 150 each found a fault in their own, so a patch is read as a draft. It changes no document and no text of
+`scripts/mutations.ts`, and its step deletes it.
 
-- **Step 150. A launch asks for what a launch needs, and says what is wrong.** (Opus 5.6 · high) It fixes 251 to 256,
-  and depends on nothing. It comes before 0.2.0, since no later release mends 252 in a server that runs.
-  - **251 and 252.** The guard asks whether the role may use the schema and may update a column of `effecttea_launch`.
-    That is what a launch does there, in a table that no release renames.
-  - **253.** Where the path names no schema that the role may use, one reason says what is asked of it: a schema that
-    exists, `USAGE` on it, and the tables, which its owner makes with `createTables`.
-  - **254.** The launch still dies, since a role without the grants may be the application's own, whose owner forgot
-    them. Its reason names a third way out beside the two of today: a path of its own schema alone. `docs/design.md`,
-    under The tables, says that a launch dies where a schema further on the path holds the tables, and then that tables
-    which the role may not write stop nothing. The second sentence is then said of a schema that the path does not name.
-  - **255.** The transaction in which a launch waits sets `statement_timeout` and `transaction_timeout` to none for
-    itself, as it sets `lock_timeout`. A server before PostgreSQL 17 has no `transaction_timeout`, so the statement asks
-    `pg_settings` for the names. The step runs it on PostgreSQL 16 too, or says that it did not.
-  - **256.** `passing` holds `25006`. A database that its host made read-only for a full disk then gives `Unavailable`
-    too, and a caller that tries again loses nothing by it. The list of `docs/design.md` and the guide name the case.
-  - Three tests of `src/storage.test.ts` change: two hold the reasons whole, and one grants the `INSERT` that the guard
-    asked for.
 - **Step 151. A value that its schema writes as `undefined` is no field left out.** (Opus 5.6 · high) It fixes 257, and
   depends on nothing.
   - `encode` leaves out a field only where the value holds that field as `undefined` itself. Any other `undefined` is a

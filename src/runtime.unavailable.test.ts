@@ -242,7 +242,7 @@ test('each call of a handle fails with Unavailable where the failure passes, and
     )), 30_000)
 
 // Bug 256. A server that failed over refuses each write for a while, as the standby that it has become.
-test.failing('a call that PostgreSQL refuses as it takes no writes fails with Unavailable, and its retry is applied', () =>
+test('a call that PostgreSQL refuses as it takes no writes fails with Unavailable, and its retry is applied', () =>
   Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const sql = yield* SqlClient.SqlClient
     const counters = yield* (yield* launch()).deploy(counter, { keep: 'forever' })
