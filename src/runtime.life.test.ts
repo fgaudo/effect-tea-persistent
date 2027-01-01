@@ -17,7 +17,7 @@ import { TestClock } from 'effect/testing'
 import { create, type Entities, InvariantDefect, noWork, operation, program, reference, send, timer } from './program.ts'
 import { launch, type Runtime } from './runtime.ts'
 import { counted, counter } from './runtime.test_counter.ts'
-import { dialects, dropped, unquiet, within } from './runtime.test_shared.ts'
+import { dialects, dropped, onHostClock, quiet, unquiet, within } from './runtime.test_shared.ts'
 
 const keep = 'forever' as const
 
@@ -181,11 +181,11 @@ test('a deploy that waits for its restarts dies once the scope closes, and the n
 // The mail of the first entity creates the second, whose own mails the process stores and leaves. The next process sends
 // them, one after the other.
 test('a planned stop loses no mail of a chain across two entities, and leaves none unknown, while the database fails', () =>
-  run(() => Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const Second = reference<ReturnType<typeof post<'Second'>>>('Second')
-    const database = { down: false }
+    const database = { down: false, refused: 0 }
     const failing: Statement.Transformer = (statement) =>
-      Effect.suspend(() => (database.down ? Effect.die(dropped()) : Effect.succeed(statement)))
+      Effect.suspend(() => (database.down ? (database.refused++, Effect.die(dropped())) : Effect.succeed(statement)))
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch({ drain: { millis: 10_000 } }), Scope.Scope, scope)
     const starting: Effect.Effect<typeof sent, never, Entities> = Effect.sleep(20).pipe(
@@ -200,11 +200,15 @@ test('a planned stop loses no mail of a chain across two entities, and leaves no
     yield* first.create('f', { requestId: 'create', flags: { left: 1 } })
     database.down = true
     const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
-    yield* Effect.sleep(120)
+    yield* quiet
+    // The closing has begun, so only the creation that the mail makes is left to ask the database.
+    database.refused = 0
+    while (database.refused === 0 && closing.pollUnsafe() === undefined) yield* Effect.sleep(1)
     database.down = false
     yield* Fiber.join(closing)
     const shown = Effect.map(Effect.all([first.read('f'), second.read('s')]), (read) => read.map((one) => one?.projection))
     expect([yield* shown, mails]).toEqual([[['Sent'], []], 0])
+    expect(database.refused).toBeGreaterThan(0)
     const next = yield* launch()
     yield* deploys(next)
     yield* next.settled

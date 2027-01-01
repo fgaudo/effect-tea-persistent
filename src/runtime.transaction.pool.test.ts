@@ -19,7 +19,7 @@ import { createTables } from './storage.ts'
 import { server } from './storage.test_databases.ts'
 import { index, noWork, program, type TypesOf } from './program.ts'
 import { type Handle, launch, launchProbed, type Point, Replaced, type Runtime, Unavailable } from './runtime.ts'
-import { clientOf, dropped, fixed, quietBeside, quietly } from './runtime.test_shared.ts'
+import { clientOf, dropped, fixed, quietBeside, quietly, within } from './runtime.test_shared.ts'
 import { counted, counter } from './runtime.test_counter.ts'
 import { charge, desk, World } from './runtime.test_desk.ts'
 import { first as note } from './runtime.test_note.ts'
@@ -842,8 +842,7 @@ for (const [held, hold] of Object.entries(holds)) {
       yield* Deferred.succeed(release, undefined)
       yield* Effect.sleep(200)
       const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
-      yield* Effect.sleep(300)
-      const closed = closing.pollUnsafe() !== undefined
+      const closed = yield* within(1_000, Effect.as(Fiber.join(closing), true))
       const took = Date.now() - begun
       yield* end
       yield* Fiber.join(closing)
@@ -877,7 +876,7 @@ for (const how of ['a call', 'a statement of the body'] as const) {
 // would fire the timer.
 // Who may act: a transaction, in the drain.
 onServer('a timer that a transaction held back is left to the next process where the runtime closes meanwhile', () =>
-  run(Effect.gen(function*() {
+  run(quietly(Effect.gen(function*() {
     const release = yield* Deferred.make<void>()
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch({ drain: { millis: 5_000 } }), Scope.Scope, scope)
@@ -888,7 +887,7 @@ onServer('a timer that a transaction held back is left to the next process where
     const end = yield* leftOpen(runtime, desks.send('d', { _tag: 'Added' }, { requestId: 'one' }))
     yield* Effect.sleep(500)
     const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
-    yield* Effect.sleep(50)
+    yield* quietBeside(1)
     yield* end
     expect(yield* desks.send('d', { _tag: 'Added' }, { requestId: 'two' })).toEqual({ _tag: 'Accepted' })
     expect((yield* desks.read('d'))?.projection).toMatchObject({ rang: 0, count: 2 })
@@ -898,7 +897,7 @@ onServer('a timer that a transaction held back is left to the next process where
     const later = yield* Effect.provideService(next.deploy(desk, { keep }), World, { act: () => Effect.void })
     yield* next.settled
     expect((yield* later.read('d'))?.projection.rang).toBe(1)
-  })), 20_000)
+  }))), 20_000)
 
 // The reading holds what the process holds of the entity from before the transaction until after the timer.
 onServer('a timer of an entity fires after a transaction that joined it, while a reading of the entity waits', () =>

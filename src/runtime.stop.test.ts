@@ -15,7 +15,7 @@ import { SqlClient, Statement } from 'effect/sql'
 import { type Entities, operation, program, reference, send } from './program.ts'
 import * as Process from './process.ts'
 import { launch, Unavailable } from './runtime.ts'
-import { unquiet } from './runtime.test_shared.ts'
+import { onHostClock, quiet, quietBeside, unquiet } from './runtime.test_shared.ts'
 import { createTables } from './storage.ts'
 
 const receiver = program({
@@ -142,7 +142,7 @@ test.each([
   ['dies of it', (sent: Effect.Effect<unknown, never, Entities>) => sent],
   ['handles it', (sent: Effect.Effect<unknown, never, Entities>) => Effect.map(Effect.exit(sent), (exit) => Exit.isSuccess(exit) ? 'sent' : 'given up')],
 ] as const)('a closing beside a step of an entity records no end of its send, where its runner %s', (_, ends) =>
-  unquiet(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const asker = askerThat(ends)
     const first = yield* Scope.make()
     const old = yield* Effect.provideService(launch(), Scope.Scope, first)
@@ -151,7 +151,7 @@ test.each([
     const cleaning = yield* old.deploy(cleaner, { keep: 'forever' })
     yield* asking.create('a', { requestId: 'c' })
     yield* cleaning.create('b', { requestId: 'c' })
-    yield* Effect.sleep('20 millis')
+    yield* quiet
     // The step of a caller is slow, and the scope closes meanwhile.
     const { slow, reached, release } = yield* slowly
     const seeing = yield* Effect.forkChild(
@@ -159,7 +159,7 @@ test.each([
     )
     yield* Deferred.await(reached)
     const closing = yield* Effect.forkChild(Scope.close(first, Exit.void))
-    yield* Effect.sleep('20 millis')
+    yield* quietBeside(1)
     yield* Deferred.succeed(release, undefined)
     yield* Fiber.join(closing)
     const answered = yield* Fiber.join(seeing)
@@ -175,7 +175,7 @@ test.each([
 // The finalizer of the first run completes the `Deferred` on the stack of the stop. The second goes on there, before the
 // stop has reached its fiber, and its send ends. Two runs that share a lock may do the same.
 test('a closing records no end of a run that another one lets go as it is interrupted', () =>
-  unquiet(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const scope = yield* Scope.make()
     const old = yield* Effect.provideService(launch(), Scope.Scope, scope)
     const gate = yield* Deferred.make<void>()
@@ -184,14 +184,14 @@ test('a closing records no end of a run that another one lets go as it is interr
     const asking = yield* old.deploy(asker, { keep: 'forever' })
     yield* holding.create('b', { requestId: 'c' })
     yield* asking.create('a', { requestId: 'c' })
-    yield* Effect.sleep('20 millis')
+    yield* quiet
     const { slow, reached, release } = yield* slowly
     const seeing = yield* Effect.forkChild(
       asking.send('a', { _tag: 'See' }, { requestId: 's' }).pipe(Effect.provideService(Statement.CurrentTransformer, slow)),
     )
     yield* Deferred.await(reached)
     const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
-    yield* Effect.sleep('20 millis')
+    yield* quietBeside(1)
     yield* Deferred.succeed(release, undefined)
     yield* Fiber.join(closing)
     expect(yield* Fiber.join(seeing)).toEqual({ _tag: 'Accepted' })
@@ -222,7 +222,7 @@ const ticker = (ticks: { count: number }) => program({
 
 // The runs of a program went on until those of the programs deployed after it had cleaned up, one program after another.
 test('a closing interrupts every run at once, whatever another takes to clean up', () =>
-  unquiet(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const scope = yield* Scope.make()
     const runtime = yield* Effect.provideService(launch(), Scope.Scope, scope)
     const ticks = { count: 0 }
@@ -230,9 +230,9 @@ test('a closing interrupts every run at once, whatever another takes to clean up
     const cleaning = yield* runtime.deploy(cleaner, { keep: 'forever' })
     yield* ticking.create('t', { requestId: 'c' })
     yield* cleaning.create('b', { requestId: 'c' })
-    yield* Effect.sleep('20 millis')
+    yield* quiet
     const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
-    yield* Effect.sleep('10 millis')
+    yield* quiet
     const { count } = ticks
     yield* Fiber.join(closing)
     expect(ticks.count).toBe(count)
@@ -261,14 +261,14 @@ const mailer = program({
 // The closing has closed the set of the wakers by then, and the iterator of a closed `FiberSet` throws in Effect 4.2.2. A
 // stop that walked it threw in the place of the refusal.
 test('a call at a process that drains, once a newer launch holds the database, fails with Unavailable', () =>
-  unquiet(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const first = yield* Scope.make()
-    const old = yield* Effect.provideService(launch({ drain: { millis: 300 } }), Scope.Scope, first)
+    const old = yield* Effect.provideService(launch({ drain: { millis: 10_000 } }), Scope.Scope, first)
     const mails = yield* old.deploy(mailer, { keep: 'forever' })
     yield* mails.create('m', { requestId: 'c' })
-    yield* Effect.sleep('20 millis')
+    yield* quiet
     const closing = yield* Effect.forkChild(Scope.close(first, Exit.void))
-    yield* Effect.sleep('50 millis')
+    yield* quiet
     // The process drains, and serves calls.
     expect(yield* mails.send('m', { _tag: 'Count' }, { requestId: 'before' })).toEqual({ _tag: 'Accepted' })
     yield* launch()

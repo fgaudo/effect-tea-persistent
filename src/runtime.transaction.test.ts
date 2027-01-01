@@ -1071,9 +1071,13 @@ test('on SQLite a send given up while a transaction left open holds the connecti
     expect((yield* notes.inspect('free'))?.state.touched).toBe(0)
   }), ['sqlite']))
 
+/** Whether `closing` ends within 2 seconds. A closing that waits for a transaction that its test holds open does not. */
+const closesSoon = (closing: Fiber.Fiber<void>) =>
+  Effect.map(within(2_000, Effect.as(Fiber.join(closing), true)), (closed) => closed === true)
+
 /**
- * Closes a runtime with a drain of 20 milliseconds beside a transaction left open, and gives whether it has closed 200
- * milliseconds later. A mail of an entity that the transaction did not join is under way, and ends before the closing
+ * Closes a runtime with a drain of 20 milliseconds beside a transaction left open, and gives whether it has closed while
+ * the transaction is open. A mail of an entity that the transaction did not join is under way, and ends before the closing
  * where `ends` says so.
  */
 const closedBeside = (ends: boolean) =>
@@ -1090,8 +1094,7 @@ const closedBeside = (ends: boolean) =>
         if (ends) yield* Deferred.succeed(release, undefined)
         yield* quiet
         const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
-        yield* Effect.sleep(200)
-        const closed = closing.pollUnsafe() !== undefined
+        const closed = yield* closesSoon(closing)
         yield* end
         yield* Fiber.join(closing)
         return closed
@@ -1119,7 +1122,7 @@ test('a drain waits for the step of an operation that has ended, which a transac
         yield* Deferred.succeed(release, undefined)
         yield* quietBeside(1)
         const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
-        yield* Effect.sleep(200)
+        yield* quietBeside(1)
         expect(closing.pollUnsafe()).toBeUndefined()
         yield* end
         yield* Fiber.join(closing)
@@ -1150,8 +1153,7 @@ test('a closing beside a transaction left open ends, though another transaction 
     yield* Fiber.join(first)
     yield* quietBeside(1)
     const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
-    yield* Effect.sleep(200)
-    const closed = closing.pollUnsafe() !== undefined
+    const closed = yield* closesSoon(closing)
     yield* Deferred.succeed(open, undefined)
     yield* Fiber.join(second)
     yield* Fiber.join(closing)
@@ -1174,8 +1176,7 @@ test('on SQLite a closing beside a transaction left open ends, though an operati
         yield* Deferred.succeed(go, undefined)
         yield* quiet
         const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
-        yield* Effect.sleep(200)
-        const closed = closing.pollUnsafe() !== undefined
+        const closed = yield* closesSoon(closing)
         yield* end
         yield* Fiber.join(closing)
         expect(closed).toBe(true)
@@ -1300,7 +1301,7 @@ test('a transaction that its caller asks to begin otherwise dies, and runs nothi
   })))
 
 test('what a transaction stored while its process closed is started by the next process', () =>
-  unquiet(Effect.gen(function*() {
+  onHostClock(Effect.gen(function*() {
     const acts: Array<string> = []
     const world = { act: (what: string) => Effect.sync(() => void acts.push(what)) }
     const scope = yield* Scope.make()
@@ -1316,7 +1317,7 @@ test('what a transaction stored while its process closed is started by the next 
     })))
     yield* Deferred.await(joined)
     const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
-    yield* Effect.sleep(20)
+    yield* quietBeside(1)
     yield* Deferred.succeed(open, undefined)
     yield* Fiber.join(fiber)
     yield* Fiber.join(closing)
@@ -1326,7 +1327,7 @@ test('what a transaction stored while its process closed is started by the next 
     yield* runtime.settled
     expect(acts).toEqual(['mail'])
     expect((yield* next.read('d'))?.projection.mail).toBe('Sent')
-  })))
+  }), ['sqlite']))
 
 /** A counter whose creation dies where its flags say so. */
 const fragile = program({

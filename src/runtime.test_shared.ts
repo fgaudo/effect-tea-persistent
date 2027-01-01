@@ -81,6 +81,10 @@ export const onHostClock = <A, E>(body: Body<A, E>, on: ReadonlyArray<Dialect> =
 export const onTestClock = <A, E>(body: Body<A, E>, on?: ReadonlyArray<Dialect>) =>
   onHostClock(Effect.scoped(body).pipe(Effect.provide(TestClock.layer())), on)
 
-/** Runs `body` on Effect's own scheduler, on a new database of each dialect of `on`, by the clock of the host. */
+/**
+ * Runs `body` on Effect's own scheduler, on a new database of each dialect of `on`, by the clock of the host. `quiet` tells
+ * nothing there, and a sleep may end before a fiber just forked has begun. So a test that forks a closing, and needs it
+ * begun, runs by `onHostClock` and waits by `quiet`.
+ */
 export const unquiet = <A, E>(body: Body<A, E>, on: ReadonlyArray<Dialect> = ['sqlite']) =>
   onEach(on, (dialect) => Effect.runPromise(Effect.scoped(body).pipe(Effect.provide([client(dialect), Logger.layer([])]))))

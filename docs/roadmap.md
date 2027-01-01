@@ -75,7 +75,7 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 155 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the
+Steps 110 to 156 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the
 tag `v0.1.0`. Version 0.2.0 is not published, and comes next, as [`CONTRIBUTING.md`](../CONTRIBUTING.md#making-a-release)
 says. No user has reported anything yet. A report of a user is read before the next step begins, and a bug it shows is
 fixed first.
@@ -99,16 +99,7 @@ is unstable too, and the owner published it under the same range.
 
 No step publishes, since the owner does. A step names another as a dependency only where it needs it.
 
-**156. Tests of a closing process that wait for it, and not for 20 ms.** (Opus 5.6 · medium) It depends on nothing, and
-the release of 0.2.0 does not wait for it. On 2027-01-01 the test `a mail that a process leaves as it closes is started
-once` of `src/runtime.beside.test.ts` failed once, on PGlite, in a `bun run test:parallel` beside other work. It forks
-the closing of a scope, sleeps 20 ms, and then sends. The closing had not begun by then, so the first process started
-the mail, as it should. Without the sleep the test fails so at each run. By itself it passed 25 times out of 25.
-
-- Each test of `src/` that forks a `Scope.close` and then sleeps is read. Where the test needs the closing begun, it
-  waits for a sign of it, as `0c09364` did for a fire.
-- It is done when no such test rests on the length of a sleep, and the sign is shown to be enough by a run that delays
-  the start of the closing.
+**No step is open.** The release of 0.2.0 comes next, and is the owner's to make.
 
 ## Later
 
