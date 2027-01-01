@@ -11,8 +11,9 @@
   ],
   "treatWarningsAsErrors": true,
   "headings": { "readme": false, "document": false },
-  "groupOrder": ["Guide", "Examples", "Specification", "*"],
+  "groupOrder": ["Guide", "Examples", "Specification", "Releases", "*"],
   "navigationLinks": {
+    "Changelog": "https://fgaudo.github.io/effect-tea-persistent/documents/Changelog.html",
     "effect-tea": "https://fgaudo.github.io/effect-tea/",
     "GitHub": "https://github.com/fgaudo/effect-tea-persistent"
   },

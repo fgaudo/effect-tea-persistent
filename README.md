@@ -305,7 +305,7 @@ idempotency keys. [The design](docs/design.md#a-new-release-of-the-library) name
 ## Documentation
 
 The [site](https://fgaudo.github.io/effect-tea-persistent/) holds the guide, the concepts, the design, the glossary,
-the examples and the API's reference. It shows the branch `main`, which may be ahead of the last release.
+the examples, the changelog and the API's reference. It shows the branch `main`, which may be ahead of the last release.
 
 - [`docs/guide/README.md`](docs/guide/README.md): the guide, from a requirement to a program, on the rental of
   bikes. Read it first. Its pages by topic, on a screen in the browser, items inside an entity, rows and entities
@@ -315,6 +315,7 @@ the examples and the API's reference. It shows the branch `main`, which may be a
 - [`docs/design.md`](docs/design.md): the specification. It says what each piece of a program does, how the runtime
   runs it, and what holds at each point where the process may die.
 - [`docs/glossary.md`](docs/glossary.md): the words of the design, each defined once.
+- [`CHANGELOG.md`](CHANGELOG.md): what each release changes, and what to do before you update.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md): the documents, the modules of `src/` and the tables of the storage, and how
   the repository is checked.
 

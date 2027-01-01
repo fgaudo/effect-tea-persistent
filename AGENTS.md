@@ -97,8 +97,8 @@ third agent or fails its third review, or when no open step can be done without 
 - **What a release gave its users changes only as the README's [Status](README.md#status) says.** A change that a user
   notices has its line of [`CHANGELOG.md`](CHANGELOG.md) in the same commit. The first one after a release raises
   `version` of `package.json`, by a minor where it breaks a program or migrates the tables, and else by a patch. A
-  migration that was published stays as it is, with its file of `stored/`. A release is made as
-  [`CONTRIBUTING.md`](CONTRIBUTING.md) says.
+  migration that was published stays as it is, with its file of `stored/`. A section of the changelog has the form that
+  [`CONTRIBUTING.md`](CONTRIBUTING.md#making-a-release) gives, and a release is made as it says.
 - **No feature while more than ten bugs are open.**
 - **What a session finds is a failing test, a bug of `docs/bugs.md`, a question of `docs/open-questions.md` or a
   step of the roadmap.** A finding is never left in the chat alone, nor in a report other than an audit's.

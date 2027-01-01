@@ -69,9 +69,21 @@ bun run build
 ## Making a release
 
 `version` of [`package.json`](package.json) is that of the release to come, and [`CHANGELOG.md`](CHANGELOG.md) has a
-section for it. The section says whether the release migrates the tables. For a migration it gives the time that
-`createTables` takes on 100,000 entities, on SQLite and on PostgreSQL. The checks of a release are all those above, with
-`bun run test:release`, `bun run test:orders`, `bun run mutations` and, under `SCHEDULES=all`, `bun run test:postgres`.
+section for it. The section is read by whoever moves from the release before, and has one form:
+
+- Its heading is the version, with `(not published yet)` until the release is made, and then the day.
+- A sentence says what the release is about, and the line `**Tables:**` whether it migrates the tables. For a migration
+  it gives the time that `createTables` takes on 100,000 entities, on SQLite and on PostgreSQL.
+- **Before you update** holds each change that may break an application, a test or an alarm, or that asks for an act.
+  **New** and **Fixed** hold the others. A part with no entry is left out.
+- An entry says first whom it concerns, then what to do or what changes, and what happened before. An entry links the
+  page that tells the rest.
+- A section is made of paragraphs, of lists by `-` and of links within the text, and of nothing else of Markdown.
+  [`scripts/release-notes.ts`](scripts/release-notes.ts) refuses what it could not turn into the notes of a release on
+  GitHub, as a table or a block of code between fences. A test of `src/form.test.ts` runs the same check on every section.
+
+The checks of a release are all those above, with `bun run test:release`, `bun run test:orders`, `bun run mutations`
+and, under `SCHEDULES=all`, `bun run test:postgres`.
 
 The owner makes the release, from a clean `main`. First come the push, which starts `ci.yml`, and the nightly
 workflow, which the last command starts by hand:
@@ -84,19 +96,26 @@ gh workflow run nightly.yml --ref main
 GitHub disables the nightly workflow after 60 days with no activity in the repository, and may then refuse to start it.
 `gh workflow enable nightly.yml` comes first in that case.
 
-The publication and its tag come once every job of both has passed, on the commit that the jobs ran on, as npm packs the
-files as they lie. So `git status -sb` names no change, and no commit ahead of `origin`. The tag is the `version` of
-`package.json`, here 0.1.0:
+Once every job of both has passed, a commit puts the day in the heading of the changelog, in place of
+`not published yet`, and changes nothing else. Its push runs `ci.yml` again. From then on GitHub and the site show the
+release as published, so the publication follows as soon as the jobs pass. Where the publication has to wait, another
+commit puts `not published yet` back.
+
+npm packs the files as they lie, so the publication is made on the commit that the jobs ran on. `git status -sb` then
+names no change, and no commit ahead of `origin`. The tag is the `version` of `package.json`, here 0.2.0. The last command makes
+the release on GitHub, whose notes are the section of the changelog:
 
 ```sh
 npm whoami || npm login
 npm publish --ignore-scripts=false
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
+bun scripts/release-notes.ts 0.2.0 > /tmp/notes.md && gh release create v0.2.0 --verify-tag --title 0.2.0 --notes-file /tmp/notes.md
 ```
 
-Without `--ignore-scripts=false`, an npm set to `ignore-scripts` skips the build, and publishes the `dist/` of an earlier
-commit in silence. npm validates a version for some minutes before it shows it. Until then
+Without `--ignore-scripts=false`, an npm set to `ignore-scripts` skips the build, and publishes the `dist/` of an
+earlier commit in silence. Such an npm also skips the check that stops the publication where the section still says
+`not published yet`. npm validates a version for some minutes before it shows it. Until then
 `npm view @fgaudo/effect-tea-persistent version` gives the version before.
 
 The tag says that the release is published. `bun run stored` then refuses to write its file again, and
@@ -106,6 +125,7 @@ change that a user notices raises `version` and opens a section of the changelog
 ## The documents
 
 - [`CHANGELOG.md`](CHANGELOG.md): what a user notices from one release to the next, and which release migrates the tables.
+  The package holds this file, the site shows it, and the releases on GitHub copy its sections.
 - [`docs/guide/README.md`](docs/guide/README.md): the guide for whoever writes a program, on the rental of bikes.
 - [`docs/concepts.md`](docs/concepts.md): the pieces of a program, what each call answers, and the life of an
   entity, on one page, with a link to the rule of each in the design.
@@ -124,10 +144,10 @@ change that a user notices raises `version` and opens a section of the changelog
   `bun run stored 0.2.0` writes the file of that release, and refuses one that has its tag.
   [The design](docs/design.md#what-the-storage-writes) says when a change asks for another file.
 - [`scripts/`](scripts): the link checker, the runner of the mutations, the trial of the package, and the tools of a move
-  of Effect's version, with the one that installs its newest patch.
-- [`site/`](site): the build of the site. The README is its home page, the guide, the concepts, the design and the
-  glossary are its pages, each example is a page of its README and its files, and the reference is made of the doc comments of
-  the three entries of `src/`.
+  of Effect's version, with the one that installs its newest patch, and the notes of a release on GitHub.
+- [`site/`](site): the build of the site. The README is its home page, the guide, the concepts, the design, the glossary
+  and the changelog are its pages, each example is a page of its README and its files, and the reference is made of the
+  doc comments of the three entries of `src/`.
 
 ## The modules of `src/`
 

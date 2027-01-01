@@ -35,6 +35,7 @@
     "!src/fixtures"
   ],
   "scripts": {
+    "prepublishOnly": "bun scripts/release-notes.ts",
     "prepack": "rm -rf dist && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "bun test",

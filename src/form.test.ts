@@ -35,6 +35,7 @@ import { isAbsolute, join, posix, relative, sep } from 'node:path'
 import { docsOf, stabilityOf } from '../scripts/jsdoc.ts'
 import { refusals } from '../scripts/mutate.ts'
 import { mutations } from '../scripts/mutations.ts'
+import { changelogAmiss, releaseNotes } from '../scripts/release-notes.ts'
 
 /** `text` with what is not code as spaces: comments, strings, regular expressions, and the text of templates. */
 export const codeOf = (text: string): string => {
@@ -1418,3 +1419,82 @@ describe('the table of who may act, and when', () => {
   })
 })
 
+describe('the changelog', () => {
+  const root = join(import.meta.dir, '..')
+  const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+    version: string
+    scripts: Readonly<Record<string, string>>
+  }
+  const section = (heading: string, parts = '') => `## ${heading}\n\nA release.\n\n**Tables:** it migrates none.\n${parts}\n`
+  const old = section('0.1.0 (2026-12-31)')
+
+  test('has a section of each release, in the form that CONTRIBUTING.md gives', () => {
+    const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8')
+    expect(changelogAmiss(changelog)).toEqual([])
+    expect(/^## (\S+) /m.exec(changelog)?.[1]).toBe(manifest.version)
+  })
+
+  test('npm checks the section of a release before it publishes', () => {
+    expect(manifest.scripts['prepublishOnly']).toBe('bun scripts/release-notes.ts')
+  })
+
+  test('a heading of another form is found', () => {
+    expect(changelogAmiss(section('0.2.0 (not published yet)') + old)).toEqual([])
+    for (const heading of ['0.2.0', '0.2 (2027-01-02)', '0.2.0 (2027-13-45)', '0.2.0 (2027-02-30)', '0.2.0 (soon)']) {
+      expect(changelogAmiss(section(heading) + old)).toEqual([`${heading}: no version with its day`])
+    }
+    expect(changelogAmiss(section('0.2.0 (2027-01-02)') + section('0.1.0 (not published yet)')))
+      .toEqual(['0.1.0 (not published yet): no version with its day'])
+    expect(changelogAmiss(old + old)).toEqual(['two sections of one version'])
+    expect(changelogAmiss('# Changelog\n')).toEqual(['no section'])
+  })
+
+  test('a section with no summary, no line on the tables, or parts of other names or in another order is found', () => {
+    const heading = '0.1.0 (2026-12-31)'
+    const begin = `${heading}: does not begin with a summary and the line on the tables alone`
+    for (const text of ['**Tables:** none.\n', 'A release.\n', 'A release.\n\n**Tables:** none.\n\n- One\n']) {
+      expect(changelogAmiss(`## ${heading}\n\n${text}`)).toEqual([begin])
+    }
+    for (const named of [['Changed'], ['Fixed', 'New'], ['New', 'New']]) {
+      expect(changelogAmiss(section(heading, named.map((part) => `\n### ${part}\n\n- One\n`).join(''))))
+        .toEqual([`${heading}: the parts ${named.join(', ')}`])
+    }
+  })
+
+  test('Markdown that the notes would not hold as it is written is found', () => {
+    const lines = [
+      '~~~', '| a | b |', '|---|---|', '> one', '+ one', '* one', '1. one', '1) one', '#### One', '---',
+      '[a]: docs/a.md',
+    ]
+    for (const line of lines) {
+      expect(changelogAmiss(section('0.1.0 (2026-12-31)', `\n### New\n\n- One\n  ${line}\n`)))
+        .toEqual([`0.1.0 (2026-12-31): the notes cannot hold "${line}"`])
+    }
+    for (const within of ['[a](docs/a.md "title")', '[a](docs/a.md\n  "title")', '![a](a.png)', '``a`b``', 'a ` b', '```ts']) {
+      expect(changelogAmiss(section('0.1.0 (2026-12-31)', `\n### New\n\n- One\n  ${within}\n`)))
+        .toEqual([`0.1.0 (2026-12-31): the notes cannot hold "- One ${within.replace('\n ', '')}"`])
+    }
+    expect(changelogAmiss(section('0.1.0 (2026-12-31)', '\n### New\n- One\n')))
+      .toEqual(['0.1.0 (2026-12-31): no empty line after "### New"'])
+    // A heading within a block of code ends its section, and the line that opens the block is found.
+    expect(changelogAmiss(section('0.1.0 (2026-12-31)', '\n### New\n\n```sh\n## a comment\n```\n')))
+      .toContain('0.1.0 (2026-12-31): the notes cannot hold "```sh"')
+  })
+
+  test('gives the notes of a release, a line for each item and its links at the tag, and none before its day', () => {
+    const text = section('0.3.0 (not published yet)') + section(
+      '0.2.0 (2027-01-02)',
+      '\n### New\n\n- **One**\n  [page](docs/a.md#b).\n  - Within\n    **it**.\n\n  A paragraph\n  of One.\n' +
+        '- Two, [there](https://effect.website/), by `handlers[name](event, more)`.\n',
+    ) + old
+    expect(changelogAmiss(text)).toEqual([])
+    expect(releaseNotes(text, '0.2.0')).toBe(
+      'A release.\n\n**Tables:** it migrates none.\n\n### New\n\n' +
+        '- **One** [page](https://github.com/fgaudo/effect-tea-persistent/blob/v0.2.0/docs/a.md#b).\n  - Within **it**.\n\n' +
+        '  A paragraph of One.\n- Two, [there](https://effect.website/), by `handlers[name](event, more)`.',
+    )
+    expect(() => releaseNotes(text, '0.3.0')).toThrow('gives 0.3.0 no day')
+    expect(() => releaseNotes(text, '0.2')).toThrow('has no section of 0.2')
+    expect(() => releaseNotes(text + old, '0.2.0')).toThrow('two sections of one version')
+  })
+})

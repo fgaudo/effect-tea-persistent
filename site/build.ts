@@ -1,7 +1,7 @@
-// Builds the documentation site into `site/dist/`. The README is its home page. The guide, the concepts, the design
-// and the glossary are TypeDoc documents, and each example is a page of its README followed by its files. The API reference
-// is generated from the three entries of `src/`, and the diagrams are drawn by `mermaid.ts`. A warning of TypeDoc
-// fails the build, since it is a doc comment or a link to fix.
+// Builds the documentation site into `site/dist/`. The README is its home page. The guide, the concepts, the design,
+// the glossary and the changelog are TypeDoc documents, and each example is a page of its README followed by its files.
+// The API reference is generated from the three entries of `src/`, and the diagrams are drawn by `mermaid.ts`. A warning
+// of TypeDoc fails the build, since it is a doc comment or a link to fix.
 import { $ } from 'bun'
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, posix, relative, resolve } from 'node:path'
@@ -30,6 +30,7 @@ const pages = new Map<string, string>([
   ['docs/design.md', 'Specification'],
   ['docs/glossary.md', 'Specification'],
   ...examples.map((name) => [`examples/${name}/README.md`, 'Examples'] as const),
+  ['CHANGELOG.md', 'Releases'],
 ])
 
 /**

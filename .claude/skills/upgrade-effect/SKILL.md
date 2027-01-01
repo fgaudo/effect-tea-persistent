@@ -50,8 +50,8 @@ A user holds a release of the library, whose peers are a tilde of the version it
   `nightly.yml` runs the tests at the newest patch, and a failure there is a lead for a move. A move to a patch raises
   the lowest that the next release takes. A patch of the library may do that, and its section of the changelog says so.
 - **A minor of Effect reaches a user by a minor of the library alone.** The user moves `effect`, the drivers and the
-  library together. So the change is the first of its section of [`CHANGELOG.md`](../../../CHANGELOG.md), with the
-  versions to install.
+  library together. So the change is the first entry of **Before you update** in its section of
+  [`CHANGELOG.md`](../../../CHANGELOG.md), with the versions to install.
 - **The tables follow no version of Effect.** A move that changes what is stored is a migration of the tables, as
   [the design](../../../docs/design.md#what-the-storage-writes) says. `bun run test:package` has the last release published
   open the new file of `stored/`, on the Effect of its own `bun.lock`.
