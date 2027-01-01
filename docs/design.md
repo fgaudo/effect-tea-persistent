@@ -818,6 +818,9 @@ tag of an operation is never taken for a call.
   at an interval where it wants an alarm that lasts.
 - **A suspension that is counted is logged as an error too**, with its entity and its cause, as each other death that waits
   for a deploy. Effect puts a line of the log on the span it is written in, so the trace shows the cause.
+- **The warning of a send that the database failed names the span of its run, and is not kept on it.** A run tries again
+  at each `retry`, so its span would hold a line for each try until the outage ends. The warning of any other step names
+  no span. The span of each try tells the failure.
 - **Lateness tells of a timer once it has fired.** So one held by a session that hangs shows once the session ends, for
   which the owner of the server [sets a limit](guide/operator.md#a-session-that-hangs). A stop of the server, a
   suspension that ends and a timer armed with a time already past, as one of old rows that were loaded, each show as late
@@ -1086,6 +1089,11 @@ reading interrupted or refused, a deploy dies, and `settled` just ends. The chec
 stop ends, since a runner may send in a region that no interruption reaches, as one that acquires a resource. Any wait
 marks its signals before it checks, so that what changes meanwhile ends the wait. A signal is told in a transaction that
 no `Effect.tx` of a caller holds back.
+
+**A send waits for the one signal that may end its wait.** It waits first for the deploy of the receiver's program, which the
+process tells. It then holds what the process keeps of the receiver in memory, and waits for the signal of its
+resumption there. Each try is a transaction. Under one signal for all, each resumption would have every run that waits
+send again, and to resume many entities one by one would cost the square of their number.
 
 **`settled` and a drain ask two questions.** A step may have committed and not acted on it yet, so each waits for the
 owners of all entities at once. An owner serves its waiters in order, so no step that begins later is waited for. A

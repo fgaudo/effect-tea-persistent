@@ -13,7 +13,6 @@ import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
 import * as Scope from 'effect/Scope'
 import { SqlClient } from 'effect/sql'
-import * as Tracer from 'effect/Tracer'
 import type { Address, Program, ServicesOf, Types } from './program.ts'
 import { tablesForLaunch } from './storage.ts'
 import * as Process from './process.ts'
@@ -160,9 +159,6 @@ const sweeping = <T extends Types>(p: Process.Process, d: Process.Deployment<T>,
         )),
   ))
 
-/** `context` with no span. */
-const spanless = <R>(context: Context.Context<R>) => Context.omit(Tracer.ParentSpan)(context) as Context.Context<R>
-
 type Fork = (effect: Effect.Effect<void>) => Fiber.Fiber<void> | null
 
 /** `launch` with a probe, for the library's own tests: `index.ts` does not export it. */
@@ -230,7 +226,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
      */
     const forksIn = (set: typeof working): Effect.Effect<Fork> =>
       // Forks from the deploy's context: the deploy refuses a transaction before its first fork.
-      Effect.map(Effect.updateContext(FiberSet.runtime(set)(), spanless), (fork): Fork => (effect) => Process.isStopped(p) ? null : fork(effect))
+      Effect.map(Effect.updateContext(FiberSet.runtime(set)(), Telemetry.spanless), (fork): Fork => (effect) => Process.isStopped(p) ? null : fork(effect))
 
     /**
      * Starts the run of `job`, stops the fiber of one, or takes the steps that a transaction left. A run that a later step
@@ -258,7 +254,7 @@ export const launchProbed = (options: Probed = {}): Effect.Effect<Runtime, never
         const keep = yield* Effect.sync(() => keptFor(options.keep))
         const fork = yield* forksIn(working)
         const clock = yield* forksIn(clocking)
-        const context = spanless(yield* Effect.context<never>())
+        const context = Telemetry.spanless(yield* Effect.context<never>())
         // The deployment is whole before the restarts, which its waker takes, so that a deploy whose caller gives up
         // leaves the program deployed with its waker and its sweep, and its operations restarted.
         const d = yield* Process.deployed(p, program, options.outbox === true, (d) => {

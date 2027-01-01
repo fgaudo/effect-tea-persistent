@@ -25,30 +25,11 @@ again, so a bug that leaves this file leaves a gap in the list. Git keeps the bu
 ## The list
 
 The eleventh hunt, of 2027-01-01, found bugs 246 to 257 at `c66ce0e`. The number of a bug stands above its test. The
-steps of the [roadmap](roadmap.md) that fix them say what their cause is. 246, 250, 251 and 257 are regressions that no
-release holds, but for the half of 251 on grants of columns, which 0.1.0 has too.
-
-### Medium
-
-- **246. The span of a run keeps in memory a line for each try of a `send` that the database fails.** Effect's default
-  loggers write each line of the log on the span of its fiber too. `again` of `src/process.ts` warns at each try within
-  the run, whose span lasts as long as the outage, exported or not. 200 runs took 177 MB in 24 s, where they took 33 MB
-  before `c66ce0e` opened that span. Step 148 fixes it. The test is `the span of a run keeps nothing for each try of a
-  send that fails in the database`, of `src/runtime.telemetry.test.ts`.
-- **247. A resumption of one entity, or a deploy, has every run that waits for any other entity send again.** The
-  process has one signal, `resumed`, for all that wait. Each send is a transaction, so the time to resume many entities
-  one by one grows with the square of their number: 400 took 33 s on a server, and 0.3 s where no run waits. [The
-  operator's page](guide/operator.md#how-often-a-wait-is-tried-again) says that such a wait costs nothing. Step 148
-  fixes it. The tests are two of `src/runtime.talk.test.ts`, whose names begin with `a hold that waits for its suspended
-  inventory sends nothing`.
+steps of the [roadmap](roadmap.md) that fix them say what their cause is. 246, 247 and 248 are fixed. 250, 251 and 257
+are regressions that no release holds, but for the half of 251 on grants of columns, which 0.1.0 has too.
 
 ### Low
 
-- **248. A `runtime.transaction` that commits after its process has stopped counts and logs its suspension.**
-  `transaction` of `src/process.ts` tells its host what each call gave, and asks nothing, where a step first asks
-  whether the process has stopped. The next process tells of that entity by `suspended`. Step 148 fixes it. The test is
-  `no process counts or logs the suspension of a transaction that commits once the process has stopped`, of
-  `src/runtime.telemetry.test.ts`.
 - **249. An `advance`, a `fire`, a `restart` or a `transaction` of a rehearsal tells no one that a step of its own
   failed in the database.** The step is left for later, as the runtime's waker leaves it, and the act goes on: the time
   passes the timer, or `fire` is answered `Dropped`. An application that puts a trigger of its own on

@@ -206,7 +206,7 @@ test('a hold that waits for its suspended inventory tries once, while nothing is
     yield* gigBefore
     const { tries, probe } = triesOf((point, entity) =>
       Effect.suspend(() => {
-        if (point !== 'AfterCommit' || entity.name !== 'Booking' || !losing.now) return Effect.void
+        if (point !== 'AfterCommit' || entity.name !== 'Inventory' || !losing.now) return Effect.void
         losing.now = false
         return Effect.die(failure)
       }))
@@ -221,8 +221,8 @@ test('a hold that waits for its suspended inventory tries once, while nothing is
     yield* quiet
     // A commit given as failed that resumed nothing tells the hold nothing either.
     losing.now = true
-    const cancel = { requestId: 'cancel', sender: { _tag: 'Customer', id: 'ann' } } as const
-    expect(Exit.isFailure(yield* Effect.exit(bookings.send('b1', { _tag: 'CancelRequested' }, cancel)))).toBe(true)
+    const close = { requestId: 'close', sender: { _tag: 'Organizer' } } as const
+    expect(Exit.isFailure(yield* Effect.exit(inventories.send('gig', { _tag: 'CloseRequested' }, close)))).toBe(true)
     yield* quiet
     expect(losing.now).toBe(false)
     expect(tries).toEqual([0])
@@ -995,7 +995,7 @@ test('a droppable operation that sends by the Entities of another run sends as t
 
 // Bug 247. Each try is a transaction, so an operator who resumes many entities one by one would pay for each pair of them.
 for (const act of ['another inventory is resumed', 'another program is deployed'] as const) {
-  test.failing(`a hold that waits for its suspended inventory sends nothing as ${act}`, () =>
+  test(`a hold that waits for its suspended inventory sends nothing as ${act}`, () =>
     run(Effect.gen(function*() {
       const before = yield* launched()
       const stored = yield* before.deploy(inventory)

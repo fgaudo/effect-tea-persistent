@@ -31,6 +31,11 @@ No question waits for the owner.
   A body that an application runs in the client's own `withTransaction`, and that handles the failure of its statement,
   loses its rows on PGlite and is not told. It would be decided by:
   - a report to Effect, which the owner publishes, and a release that answers it.
+- **Memory while a server of PostgreSQL refuses each connection.** With 200 runs that send again at each `retry`, Bun 1.4.5
+  gains some 0.4 MB a second, and gives it back once the server answers. It did so before the spans too. In a snapshot
+  of the heap nothing reaches 19 in 20 of the errors that pile up. On SQLite 25,000 tries of a transaction that fails gain
+  nothing. It would be decided by:
+  - the same outage on Node, and on a newer Bun, which would say whose memory it is.
 - **Generated cases of a migration.** A case of a migration is recorded by hand, with the JSON a version wrote and the
   JSON the next one reads, and `src/testing.ts` checks the cases. A changed migration that keeps every recorded case
   is not seen. That a row of an older version is still read at the program's version needs no recorded reading. A

@@ -474,7 +474,7 @@ const inBroken = (
 
 // Bug 232. The act yields before each operation, and is given up after each count of yields, so some interruptions come as
 // it returns. The exit of the act tells the suspension, or the act after it does, and never both.
-for (const [kind, most] of [['resumption', 400], ['send', 400], ['run', 800]] as const) {
+for (const [kind, most] of [['resumption', 400], ['send', 400], ['run', 1200]] as const) {
   test(`a suspension is told once, wherever the ${kind} that caused it is given up`, async () => {
     const wrong: Array<string> = []
     const tellers = new Set<string>()

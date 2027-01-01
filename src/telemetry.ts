@@ -59,7 +59,7 @@ export const answered = <A extends Readonly<{ _tag: string }>>(
  * The ids of `span`, by which a later span links it, or null where the tracing is off, since no exporter may write the id
  * that Effect gives such a span. A link to the span itself would keep in memory every span before it.
  */
-export const linkOf = (span: Tracer.Span): Tracer.ExternalSpan | null =>
+export const linkOf = (span: Tracer.AnySpan): Tracer.ExternalSpan | null =>
   Context.get(span.annotations, Tracer.DisablePropagation)
     ? null
     : Tracer.externalSpan({ spanId: span.spanId, traceId: span.traceId, sampled: span.sampled })
@@ -70,6 +70,20 @@ export const after = (link: Tracer.ExternalSpan | null): ReadonlyArray<Tracer.Sp
 
 /** Runs `effect` with no span, as what the runtime does for no entity. */
 export const silent: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R> = Effect.withTracerEnabled(false)
+
+/** `context` with no span. */
+export const spanless = <R>(context: Context.Context<R>) => Context.omit(Tracer.ParentSpan)(context) as Context.Context<R>
+
+/**
+ * Logs by `line` under the ids of the fiber's span, and not on the span. Effect's default loggers write a line on its span
+ * too, which keeps it in memory until it ends, and the span of a run lasts as long as an outage that logs at each try.
+ */
+export const aside = (line: Effect.Effect<void>): Effect.Effect<void> =>
+  Effect.updateContext(line, (context: Context.Context<never>) => {
+    const span = Context.getOrUndefined(context, Tracer.ParentSpan)
+    const ids = span === undefined ? null : linkOf(span)
+    return ids === null ? spanless(context) : Context.add(context, Tracer.ParentSpan, ids) as Context.Context<never>
+  })
 
 /** Writes on the span of a step which timer it fired, and on what it suspended its entity. */
 export const describe = (span: Tracer.Span, told: Told): void => {

@@ -17,9 +17,10 @@ ten bugs are open.
 ## Next
 
 The six hunts of 2026-12-22 to 2026-12-24 found 81 bugs, the seventh 13, the eighth 4, the ninth 3 and the tenth, of
-2026-12-27, 5. All are fixed. The eleventh, of 2027-01-01, found 12, which are open, and steps 148 to 151 fix them. The
-measure of a hunt is no bug above Low, and no regression. The eleventh did not meet it, by the Medium bugs 246 and 247,
-and by the regressions 246, 250, 251 and 257. Of the ones before it the ninth alone met it.
+2026-12-27, 5. All are fixed. The eleventh, of 2027-01-01, found 12. Step 148 fixed 246 to 248, and steps 149 to 151
+fix the nine that are open. The measure of a hunt is no bug above Low, and no regression. The eleventh did not meet it,
+by the Medium bugs 246 and 247, and by the regressions 246, 250, 251 and 257. Of the ones before it the ninth alone met
+it.
 
 **What the eleventh says of the changes before it.** It read the first features since the release, and each of three
 left a regression: the guard of a launch, the field that is `undefined`, and the spans. The fourth came of the change
@@ -71,8 +72,8 @@ in a rehearsal, five of them in its transactions, 10 in `runtime.transaction` on
 What went is sentences on corners that no user builds on, by step 111. Each came with the fix or the analysis of a bug.
 The cuts narrow what a later hunt reads as promised, and the skill `bug-hunt` names the corners.
 
-Steps 110 to 147 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. Version
-0.2.0 is not published, and comes after steps 148 to 152. No user has reported anything yet. A report of a user is read
+Steps 110 to 148 are done. The owner published version 0.1.0 on 2026-12-31, from the commit of the tag `v0.1.0`. Version
+0.2.0 is not published, and comes after steps 149 to 152. No user has reported anything yet. A report of a user is read
 before the next step begins, and a bug it shows is fixed first.
 
 **The owner chose on 2026-12-27 to release while `src/` imports `effect/sql`, declared unstable.** The choice undoes
@@ -94,34 +95,15 @@ is unstable too, and the owner published it under the same range.
 
 No step publishes, since the owner does. A step names another as a dependency only where it needs it.
 
-Each change of steps 148 to 151 was tried in a copy, and its patch is in
+Each change of steps 149 to 151 was tried in a copy, and its patch is in
 [`spikes/eleventh-hunt`](../spikes/eleventh-hunt), by the number of its step. A patch is a start, and was reviewed as a
-part of this plan alone. It changes no document and no text of `scripts/mutations.ts`, and its step deletes it. With the
-four the 21 tests of the bugs pass. So does the whole suite, on SQLite, on PGlite and on a server of PostgreSQL 18, but
-for the texts that the mutations quote, the budget of the lines and three tests of `src/storage.test.ts` that step 150
-names.
+part of this plan alone. Step 148 found two faults in its own patch, so a patch is read as a draft. It changes no
+document and no text of `scripts/mutations.ts`, and its step deletes it. With the first four patches the 21 tests of the
+bugs passed. So did the whole suite, on SQLite, on PGlite and on a server of PostgreSQL 18, but for the texts that the
+mutations quote, the budget of the lines and three tests of `src/storage.test.ts` that step 150 names.
 
-- **Step 148. The process tells a wait, a span and a metric only what is theirs.** (Opus 5.6 · high) It fixes 246, 247
-  and 248, and depends on nothing.
-  - **247.** Each entity that the process holds in memory has a signal of its own for its resumption, beside the one
-    that its readings wait on. A send waits first for the deploy of its program, which the process tells, and then holds
-    its receiver and waits for that signal. So an act on one entity wakes the sends to it alone. With the patch the
-    resumption of 400 entities, with a run that waits for each, took 0.4 s and 800 transactions on SQLite, against 6.3 s
-    and 25,829. On a server it took 0.7 s.
-  - **246.** The warning of a try that failed is logged beside the span of the fiber, by one function of
-    `src/telemetry.ts`. The span of each try tells its failure already. With the patch 50 runs in an outage stayed at 14
-    MB.
-  - **248.** The end of a transaction asks whether the process has stopped before it tells its host of a call, as a step
-    does. The sentence of `docs/design.md` stays: to count such a suspension would be a second rule, for a commit that
-    the next process tells of by `suspended`.
-  - A send that waits now holds its receiver in `entities` of the process, and the start of a drain asks the owner of
-    each entity there. The step measures that with 10,000 runs that wait.
-  - The four rules above for a step that changes a fiber hold for 247. The step runs again the searches of the hunt,
-    `src/hunt.process.test_stress.ts`, `_relaunch.ts` and `_drop.ts`, from the patch
-    `docs/reports/2027-01-01-hunt.process.patch` at `ca28fab`. On the copy a minute of each, and 5,025 orders of drawn
-    worlds, found nothing.
 - **Step 149. A rehearsal tells each failure of the database.** (Opus 5.6 · high) It fixes 249 and 250, and depends on
-  step 148, which changes the same lines.
+  nothing.
   - The process tells its host of each failure of the database after which it will take a step again, by one more
     function beside `passed`. The runtime logs it, as today. A rehearsal has the act or the run that the step is a part
     of fail with it, as with a suspension. An act that moves the time stops there, as at a loop.

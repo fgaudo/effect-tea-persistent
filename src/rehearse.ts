@@ -430,8 +430,8 @@ type Made = World & {
 
 /**
  * The world of a rehearsal on the client `sql`: the programs it runs by name, the process, and the time, which every
- * entity shares. Nothing happens by itself. Each act of the test, and each send of a run, is a turn under one lock, so
- * that a scenario that acts from two fibers steps as the runtime would, one transaction after another.
+ * entity shares. Nothing happens by itself. Each act of the test is a turn under one lock, and so is each part of a send of
+ * a run, so that a scenario that acts from two fibers steps as the runtime would, one transaction after another.
  */
 const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: DateTime.Utc, watch: Watch) {
   const prefix = `effecttea/rehearse/Running/${++worlds}`
@@ -525,8 +525,8 @@ const makeWorld = Effect.fnUntraced(function*(sql: SqlClient.SqlClient, at: Date
 
   const lock = Semaphore.makeUnsafe(1)
   /**
-   * One turn of `by`: an act of the test, or a send of a run. Every step of the world is taken in a turn, under the lock,
-   * so what falls in one is its own doing. The wait for the lock is the caller's to give up. From the lock on, no
+   * One turn of `by`: an act of the test, or a part of a send of a run, which looks for its receiver and then steps it.
+   * Every step of the world is taken in a turn, under the lock, so what falls in one is its own doing. The wait for the lock is the caller's to give up. From the lock on, no
    * interruption divides the turn, so it happens whole or not at all.
    */
   const turn = <A, E, R>(by: Teller, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>

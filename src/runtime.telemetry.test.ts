@@ -833,7 +833,7 @@ test.skipIf(server === undefined)('each of many entities that another session ho
 
 // Bug 246. Effect's default loggers write each line of the log on the span of its fiber too. That of a send is the span of
 // its run, which lasts as long as the outage.
-test.failing('the span of a run keeps nothing for each try of a send that fails in the database', () =>
+test('the span of a run keeps nothing for each try of a send that fails in the database', () =>
   watched((seen) => Effect.gen(function*() {
     const database = { down: true, tries: 0 }
     const { runtime, stop } = yield* process({
@@ -854,11 +854,15 @@ test.failing('the span of a run keeps nothing for each try of a send that fails 
     database.down = false
     yield* runtime.settled
     expect(seen.spans.find(({ name }) => name === 'Clerk.run.Ask')?.events).toEqual([])
+    // Each line names the span of its run all the same, so that an exporter puts it in the trace.
+    const warned = seen.lines.filter(({ level }) => level === 'Warn')
+    expect(warned.length).toBeGreaterThanOrEqual(50)
+    expect([...new Set(warned.map(({ span }) => span))]).toEqual(['Clerk.run.Ask'])
     yield* stop
-  }).pipe(Effect.provide(Logger.layer([Logger.tracerLogger]))), ['sqlite']))
+  }).pipe(Effect.provide(Logger.layer([seen.logger, Logger.tracerLogger]))), ['sqlite']))
 
 // Bug 248. The transaction commits after the closing, as it may, and its suspension is the next process's to tell.
-test.failing('no process counts or logs the suspension of a transaction that commits once the process has stopped', () =>
+test('no process counts or logs the suspension of a transaction that commits once the process has stopped', () =>
   watched((seen) => Effect.gen(function*() {
     const older = yield* process()
     yield* (yield* deployed(older.runtime)).create('d', { requestId: 'c' })

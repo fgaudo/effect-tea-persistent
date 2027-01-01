@@ -267,6 +267,23 @@ describe('a run', () => {
       })
     ))
 
+  // The finalizer waits for a fiber of its own, which the cut of the run does not interrupt.
+  test('that the test interrupts ends, though a finalizer waits for a send to a program that the world does not run', () =>
+    together((world) =>
+      Effect.gen(function*() {
+        const reached = yield* Deferred.make<void>()
+        const last = Effect.flatMap(Effect.forkDetach(putting), Fiber.await)
+        const asking = yield* world.create(
+          asker(() => Effect.ensuring(Effect.andThen(Deferred.succeed(reached, undefined), Effect.never), last)),
+          'a',
+        )
+        const running = yield* Effect.forkChild(asking.run('ask'))
+        yield* Deferred.await(reached)
+        yield* Fiber.interrupt(running)
+        expect(yield* asking.projection).toBe(null)
+      })
+    ))
+
   test('with a crash whose runner dies suspends its entity, and restarts nothing', () =>
     together((world) =>
       Effect.gen(function*() {

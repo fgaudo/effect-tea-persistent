@@ -1658,7 +1658,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a resumption ends the wait of no sender',
     file: process,
-    from: "        if (woken) told.add(p.resumed)\n",
+    from: "        if (woken) told.add(mine.resumed)\n",
     to: '',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a resumption begun before the hold is given Suspended waits for that step, and the hold is then answered'],
@@ -1844,10 +1844,37 @@ export const mutations: ReadonlyArray<Mutation> = [
     ],
   },
   {
+    name: 'a send to a suspended receiver waits for a deploy too',
+    file: process,
+    from: 'until(p, [signal], turn(',
+    to: 'until(p, [signal, p.deployed], turn(',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'a hold that waits for its suspended inventory sends nothing as another program is deployed'],
+    ],
+  },
+  {
+    name: 'a resumption of one entity tells the sends to every other',
+    file: process,
+    from: 'if (woken) told.add(mine.resumed)',
+    to: 'if (woken) for (const one of p.entities.values()) told.add(one.resumed)',
+    killedBy: [
+      ['src/runtime.talk.test.ts', 'a hold that waits for its suspended inventory sends nothing as another inventory is resumed'],
+    ],
+  },
+  {
+    name: 'a cut run of a rehearsal waits for the deploy of its receiver',
+    file: process,
+    from: 'until(p, [signal], turn(Effect.map(check, Option.fromNullishOr)),',
+    to: 'until(p, [signal], (signal === p.deployed ? (one: any) => one : turn)(Effect.map(check, Option.fromNullishOr)),',
+    killedBy: [
+      ['src/rehearse.acts.test.ts', 'a run > that the test interrupts ends, though a finalizer waits for a send to a program that the world does not run'],
+    ],
+  },
+  {
     name: 'a resumption between the answer and the wait is missed',
     file: process,
-    from: '(taken) => wait(program.name, taken),',
-    to: '() => Effect.flatMap(mark(p.resumed), (late) => wait(program.name, late)),',
+    from: '(taken) => wait(program.name, taken))',
+    to: '() => Effect.flatMap(mark(signal), (late) => wait(program.name, late)))',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a resumption begun before the hold is given Suspended waits for that step, and the hold is then answered'],
     ],
@@ -2140,7 +2167,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a resumption whose commit is given as failed ends the wait of no sender',
     file: process,
-    from: 'reached.woken ? tell(p.resumed) : Effect.void',
+    from: 'reached.woken ? tell(mine.resumed) : Effect.void',
     to: 'Effect.void',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a hold whose inventory a commit given as failed resumed is answered, with no move of the clock'],
@@ -2149,8 +2176,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'any commit given as failed ends the wait of each sender',
     file: process,
-    from: 'reached.woken ? tell(p.resumed) : Effect.void',
-    to: 'tell(p.resumed)',
+    from: 'reached.woken ? tell(mine.resumed) : Effect.void',
+    to: 'tell(mine.resumed)',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a hold that waits for its suspended inventory tries once, while nothing is resumed or deployed'],
     ],
@@ -2391,7 +2418,7 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a deploy ends the wait of no sender',
     file: process,
-    from: 'p.deployments.size === size ? Effect.void : tell(p.resumed)',
+    from: 'p.deployments.size === size ? Effect.void : tell(p.deployed)',
     to: 'Effect.void',
     killedBy: [
       ['src/runtime.talk.test.ts', 'a hold whose inventory is not deployed yet is answered once the inventory is deployed'],
@@ -2884,8 +2911,8 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a send waits past the closing of the scope',
     file: process,
-    from: '      () => Effect.interrupt,\n',
-    to: '      () => Effect.never,\n',
+    from: 'Option.fromNullishOr)), () => Effect.interrupt,',
+    to: 'Option.fromNullishOr)), () => Effect.never,',
     killedBy: [
       ['src/runtime.launch.test.ts', 'the closing of the scope ends over an operation that acquires by a send to a program not deployed'],
     ],
@@ -3327,10 +3354,19 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'a rehearsal hears a call of a transaction that rolled back',
     file: process,
-    from: 'committed ? joined.gave : []',
-    to: 'joined.gave',
+    from: 'committed && !isStopped(p) ? joined.gave : []',
+    to: '!isStopped(p) ? joined.gave : []',
     killedBy: [
       ['src/rehearse.transaction.test.ts', 'a suspension that a transaction undid is told by no act'],
+    ],
+  },
+  {
+    name: 'a transaction that commits once the process has stopped tells its host what its calls gave',
+    file: process,
+    from: 'committed && !isStopped(p) ? joined.gave : []',
+    to: 'committed ? joined.gave : []',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'no process counts or logs the suspension of a transaction that commits once the process has stopped'],
     ],
   },
   {
@@ -4392,10 +4428,28 @@ export const mutations: ReadonlyArray<Mutation> = [
   {
     name: 'the runtime forks with the span of the deploy',
     file: runtime,
-    from: 'Effect.updateContext(FiberSet.runtime(set)(), spanless)',
+    from: 'Effect.updateContext(FiberSet.runtime(set)(), Telemetry.spanless)',
     to: 'FiberSet.runtime(set)()',
     killedBy: [
       ['src/runtime.telemetry.test.ts', 'nothing that the runtime does by itself is under the span of the deploy, and what it does for no entity has none'],
+    ],
+  },
+  {
+    name: 'the warning of a try that failed is kept on the span of its run',
+    file: process,
+    from: 'Telemetry.aside(Effect.logWarning(`${what} failed in the database; it is tried again after the retry`, cause))',
+    to: 'Effect.logWarning(`${what} failed in the database; it is tried again after the retry`, cause)',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'the span of a run keeps nothing for each try of a send that fails in the database'],
+    ],
+  },
+  {
+    name: 'the warning of a try that failed names no span',
+    file: telemetry,
+    from: 'ids === null ? spanless(context) :',
+    to: 'true ? spanless(context) :',
+    killedBy: [
+      ['src/runtime.telemetry.test.ts', 'the span of a run keeps nothing for each try of a send that fails in the database'],
     ],
   },
   {

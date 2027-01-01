@@ -327,7 +327,7 @@ const change = (
     if (p.changes === changes) return Effect.void
     return tell(p.changed).pipe(
       Effect.andThen(p.phase === phase || p.phase === 'Closing' ? Effect.void : tell(p.stopped)),
-      Effect.andThen(p.deployments.size === size ? Effect.void : tell(p.resumed)),
+      Effect.andThen(p.deployments.size === size ? Effect.void : tell(p.deployed)),
     )
   }))
 
@@ -412,13 +412,18 @@ export type Job =
   | Readonly<{ _tag: 'Start'; d: Deployment<any>; id: string; started: Started<any>; run: Held }>
   | Readonly<{ _tag: 'Stop'; fiber: Fiber.Fiber<void> }>
 
-/** What the process holds of an entity while a step or a reading that waits holds it. */
+/** What the process holds of an entity while a step, a reading that waits or a send of a run holds it. */
 type Entity = {
   /** The owner of the entity's steps: one step at a time, from before its transaction until it has acted. */
   readonly owner: Semaphore.Semaphore
   /** Told once a step of the entity commits another projection, or commits after a commit given as failed. */
   readonly published: Signal
-  /** How many steps and readings hold the entity. */
+  /**
+   * Told once a step takes the entity out of its suspension, by a commit given as failed too. Of the acts on
+   * the entity no other ends the wait of a send to it, so whatever takes it out of its suspension tells it.
+   */
+  readonly resumed: Signal
+  /** How many steps, readings and sends hold the entity. */
   holders: number
 }
 
@@ -458,7 +463,7 @@ export interface Process {
    * the order of its additions, which is all the bound needs: Effect's `Cache` computes its values by an effect.
    */
   readonly activated: Set<string>
-  /** The owner and the signal of each entity that a step or a reading holds, and of no other. */
+  /** What the process holds of each entity that a step, a reading or a send holds, and of no other. */
   readonly entities: Map<string, Entity>
   /** The open transactions of callers that joined each entity, and of no other, each done once it has ended. */
   readonly joined: Map<string, Set<Deferred.Deferred<void>>>
@@ -467,11 +472,8 @@ export interface Process {
    * what `settled`, a drain and a deploy wait on.
    */
   readonly changed: Signal
-  /**
-   * Told when an entity is resumed, by a commit given as failed too, or a program deployed. Nothing else ends the wait of
-   * a send with no reply, so whatever takes an entity out of its suspension tells it.
-   */
-  readonly resumed: Signal
+  /** Told when a program is deployed, which ends the wait of a send to it. */
+  readonly deployed: Signal
   /** Told when the process stops, closed or replaced: what ends a reading that waits. */
   readonly stopped: Signal
   /**
@@ -509,7 +511,7 @@ export const make = (
   entities: new Map(),
   joined: new Map(),
   changed: signal(),
-  resumed: signal(),
+  deployed: signal(),
   stopped: signal(),
   phase: 'Running',
 }))
@@ -664,7 +666,7 @@ const held = <T extends Types, A>(
   const address = addressText({ name: d.program.name, id })
   return Effect.acquireUseRelease(
     Effect.sync(() => {
-      const entity = p.entities.get(address) ?? { owner: Semaphore.makeUnsafe(1), published: signal(), holders: 0 }
+      const entity = p.entities.get(address) ?? { owner: Semaphore.makeUnsafe(1), published: signal(), resumed: signal(), holders: 0 }
       entity.holders++
       p.entities.set(address, entity)
       return entity
@@ -748,7 +750,7 @@ const owned = <T extends Types, A>(
     // for a resumption sends again, and its send takes the owner and the lock, so it reads what became of the commit.
     const lost = Effect.suspend(() => reached === undefined ? Effect.void : Effect.andThen(
       change(p, (open) => owe(open(d), id, atOnce, { link })),
-      reached.woken ? tell(p.resumed) : Effect.void,
+      reached.woken ? tell(mine.resumed) : Effect.void,
     ))
     // What the process does for what the transaction stored is one synchronous act, so that no other fiber changes
     // the process between a check and the change it guards. It starts and stops no fiber: its host does.
@@ -786,7 +788,7 @@ const owned = <T extends Types, A>(
           if (run.fiber !== null) p.perform({ _tag: 'Stop', fiber: run.fiber })
         }
         // A sender that was answered `Suspended` sends again once an entity leaves its suspension.
-        if (woken) told.add(p.resumed)
+        if (woken) told.add(mine.resumed)
         // The readings that wait read again once a step has committed another projection. A commit given as failed told
         // none, whether a step's or a caller's. The step that meets what it left owed has read what it stored.
         const pays = met !== undefined && d.owed.get(id) === met
@@ -1032,7 +1034,8 @@ export const transaction = <A, E, R>(
         if (open?.delete(joined.ended) === true && open.size === 0) p.joined.delete(address)
       }
       const thens: Array<Effect.Effect<void>> = []
-      for (const { d, id, told: gave, published } of committed ? joined.gave : []) {
+      // A process that stopped tells its host of no suspension, as `acted` does: the next one tells of it by `suspended`.
+      for (const { d, id, told: gave, published } of committed && !isStopped(p) ? joined.gave : []) {
         thens.push(p.stepped(d, id, gave))
         // A reading of the entity reads what is stored now, though another transaction may hold off the step owed.
         const waited = p.entities.get(addressText({ name: d.program.name, id }))
@@ -1140,13 +1143,14 @@ export const finish = <T extends Types>(
 /** How a host takes the sends of a run. */
 export type Sends = Readonly<{
   /**
-   * Takes one attempt of a send, a step of its receiver, which gives no value where the receiver has no reply. The runtime
+   * Takes one attempt of a send, a step of its receiver, which gives no value where the receiver has no reply. It takes
+   * the look for the receiver's deployment before it too, since a run that is cut must wait for no deploy. The runtime
    * takes one that fails in the database `again`. A rehearsal takes it once, under the lock of its world, and ends the run.
    */
   turn: <A>(attempt: Effect.Effect<Option.Option<A>>) => Effect.Effect<Option.Option<A>>
   /**
-   * How long a send with no reply waits before it sends again, given the receiver's program and the mark of `resumed`
-   * taken before the send. The runtime waits for a resumption or a deploy. A rehearsal ends the run.
+   * How long a send with no reply waits before it sends again, given the receiver's program and the mark of the signal
+   * that ends the wait, taken before the send. The runtime waits for a resumption or a deploy. A rehearsal ends the run.
    */
   wait: (receiver: string, taken: Mark) => Effect.Effect<void>
 }>
@@ -1190,7 +1194,7 @@ const answering = <A>(call: Effect.Effect<A>): Effect.Effect<A, Unavailable> =>
 
 /** Logs a transaction, or another reading, that failed in the database and is tried again, with its cause. */
 const retried = (cause: Cause.Cause<never>, what = 'a transaction') =>
-  Effect.logWarning(`${what} failed in the database; it is tried again after the retry`, cause)
+  Telemetry.aside(Effect.logWarning(`${what} failed in the database; it is tried again after the retry`, cause))
 
 /**
  * Dies of `Replaced` where the process was replaced, and stops it. It takes no lock, and so waits for no write: a reading
@@ -1417,30 +1421,27 @@ const entitiesOf = (
     })
   const answered = <A>(
     program: Receiver<any>,
+    id: string,
     attempt: (d: Deployment<any>) => Effect.Effect<A | null>,
-  ): Effect.Effect<A> =>
-    until(
-      p,
-      [p.resumed],
+  ): Effect.Effect<A> => {
+    const waited = <B>(signal: Signal, check: Effect.Effect<B | null | undefined>) =>
+      until(p, [signal], turn(Effect.map(check, Option.fromNullishOr)), () => Effect.interrupt, (taken) => wait(program.name, taken))
+    // Each waits for the one signal that may end its wait, or an act on one entity would have every run that waits send.
+    return Effect.flatMap(waited(p.deployed, Effect.sync(() => p.deployments.get(program.name))), (d) =>
       // A commit that failed may have committed, and the attempt sent again is then given the reply it stored.
-      turn(Effect.suspend((): Effect.Effect<Option.Option<A>> => {
-        const d = p.deployments.get(program.name)
-        return d === undefined ? Effect.succeedNone : Effect.map(attempt(d), Option.fromNullOr)
-      })),
-      () => Effect.interrupt,
-      (taken) => wait(program.name, taken),
-    )
+      held(p, d, id, ({ resumed }) => waited(resumed, Effect.suspend(() => attempt(d)))))
+  }
   return Entities.of({
     send: <T extends Types>(program: Receiver<T>, id: string, message: T['inbound'], name: string) =>
       Effect.flatMap(requested('sent', program.name, id, name), (request) =>
-        answered(program, (d: Deployment<T>) =>
+        answered(program, id, (d: Deployment<T>) =>
           Effect.map(
             send(p, d, id, message, request, { _tag: 'Entity', entity }),
             (reply): Reply<T['rejection']> | null => reply._tag === 'Suspended' ? null : reply,
           ))),
     create: <T extends Types>(program: Receiver<T>, id: string, name: string, ...[flags]: Flagged<T>) =>
       Effect.flatMap(requested('created', program.name, id, name), (request) =>
-        answered(program, (d: Deployment<T>): Effect.Effect<Creation<T['rejection']> | null> =>
+        answered(program, id, (d: Deployment<T>): Effect.Effect<Creation<T['rejection']> | null> =>
           create(p, d, id, flags === undefined ? null : flags, request, { _tag: 'Entity', entity }))),
   })
 }
