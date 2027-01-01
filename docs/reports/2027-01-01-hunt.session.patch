@@ -1,0 +1,43 @@
+diff --git a/src/hunt.session.test.ts b/src/hunt.session.test.ts
+new file mode 100644
+index 0000000..5ead962
+--- /dev/null
++++ b/src/hunt.session.test.ts
+@@ -0,0 +1,37 @@
++/** What the session of the twelfth hunt showed of a suspicion. The test fails on `63dd628`, with no edit of the code. */
++import { expect, test } from 'bun:test'
++import * as Effect from 'effect/Effect'
++import * as Schema from 'effect/Schema'
++import { launch, program } from './index.ts'
++import { session } from './storage.test_databases.ts'
++
++const note = Symbol.for('hunt/note')
++
++// session-1. `docs/design.md`, under The tables: "What is stored comes back the same." JSON holds no key that is a symbol,
++// so the field goes at the first step. A refusal, as the program is made or as the entity is created, passes this test.
++test('session-1: an optional field whose key is a symbol comes back, or is refused', async () => {
++  const served = Effect.suspend(() => {
++    const Noted = program({
++      state: Schema.Struct({ n: Schema.Number, [note]: Schema.optionalKey(Schema.String) }),
++      flags: Schema.Null,
++      inbound: Schema.TaggedStruct('Touch', {}),
++      projection: Schema.Struct({ noted: Schema.Boolean }),
++    })({
++      name: 'Noted',
++      init: () => ({ n: 1, [note]: 'kept' }),
++      update: () => (state) => state,
++      project: (state) => ({ noted: state[note] !== undefined }),
++    })
++    return Effect.scoped(Effect.gen(function*() {
++      const handle = yield* (yield* launch({ sweep: 'none' })).deploy(Noted, { keep: 'forever' })
++      yield* handle.create('a', { requestId: 'c' })
++      yield* handle.send('a', { _tag: 'Touch' }, { requestId: 't' })
++      return (yield* handle.read('a'))?.projection
++    }))
++  })
++  const told = await Effect.runPromise(served.pipe(
++    Effect.provide(session),
++    Effect.catchCause(() => Effect.succeed('refused' as const)),
++  ))
++  if (told !== 'refused') expect(told).toEqual({ noted: true })
++}, 60_000)
